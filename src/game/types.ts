@@ -683,5 +683,11 @@ export interface HudSnapshot {
   minimapDots: MinimapDot[];
   callout: AnnouncerCallout | null;
   bombAlert: { timer: number; dist: number; angleDeg: number } | null;
+  cinematic: {
+    active: boolean;
+    mode: 'threat_intro' | 'threat_chase' | 'wrecked' | 'victory' | null;
+    caption: string;
+    tone: 'amber' | 'red' | 'cyan';
+  };
   standings: StandingRow[];
 }

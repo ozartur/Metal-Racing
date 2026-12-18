@@ -260,6 +260,14 @@ export interface UiLocale {
     gunshipHunting: string;
     active: string;
     callGunship: string;
+    cinematicRec: string;
+    alliedChopperIntro: string;
+    hostileChopperIntro: string;
+    wreckedCaption: string;
+    victoryLap1Win: string;
+    victoryLap1Finish: string;
+    victoryLap2: string;
+    victoryLap3: string;
   };
   pause: {
     levelLabel: string;
@@ -597,6 +605,14 @@ const EN_LOCALE: UiLocale = {
     gunshipHunting: 'GUNSHIP HUNTING',
     active: 'ACTIVE',
     callGunship: 'CALL GUNSHIP',
+    cinematicRec: 'TAC-CAM // LIVE',
+    alliedChopperIntro: 'ALLIED GUNSHIP DEPLOYED — LOCKING TARGET',
+    hostileChopperIntro: 'BOUNTY HUNTER CHOPPER INBOUND — EVADE!',
+    wreckedCaption: 'CRITICAL HULL FAILURE — EMERGENCY EJECT',
+    victoryLap1Win: 'VICTORY LAP · CHECKERED FLAG',
+    victoryLap1Finish: 'RACE COMPLETE · FINISH CROSSED',
+    victoryLap2: 'FULL THROTTLE · CHAMPIONS PACE',
+    victoryLap3: 'LIVE TELEMETRY · PODIUM RESULTS',
   },
   pause: {
     levelLabel: 'Level 05 · Tactical Race Pause',
@@ -934,6 +950,14 @@ const UK_LOCALE: UiLocale = {
     gunshipHunting: 'ВЕРТОЛІТ НА ПОЛЮВАННІ',
     active: 'АКТИВНИЙ',
     callGunship: 'ВИКЛИКАТИ ВЕРТОЛІТ',
+    cinematicRec: 'ТАКТ-КАМЕРА // ЕФІР',
+    alliedChopperIntro: 'СОЮЗНИЙ ВЕРТОЛІТ У НЕБІ — ЗАХОПЛЕННЯ ЦІЛІ',
+    hostileChopperIntro: 'ВОРОЖИЙ ВЕРТОЛІТ-МИСЛИВЕЦЬ — УХИЛЯЙСЯ!',
+    wreckedCaption: 'КРИТИЧНЕ РУЙНУВАННЯ — АВАРІЙНИЙ СКИД',
+    victoryLap1Win: 'КОЛО ПОШАНИ · ФІНІШНИЙ ПРАПОР',
+    victoryLap1Finish: 'ФІНІШ · ЗАЇЗД ЗАВЕРШЕНО',
+    victoryLap2: 'ПОВНИЙ ГАЗ · ПЕРЕМОЖНИЙ ХІД',
+    victoryLap3: 'ТЕЛЕМЕТРІЯ · ПІДСУМКИ ГОНКИ',
   },
   pause: {
     levelLabel: 'Рівень 05 · Тактична пауза гонки',

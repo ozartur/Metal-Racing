@@ -1,0 +1,311 @@
+import * as THREE from 'three';
+
+export type CinematicMode = 'threat_intro' | 'threat_chase' | 'wrecked' | 'victory';
+export type CinematicTone = 'amber' | 'red' | 'cyan';
+
+export interface CinematicTargetCar {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+}
+
+const _desiredCam = new THREE.Vector3();
+const _desiredLook = new THREE.Vector3();
+const _threatPos = new THREE.Vector3();
+const _dirToTarget = new THREE.Vector3();
+const _sideVec = new THREE.Vector3();
+
+export class CinematicDirector {
+  public isActive = false;
+  public showLetterbox = false;
+  public mode: CinematicMode | null = null;
+  public caption = '';
+  public tone: CinematicTone = 'amber';
+  public timeScale = 1.0;
+
+  private camera: THREE.PerspectiveCamera;
+  private getPlayer: () => CinematicTargetCar | null;
+  private getTerrainHeight: (x: number, z: number) => number;
+
+  private timer = 0;
+  private duration = 0;
+  private threatObject: THREE.Object3D | null = null;
+  private getThreatAimTarget: (() => CinematicTargetCar | null) | null = null;
+  private wreckPos = new THREE.Vector3();
+  private wreckOrbitStart = 0;
+  private victoryCaptions: [string, string, string] = ['', '', ''];
+  private victoryCutIdx = -1;
+  private onComplete: (() => void) | null = null;
+  private onStateChange: (() => void) | null = null;
+
+  constructor(
+    camera: THREE.PerspectiveCamera,
+    getPlayer: () => CinematicTargetCar | null,
+    getTerrainHeight: (x: number, z: number) => number,
+    onStateChange?: () => void,
+  ) {
+    this.camera = camera;
+    this.getPlayer = getPlayer;
+    this.getTerrainHeight = getTerrainHeight;
+    this.onStateChange = onStateChange ?? null;
+  }
+
+  public playThreatIntro(
+    threatMesh: THREE.Object3D,
+    caption: string,
+    tone: CinematicTone = 'amber',
+    getAimTarget?: (() => CinematicTargetCar | null) | null,
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = true;
+    this.mode = 'threat_intro';
+    this.threatObject = threatMesh;
+    this.getThreatAimTarget = getAimTarget ?? null;
+    this.caption = caption;
+    this.tone = tone;
+    this.timer = 1.8;
+    this.duration = 1.8;
+    this.timeScale = 0.35;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
+  public playClassicThreatLetterbox(
+    caption: string,
+    tone: CinematicTone = 'amber',
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = true;
+    this.mode = 'threat_chase';
+    this.threatObject = null;
+    this.getThreatAimTarget = null;
+    this.caption = caption;
+    this.tone = tone;
+    this.timer = 1.8;
+    this.duration = 1.8;
+    this.timeScale = 0.38;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
+  public playWreckedSequence(
+    wreckPosition: THREE.Vector3,
+    caption: string,
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = true;
+    this.mode = 'wrecked';
+    this.threatObject = null;
+    this.getThreatAimTarget = null;
+    this.wreckPos.copy(wreckPosition);
+    const player = this.getPlayer();
+    this.wreckOrbitStart = player ? player.heading + 0.55 : Math.random() * Math.PI * 2;
+    this.caption = caption;
+    this.tone = 'red';
+    this.timer = 2.2;
+    this.duration = 2.2;
+    this.timeScale = 0.25;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
+  public playVictoryMontage(
+    captions: [string, string, string],
+    tone: CinematicTone = 'amber',
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = false;
+    this.mode = 'victory';
+    this.threatObject = null;
+    this.getThreatAimTarget = null;
+    this.victoryCaptions = captions;
+    this.victoryCutIdx = 0;
+    this.caption = '';
+    this.tone = tone;
+    this.timer = 5.85;
+    this.duration = 5.85;
+    this.timeScale = 0.34;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
+  public cancel(): void {
+    if (!this.isActive) return;
+    this.isActive = false;
+    this.showLetterbox = false;
+    this.mode = null;
+    this.caption = '';
+    this.timeScale = 1.0;
+    this.threatObject = null;
+    this.getThreatAimTarget = null;
+    this.victoryCutIdx = -1;
+    this.onComplete = null;
+    this.onStateChange?.();
+  }
+
+  public update(rawDt: number): boolean {
+    if (!this.isActive) return false;
+
+    this.timer -= rawDt;
+    const progress = 1 - Math.max(0, this.timer / Math.max(0.01, this.duration));
+
+    if (this.mode === 'threat_intro' && this.threatObject) {
+      this.threatObject.getWorldPosition(_threatPos);
+      const aimTarget = this.getThreatAimTarget?.() ?? this.getPlayer();
+
+      if (aimTarget) {
+        _dirToTarget.set(
+          aimTarget.x - _threatPos.x,
+          aimTarget.y - _threatPos.y,
+          aimTarget.z - _threatPos.z,
+        );
+        if (_dirToTarget.lengthSq() < 0.01) {
+          _dirToTarget.set(0, -0.3, 1);
+        }
+        _dirToTarget.normalize();
+
+        // Lateral vector so we frame the ascending chopper heroically in 3/4 view aimed at the target
+        _sideVec.set(-_dirToTarget.z, 0, _dirToTarget.x);
+        if (_sideVec.lengthSq() < 0.01) _sideVec.set(1, 0, 0);
+        _sideVec.normalize();
+
+        const sweep = (progress - 0.5) * 7.5;
+        _desiredCam
+          .copy(_threatPos)
+          .addScaledVector(_dirToTarget, -12.5)
+          .addScaledVector(_sideVec, 6.2 + sweep)
+          .add(new THREE.Vector3(0, 3.2 - progress * 1.1, 0));
+
+        const floorY = this.getTerrainHeight(_desiredCam.x, _desiredCam.z);
+        if (_desiredCam.y < floorY + 4.5) _desiredCam.y = floorY + 4.5;
+
+        // Look slightly past the chopper toward the locked target car
+        _desiredLook.set(
+          THREE.MathUtils.lerp(_threatPos.x, aimTarget.x, 0.42),
+          THREE.MathUtils.lerp(_threatPos.y, aimTarget.y + 1.1, 0.42),
+          THREE.MathUtils.lerp(_threatPos.z, aimTarget.z, 0.42),
+        );
+
+        const damp = 1 - Math.exp(-8.5 * rawDt);
+        this.camera.position.lerp(_desiredCam, damp);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 42, 7, rawDt);
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(_desiredLook);
+      }
+    } else if (this.mode === 'wrecked') {
+      // Low dramatic sweeping orbit around the burning vehicle wreckage
+      const angle = this.wreckOrbitStart + progress * Math.PI * 0.85;
+      const radius = 8.2 + progress * 3.8;
+      const targetX = this.wreckPos.x + Math.cos(angle) * radius;
+      const targetZ = this.wreckPos.z + Math.sin(angle) * radius;
+      const groundAtCam = this.getTerrainHeight(targetX, targetZ);
+      const targetY = Math.max(groundAtCam + 1.6, this.wreckPos.y + 1.9 + progress * 1.6);
+
+      _desiredCam.set(targetX, targetY, targetZ);
+      const damp = 1 - Math.exp(-10 * rawDt);
+      this.camera.position.lerp(_desiredCam, damp);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 45, 7, rawDt);
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(this.wreckPos.x, this.wreckPos.y + 0.9, this.wreckPos.z);
+    } else if (this.mode === 'victory') {
+      const player = this.getPlayer();
+      if (player) {
+        const elapsed = Math.max(0, this.duration - this.timer);
+        const cutIdx = elapsed < 1.45 ? 0 : elapsed < 2.9 ? 1 : elapsed < 4.35 ? 2 : 3;
+        const cutChanged = cutIdx !== this.victoryCutIdx;
+        if (cutChanged) {
+          this.victoryCutIdx = cutIdx;
+          this.showLetterbox = cutIdx >= 1;
+          this.caption = cutIdx >= 1 ? this.victoryCaptions[cutIdx - 1] ?? '' : '';
+          this.onStateChange?.();
+        }
+
+        const fwdX = Math.sin(player.heading);
+        const fwdZ = Math.cos(player.heading);
+        const rightX = Math.cos(player.heading);
+        const rightZ = -Math.sin(player.heading);
+
+        let targetFov = 42;
+        if (cutIdx === 0) {
+          // Cut 1: Classic Photo-Finish Orbit (0.34x slow-mo, no letterbox bars yet)
+          this.timeScale = 0.34;
+          const p = elapsed / 1.45;
+          const orbitAng = p * 1.9 + 0.65;
+          const camX = player.x + Math.cos(orbitAng) * 23;
+          const camZ = player.z + Math.sin(orbitAng) * 23;
+          const floorY = this.getTerrainHeight(camX, camZ);
+          _desiredCam.set(camX, Math.max(floorY + 5, player.y + 12.2), camZ);
+          _desiredLook.set(player.x, player.y + 1.2, player.z);
+          targetFov = 44;
+        } else if (cutIdx === 1) {
+          // Cut 2: Letterbox Slides In — Low Front-3/4 Reverse Hero Tracking Shot
+          this.timeScale = 0.45;
+          const p = (elapsed - 1.45) / 1.45;
+          const camX = player.x + fwdX * (13.5 - p * 2.6) + rightX * (4.2 - p * 1.4);
+          const camZ = player.z + fwdZ * (13.5 - p * 2.6) + rightZ * (4.2 - p * 1.4);
+          const floorY = this.getTerrainHeight(camX, camZ);
+          _desiredCam.set(camX, Math.max(floorY + 1.5, player.y + 1.75), camZ);
+          _desiredLook.set(player.x, player.y + 0.95, player.z);
+          targetFov = 38;
+        } else if (cutIdx === 2) {
+          // Cut 3: Low Wheel-Level Side-Swipe Rolling Shot
+          this.timeScale = 0.55;
+          const p = (elapsed - 2.9) / 1.45;
+          const camX = player.x - rightX * (7.8 + p * 1.0) + fwdX * (3.8 - p * 7.6);
+          const camZ = player.z - rightZ * (7.8 + p * 1.0) + fwdZ * (3.8 - p * 7.6);
+          const floorY = this.getTerrainHeight(camX, camZ);
+          _desiredCam.set(camX, Math.max(floorY + 1.4, player.y + 1.5 + p * 0.35), camZ);
+          _desiredLook.set(player.x + fwdX * 1.2, player.y + 0.85, player.z + fwdZ * 1.2);
+          targetFov = 42;
+        } else {
+          // Cut 4: Rear Pursuit -> Rising Helicopter Pull-Away into Tournament Standings
+          this.timeScale = 0.72;
+          const p = Math.min(1, (elapsed - 4.35) / 1.5);
+          const back = 9.0 + p * 12.5;
+          const side = (p - 0.25) * 6.0;
+          const camX = player.x - fwdX * back + rightX * side;
+          const camZ = player.z - fwdZ * back + rightZ * side;
+          const floorY = this.getTerrainHeight(camX, camZ);
+          _desiredCam.set(camX, Math.max(floorY + 2.0, player.y + 2.5 + p * 8.5), camZ);
+          _desiredLook.set(player.x + fwdX * 2.5, player.y + 1.1, player.z + fwdZ * 2.5);
+          targetFov = 40 + p * 6;
+        }
+
+        if (cutChanged && cutIdx >= 1) {
+          this.camera.position.copy(_desiredCam);
+          this.camera.fov = targetFov;
+        } else {
+          const damp = 1 - Math.exp((cutIdx === 0 ? -5.5 : -16) * rawDt);
+          this.camera.position.lerp(_desiredCam, damp);
+          this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 10, rawDt);
+        }
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(_desiredLook);
+      }
+    }
+
+    const overridesCamera = this.mode !== 'threat_chase';
+
+    if (this.timer <= 0) {
+      const done = this.onComplete;
+      this.isActive = false;
+      this.showLetterbox = false;
+      this.mode = null;
+      this.caption = '';
+      this.timeScale = 1.0;
+      this.threatObject = null;
+      this.getThreatAimTarget = null;
+      this.victoryCutIdx = -1;
+      this.onComplete = null;
+      done?.();
+      this.onStateChange?.();
+    }
+
+    return overridesCamera;
+  }
+}

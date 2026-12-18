@@ -217,6 +217,7 @@ export default function App() {
     minimapDots: [],
     callout: null,
     bombAlert: null,
+    cinematic: { active: false, mode: null, caption: '', tone: 'amber' },
     standings: [],
   });
 

@@ -71,8 +71,72 @@ export const GameHud: React.FC<GameHudProps> = ({
     emerald: 'text-emerald-300 border-emerald-400/75 bg-slate-950/92',
   };
 
+  const isCinematic = hud.cinematic.active;
+  const barToneBorder =
+    hud.cinematic.tone === 'red'
+      ? 'border-rose-500/60'
+      : hud.cinematic.tone === 'cyan'
+      ? 'border-cyan-400/55'
+      : 'border-amber-500/55';
+  const captionToneClass =
+    hud.cinematic.tone === 'red'
+      ? 'text-rose-200 border-rose-500/70'
+      : hud.cinematic.tone === 'cyan'
+      ? 'text-cyan-200 border-cyan-400/65'
+      : 'text-amber-200 border-amber-400/65';
+
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3.5 md:p-4">
+    <div className="fixed inset-0 z-10 pointer-events-none">
+      {/* Cinematic Letterbox Bars (11vh smooth slide) */}
+      <div
+        className={`fixed top-0 left-0 right-0 h-[11vh] bg-[#05070b] border-b ${barToneBorder} z-20 pointer-events-none transition-transform duration-[350ms] ease-out flex items-end justify-between px-6 pb-2.5 ${
+          isCinematic ? 'translate-y-0' : '-translate-y-full'
+        }`}
+      >
+        <div className="flex items-center gap-2 font-mono-tabular text-[11px] font-bold tracking-[0.22em] text-slate-300/90 uppercase">
+          <span
+            className={`w-2 h-2 rounded-full animate-pulse ${
+              hud.cinematic.tone === 'red'
+                ? 'bg-rose-500'
+                : hud.cinematic.tone === 'cyan'
+                ? 'bg-cyan-400'
+                : 'bg-amber-400'
+            }`}
+          />
+          <span>{t.cinematicRec}</span>
+        </div>
+        <div className="font-mono-tabular text-[10px] tracking-[0.2em] text-slate-400 uppercase">
+          {hud.planetName}
+        </div>
+      </div>
+
+      <div
+        className={`fixed bottom-0 left-0 right-0 h-[11vh] bg-[#05070b] border-t ${barToneBorder} z-20 pointer-events-none transition-transform duration-[350ms] ease-out ${
+          isCinematic ? 'translate-y-0' : 'translate-y-full'
+        }`}
+      />
+
+      {/* Cinematic Tactical Caption */}
+      <div
+        className={`fixed left-1/2 -translate-x-1/2 bottom-[13vh] z-20 pointer-events-none transition-all duration-300 ${
+          isCinematic && hud.cinematic.caption
+            ? 'opacity-100 translate-y-0'
+            : 'opacity-0 translate-y-2'
+        }`}
+      >
+        <div
+          className={`px-6 py-2 cyber-chamfer-sm bg-slate-950/92 border shadow-2xl font-display text-sm md:text-base font-bold uppercase tracking-[0.16em] whitespace-nowrap ${captionToneClass}`}
+        >
+          {hud.cinematic.caption}
+        </div>
+      </div>
+
+      {/* Standard Gameplay HUD Wrapper (hidden during active cutscenes) */}
+      <div
+        className={`fixed inset-0 flex flex-col justify-between p-3.5 md:p-4 transition-all duration-200 ${
+          isCinematic ? 'opacity-0 invisible' : 'opacity-100 visible'
+        }`}
+      >
       {/* Peripheral Speed Lines Overlay */}
       {showSpeedLines && (
         <div
@@ -629,6 +693,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             )}
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

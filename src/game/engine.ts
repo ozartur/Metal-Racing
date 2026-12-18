@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
+import { CinematicDirector } from './cinematic';
 import { ClusterBombSystem } from './clusterBomb';
+import { getLocale } from './i18n';
 import {
   buildAttackChopper,
   buildCombatCar,
@@ -218,6 +220,7 @@ export class RockRacingEngine {
   private projectiles: Projectile[] = [];
   private traps: PlacedTrap[] = [];
   private clusterBombs!: ClusterBombSystem;
+  private cinematic!: CinematicDirector;
 
   private particlePool: Particle[] = [];
   private particleCursor = 0;
@@ -272,6 +275,7 @@ export class RockRacingEngine {
   private strikePoints = 0;
   private chopperReadyNotified = false;
   private activeChopper: ActiveChopper | null = null;
+  private chopperCutsceneToggle = false;
   private hostileChopperTimer = 0;
   private hostileChopperSpawned = false;
   private callout: AnnouncerCallout | null = null;
@@ -496,6 +500,17 @@ export class RockRacingEngine {
         this.applyDamage(target, damage, ownerId, impulseX, impulseZ, heavyLaunch);
       },
     });
+
+    this.cinematic = new CinematicDirector(
+      this.camera,
+      () => this.racers[0] ?? null,
+      (x, z) => (this.track ? this.track.getTerrainHeightAt(x, z) : 0),
+      () => {
+        if (!this.disposed && this.racers.length > 0) {
+          this.emitHud();
+        }
+      },
+    );
 
     this.loadPlanetScene(this.planet);
 
@@ -928,6 +943,7 @@ export class RockRacingEngine {
     soundEngine.startMusic();
     soundEngine.playEngineIgnition(this.saveState.selectedCar);
 
+    this.cinematic?.cancel();
     this.clearActiveChopper();
     this.projectiles.forEach((p) => this.scene.remove(p.mesh));
     this.projectiles = [];
@@ -954,6 +970,7 @@ export class RockRacingEngine {
     this.takedowns = 0;
     this.strikePoints = 0;
     this.chopperReadyNotified = false;
+    this.chopperCutsceneToggle = false;
     this.hostileChopperTimer = 0;
     this.hostileChopperSpawned = false;
     this.lastPlayerGear = 1;
@@ -1023,6 +1040,7 @@ export class RockRacingEngine {
     }
     if (phase === 'title') {
       soundEngine.startMenuMusic();
+      this.cinematic?.cancel();
       this.clearActiveChopper();
       this.resetAllOccluders();
     }
@@ -1234,10 +1252,19 @@ export class RockRacingEngine {
 
   private update(dt: number): void {
     this.elapsed += dt;
-    this.updateParticles(dt);
-    this.updateDebris(dt);
-    this.updateEmpWaves(dt);
-    this.updateLaserBeams(dt);
+    const fxScale =
+      this.phase === 'playing' && this.countdownTimer <= 0
+        ? this.cinematic.isActive
+          ? this.cinematic.timeScale
+          : this.slowMoTimer > 0
+          ? this.slowMoScale
+          : 1.0
+        : 1.0;
+    const fxDt = dt * fxScale;
+    this.updateParticles(fxDt);
+    this.updateDebris(fxDt);
+    this.updateEmpWaves(fxDt);
+    this.updateLaserBeams(fxDt);
     this.track.updateEnvironment(dt, this.elapsed);
 
     this.track.pickups.forEach((pk) => {
@@ -1305,14 +1332,18 @@ export class RockRacingEngine {
       return;
     }
 
-    // Apply Micro Slow-Mo time dilation when active (e.g. takedowns, barrel chain-kills, photo-finish)
+    // Apply Micro Slow-Mo / Cinematic time dilation when active
     let simDt = dt;
     if (this.slowMoTimer > 0) {
       this.slowMoTimer -= dt;
-      simDt = dt * this.slowMoScale;
       if (this.slowMoTimer <= 0) {
         this.slowMoScale = 1.0;
       }
+    }
+    if (this.cinematic.isActive) {
+      simDt = dt * this.cinematic.timeScale;
+    } else if (this.slowMoTimer > 0) {
+      simDt = dt * this.slowMoScale;
     }
 
     this.racers.forEach((r) => this.updateRacer(r, simDt));
@@ -1350,6 +1381,7 @@ export class RockRacingEngine {
       }
       this.updateCamera(dt);
       if (this.finishCamTimer <= 0) {
+        this.cinematic.cancel();
         soundEngine.updateEngine(false, 0, false, false);
         soundEngine.updateChopperAudio(false, 999);
         this.setPhase('raceFinish');
@@ -1402,12 +1434,20 @@ export class RockRacingEngine {
       const place = this.getRacerPlace(player);
       const prize = this.planet.prizeTable[place - 1] ?? 180;
       const uk = this.saveState.language === 'uk';
+      const tHud = getLocale(this.saveState.language).hud;
       this.prizeCash = prize;
       this.cash += prize;
       this.raceEarnings += prize;
       soundEngine.playFinishFanfare(place === 1);
-      this.finishCamTimer = 2.2;
-      this.triggerSlowMo(2.2, 0.34);
+      this.finishCamTimer = 5.85;
+      this.cinematic.playVictoryMontage(
+        [
+          place === 1 ? tHud.victoryLap1Win : tHud.victoryLap1Finish,
+          tHud.victoryLap2,
+          tHud.victoryLap3,
+        ],
+        place === 1 ? 'amber' : 'cyan',
+      );
       this.triggerCallout(
         place === 1
           ? uk
@@ -1441,7 +1481,26 @@ export class RockRacingEngine {
   private updateRacer(r: RacerState, dt: number): void {
     if (r.respawnTimer > 0) {
       r.respawnTimer -= dt;
-      r.rig.root.visible = false;
+      const inWreckCutscene = r.isPlayer && this.cinematic.isActive && this.cinematic.mode === 'wrecked';
+      r.rig.root.visible = inWreckCutscene;
+      if (inWreckCutscene) {
+        r.rig.bodyGroup.rotation.z = 0.24;
+        r.rig.bodyGroup.rotation.x = -0.14;
+        if (Math.random() < 0.45) {
+          this.spawnParticle(
+            r.x + (Math.random() - 0.5) * 2.2,
+            r.y + 0.8 + Math.random() * 1.1,
+            r.z + (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 3.5,
+            3.5 + Math.random() * 4.5,
+            (Math.random() - 0.5) * 3.5,
+            0.55,
+            1.0,
+            0.42 + Math.random() * 0.35,
+            0.08,
+          );
+        }
+      }
       if (r.respawnTimer <= 0) {
         const s = this.track.getSampleAtT(r.lastT);
         r.x = s.x;
@@ -1457,6 +1516,8 @@ export class RockRacingEngine {
         r.rockets = r.maxRockets;
         r.mines = r.maxMines;
         r.shieldTimer = 2.4;
+        r.rig.bodyGroup.rotation.z = 0;
+        r.rig.bodyGroup.rotation.x = 0;
         r.rig.root.visible = true;
         r.rig.updateHpBar(1);
       }
@@ -1524,7 +1585,7 @@ export class RockRacingEngine {
     const empRegen = r.isPlayer ? 9.5 + (upg.weapons - 1) * 1.5 : 5;
     r.empCharge = Math.min(100, r.empCharge + empRegen * dt);
 
-    if (r.isPlayer) {
+    if (r.isPlayer && !r.finished) {
       accelIn =
         (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
         (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0) || this.virtualThrottle;
@@ -1575,8 +1636,8 @@ export class RockRacingEngine {
       const proj = this.track.projectPoint(r.x, r.z);
       const lookAheadT = (proj.t + 0.025) % 1;
       const targetSample = this.track.getSampleAtT(lookAheadT);
-      const tx = targetSample.x + targetSample.nx * r.laneOffset;
-      const tz = targetSample.z + targetSample.nz * r.laneOffset;
+      const tx = targetSample.x + targetSample.nx * (r.isPlayer ? 0 : r.laneOffset);
+      const tz = targetSample.z + targetSample.nz * (r.isPlayer ? 0 : r.laneOffset);
 
       const desiredHeading = Math.atan2(tx - r.x, tz - r.z);
       let diff = desiredHeading - r.heading;
@@ -1591,10 +1652,11 @@ export class RockRacingEngine {
         r.nitro > 35 &&
         r.empSlowTimer <= 0 &&
         Math.abs(diff) < 0.2 &&
-        (behindPlayer ? Math.random() < 0.14 : Math.random() < 0.045);
+        (r.isPlayer ? Math.random() < 0.16 : behindPlayer ? Math.random() < 0.14 : Math.random() < 0.045);
 
-      r.aiFireCooldown -= dt;
-      if (r.aiFireCooldown <= 0 && r.rockets > 0) {
+      if (!r.isPlayer) {
+        r.aiFireCooldown -= dt;
+        if (r.aiFireCooldown <= 0 && r.rockets > 0) {
         r.aiFireCooldown = 3.2 + Math.random() * 2.8;
         const fx = Math.sin(r.heading);
         const fz = Math.cos(r.heading);
@@ -1625,12 +1687,13 @@ export class RockRacingEngine {
           if (dist > 20 || dist < 3) return false;
           return (dx * fx + dz * fz) / dist < -0.65;
         });
-        if (hasTailgater) {
-          r.aiMineCooldown = (r.rearWeapon === 'cluster' ? 8.5 : 5.5) + Math.random() * 4.0;
-          r.mines -= 1;
-          this.dropRearTrap(r);
-        } else {
-          r.aiMineCooldown = 1.4;
+          if (hasTailgater) {
+            r.aiMineCooldown = (r.rearWeapon === 'cluster' ? 8.5 : 5.5) + Math.random() * 4.0;
+            r.mines -= 1;
+            this.dropRearTrap(r);
+          } else {
+            r.aiMineCooldown = 1.4;
+          }
         }
       }
     }
@@ -2799,9 +2862,9 @@ export class RockRacingEngine {
     this.clearActiveChopper();
     const rig = buildAttackChopper(friendly);
     const entryAngle = Math.atan2(target.x, target.z) + 0.75;
-    const startX = target.x + Math.cos(entryAngle) * 85;
-    const startY = target.y + 42;
-    const startZ = target.z + Math.sin(entryAngle) * 85;
+    const startX = target.x + Math.cos(entryAngle) * 76;
+    const startY = target.y + 36;
+    const startZ = target.z + Math.sin(entryAngle) * 76;
 
     rig.root.position.set(startX, startY, startZ);
     this.scene.add(rig.root);
@@ -2823,6 +2886,18 @@ export class RockRacingEngine {
       retreatDirX: Math.cos(entryAngle + 1.2),
       retreatDirZ: Math.sin(entryAngle + 1.2),
     };
+
+    if (this.phase === 'playing' && this.finishCamTimer <= 0) {
+      const tHud = getLocale(this.saveState.language).hud;
+      const caption = friendly ? tHud.alliedChopperIntro : tHud.hostileChopperIntro;
+      const tone = friendly ? 'amber' : 'red';
+      this.chopperCutsceneToggle = !this.chopperCutsceneToggle;
+      if (this.chopperCutsceneToggle) {
+        this.cinematic.playThreatIntro(rig.root, caption, tone, () => target);
+      } else {
+        this.cinematic.playClassicThreatLetterbox(caption, tone);
+      }
+    }
   }
 
   private updateChopper(dt: number): void {
@@ -2853,8 +2928,9 @@ export class RockRacingEngine {
       return;
     }
 
-    ch.rig.mainRotor.rotation.y += dt * 28;
-    ch.rig.tailRotor.rotation.x += dt * 36;
+    const rotorDt = this.cinematic.isActive ? (dt / Math.max(0.15, this.cinematic.timeScale)) * 0.85 : dt;
+    ch.rig.mainRotor.rotation.y += rotorDt * 28;
+    ch.rig.tailRotor.rotation.x += rotorDt * 36;
     if (ch.muzzleTimer > 0) {
       ch.muzzleTimer -= dt;
       if (ch.muzzleTimer <= 0) ch.rig.muzzleFlash.visible = false;
@@ -2871,7 +2947,7 @@ export class RockRacingEngine {
         const destX = target.x + Math.cos(ch.orbitAngle) * 14;
         const destY = target.y + 12.5;
         const destZ = target.z + Math.sin(ch.orbitAngle) * 14;
-        const lerpK = 1 - Math.exp(-3.6 * dt);
+        const lerpK = 1 - Math.exp(-4.2 * dt);
         ch.x = THREE.MathUtils.lerp(ch.x, destX, lerpK);
         ch.y = THREE.MathUtils.lerp(ch.y, destY, lerpK);
         ch.z = THREE.MathUtils.lerp(ch.z, destZ, lerpK);
@@ -2880,7 +2956,9 @@ export class RockRacingEngine {
         ch.yaw = desiredYaw;
         ch.rig.bodyGroup.rotation.x = 0.18;
         ch.rig.bodyGroup.rotation.z = 0;
-        ch.rig.laserBeam.visible = false;
+        ch.rig.laserBeam.visible =
+          this.cinematic.isActive &&
+          (this.cinematic.mode === 'threat_intro' || this.cinematic.mode === 'threat_chase');
 
         if (ch.phaseTimer <= 0) {
           ch.phase = 'orbit';
@@ -3153,6 +3231,17 @@ export class RockRacingEngine {
         }
       } else if (target.isPlayer) {
         this.playerWrecks += 1;
+        if (this.phase === 'playing' && this.finishCamTimer <= 0 && !target.finished) {
+          target.respawnTimer = 99;
+          const tHud = getLocale(this.saveState.language).hud;
+          this.cinematic.playWreckedSequence(
+            new THREE.Vector3(target.x, target.y, target.z),
+            tHud.wreckedCaption,
+            () => {
+              target.respawnTimer = 0.01;
+            },
+          );
+        }
         const attacker = this.racers.find((r) => r.id === attackerId && !r.isPlayer);
         const uk = this.saveState.language === 'uk';
         if (attacker) {
@@ -3452,18 +3541,7 @@ export class RockRacingEngine {
     const player = this.racers[0];
     if (!player) return;
 
-    // Cinematic Photo-Finish Slow-Mo Orbit Camera
-    if (this.finishCamTimer > 0) {
-      const orbitAng = (2.2 - this.finishCamTimer) * 1.45 + 0.6;
-      const camX = player.x + Math.cos(orbitAng) * 24;
-      const camZ = player.z + Math.sin(orbitAng) * 24;
-      const camY = player.y + 13;
-      _camTarget.set(camX, camY, camZ);
-      _camLook.set(player.x, player.y + 1.2, player.z);
-      this.camera.position.lerp(_camTarget, 1 - Math.exp(-5 * dt));
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 44, 5, dt);
-      this.camera.updateProjectionMatrix();
-      this.camera.lookAt(_camLook);
+    if (this.cinematic.update(dt)) {
       this.updateOccluders(dt);
       _sunTarget.set(player.x, player.y, player.z);
       this.sunLight.position.set(player.x + 55, player.y + 85, player.z + 45);
@@ -3704,7 +3782,7 @@ export class RockRacingEngine {
       isMiniTurbo: player.miniTurboTimer > 0,
       isAirborne: player.airborne,
       wrongWay: player.wrongWay,
-      photoFinish: this.finishCamTimer > 0,
+      photoFinish: this.finishCamTimer > 0 && !this.cinematic.showLetterbox,
       takedowns: this.takedowns,
       strikePoints: Math.round(this.strikePoints),
       chopperReady: this.strikePoints >= 100 && !this.activeChopper,
@@ -3718,6 +3796,12 @@ export class RockRacingEngine {
       minimapDots: dots,
       callout: this.callout,
       bombAlert,
+      cinematic: {
+        active: this.cinematic.showLetterbox,
+        mode: this.cinematic.mode,
+        caption: this.cinematic.caption,
+        tone: this.cinematic.tone,
+      },
       standings: sorted.map((r, idx) => ({
         name: r.name,
         isPlayer: r.isPlayer,
@@ -3733,6 +3817,7 @@ export class RockRacingEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.cinematic?.cancel();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 

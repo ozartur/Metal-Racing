@@ -90,24 +90,24 @@ function buildDetailedWheel(
   const lugH = options.lugHeight ?? 0.045;
   const carcassR = radius - lugH * 0.55;
 
-  // 1. Matte dark rubber tire carcass
-  const tireGeo = new THREE.CylinderGeometry(carcassR, carcassR, width, 20);
+  // 1. Матова гумова шина із заокругленими плечима
+  const tireGeo = new THREE.CylinderGeometry(carcassR, carcassR, width, 28);
   tireGeo.rotateZ(Math.PI / 2);
   const tire = new THREE.Mesh(tireGeo, mats.rubberMat);
   tire.castShadow = true;
   tire.receiveShadow = true;
   spinner.add(tire);
 
-  // 2. Outer & inner sculpted sidewall rings
-  [-width * 0.45, width * 0.45].forEach((sx) => {
-    const wall = new THREE.Mesh(new THREE.TorusGeometry(carcassR * 0.78, width * 0.14, 6, 18), mats.rubberMat);
+  // 2. Рельєфні боковини шини (зовнішня та внутрішня)
+  [-width * 0.44, width * 0.44].forEach((sx) => {
+    const wall = new THREE.Mesh(new THREE.TorusGeometry(carcassR * 0.8, width * 0.15, 8, 24), mats.rubberMat);
     wall.rotation.y = Math.PI / 2;
     wall.position.x = sx;
     spinner.add(wall);
   });
 
-  // 3. Raised tread relief lugs around circumference
-  const lugGeo = new THREE.BoxGeometry(width * 0.88, lugH * 1.4, (2 * Math.PI * carcassR) / (lugCount * 2.15));
+  // 3. Об'ємний протектор (ґрунтозачепи або шашки сліків)
+  const lugGeo = new THREE.BoxGeometry(width * 0.86, lugH * 1.4, (2 * Math.PI * carcassR) / (lugCount * 2.1));
   for (let i = 0; i < lugCount; i++) {
     const a = (i / lugCount) * Math.PI * 2;
     const lug = new THREE.Mesh(lugGeo, mats.rubberMat);
@@ -116,62 +116,88 @@ function buildDetailedWheel(
     spinner.add(lug);
   }
 
-  // 4. Deep-dish metallic wheel barrel + 5 spokes + hub + optional beadlock ring
-  const rimR = carcassR * 0.58;
-  const barrelGeo = new THREE.CylinderGeometry(rimR, rimR, width * 0.9, 14);
+  // 4. Глибокий обод диска (Deep-dish barrel) + роздвоєні 5-спицеві промені + центральна гайка
+  const rimR = carcassR * 0.6;
+  const barrelGeo = new THREE.CylinderGeometry(rimR, rimR, width * 0.92, 20);
   barrelGeo.rotateZ(Math.PI / 2);
   const barrel = new THREE.Mesh(barrelGeo, mats.armorMat);
   spinner.add(barrel);
 
-  const hubGeo = new THREE.CylinderGeometry(rimR * 0.34, rimR * 0.38, width + 0.04, 10);
-  hubGeo.rotateZ(Math.PI / 2);
-  const hub = new THREE.Mesh(hubGeo, mats.chromeMat);
-  spinner.add(hub);
+  // Хромована полиця обода (Lip)
+  const outerLip = new THREE.Mesh(new THREE.TorusGeometry(rimR * 0.98, 0.032, 8, 24), mats.chromeMat);
+  outerLip.rotation.y = Math.PI / 2;
+  outerLip.position.x = sideSign * (width * 0.45);
+  spinner.add(outerLip);
 
-  const spokeGeo = new THREE.BoxGeometry(0.06, rimR * 1.82, rimR * 0.22);
+  // Ступиця та центральна спортивна гайка
+  const hubGeo = new THREE.CylinderGeometry(rimR * 0.3, rimR * 0.34, width * 0.98, 14);
+  hubGeo.rotateZ(Math.PI / 2);
+  const hub = new THREE.Mesh(hubGeo, mats.steelMat);
+  const centerLock = new THREE.Mesh(new THREE.CylinderGeometry(rimR * 0.16, rimR * 0.18, 0.08, 6), mats.caliperMat);
+  centerLock.rotation.z = Math.PI / 2;
+  centerLock.position.x = sideSign * (width * 0.5);
+  spinner.add(hub, centerLock);
+
+  // 5 подвійних спиць із легким вильотом назовні
+  const spokeGeo = new THREE.BoxGeometry(0.05, rimR * 1.84, rimR * 0.16);
   for (let s = 0; s < 5; s++) {
     const spoke = new THREE.Mesh(spokeGeo, mats.accentMat);
-    spoke.position.x = sideSign * (width * 0.43);
+    spoke.position.x = sideSign * (width * 0.38);
     spoke.rotation.x = (s / 5) * Math.PI;
     spinner.add(spoke);
   }
 
+  // Посилене кільце бідлока з болтами для позашляховиків
   if (options.beadlock) {
-    const lockRing = new THREE.Mesh(new THREE.TorusGeometry(rimR * 0.95, 0.038, 6, 16), mats.chromeMat);
+    const lockRing = new THREE.Mesh(new THREE.TorusGeometry(rimR * 0.94, 0.04, 8, 20), mats.chromeMat);
     lockRing.rotation.y = Math.PI / 2;
-    lockRing.position.x = sideSign * (width * 0.46);
+    lockRing.position.x = sideSign * (width * 0.47);
     spinner.add(lockRing);
   }
 
-  // 5. Non-spinning Brake Rotor + Red Caliper mounted on knuckle (pivot)
-  const rotorGeo = new THREE.CylinderGeometry(rimR * 0.8, rimR * 0.8, 0.05, 14);
+  // 5. Гальмівний ротор та супорт (не обертаються разом із колесом)
+  const rotorGeo = new THREE.CylinderGeometry(rimR * 0.82, rimR * 0.82, 0.045, 20);
   rotorGeo.rotateZ(Math.PI / 2);
   const rotor = new THREE.Mesh(rotorGeo, mats.chromeMat);
-  rotor.position.x = -sideSign * (width * 0.26);
+  rotor.position.x = -sideSign * (width * 0.24);
   pivot.add(rotor);
 
   const caliper = new THREE.Mesh(
-    new THREE.BoxGeometry(0.11, rimR * 0.44, rimR * 0.36),
+    new THREE.BoxGeometry(0.12, rimR * 0.48, rimR * 0.38),
     mats.caliperMat,
   );
-  caliper.position.set(-sideSign * (width * 0.25), rimR * 0.46, -rimR * 0.35);
+  caliper.position.set(-sideSign * (width * 0.24), rimR * 0.44, -rimR * 0.36);
   pivot.add(caliper);
 
-  // 6. Non-spinning Coil-Over Shock Absorber & Wishbone Link
+  // 6. Реалістичний Coil-Over амортизатор із витками пружини + подвійний важіль підвіски
   const shockLen = options.shockLength ?? 0.65;
   const tilt = options.shockTiltX ?? -sideSign * 0.32;
   const shockGroup = new THREE.Group();
-  shockGroup.position.set(-sideSign * (width * 0.35), radius * 0.3, 0);
+  shockGroup.position.set(-sideSign * (width * 0.36), radius * 0.28, 0);
   shockGroup.rotation.z = tilt;
 
-  const damper = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, shockLen, 8), mats.chromeMat);
+  const damper = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.04, shockLen, 10), mats.chromeMat);
   damper.position.y = shockLen * 0.5;
-  const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, shockLen * 0.52, 8), mats.accentMat);
-  coil.position.y = shockLen * 0.46;
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.07, 0.14), mats.steelMat);
-  arm.position.set(-sideSign * 0.22, -radius * 0.15, 0);
-  shockGroup.add(damper, coil);
-  pivot.add(shockGroup, arm);
+  shockGroup.add(damper);
+
+  // 5 реальних витків пружини замість суцільного циліндра
+  const coilCount = 5;
+  for (let c = 0; c < coilCount; c++) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.022, 6, 14), mats.accentMat);
+    ring.rotation.x = Math.PI / 2 + 0.15;
+    ring.position.y = shockLen * (0.24 + (c / coilCount) * 0.48);
+    shockGroup.add(ring);
+  }
+
+  // V-подібний нижній важіль підвіски (Wishbone)
+  [-0.14, 0.14].forEach((armZ) => {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.055, 0.08), mats.steelMat);
+    arm.position.set(-sideSign * 0.22, -radius * 0.16, armZ * 0.6);
+    arm.rotation.y = armZ * 1.4;
+    pivot.add(arm);
+  });
+
+  pivot.add(shockGroup);
 
   return { pivot, spinner };
 }
@@ -183,38 +209,41 @@ function buildHoverSkiPod(
   const pivot = new THREE.Group();
   const spinner = new THREE.Group();
 
-  // Articulated strut pylon
-  const strut = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.34), mats.steelMat);
+  // Силовий пілон підвіски + гідравлічний демпфер
+  const strut = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.11, 0.32), mats.steelMat);
   strut.position.set(-sideSign * 0.25, 0.22, 0);
   strut.rotation.z = sideSign * 0.28;
   pivot.add(strut);
 
-  // Armored grav-pod shroud
-  const housing = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.24, 1.38), mats.armorMat);
+  // Аеродинамічний корпус гондоли
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.2, 1.38), mats.armorMat);
   housing.position.set(0, 0.06, 0);
   housing.castShadow = true;
   pivot.add(housing);
 
-  // Forward tapered grav-ski blade
-  const skiNose = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.11, 0.72), mats.primaryMat);
-  skiNose.position.set(0, -0.04, 0.85);
-  skiNose.rotation.x = -0.22;
-  pivot.add(skiNose);
+  // Загнутий носок лижі + титанова накладка
+  const skiNose = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.09, 0.74), mats.primaryMat);
+  skiNose.position.set(0, -0.02, 0.84);
+  skiNose.rotation.x = -0.26;
+  const edgeBlade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 1.55), mats.chromeMat);
+  edgeBlade.position.set(sideSign * 0.28, -0.05, 0.1);
+  pivot.add(skiNose, edgeBlade);
 
-  // Glowing cyan anti-grav emitter ring
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.045, 8, 16), mats.plasmaMat);
+  // Нижнє антигравітаційне кільце
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.04, 10, 20), mats.plasmaMat);
   ring.rotation.x = Math.PI / 2;
   ring.position.set(0, -0.06, 0);
   pivot.add(ring);
 
-  // Spinning inner turbine fan blades (rotates on spinner.rotation.x via engine update, or fan rotor!)
+  // Роторна турбіна всередині гондоли (6 лопатей під кутом)
   spinner.position.set(0, 0.08, 0);
-  const fanCore = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.18, 10), mats.chromeMat);
+  const fanCore = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.16, 14), mats.chromeMat);
   fanCore.rotation.z = Math.PI / 2;
   spinner.add(fanCore);
-  for (let b = 0; b < 4; b++) {
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.14), mats.plasmaMat);
-    blade.rotation.x = (b / 4) * Math.PI;
+  for (let b = 0; b < 6; b++) {
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.11), mats.plasmaMat);
+    blade.rotation.x = (b / 6) * Math.PI;
+    blade.rotation.z = 0.25;
     spinner.add(blade);
   }
   pivot.add(spinner);
@@ -229,43 +258,66 @@ function buildRearTrackPod(
   const pivot = new THREE.Group();
   const spinners: THREE.Object3D[] = [];
 
-  // Heavy side armor track frame
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.42, 1.75), mats.armorMat);
+  // Броньована балка гусеничного візка
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.36, 1.72), mats.armorMat);
   frame.position.set(0, 0.08, 0);
   frame.castShadow = true;
   pivot.add(frame);
 
-  // Continuous ribbed crawler belt shell
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.56, 1.64), mats.rubberMat);
-  belt.position.set(0, -0.02, 0);
+  // Скруглений гусеничний контур (трапецієподібний профіль замість прямокутної коробки)
+  const trackShape = new THREE.Shape();
+  trackShape.moveTo(-0.56, -0.28);
+  trackShape.lineTo(0.56, -0.28);
+  trackShape.lineTo(0.82, 0.02);
+  trackShape.lineTo(0.56, 0.28);
+  trackShape.lineTo(-0.56, 0.28);
+  trackShape.lineTo(-0.82, 0.02);
+  trackShape.closePath();
+
+  const beltGeo = new THREE.ExtrudeGeometry(trackShape, {
+    depth: 0.58,
+    bevelEnabled: true,
+    bevelThickness: 0.02,
+    bevelSize: 0.02,
+    bevelSegments: 2,
+  });
+  beltGeo.rotateY(Math.PI / 2);
+  beltGeo.translate(-0.29, -0.02, 0);
+  const belt = new THREE.Mesh(beltGeo, mats.rubberMat);
   belt.castShadow = true;
   pivot.add(belt);
 
-  // Tread ribs across the crawler track
+  // Металеві ґрунтозачепи по всій стрічці
   for (let i = -3; i <= 3; i++) {
-    const cleat = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.08), mats.steelMat);
-    cleat.position.set(0, -0.31, i * 0.22);
-    const topCleat = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.05, 0.08), mats.steelMat);
-    topCleat.position.set(0, 0.27, i * 0.22);
+    const cleat = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.045, 0.07), mats.steelMat);
+    cleat.position.set(0, -0.32, i * 0.2);
+    const topCleat = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.045, 0.07), mats.steelMat);
+    topCleat.position.set(0, 0.28, i * 0.2);
     pivot.add(cleat, topCleat);
   }
 
-  // Dual tandem drive sprockets visible on outer face
-  [-0.52, 0.52].forEach((zOff) => {
+  // Ведучі зірочки спереду/ззаду + опорний каток знизу
+  [-0.54, 0, 0.54].forEach((zOff, idx) => {
+    const isDriveWheel = idx !== 1;
+    const r = isDriveWheel ? 0.25 : 0.18;
+    const yOff = isDriveWheel ? 0.02 : -0.1;
+
     const sprocket = new THREE.Group();
-    sprocket.position.set(sideSign * 0.22, -0.02, zOff);
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.24, 12), mats.steelMat);
+    sprocket.position.set(sideSign * 0.21, yOff, zOff);
+
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.22, 16), mats.steelMat);
     disc.rotation.z = Math.PI / 2;
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.28, 8), mats.plasmaMat);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.45, r * 0.45, 0.26, 12), mats.plasmaMat);
     cap.rotation.z = Math.PI / 2;
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, 0.07), mats.accentMat);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.24, r * 1.5, 0.06), mats.accentMat);
+
     sprocket.add(disc, cap, bar);
     pivot.add(sprocket);
     spinners.push(sprocket);
   });
 
-  // Hydraulic track suspension arm
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.34), mats.steelMat);
+  // Посилений важіль кріплення до корпусу
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.36), mats.steelMat);
   arm.position.set(-sideSign * 0.28, 0.16, 0);
   pivot.add(arm);
 
@@ -273,119 +325,232 @@ function buildRearTrackPod(
 }
 
 function buildDuneCrusher(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
-  // High-clearance desert buggy pan + front skid bash plate
-  const bellyPan = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.2, 3.55), mats.armorMat);
+  // 1. Багатошарове днище + ребристий передній захист картера (Skid Plate)
+  const bellyPan = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.16, 3.5), mats.armorMat);
   bellyPan.position.set(0, 0.68, 0);
   bellyPan.castShadow = true;
-  const frontSkid = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.12, 0.85), mats.steelMat);
-  frontSkid.position.set(0, 0.84, 1.98);
-  frontSkid.rotation.x = -0.52;
+
+  const frontSkid = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.92), mats.steelMat);
+  frontSkid.position.set(0, 0.85, 1.96);
+  frontSkid.rotation.x = -0.54;
   bodyGroup.add(bellyPan, frontSkid);
 
-  // Sculpted buggy center tub + side nerf pods
+  // Ребра жорсткості на передньому захисті
+  [-0.36, 0, 0.36].forEach((rx) => {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.11, 0.86), mats.chromeMat);
+    rib.position.set(rx, 0.85, 1.96);
+    rib.rotation.x = -0.54;
+    bodyGroup.add(rib);
+  });
+
+  // 2. Аеродинамічний гранований монокок (ExtrudeGeometry із плавним профілем капота)
   const noseShape = new THREE.Shape();
-  noseShape.moveTo(-1.35, 0);
-  noseShape.lineTo(1.88, 0);
-  noseShape.lineTo(1.66, 0.34);
-  noseShape.lineTo(0.58, 0.66);
-  noseShape.lineTo(-0.92, 0.66);
-  noseShape.lineTo(-1.35, 0.42);
+  noseShape.moveTo(-1.38, 0.04);
+  noseShape.lineTo(1.86, 0.04);
+  noseShape.lineTo(1.94, 0.22); // Агресивний скошений ніс
+  noseShape.lineTo(1.55, 0.42);
+  noseShape.lineTo(0.62, 0.72); // Плавний перехід у капот
+  noseShape.lineTo(-0.88, 0.72);
+  noseShape.lineTo(-1.38, 0.46);
   noseShape.closePath();
 
   const hullGeo = new THREE.ExtrudeGeometry(noseShape, {
-    depth: 1.18,
+    depth: 1.12,
     bevelEnabled: true,
-    bevelThickness: 0.06,
-    bevelSize: 0.05,
-    bevelSegments: 2,
+    bevelThickness: 0.09,
+    bevelSize: 0.07,
+    bevelSegments: 4,
   });
   hullGeo.rotateY(-Math.PI / 2);
-  hullGeo.translate(0.59, 0.72, 0);
+  hullGeo.translate(0.56, 0.7, 0);
   const hull = new THREE.Mesh(hullGeo, mats.primaryMat);
   hull.castShadow = true;
   bodyGroup.add(hull);
 
-  // Side armored rocker pods & flared buggy fenders
-  [-0.86, 0.86].forEach((sx) => {
-    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 2.25), mats.armorMat);
-    pod.position.set(sx, 0.86, 0.05);
-    const frontFender = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.78), mats.primaryMat);
-    frontFender.position.set(sx * 1.16, 1.24, 1.32);
-    const rearFender = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.08, 0.92), mats.primaryMat);
-    rearFender.position.set(sx * 1.18, 1.28, -1.35);
-    bodyGroup.add(pod, frontFender, rearFender);
+  // Повітрозабірник на капоті (Hood Scoop)
+  const scoopGeo = new THREE.CylinderGeometry(0.18, 0.28, 0.65, 4);
+  scoopGeo.rotateY(Math.PI / 4);
+  scoopGeo.rotateX(Math.PI / 2);
+  const hoodScoop = new THREE.Mesh(scoopGeo, mats.armorMat);
+  hoodScoop.scale.set(1.4, 0.45, 1);
+  hoodScoop.position.set(0, 1.32, 1.12);
+  hoodScoop.rotation.x = 0.26;
+  bodyGroup.add(hoodScoop);
+
+  // 3. Вигнуті колісні арки (використовуємо mats.primaryMat із DoubleSide, щоб працювала перефарбовка)
+  mats.primaryMat.side = THREE.DoubleSide;
+  const createCurvedFender = (radius: number, width: number, arcAngle: number) => {
+    const fenderGeo = new THREE.CylinderGeometry(
+      radius,
+      radius * 0.96,
+      width,
+      16,
+      1,
+      true,
+      Math.PI * 0.5 - arcAngle * 0.5,
+      arcAngle,
+    );
+    fenderGeo.rotateZ(Math.PI / 2);
+    const mesh = new THREE.Mesh(fenderGeo, mats.primaryMat);
+    mesh.castShadow = true;
+    return mesh;
+  };
+
+  [-0.84, 0.84].forEach((sx) => {
+    const side = Math.sign(sx);
+    // Скошені бічні повітроводи (Side Pods)
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 1.95), mats.armorMat);
+    pod.position.set(sx, 0.86, 0.02);
+    pod.rotation.z = -side * 0.18;
+
+    // Вигнуті передні та задні колісні арки над колесами
+    const frontArch = createCurvedFender(0.68, 0.42, Math.PI * 0.68);
+    frontArch.position.set(sx * 1.4, 0.62, 1.38);
+
+    const rearArch = createCurvedFender(0.72, 0.48, Math.PI * 0.72);
+    rearArch.position.set(sx * 1.42, 0.62, -1.38);
+
+    bodyGroup.add(pod, frontArch, rearArch);
   });
 
-  // Exposed Tubular Roll-Cage (8 steel tubes)
+  // 4. Відкритий салон (спортивні ковші + підголівники, видимі під каркасом)
+  [-0.26, 0.26].forEach((seatX) => {
+    const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.1), mats.armorMat);
+    seatBack.position.set(seatX, 1.5, -0.32);
+    seatBack.rotation.x = -0.22;
+    const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.11), mats.accentMat);
+    headrest.position.set(seatX, 1.72, -0.38);
+    bodyGroup.add(seatBack, headrest);
+  });
+
+  // 5. Трубчастий каркас безпеки (Roll-Cage) із діагональними розкосами та X-розтяжкою
   [-0.56, 0.56].forEach((cx) => {
-    addTubeSegment(bodyGroup, cx, 1.32, 0.75, cx * 0.88, 1.88, 0.15, 0.055, mats.accentMat); // A-pillar
-    addTubeSegment(bodyGroup, cx * 0.88, 1.88, 0.15, cx * 0.88, 1.88, -0.82, 0.055, mats.accentMat); // Roof rail
-    addTubeSegment(bodyGroup, cx * 0.88, 1.88, -0.82, cx, 1.18, -1.58, 0.055, mats.steelMat); // Rear diagonal strut
-    addTubeSegment(bodyGroup, cx * 1.48, 0.74, 0.88, cx * 1.48, 0.74, -0.88, 0.05, mats.steelMat); // Side nerf bar
+    addTubeSegment(bodyGroup, cx, 1.28, 0.82, cx * 0.84, 1.88, 0.16, 0.052, mats.accentMat, 12);
+    addTubeSegment(bodyGroup, cx * 0.84, 1.88, 0.16, cx * 0.84, 1.88, -0.82, 0.052, mats.accentMat, 12);
+    addTubeSegment(bodyGroup, cx * 0.84, 1.88, -0.82, cx, 1.15, -1.62, 0.052, mats.steelMat, 12);
+    // Бічний силовий поріг-відбійник (Nerf Bar) із подвійним кріпленням до рами
+    addTubeSegment(bodyGroup, cx * 1.46, 0.76, 0.86, cx * 1.46, 0.76, -0.86, 0.048, mats.steelMat, 10);
+    addTubeSegment(bodyGroup, cx * 0.92, 0.78, 0.92, cx * 1.46, 0.76, 0.86, 0.045, mats.steelMat, 10);
+    addTubeSegment(bodyGroup, cx * 0.92, 0.78, -0.92, cx * 1.46, 0.76, -0.86, 0.045, mats.steelMat, 10);
+    // Діагональний захист дверей
+    addTubeSegment(bodyGroup, cx * 0.95, 0.95, 0.65, cx * 0.92, 1.38, -0.55, 0.04, mats.accentMat, 10);
   });
-  addTubeSegment(bodyGroup, -0.5, 1.88, 0.15, 0.5, 1.88, 0.15, 0.055, mats.accentMat); // Front roof cross-bar
-  addTubeSegment(bodyGroup, -0.5, 1.88, -0.82, 0.5, 1.88, -0.82, 0.055, mats.accentMat); // Rear roof cross-bar
+  addTubeSegment(bodyGroup, -0.47, 1.88, 0.16, 0.47, 1.88, 0.16, 0.052, mats.accentMat, 12);
+  addTubeSegment(bodyGroup, -0.47, 1.88, -0.82, 0.47, 1.88, -0.82, 0.052, mats.accentMat, 12);
+  addTubeSegment(bodyGroup, -0.47, 1.88, -0.82, 0.56, 1.15, -1.62, 0.038, mats.steelMat, 10);
+  addTubeSegment(bodyGroup, 0.47, 1.88, -0.82, -0.56, 1.15, -1.62, 0.038, mats.steelMat, 10);
 
-  // Armored windshield blast-plate + slit + roof sand-wing
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.44, 0.1), mats.glassMat);
+  // 6. Броньоване вітрове скло з козирком
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.44, 0.06), mats.glassMat);
   visor.position.set(0, 1.56, 0.48);
-  visor.rotation.x = -0.52;
-  const visorGuard = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.13), mats.armorMat);
-  visorGuard.position.set(0, 1.62, 0.52);
-  visorGuard.rotation.x = -0.52;
+  visor.rotation.x = -0.54;
+  const visorGuard = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.09, 0.11), mats.armorMat);
+  visorGuard.position.set(0, 1.72, 0.34);
+  visorGuard.rotation.x = -0.54;
   bodyGroup.add(visor, visorGuard);
 
-  // Exposed Rear-Mid Twin-Turbo Engine & Stinger Exhausts
-  const engBlock = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.46, 0.92), mats.steelMat);
-  engBlock.position.set(0, 1.16, -1.12);
-  const intercooler = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.24, 0.14), mats.chromeMat);
-  intercooler.position.set(0, 1.46, -1.04);
-  bodyGroup.add(engBlock, intercooler);
+  // 7. Деталізований V6 Twin-Turbo двигун ззаду
+  const crankCase = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.38, 0.85), mats.steelMat);
+  crankCase.position.set(0, 1.12, -1.14);
+  bodyGroup.add(crankCase);
 
+  [-0.24, 0.24].forEach((vx) => {
+    const side = Math.sign(vx);
+    const cylHead = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.78), mats.armorMat);
+    cylHead.position.set(vx, 1.32, -1.14);
+    cylHead.rotation.z = -side * 0.48;
+
+    const valveCover = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.76), mats.accentMat);
+    valveCover.position.set(vx * 1.15, 1.43, -1.14);
+    valveCover.rotation.z = -side * 0.48;
+
+    const turbo = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.065, 10, 18), mats.chromeMat);
+    turbo.position.set(vx * 1.65, 1.24, -1.35);
+    turbo.rotation.y = Math.PI / 2;
+
+    bodyGroup.add(cylHead, valveCover, turbo);
+  });
+
+  // Похилий інтеркулер
+  const intercooler = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.26, 0.12), mats.chromeMat);
+  intercooler.position.set(0, 1.56, -0.96);
+  intercooler.rotation.x = 0.35;
+  bodyGroup.add(intercooler);
+
+  // Вихлопні труби
   const exhaustOffsets: THREE.Vector3[] = [];
   [-0.36, 0.36].forEach((ex) => {
-    addTubeSegment(bodyGroup, ex, 1.05, -1.48, ex * 1.15, 1.38, -2.02, 0.075, mats.chromeMat);
-    const tipGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.08, 8), mats.exhaustGlowMat);
-    tipGlow.rotation.x = Math.PI * 0.32;
+    addTubeSegment(bodyGroup, ex, 1.15, -1.42, ex * 1.15, 1.38, -2.02, 0.072, mats.chromeMat, 12);
+    const mufflerTip = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.072, 0.18, 12, 1, true), mats.steelMat);
+    mufflerTip.rotation.x = Math.PI * 0.36;
+    mufflerTip.position.set(ex * 1.14, 1.36, -1.98);
+
+    const tipGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.06, 12), mats.exhaustGlowMat);
+    tipGlow.rotation.x = Math.PI * 0.36;
     tipGlow.position.set(ex * 1.15, 1.38, -2.02);
-    bodyGroup.add(tipGlow);
+
+    bodyGroup.add(mufflerTip, tipGlow);
     exhaustOffsets.push(new THREE.Vector3(ex * 1.15, 1.38, -2.08));
   });
 
-  // Rear 3-fin off-road diffuser + high rear wing
-  const diffBase = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.16, 0.36), mats.armorMat);
+  // Задній 4-секційний аеродинамічний дифузор
+  const diffBase = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.12, 0.38), mats.armorMat);
   diffBase.position.set(0, 0.68, -1.82);
+  diffBase.rotation.x = 0.18;
   bodyGroup.add(diffBase);
-  [-0.4, 0, 0.4].forEach((fx) => {
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.26, 0.38), mats.steelMat);
-    fin.position.set(fx, 0.62, -1.86);
+  [-0.45, -0.15, 0.15, 0.45].forEach((fx) => {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.24, 0.4), mats.steelMat);
+    fin.position.set(fx, 0.61, -1.86);
     bodyGroup.add(fin);
   });
 
-  // Front Tubular Bull-Bar Ramming Bumper with 4 chrome spear spikes
-  const bullBar = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.18, 0.24), mats.steelMat);
-  bullBar.position.set(0, 0.88, 2.24);
-  bodyGroup.add(bullBar);
-  [-0.58, -0.2, 0.2, 0.58].forEach((sx) => {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.42, 6), mats.chromeMat);
+  // 8. Трубчастий силовий таран (Pre-Runner Bull-Bar + Лебідка + Шипи)
+  addTubeSegment(bodyGroup, -0.86, 0.88, 2.08, -0.52, 0.92, 2.32, 0.055, mats.steelMat, 10);
+  addTubeSegment(bodyGroup, -0.52, 0.92, 2.32, 0.52, 0.92, 2.32, 0.055, mats.steelMat, 10);
+  addTubeSegment(bodyGroup, 0.52, 0.92, 2.32, 0.86, 0.88, 2.08, 0.055, mats.steelMat, 10);
+  addTubeSegment(bodyGroup, -0.55, 0.92, 2.32, -0.38, 1.18, 2.22, 0.045, mats.accentMat, 10);
+  addTubeSegment(bodyGroup, -0.38, 1.18, 2.22, 0.38, 1.18, 2.22, 0.045, mats.accentMat, 10);
+  addTubeSegment(bodyGroup, 0.38, 1.18, 2.22, 0.55, 0.92, 2.32, 0.045, mats.accentMat, 10);
+
+  const winch = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.36, 14), mats.chromeMat);
+  winch.rotation.z = Math.PI / 2;
+  winch.position.set(0, 0.96, 2.24);
+  bodyGroup.add(winch);
+
+  [-0.64, -0.26, 0.26, 0.64].forEach((sx) => {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.38, 8), mats.chromeMat);
     spike.rotation.x = Math.PI / 2;
-    spike.position.set(sx, 0.88, 2.52);
+    spike.position.set(sx, 0.9, 2.48);
     bodyGroup.add(spike);
   });
 
-  // Roof-Mounted 4-Tube Rocket Pod
-  const podMount = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.22, 8), mats.steelMat);
-  podMount.position.set(0, 1.98, -0.32);
-  const podBox = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.44, 1.05), mats.armorMat);
-  podBox.position.set(0, 2.22, -0.26);
+  // 9. Тактична 4-ствольна ракетна турель на даху
+  const turretRing = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.12, 16), mats.steelMat);
+  turretRing.position.set(0, 1.94, -0.32);
+
+  const podBox = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.42, 1.02), mats.armorMat);
+  podBox.position.set(0, 2.18, -0.28);
   podBox.castShadow = true;
-  bodyGroup.add(podMount, podBox);
+
+  [-0.4, 0.4].forEach((px) => {
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.36, 0.88), mats.primaryMat);
+    cheek.position.set(px, 2.18, -0.28);
+    bodyGroup.add(cheek);
+  });
+
+  const sensorBox = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.34), mats.steelMat);
+  sensorBox.position.set(0, 2.44, -0.15);
+  const sensorLens = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.04, 12), mats.plasmaMat);
+  sensorLens.rotation.x = Math.PI / 2;
+  sensorLens.position.set(0, 2.44, 0.03);
+  bodyGroup.add(turretRing, podBox, sensorBox, sensorLens);
+
   [-0.18, 0.18].forEach((rx) => {
-    [2.12, 2.32].forEach((ry) => {
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 1.12, 8), mats.chromeMat);
+    [2.08, 2.28].forEach((ry) => {
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 1.1, 12), mats.chromeMat);
       tube.rotation.x = Math.PI / 2;
       tube.position.set(rx, ry, -0.24);
-      const warhead = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.16, 6), mats.exhaustGlowMat);
+      const warhead = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.15, 10), mats.exhaustGlowMat);
       warhead.rotation.x = Math.PI / 2;
       warhead.position.set(rx, ry, 0.34);
       bodyGroup.add(tube, warhead);
@@ -396,168 +561,245 @@ function buildDuneCrusher(bodyGroup: THREE.Group, mats: CarMaterialPalette): THR
 }
 
 function buildV8Interceptor(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
-  // Drag-stance wedge chassis (lower nose, jacked rear)
-  const undertray = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.22, 4.35), mats.armorMat);
-  undertray.position.set(0, 0.48, 0.02);
-  undertray.rotation.x = 0.045;
+  // 1. Клиноподібне силове днище (драг-посадка: занижений ніс, піднята корма)
+  const undertray = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.2, 4.35), mats.armorMat);
+  undertray.position.set(0, 0.46, 0.02);
+  undertray.rotation.x = 0.048;
   undertray.castShadow = true;
   bodyGroup.add(undertray);
 
+  // 2. Агресивний силует маслкара з плавними металевими фасками (bevelSegments: 4)
   const bodyShape = new THREE.Shape();
-  bodyShape.moveTo(-2.04, 0);
-  bodyShape.lineTo(2.12, 0);
-  bodyShape.lineTo(2.04, 0.48);
-  bodyShape.lineTo(0.72, 0.64);
-  bodyShape.lineTo(0.22, 1.16);
-  bodyShape.lineTo(-1.14, 1.18);
-  bodyShape.lineTo(-1.86, 0.74);
-  bodyShape.lineTo(-2.04, 0.68);
+  bodyShape.moveTo(-2.06, 0.02);
+  bodyShape.lineTo(2.14, 0.02);
+  bodyShape.lineTo(2.08, 0.44);
+  bodyShape.lineTo(0.76, 0.66); // Мускулистий перехід капота
+  bodyShape.lineTo(0.24, 1.18); // Лобове скло
+  bodyShape.lineTo(-1.08, 1.2); // Дах фастбека
+  bodyShape.lineTo(-1.88, 0.78); // Задня стійка
+  bodyShape.lineTo(-2.06, 0.68);
   bodyShape.closePath();
 
   const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
-    depth: 1.84,
+    depth: 1.8,
     bevelEnabled: true,
-    bevelThickness: 0.07,
-    bevelSize: 0.06,
-    bevelSegments: 2,
+    bevelThickness: 0.1,
+    bevelSize: 0.08,
+    bevelSegments: 4,
   });
   bodyGeo.rotateY(-Math.PI / 2);
-  bodyGeo.translate(0.92, 0.48, 0);
+  bodyGeo.translate(0.9, 0.48, 0);
   const hull = new THREE.Mesh(bodyGeo, mats.primaryMat);
-  hull.rotation.x = 0.04;
+  hull.rotation.x = 0.042;
   hull.castShadow = true;
   bodyGroup.add(hull);
 
-  // Side rocker skirts & aggressive flared wheel arches
-  [-1.02, 1.02].forEach((sx) => {
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 2.55), mats.armorMat);
-    skirt.position.set(sx, 0.48, 0);
-    const frontArch = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.96), mats.accentMat);
-    frontArch.position.set(sx * 1.02, 0.88, 1.32);
-    const rearArch = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, 1.24), mats.accentMat);
-    rearArch.position.set(sx * 1.06, 1.08, -1.35);
-    bodyGroup.add(skirt, frontArch, rearArch);
+  // Рельєфна решітка радіатора спереду з перемичкою
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.32, 0.1), mats.armorMat);
+  grille.position.set(0, 0.74, 2.13);
+  const grilleCenter = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.34, 0.14), mats.chromeMat);
+  grilleCenter.position.set(0, 0.74, 2.14);
+  bodyGroup.add(grille, grilleCenter);
+
+  // 3. М'язисті Widebody-арки (DoubleSide на mats.accentMat, щоб працювала перефарбовка) та пороги
+  mats.accentMat.side = THREE.DoubleSide;
+  const createMuscleArch = (radius: number, width: number, arc: number) => {
+    const geo = new THREE.CylinderGeometry(
+      radius,
+      radius * 0.94,
+      width,
+      20,
+      1,
+      true,
+      Math.PI * 0.5 - arc * 0.5,
+      arc,
+    );
+    geo.rotateZ(Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, mats.accentMat);
+    mesh.castShadow = true;
+    return mesh;
+  };
+
+  [-0.98, 0.98].forEach((sx) => {
+    const side = Math.sign(sx);
+    // Аеродинамічні бічні пороги з повітрозабірниками перед задніми колесами
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 2.48), mats.armorMat);
+    skirt.position.set(sx, 0.44, 0);
+    skirt.rotation.z = -side * 0.15;
+
+    const sideScoop = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.55), mats.steelMat);
+    sideScoop.position.set(sx * 1.02, 0.66, -0.58);
+
+    // Вигнуті розширювачі колісних арок над передніми та гігантськими задніми колесами
+    const frontArch = createMuscleArch(0.54, 0.34, Math.PI * 0.72);
+    frontArch.position.set(sx * 1.1, 0.44, 1.38);
+
+    const rearArch = createMuscleArch(0.76, 0.56, Math.PI * 0.78);
+    rearArch.position.set(sx * 1.18, 0.64, -1.36);
+
+    bodyGroup.add(skirt, sideScoop, frontArch, rearArch);
   });
 
-  // Armored Window Louver Slats over Windshield & Fastback
-  const ws = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.48, 0.12), mats.glassMat);
-  ws.position.set(0, 1.38, 0.42);
-  ws.rotation.x = -0.52;
+  // 4. Броньоване лобове скло + рельєфні жалюзі на задньому фастбеку
+  const ws = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.48, 0.08), mats.glassMat);
+  ws.position.set(0, 1.38, 0.44);
+  ws.rotation.x = -0.54;
   bodyGroup.add(ws);
-  [-0.08, 0.08].forEach((off) => {
-    const slat = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.07, 0.15), mats.armorMat);
-    slat.position.set(0, 1.38 + off, 0.42 - off * 0.55);
-    slat.rotation.x = -0.52;
-    bodyGroup.add(slat);
-  });
-  for (let i = 0; i < 3; i++) {
-    const rearLouver = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.07, 0.24), mats.armorMat);
-    rearLouver.position.set(0, 1.56 - i * 0.14, -1.16 - i * 0.24);
-    rearLouver.rotation.x = 0.42;
+
+  const sunVisor = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.11, 0.12), mats.armorMat);
+  sunVisor.position.set(0, 1.54, 0.32);
+  sunVisor.rotation.x = -0.54;
+  bodyGroup.add(sunVisor);
+
+  for (let i = 0; i < 4; i++) {
+    const rearLouver = new THREE.Mesh(new THREE.BoxGeometry(1.38 - i * 0.04, 0.05, 0.22), mats.armorMat);
+    rearLouver.position.set(0, 1.58 - i * 0.13, -1.12 - i * 0.21);
+    rearLouver.rotation.x = 0.38;
     bodyGroup.add(rearLouver);
   }
 
-  // Massive Protruding V8 Supercharger + Belt Pulleys + 3-Butterfly Scoop
-  const manifold = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.36, 0.86), mats.armorMat);
+  // 5. Деталізований компресор V8 з ременем, шківами та впускними патрубками
+  const manifold = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.34, 0.88), mats.armorMat);
   manifold.position.set(0, 1.18, 1.15);
-  const blower = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.32, 0.78), mats.chromeMat);
+  bodyGroup.add(manifold);
+
+  [-0.34, 0.34].forEach((mx) => {
+    for (let p = 0; p < 4; p++) {
+      const runner = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.22, 8), mats.steelMat);
+      runner.rotation.z = Math.sign(mx) * 0.45;
+      runner.position.set(mx, 1.24, 0.86 + p * 0.19);
+      bodyGroup.add(runner);
+    }
+  });
+
+  const blower = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.32, 0.78), mats.chromeMat);
   blower.position.set(0, 1.44, 1.15);
-  const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.26, 0.64), mats.chromeMat);
-  scoop.position.set(0, 1.72, 1.18);
-  bodyGroup.add(manifold, blower, scoop);
+
+  const scoopBase = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.24, 0.68), mats.chromeMat);
+  scoopBase.position.set(0, 1.7, 1.18);
+  bodyGroup.add(blower, scoopBase);
 
   [-0.17, 0, 0.17].forEach((bx) => {
-    const butterfly = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.08, 10), mats.caliperMat);
+    const butterfly = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.06, 14), mats.caliperMat);
     butterfly.rotation.x = Math.PI / 2;
-    butterfly.position.set(bx, 1.72, 1.51);
+    butterfly.position.set(bx, 1.7, 1.53);
     bodyGroup.add(butterfly);
   });
-  [1.36, 1.6].forEach((py) => {
-    const pulley = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 10), mats.steelMat);
+
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.38, 0.05), mats.rubberMat);
+  belt.position.set(0, 1.44, 1.58);
+  bodyGroup.add(belt);
+  [1.28, 1.56].forEach((py) => {
+    const pulley = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.1, 14), mats.steelMat);
     pulley.rotation.x = Math.PI / 2;
-    pulley.position.set(0, py, 1.58);
+    pulley.position.set(0, py, 1.6);
     bodyGroup.add(pulley);
   });
 
-  // Heavy Front Scoop / Wedge Ramming Plow with Chrome Blades
-  const plow = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.34, 0.42), mats.steelMat);
-  plow.position.set(0, 0.48, 2.26);
-  plow.rotation.x = 0.24;
-  bodyGroup.add(plow);
+  // 6. Клиноподібний таранний відвал зі сталевими іклами
+  const plow = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.32, 0.44), mats.steelMat);
+  plow.position.set(0, 0.46, 2.26);
+  plow.rotation.x = 0.26;
+  const plowLip = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 0.22), mats.accentMat);
+  plowLip.position.set(0, 0.34, 2.42);
+  bodyGroup.add(plow, plowLip);
+
   [-0.86, -0.43, 0, 0.43, 0.86].forEach((tx) => {
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.42, 4), mats.chromeMat);
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.42, 6), mats.chromeMat);
     blade.rotation.x = Math.PI / 2;
-    blade.position.set(tx, 0.46, 2.58);
+    blade.position.set(tx, 0.44, 2.58);
     bodyGroup.add(blade);
   });
 
-  // Quad Chrome Exhaust Pipes + Rear Diffuser + Drag Wing
+  // 7. 4 вихлопні труби + драг-вілібар + дифузор + антикрило
   const exhaustOffsets: THREE.Vector3[] = [];
   [-0.64, -0.44, 0.44, 0.64].forEach((ex) => {
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.085, 0.62, 10), mats.chromeMat);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.64, 12), mats.chromeMat);
     pipe.rotation.x = Math.PI / 2 - 0.18;
     pipe.position.set(ex, 0.56, -2.14);
-    const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.08, 8), mats.exhaustGlowMat);
+    const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.06, 12), mats.exhaustGlowMat);
     glow.rotation.x = Math.PI / 2 - 0.18;
     glow.position.set(ex, 0.61, -2.42);
     bodyGroup.add(pipe, glow);
     if (Math.abs(ex) > 0.5) exhaustOffsets.push(new THREE.Vector3(ex, 0.62, -2.46));
   });
 
-  const diffuser = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.16, 0.44), mats.armorMat);
+  const diffuser = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.14, 0.44), mats.armorMat);
   diffuser.position.set(0, 0.48, -2.02);
   bodyGroup.add(diffuser);
   [-0.6, -0.2, 0.2, 0.6].forEach((fx) => {
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.45), mats.steelMat);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.26, 0.45), mats.steelMat);
     fin.position.set(fx, 0.44, -2.05);
     bodyGroup.add(fin);
   });
 
-  const wingDeck = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.1, 0.44), mats.accentMat);
-  wingDeck.position.set(0, 1.66, -1.84);
+  // Драг-упор ззаду (Wheelie Bar) з опорними коліщатками
+  [-0.38, 0.38].forEach((wbx) => {
+    addTubeSegment(bodyGroup, wbx, 0.52, -2.0, wbx * 0.7, 0.32, -2.68, 0.032, mats.steelMat, 8);
+    const caster = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.06, 12), mats.rubberMat);
+    caster.rotation.z = Math.PI / 2;
+    caster.position.set(wbx * 0.7, 0.32, -2.68);
+    bodyGroup.add(caster);
+  });
+
+  // Вигнуте антикрило з торцевими шайбами
+  const wingDeck = new THREE.Mesh(new THREE.BoxGeometry(2.06, 0.07, 0.44), mats.accentMat);
+  wingDeck.position.set(0, 1.68, -1.84);
+  wingDeck.rotation.x = 0.12;
   wingDeck.castShadow = true;
   bodyGroup.add(wingDeck);
   [-0.58, 0.58].forEach((wx) => {
-    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.48, 0.28), mats.steelMat);
-    pylon.position.set(wx, 1.42, -1.82);
-    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.34, 0.54), mats.armorMat);
-    endplate.position.set(wx * 1.82, 1.66, -1.84);
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.48, 0.28), mats.steelMat);
+    pylon.position.set(wx, 1.44, -1.82);
+    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.36, 0.56), mats.armorMat);
+    endplate.position.set(wx * 1.78, 1.68, -1.84);
     bodyGroup.add(pylon, endplate);
   });
 
-  // Roof Twin Autocannon Pod
-  const turret = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.24, 0.65), mats.armorMat);
-  turret.position.set(0, 1.76, -0.45);
-  bodyGroup.add(turret);
-  [-0.22, 0.22].forEach((gx) => {
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.95, 8), mats.chromeMat);
+  // 8. Спарена автогармата на даху з дульними гальмами та коробом набоїв
+  const turretBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.12, 16), mats.steelMat);
+  turretBase.position.set(0, 1.72, -0.45);
+  const turretBody = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.22, 0.62), mats.armorMat);
+  turretBody.position.set(0, 1.84, -0.45);
+  const ammoDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.24, 14), mats.accentMat);
+  ammoDrum.rotation.z = Math.PI / 2;
+  ammoDrum.position.set(0.42, 1.84, -0.48);
+  bodyGroup.add(turretBase, turretBody, ammoDrum);
+
+  [-0.2, 0.2].forEach((gx) => {
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.06, 0.96, 12), mats.chromeMat);
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(gx, 1.78, -0.02);
-    bodyGroup.add(barrel);
+    barrel.position.set(gx, 1.84, 0.02);
+
+    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.16, 10), mats.armorMat);
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.position.set(gx, 1.84, 0.52);
+
+    bodyGroup.add(barrel, muzzle);
   });
 
   return exhaustOffsets;
 }
 
 function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
-  // Futuristic wedge fuselage
+  // 1. Аеродинамічний клиноподібний фюзеляж із глибокими фасками
   const wedgeShape = new THREE.Shape();
-  wedgeShape.moveTo(0, 2.55);
-  wedgeShape.lineTo(1.22, -0.45);
+  wedgeShape.moveTo(0, 2.58);
+  wedgeShape.lineTo(1.24, -0.45);
   wedgeShape.lineTo(1.38, -1.95);
   wedgeShape.lineTo(0.55, -2.15);
   wedgeShape.lineTo(0, -1.88);
   wedgeShape.lineTo(-0.55, -2.15);
   wedgeShape.lineTo(-1.38, -1.95);
-  wedgeShape.lineTo(-1.22, -0.45);
+  wedgeShape.lineTo(-1.24, -0.45);
   wedgeShape.closePath();
 
   const wedgeGeo = new THREE.ExtrudeGeometry(wedgeShape, {
-    depth: 0.36,
+    depth: 0.34,
     bevelEnabled: true,
-    bevelThickness: 0.08,
-    bevelSize: 0.07,
-    bevelSegments: 2,
+    bevelThickness: 0.11,
+    bevelSize: 0.09,
+    bevelSegments: 4,
   });
   wedgeGeo.rotateX(-Math.PI / 2);
   const wedgeMesh = new THREE.Mesh(wedgeGeo, mats.primaryMat);
@@ -565,82 +807,97 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): THRE
   wedgeMesh.castShadow = true;
   bodyGroup.add(wedgeMesh);
 
-  // Upper cockpit spine & armored canopy rib cage
-  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.32, 3.25), mats.armorMat);
+  // Нижній кілевий обтічник
+  const keel = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.18, 3.6), mats.armorMat);
+  keel.position.set(0, 0.56, -0.1);
+  bodyGroup.add(keel);
+
+  // 2. Обтічний кокпіт із силовими дугами
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.28, 3.25), mats.armorMat);
   spine.position.set(0, 0.98, -0.15);
-  const canopy = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 1.25, 6, 12), mats.glassMat);
+  const canopy = new THREE.Mesh(new THREE.CapsuleGeometry(0.44, 1.28, 8, 16), mats.glassMat);
   canopy.rotation.x = Math.PI / 2;
-  canopy.position.set(0, 1.18, 0.25);
+  canopy.scale.set(1.0, 1.0, 0.82);
+  canopy.position.set(0, 1.16, 0.26);
   bodyGroup.add(spine, canopy);
 
-  [0.65, 0.15, -0.35].forEach((rz) => {
-    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.045, 6, 12, Math.PI), mats.steelMat);
-    rib.position.set(0, 1.18, rz);
+  [0.68, 0.18, -0.32].forEach((rz) => {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.038, 8, 16, Math.PI), mats.steelMat);
+    rib.position.set(0, 1.16, rz);
     bodyGroup.add(rib);
   });
 
-  // Side intake strakes & aerodynamic front canard splitters
+  // 3. Похилі бічні повітрозабірники та передні канарди (ПГО)
   [-1.02, 1.02].forEach((sx) => {
+    const side = Math.sign(sx);
     const intake = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.34, 1.75), mats.armorMat);
     intake.position.set(sx, 0.88, -0.75);
-    const intakeGlow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.12), mats.plasmaMat);
+    intake.rotation.z = -side * 0.14;
+
+    const intakeGlow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.1), mats.plasmaMat);
     intakeGlow.position.set(sx, 0.88, 0.14);
-    const canard = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.42), mats.accentMat);
-    canard.position.set(sx * 0.72, 0.7, 1.65);
-    canard.rotation.y = sx > 0 ? -0.35 : 0.35;
+
+    const canard = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.05, 0.42), mats.accentMat);
+    canard.position.set(sx * 0.72, 0.72, 1.65);
+    canard.rotation.y = -side * 0.35;
+    canard.rotation.z = -side * 0.12;
+
     bodyGroup.add(intake, intakeGlow, canard);
   });
 
-  // Exposed Dorsal Plasma Reactor Core + Containment Rings
-  const reactorCore = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 1.1, 12), mats.plasmaMat);
+  // 4. Відкритий плазмовий реактор на спині з магнітними кільцями
+  const reactorCore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.12, 16), mats.plasmaMat);
   reactorCore.rotation.x = Math.PI / 2;
   reactorCore.position.set(0, 1.24, -1.05);
   bodyGroup.add(reactorCore);
-  [-0.75, -1.05, -1.35].forEach((rz) => {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.045, 6, 14), mats.chromeMat);
+
+  [-0.72, -1.05, -1.38].forEach((rz) => {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.042, 8, 18), mats.chromeMat);
     ring.position.set(0, 1.24, rz);
     bodyGroup.add(ring);
   });
 
-  // Twin Angled Vertical Stabilizers + Rear 5-Strake Diffuser
+  // 5. Подвійні кілі з вихлопом та 5-секційний дифузор
   [-0.92, 0.92].forEach((wx) => {
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, 0.88), mats.accentMat);
+    const side = Math.sign(wx);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.74, 0.92), mats.accentMat);
     fin.position.set(wx, 1.32, -1.68);
-    fin.rotation.z = wx > 0 ? -0.28 : 0.28;
+    fin.rotation.z = -side * 0.28;
     fin.rotation.x = -0.18;
     bodyGroup.add(fin);
   });
   [-0.6, -0.3, 0, 0.3, 0.6].forEach((dx) => {
-    const strake = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.26, 0.55), mats.armorMat);
+    const strake = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.26, 0.55), mats.armorMat);
     strake.position.set(dx, 0.55, -2.02);
     bodyGroup.add(strake);
   });
 
-  // Quad Rear Ion Thruster Nozzles
+  // 4 іонні сопла з форсажними камерами
   const exhaustOffsets: THREE.Vector3[] = [];
   [-0.52, -0.22, 0.22, 0.52].forEach((ex, idx) => {
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.19, 0.42, 10), mats.chromeMat);
+    const yPos = 0.82 + (idx === 1 || idx === 2 ? 0.14 : 0);
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.19, 0.44, 14), mats.chromeMat);
     nozzle.rotation.x = Math.PI / 2;
-    nozzle.position.set(ex, 0.82 + (idx === 1 || idx === 2 ? 0.14 : 0), -2.08);
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.1, 10), mats.plasmaMat);
+    nozzle.position.set(ex, yPos, -2.08);
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.08, 14), mats.plasmaMat);
     core.rotation.x = Math.PI / 2;
-    core.position.set(ex, 0.82 + (idx === 1 || idx === 2 ? 0.14 : 0), -2.28);
+    core.position.set(ex, yPos, -2.28);
     bodyGroup.add(nozzle, core);
     if (idx === 0 || idx === 3) exhaustOffsets.push(new THREE.Vector3(ex, 0.82, -2.32));
   });
 
-  // Serrated Front Ramming Energy-Blades + Wing-Root Laser Cannons
+  // Носові таранні леза та спарені лазерні гармати на крилах
   [-0.24, 0.24].forEach((bx) => {
-    const ramBlade = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.72, 4), mats.chromeMat);
+    const ramBlade = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.74, 6), mats.chromeMat);
     ramBlade.rotation.x = Math.PI / 2;
     ramBlade.position.set(bx, 0.72, 2.58);
     bodyGroup.add(ramBlade);
   });
   [-0.86, 0.86].forEach((gx) => {
-    const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 1.15, 8), mats.steelMat);
+    const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.11, 1.18, 12), mats.steelMat);
     cannon.rotation.x = Math.PI / 2;
     cannon.position.set(gx, 1.05, 0.75);
-    const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.28, 8), mats.plasmaMat);
+    const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.28, 12), mats.plasmaMat);
     coil.rotation.x = Math.PI / 2;
     coil.position.set(gx, 1.05, 1.25);
     bodyGroup.add(cannon, coil);
@@ -650,219 +907,383 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): THRE
 }
 
 function buildIronRhino(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
-  // Heavy 6x6 Armored Chassis & Welded Steel Frame
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.34, 4.75), mats.steelMat);
-  frame.position.set(0, 0.64, 0);
+  // 1. Силова лонжеронна рама 6×6
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.28, 4.72), mats.steelMat);
+  frame.position.set(0, 0.62, 0);
   frame.castShadow = true;
+  bodyGroup.add(frame);
 
-  // Lower cab + hood hull
-  const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.68, 4.55), mats.primaryMat);
-  lowerHull.position.set(0, 1.06, 0);
-  lowerHull.castShadow = true;
+  // 2. Профільований броньований силует пікапа (замість 2 накладених коробок)
+  const truckProfile = new THREE.Shape();
+  truckProfile.moveTo(-2.28, 0.04); // Корма
+  truckProfile.lineTo(2.26, 0.04); // Ніс
+  truckProfile.lineTo(2.32, 0.48); // Решітка радіатора
+  truckProfile.lineTo(1.18, 0.68); // Похилий капот
+  truckProfile.lineTo(0.84, 1.24); // Лобове скло
+  truckProfile.lineTo(-0.56, 1.24); // Дах бронекабіни
+  truckProfile.lineTo(-0.68, 0.72); // Стінка кузова
+  truckProfile.lineTo(-2.28, 0.72); // Борт кузова
+  truckProfile.closePath();
 
-  // Raised Armored Pickup Cab
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.66, 1.75), mats.primaryMat);
-  cab.position.set(0, 1.68, 0.28);
-  cab.castShadow = true;
-
-  // Armored Pickup Bed Side Walls & Roll Bar
-  [-0.95, 0.95].forEach((bx) => {
-    const bedWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.56, 1.65), mats.armorMat);
-    bedWall.position.set(bx, 1.56, -1.42);
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.26, 3.65), mats.armorMat);
-    skirt.position.set(bx * 1.15, 0.72, -0.05);
-    bodyGroup.add(bedWall, skirt);
+  const hullGeo = new THREE.ExtrudeGeometry(truckProfile, {
+    depth: 1.88,
+    bevelEnabled: true,
+    bevelThickness: 0.09,
+    bevelSize: 0.07,
+    bevelSegments: 3,
   });
-  bodyGroup.add(frame, lowerHull, cab);
+  hullGeo.rotateY(-Math.PI / 2);
+  hullGeo.translate(0.94, 0.72, 0);
+  const hull = new THREE.Mesh(hullGeo, mats.primaryMat);
+  hull.castShadow = true;
+  bodyGroup.add(hull);
 
-  // Bolted Applique Side Armor Plates (4 heavy beveled slabs)
-  [-1.12, 1.12].forEach((ax) => {
-    [1.15, -0.45].forEach((az) => {
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.52, 1.28), mats.armorMat);
-      plate.position.set(ax, 1.12, az);
-      plate.rotation.z = ax > 0 ? -0.1 : 0.1;
+  // Броньована решітка радіатора з вертикальними жалюзі
+  const grilleFrame = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.38, 0.12), mats.armorMat);
+  grilleFrame.position.set(0, 1.02, 2.32);
+  bodyGroup.add(grilleFrame);
+  for (let gx = -0.68; gx <= 0.68; gx += 0.22) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.15), mats.chromeMat);
+    bar.position.set(gx, 1.02, 2.33);
+    bodyGroup.add(bar);
+  }
+
+  // 3. Вигнуті колісні арки над усіма 6 колесами + силові підніжки
+  mats.armorMat.side = THREE.DoubleSide;
+  const createHeavyArch = () => {
+    const arc = Math.PI * 0.72;
+    const geo = new THREE.CylinderGeometry(0.68, 0.64, 0.48, 18, 1, true, Math.PI * 0.5 - arc * 0.5, arc);
+    geo.rotateZ(Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, mats.armorMat);
+    mesh.castShadow = true;
+    return mesh;
+  };
+
+  [-1.08, 1.08].forEach((sx) => {
+    const side = Math.sign(sx);
+    // Важкий поріг-підніжка
+    const step = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 3.85), mats.steelMat);
+    step.position.set(sx * 1.05, 0.68, -0.02);
+    bodyGroup.add(step);
+
+    // 3 арки на кожен бік (6×6)
+    [1.46, -0.04, -1.52].forEach((wz) => {
+      const arch = createHeavyArch();
+      arch.position.set(sx * 1.12, 0.62, wz);
+      bodyGroup.add(arch);
+    });
+
+    // Навісні похилі бронеплити на дверях і бортах
+    [0.25, -1.35].forEach((az) => {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.46, 1.15), mats.armorMat);
+      plate.position.set(sx * 0.98, 1.24, az);
+      plate.rotation.z = -side * 0.12;
       bodyGroup.add(plate);
     });
   });
 
-  // Slotted Armored Blast-Plates over Cab Windows
-  const wsGlass = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.44, 0.12), mats.glassMat);
-  wsGlass.position.set(0, 1.66, 1.14);
-  wsGlass.rotation.x = -0.24;
-  const blastShield = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.18, 0.16), mats.armorMat);
-  blastShield.position.set(0, 1.78, 1.14);
-  blastShield.rotation.x = -0.24;
-  const lowerShield = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.16, 0.16), mats.armorMat);
-  lowerShield.position.set(0, 1.52, 1.18);
-  lowerShield.rotation.x = -0.24;
-  bodyGroup.add(wsGlass, blastShield, lowerShield);
-  [-0.99, 0.99].forEach((wx) => {
-    const sideArmor = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 1.18), mats.armorMat);
-    sideArmor.position.set(wx, 1.68, 0.28);
-    bodyGroup.add(sideArmor);
+  // 4. Бронещиток кабіни з оглядовою щілиною та прожекторами на даху
+  const wsGlass = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.42, 0.08), mats.glassMat);
+  wsGlass.position.set(0, 1.72, 1.05);
+  wsGlass.rotation.x = -0.52;
+  const upperVisor = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.18, 0.14), mats.armorMat);
+  upperVisor.position.set(0, 1.85, 0.98);
+  upperVisor.rotation.x = -0.52;
+  const lowerVisor = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.14, 0.14), mats.armorMat);
+  lowerVisor.position.set(0, 1.56, 1.14);
+  lowerVisor.rotation.x = -0.52;
+  bodyGroup.add(wsGlass, upperVisor, lowerVisor);
+
+  // Люстра тактичних прожекторів на даху кабіни
+  const lightBar = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.12, 0.18), mats.steelMat);
+  lightBar.position.set(0, 2.06, 0.72);
+  bodyGroup.add(lightBar);
+  [-0.54, -0.18, 0.18, 0.54].forEach((lx) => {
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.08, 12), mats.headlightMat);
+    lamp.rotation.x = Math.PI / 2;
+    lamp.position.set(lx, 2.06, 0.82);
+    bodyGroup.add(lamp);
   });
 
-  // Armored Hood Bulge + V10 Intake Vents
-  const hoodBulge = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.26, 1.18), mats.armorMat);
-  hoodBulge.position.set(0, 1.48, 1.48);
-  const intakeSlit = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.12, 0.14), mats.exhaustGlowMat);
-  intakeSlit.position.set(0, 1.52, 2.08);
+  // Повітрозабірник на капоті
+  const hoodBulge = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.2, 1.15), mats.armorMat);
+  hoodBulge.position.set(0, 1.44, 1.58);
+  hoodBulge.rotation.x = 0.14;
+  const intakeSlit = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.1, 0.12), mats.exhaustGlowMat);
+  intakeSlit.position.set(0, 1.44, 2.15);
   bodyGroup.add(hoodBulge, intakeSlit);
 
-  // Twin Vertical Semi-Truck Chrome Exhaust Stacks behind Cab
+  // 5. Вертикальні фурові вихлопи з перфорованими кожухами та зрізом
   const exhaustOffsets: THREE.Vector3[] = [];
   [-0.86, 0.86].forEach((sx) => {
-    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 1.38, 10), mats.chromeMat);
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.11, 1.42, 14), mats.chromeMat);
     stack.position.set(sx, 1.98, -0.68);
     stack.castShadow = true;
-    const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.72, 8), mats.armorMat);
-    shield.position.set(sx, 1.78, -0.68);
-    const tipGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.1, 8), mats.exhaustGlowMat);
-    tipGlow.position.set(sx, 2.66, -0.68);
-    bodyGroup.add(stack, shield, tipGlow);
+
+    const shield = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.135, 0.135, 0.78, 12, 1, true),
+      mats.armorMat,
+    );
+    shield.position.set(sx, 1.76, -0.68);
+
+    const flare = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.095, 0.18, 14), mats.steelMat);
+    flare.position.set(sx, 2.62, -0.68);
+
+    const tipGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.06, 12), mats.exhaustGlowMat);
+    tipGlow.position.set(sx, 2.68, -0.68);
+
+    bodyGroup.add(stack, shield, flare, tipGlow);
     exhaustOffsets.push(new THREE.Vector3(sx, 2.68, -0.68));
   });
 
-  // Massive Front Dozer Ramming Plow + 5 Serrated Teeth
-  const plowBeam = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.54, 0.44), mats.steelMat);
-  plowBeam.position.set(0, 0.76, 2.48);
+  // 6. Бульдозерний відвал із гідравлічними циліндрами та зубами
+  const plowBeam = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.52, 0.34), mats.steelMat);
+  plowBeam.position.set(0, 0.74, 2.52);
+  plowBeam.rotation.x = -0.18;
   plowBeam.castShadow = true;
-  const plowTop = new THREE.Mesh(new THREE.BoxGeometry(2.54, 0.24, 0.34), mats.accentMat);
-  plowTop.position.set(0, 1.06, 2.38);
-  plowTop.rotation.x = -0.35;
+
+  const plowTop = new THREE.Mesh(new THREE.BoxGeometry(2.56, 0.24, 0.28), mats.accentMat);
+  plowTop.position.set(0, 1.04, 2.42);
+  plowTop.rotation.x = -0.42;
   bodyGroup.add(plowBeam, plowTop);
+
+  [-0.78, 0.78].forEach((hx) => {
+    addTubeSegment(bodyGroup, hx, 0.92, 2.15, hx, 0.76, 2.48, 0.065, mats.chromeMat, 10);
+  });
+
   [-1.02, -0.51, 0, 0.51, 1.02].forEach((tx) => {
-    const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.48, 4), mats.chromeMat);
+    const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.46, 6), mats.chromeMat);
     tooth.rotation.x = Math.PI / 2;
-    tooth.position.set(tx, 0.68, 2.86);
+    tooth.position.set(tx, 0.64, 2.84);
     bodyGroup.add(tooth);
   });
 
-  // Rear Armored Bumper + Diffuser Strakes
-  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.32, 0.34), mats.steelMat);
+  // Задній силовий бампер із буксирувальними гаками
+  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.3, 0.34), mats.steelMat);
   rearBumper.position.set(0, 0.66, -2.35);
   bodyGroup.add(rearBumper);
+  [-0.65, 0.65].forEach((hx) => {
+    const hook = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.03, 6, 12), mats.accentMat);
+    hook.position.set(hx, 0.66, -2.54);
+    bodyGroup.add(hook);
+  });
 
-  // Rotating Bed-Mounted Twin Heavy Autocannon Turret + Ammo Drums
-  const cupola = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.82, 0.34, 10), mats.armorMat);
-  cupola.position.set(0, 1.56, -1.38);
-  const turretHead = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.42, 0.82), mats.steelMat);
-  turretHead.position.set(0, 1.88, -1.36);
+  // 7. Важка баштова турель у кузові з дульними гальмами та коробами БК
+  const cupola = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.82, 0.32, 16), mats.armorMat);
+  cupola.position.set(0, 1.56, -1.42);
+  const turretHead = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.4, 0.82), mats.steelMat);
+  turretHead.position.set(0, 1.88, -1.4);
   turretHead.castShadow = true;
   bodyGroup.add(cupola, turretHead);
+
   [-0.28, 0.28].forEach((gx) => {
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 1.38, 10), mats.chromeMat);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 1.38, 12), mats.chromeMat);
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(gx, 1.94, -0.55);
-    const jacket = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.58, 8), mats.armorMat);
+    barrel.position.set(gx, 1.94, -0.58);
+
+    const jacket = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.56, 12), mats.armorMat);
     jacket.rotation.x = Math.PI / 2;
-    jacket.position.set(gx, 1.94, -0.82);
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.26, 8), mats.accentMat);
+    jacket.position.set(gx, 1.94, -0.84);
+
+    const brake = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.18), mats.armorMat);
+    brake.position.set(gx, 1.94, 0.12);
+
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.26, 14), mats.accentMat);
     drum.rotation.z = Math.PI / 2;
-    drum.position.set(gx * 2.1, 1.88, -1.32);
-    bodyGroup.add(barrel, jacket, drum);
+    drum.position.set(gx * 2.05, 1.88, -1.36);
+
+    bodyGroup.add(barrel, jacket, brake, drum);
   });
 
   return exhaustOffsets;
 }
 
 function buildHavocTitan(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
-  const undertray = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.22, 4.55), mats.armorMat);
+  // 1. Низьке карбонове днище + задній 5-канальний дифузор
+  const undertray = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.16, 4.56), mats.armorMat);
   undertray.position.set(0, 0.44, 0.04);
   undertray.castShadow = true;
   bodyGroup.add(undertray);
 
+  // Задній дифузор під бампером
+  [-0.72, -0.36, 0, 0.36, 0.72].forEach((dx) => {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.54), mats.armorMat);
+    fin.position.set(dx, 0.42, -2.06);
+    bodyGroup.add(fin);
+  });
+
+  // 2. Аеродинамічний клиноподібний монокок із глибокими фасками
   const bodyShape = new THREE.Shape();
-  bodyShape.moveTo(-2.12, 0);
-  bodyShape.lineTo(2.22, 0);
-  bodyShape.lineTo(2.1, 0.42);
-  bodyShape.lineTo(0.86, 0.66);
-  bodyShape.lineTo(0.26, 1.12);
-  bodyShape.lineTo(-1.12, 1.12);
-  bodyShape.lineTo(-1.98, 0.72);
+  bodyShape.moveTo(-2.14, 0.02);
+  bodyShape.lineTo(2.24, 0.02);
+  bodyShape.lineTo(2.18, 0.36); // Гострий ніс гіперкара
+  bodyShape.lineTo(0.92, 0.66); // Плавний підйом передніх крил
+  bodyShape.lineTo(0.28, 1.06); // Лінія скління
+  bodyShape.lineTo(-1.16, 1.08); // Подовжена моторна палуба
+  bodyShape.lineTo(-2.04, 0.72); // Задній спойлер-хвіст
   bodyShape.closePath();
 
   const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, {
-    depth: 2.04,
+    depth: 1.98,
     bevelEnabled: true,
-    bevelThickness: 0.08,
-    bevelSize: 0.08,
-    bevelSegments: 2,
+    bevelThickness: 0.12,
+    bevelSize: 0.1,
+    bevelSegments: 5,
   });
   bodyGeo.rotateY(-Math.PI / 2);
-  bodyGeo.translate(1.02, 0.48, 0);
+  bodyGeo.translate(0.99, 0.48, 0);
   const bodyMesh = new THREE.Mesh(bodyGeo, mats.primaryMat);
   bodyMesh.castShadow = true;
   bodyGroup.add(bodyMesh);
 
-  // Aero fenders & side splitters
-  [-1.1, 1.1].forEach((sx) => {
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 2.7), mats.armorMat);
-    skirt.position.set(sx, 0.46, 0);
-    const frontFender = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 1.02), mats.accentMat);
-    frontFender.position.set(sx, 0.88, 1.32);
-    const rearFender = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 1.12), mats.accentMat);
-    rearFender.position.set(sx, 0.94, -1.36);
-    bodyGroup.add(skirt, frontFender, rearFender);
+  // Центральний аеродинамічний кіль-повітрозабірник на моторному відсіку
+  const spineIntake = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 1.35), mats.armorMat);
+  spineIntake.position.set(0, 1.54, -0.95);
+  const spineCore = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.08), mats.plasmaMat);
+  spineCore.position.set(0, 1.54, -0.26);
+  bodyGroup.add(spineIntake, spineCore);
+
+  // 3. Вигнуті Widebody-крила (DoubleSide на mats.accentMat), бічні спліттери та вінглети
+  mats.accentMat.side = THREE.DoubleSide;
+  const createHyperFender = (radius: number, width: number, arc: number) => {
+    const geo = new THREE.CylinderGeometry(
+      radius,
+      radius * 0.94,
+      width,
+      22,
+      1,
+      true,
+      Math.PI * 0.5 - arc * 0.5,
+      arc,
+    );
+    geo.rotateZ(Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, mats.accentMat);
+    mesh.castShadow = true;
+    return mesh;
+  };
+
+  [-1.08, 1.08].forEach((sx) => {
+    const side = Math.sign(sx);
+    // Карбонові леза бічних порогів із вертикальними вінглетами
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 2.75), mats.armorMat);
+    skirt.position.set(sx * 1.04, 0.44, 0);
+    const sideWinglet = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.26, 0.34), mats.accentMat);
+    sideWinglet.position.set(sx * 1.15, 0.52, -0.78);
+    sideWinglet.rotation.y = side * 0.2;
+
+    // Вигнуті колісні арки під низькопрофільні шини гіперкара
+    const frontArch = createHyperFender(0.62, 0.36, Math.PI * 0.72);
+    frontArch.position.set(sx * 1.08, 0.5, 1.36);
+
+    const rearArch = createHyperFender(0.66, 0.42, Math.PI * 0.75);
+    rearArch.position.set(sx * 1.1, 0.5, -1.42);
+
+    bodyGroup.add(skirt, sideWinglet, frontArch, rearArch);
   });
 
-  // Armored canopy + twin hood twin-turbo scoops
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.44, 1.48), mats.glassMat);
-  canopy.position.set(0, 1.34, -0.18);
-  const roofRib = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.09, 0.18), mats.armorMat);
-  roofRib.position.set(0, 1.56, 0.18);
-  bodyGroup.add(canopy, roofRib);
-  [-0.38, 0.38].forEach((sx) => {
-    const intake = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.68), mats.chromeMat);
+  // 4. Краплеподібний ліхтар кабіни + подвійні турбозабірники на капоті
+  const canopy = new THREE.Mesh(new THREE.CapsuleGeometry(0.56, 1.15, 10, 20), mats.glassMat);
+  canopy.rotation.x = Math.PI / 2;
+  canopy.scale.set(1.18, 0.75, 0.68);
+  canopy.position.set(0, 1.38, -0.14);
+  bodyGroup.add(canopy);
+
+  // Силові бронедуги навколо скла
+  [0.24, -0.45].forEach((rz) => {
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.042, 8, 18, Math.PI), mats.armorMat);
+    rib.scale.set(1.1, 0.72, 1);
+    rib.position.set(0, 1.36, rz);
+    bodyGroup.add(rib);
+  });
+
+  // Подвійні скульптурні турбозабірники на капоті з плазмовим підсвічуванням
+  [-0.4, 0.4].forEach((sx) => {
+    const intake = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.74), mats.chromeMat);
     intake.position.set(sx, 1.24, 1.24);
-    const glow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.08), mats.plasmaMat);
-    glow.position.set(sx, 1.24, 1.59);
-    bodyGroup.add(intake, glow);
+    intake.rotation.x = 0.08;
+
+    const intakeLip = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.23, 0.12), mats.armorMat);
+    intakeLip.position.set(sx, 1.22, 1.58);
+
+    const glow = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.06), mats.plasmaMat);
+    glow.position.set(sx, 1.22, 1.63);
+
+    bodyGroup.add(intake, intakeLip, glow);
   });
 
-  // Front carbon aero splitter + 4 spikes
-  const splitter = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.2, 0.56), mats.steelMat);
-  splitter.position.set(0, 0.46, 2.34);
-  bodyGroup.add(splitter);
-  [-0.75, -0.25, 0.25, 0.75].forEach((tx) => {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.38, 4), mats.chromeMat);
+  // 5. Передній карбоновий спліттер із вінглетами та титановими іклами
+  const splitter = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.12, 0.62), mats.armorMat);
+  splitter.position.set(0, 0.44, 2.34);
+  const splitterAccent = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.05, 0.14), mats.accentMat);
+  splitterAccent.position.set(0, 0.44, 2.62);
+  bodyGroup.add(splitter, splitterAccent);
+
+  // Торцеві стабілізатори спліттера (Dive Planes)
+  [-1.18, 1.18].forEach((wx) => {
+    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.28, 0.56), mats.steelMat);
+    endplate.position.set(wx, 0.54, 2.32);
+    bodyGroup.add(endplate);
+  });
+
+  [-0.76, -0.26, 0.26, 0.76].forEach((tx) => {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.4, 6), mats.chromeMat);
     spike.rotation.x = Math.PI / 2;
-    spike.position.set(tx, 0.46, 2.7);
+    spike.position.set(tx, 0.45, 2.74);
     bodyGroup.add(spike);
   });
 
-  // Bi-plane GT wing + quad diffuser + quad exhausts
-  const wingTop = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.1, 0.46), mats.accentMat);
-  wingTop.position.set(0, 1.72, -1.86);
-  const wingLow = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 0.36), mats.armorMat);
+  // 6. Двоповерхове GT-антикрило з вигнутими пілонами та 4 плазмові вихлопи
+  const wingTop = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.07, 0.46), mats.accentMat);
+  wingTop.position.set(0, 1.74, -1.88);
+  wingTop.rotation.x = 0.1;
+  wingTop.castShadow = true;
+
+  const wingLow = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.06, 0.34), mats.armorMat);
   wingLow.position.set(0, 1.48, -1.86);
   bodyGroup.add(wingTop, wingLow);
-  [-0.65, 0.65].forEach((wx) => {
-    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.62, 0.28), mats.steelMat);
-    strut.position.set(wx, 1.42, -1.86);
-    bodyGroup.add(strut);
+
+  [-0.64, 0.64].forEach((wx) => {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.64, 0.32), mats.steelMat);
+    strut.position.set(wx, 1.44, -1.86);
+    strut.rotation.x = -0.14;
+
+    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.44, 0.62), mats.armorMat);
+    endplate.position.set(wx * 1.9, 1.66, -1.88);
+    bodyGroup.add(strut, endplate);
   });
 
   const exhaustOffsets: THREE.Vector3[] = [];
   [-0.64, -0.34, 0.34, 0.64].forEach((ex, idx) => {
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.45, 10), mats.chromeMat);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.105, 0.46, 14), mats.chromeMat);
     pipe.rotation.x = Math.PI / 2;
     pipe.position.set(ex, 0.58, -2.24);
-    const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.08, 8), mats.plasmaMat);
+
+    const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.06, 14), mats.plasmaMat);
     glow.rotation.x = Math.PI / 2;
     glow.position.set(ex, 0.58, -2.47);
+
     bodyGroup.add(pipe, glow);
     if (idx === 0 || idx === 3) exhaustOffsets.push(new THREE.Vector3(ex, 0.58, -2.5));
   });
 
-  // Twin Dorsal Railgun Turret Pods
-  [-0.62, 0.62].forEach((gx) => {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 1.1), mats.armorMat);
-    rail.position.set(gx, 1.62, -0.2);
-    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.55, 8), mats.plasmaMat);
-    muzzle.rotation.x = Math.PI / 2;
-    muzzle.position.set(gx, 1.62, 0.48);
-    bodyGroup.add(rail, muzzle);
+  // 7. Подвійні рейкові гармати (Twin Dorsal Railguns) із плазмовим каналом
+  [-0.64, 0.64].forEach((gx) => {
+    const mount = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.16, 12), mats.steelMat);
+    mount.position.set(gx, 1.48, -0.25);
+
+    const breech = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.68), mats.armorMat);
+    breech.position.set(gx, 1.62, -0.32);
+
+    [-0.065, 0.065].forEach((ry) => {
+      const railBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.045, 0.96), mats.chromeMat);
+      railBar.position.set(gx, 1.62 + ry, 0.36);
+      bodyGroup.add(railBar);
+    });
+
+    const plasmaCore = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.88), mats.plasmaMat);
+    plasmaCore.position.set(gx, 1.62, 0.34);
+
+    bodyGroup.add(mount, breech, plasmaCore);
   });
 
   return exhaustOffsets;
