@@ -15,11 +15,14 @@ import {
   Zap,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
-import { HudSnapshot } from '../game/types';
+import { formatOrdinalPlace, getContractInfo, getLocale } from '../game/i18n';
+import { ContractId, HudSnapshot, Language } from '../game/types';
 
 interface GameHudProps {
   hud: HudSnapshot;
   muted: boolean;
+  language: Language;
+  selectedContract: ContractId;
   onOpenShop: () => void;
   onPause: () => void;
   onToggleMute: () => void;
@@ -32,16 +35,11 @@ interface GameHudProps {
   onChopper: () => void;
 }
 
-function formatOrdinal(place: number): string {
-  if (place === 1) return '1ST';
-  if (place === 2) return '2ND';
-  if (place === 3) return '3RD';
-  return `${place}TH`;
-}
-
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
   muted,
+  language,
+  selectedContract,
   onOpenShop,
   onPause,
   onToggleMute,
@@ -53,14 +51,24 @@ export const GameHud: React.FC<GameHudProps> = ({
   onEmp,
   onChopper,
 }) => {
+  const t = getLocale(language).hud;
+  const contractInfo = getContractInfo(selectedContract, language);
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100)));
   const showSpeedLines = hud.isBoosting || hud.isMiniTurbo || hud.speedKmh > 195;
 
+  // Arc tachometer geometry (230° sweep)
+  const rpmClamped = Math.max(0, Math.min(1, hud.rpmRatio || Math.min(1, hud.speedKmh / 240)));
+  const arcRadius = 46;
+  const arcCirc = 2 * Math.PI * arcRadius;
+  const sweepRatio = 230 / 360;
+  const totalSweepLen = arcCirc * sweepRatio;
+  const activeSweepLen = totalSweepLen * rpmClamped;
+
   const calloutColors = {
-    gold: 'text-amber-300 border-amber-400/60 bg-slate-950/92',
-    cyan: 'text-sky-300 border-sky-400/60 bg-slate-950/92',
-    red: 'text-rose-300 border-rose-400/60 bg-slate-950/92',
-    emerald: 'text-emerald-300 border-emerald-400/60 bg-slate-950/92',
+    gold: 'text-amber-300 border-amber-400/75 bg-slate-950/92',
+    cyan: 'text-cyan-300 border-cyan-400/75 bg-slate-950/92',
+    red: 'text-rose-300 border-rose-500/80 bg-slate-950/92',
+    emerald: 'text-emerald-300 border-emerald-400/75 bg-slate-950/92',
   };
 
   return (
@@ -78,7 +86,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             className="w-full h-full animate-pulse"
           >
             <g
-              stroke={hud.isMiniTurbo ? '#fb923c' : '#38bdf8'}
+              stroke={hud.isMiniTurbo ? '#ff9d00' : '#00f0ff'}
               strokeLinecap="round"
               opacity="0.55"
             >
@@ -104,31 +112,33 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Top Row */}
       <div className="flex items-start justify-between gap-4">
         {/* Top-Left Standing, Lap, Rival HP Strip */}
-        <div className="bg-slate-950/88 border border-white/12 rounded-xl px-4 py-3 min-w-[235px] shadow-xl">
+        <div className="cyber-panel px-4 py-3 min-w-[242px]">
           <div className="flex items-baseline justify-between gap-4">
-            <div className="font-display text-3xl font-extrabold text-amber-400 leading-none tabular-nums">
-              {formatOrdinal(hud.place)}
+            <div className="font-display text-3xl font-bold text-amber-400 leading-none tabular-nums">
+              {formatOrdinalPlace(hud.place, language)}
               <span className="text-sm text-slate-400 font-semibold ml-1">/ {hud.totalRacers}</span>
             </div>
-            <div className="font-mono-tabular text-sm font-bold text-white">
-              LAP {hud.lap}/{hud.totalLaps}
+            <div className="font-mono-tabular text-sm font-bold text-cyan-300">
+              {t.lap} {hud.lap}/{hud.totalLaps}
             </div>
           </div>
 
           <div className="flex items-center justify-between text-xs text-slate-300 mt-2 pt-2 border-t border-white/10">
-            <span className="font-semibold text-slate-200">{hud.planetName}</span>
-            <span className="font-mono-tabular text-amber-300 font-bold text-sm">
+            <span className="font-display font-bold uppercase tracking-wide text-slate-200">
+              {hud.planetName}
+            </span>
+            <span className="font-mono-tabular text-emerald-400 font-bold text-sm">
               ${hud.cash.toLocaleString()}
             </span>
           </div>
 
           {/* Live Compact Standings */}
-          <div className="mt-2 pt-2 border-t border-white/10 space-y-1">
+          <div className="mt-2 pt-2 border-t border-white/10 space-y-1.5">
             {hud.standings.map((st) => (
               <div key={st.name} className="flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span
-                    className={`truncate ${
+                    className={`truncate font-mono-tabular ${
                       st.isPlayer
                         ? 'font-bold text-amber-300'
                         : st.isNemesis
@@ -139,12 +149,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {st.place}. {st.name}
                   </span>
                   {st.isNemesis && (
-                    <span className="px-1 py-0.2 rounded bg-rose-600/90 text-[9px] font-extrabold text-white tracking-wider shrink-0">
-                      NEMESIS
+                    <span className="px-1 py-0.2 bg-rose-600/90 text-[9px] font-extrabold text-white tracking-wider shrink-0">
+                      {t.nemesis}
                     </span>
                   )}
                 </div>
-                <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden shrink-0">
+                <div className="w-16 h-1.5 bg-slate-800 overflow-hidden shrink-0">
                   <div
                     className={`h-full ${
                       st.respawning
@@ -161,33 +171,56 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             ))}
           </div>
+
+          {selectedContract !== 'none' && (
+            <div className="mt-2 pt-2 border-t border-cyan-400/25 flex items-center justify-between gap-2 text-[10px] font-mono-tabular">
+              <span className="text-cyan-300 font-bold uppercase truncate">
+                {contractInfo.name}
+              </span>
+              {selectedContract === 'takedowns_2' && (
+                <span className={hud.takedowns >= 2 ? 'text-emerald-400 font-bold' : 'text-amber-300'}>
+                  {hud.takedowns}/2 K.O.
+                </span>
+              )}
+              {selectedContract === 'no_wrecks' && (
+                <span className={hud.playerWrecks === 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                  {hud.playerWrecks === 0 ? t.hullIntact : `${hud.playerWrecks} ${t.wreck}`}
+                </span>
+              )}
+              {selectedContract === 'podium_1' && (
+                <span className={hud.place === 1 ? 'text-emerald-400 font-bold' : 'text-amber-300'}>
+                  {t.pos} #{hud.place}/1
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Center Countdown & Callouts */}
+        {/* Center Countdown & Tactical Callouts */}
         <div className="flex flex-col items-center gap-2 mt-1">
           {hud.photoFinish && (
-            <div className="px-6 py-2 rounded-xl bg-amber-400 text-slate-950 font-display text-xl md:text-2xl font-extrabold tracking-widest shadow-2xl border border-amber-200">
-              PHOTO FINISH!
+            <div className="px-6 py-2 cyber-btn-slant bg-amber-400 text-slate-950 font-display text-xl md:text-2xl font-bold uppercase tracking-widest shadow-2xl border border-amber-200">
+              {t.photoFinish}
             </div>
           )}
 
           {hud.countdown > 0 && (
-            <div className="px-7 py-3 rounded-2xl bg-slate-950/92 border border-amber-400/70 shadow-2xl">
-              <div className="font-display text-5xl font-extrabold text-amber-400 tabular-nums leading-none">
+            <div className="px-8 py-3 cyber-panel-cyan shadow-2xl">
+              <div className="font-display text-5xl font-bold text-amber-400 tabular-nums leading-none">
                 {hud.countdown}
               </div>
             </div>
           )}
 
           {hud.wrongWay && (
-            <div className="px-5 py-2 rounded-xl bg-rose-950/95 border border-rose-500 text-rose-200 font-display text-lg font-extrabold tracking-wide shadow-2xl">
-              WRONG WAY! TURN AROUND
+            <div className="px-5 py-2 cyber-chamfer-sm bg-rose-950/95 border border-rose-500 text-rose-200 font-display text-lg font-bold uppercase tracking-wide shadow-2xl">
+              {t.wrongWay}
             </div>
           )}
 
           {hud.bombAlert && (
             <div
-              className={`flex items-center gap-2.5 px-4 py-1.5 rounded-xl border shadow-2xl ${
+              className={`flex items-center gap-2.5 px-4 py-1.5 cyber-chamfer-sm border shadow-2xl ${
                 hud.bombAlert.timer <= 1.5
                   ? 'bg-rose-950/95 border-rose-400 text-rose-100 animate-pulse'
                   : 'bg-slate-950/92 border-orange-500/80 text-orange-200'
@@ -198,19 +231,23 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <polygon points="12,2 20,20 12,16 4,20" fill="currentColor" />
                 </g>
               </svg>
-              <span className="font-display text-xs md:text-sm font-extrabold tracking-wide uppercase">
-                CLUSTER BOMB · {hud.bombAlert.timer.toFixed(1)}s ({hud.bombAlert.dist}m)
+              <span className="font-display text-xs md:text-sm font-bold tracking-wide uppercase">
+                {t.clusterBomb} · {hud.bombAlert.timer.toFixed(1)}s ({hud.bombAlert.dist}m)
               </span>
             </div>
           )}
 
           {hud.callout && (
-            <div className={`px-5 py-2.5 rounded-xl border shadow-2xl text-center ${calloutColors[hud.callout.tone]}`}>
-              <div className="font-display text-lg md:text-xl font-extrabold tracking-tight leading-tight">
+            <div
+              className={`px-6 py-2.5 cyber-chamfer-md border shadow-2xl text-center animate-submodal-in ${calloutColors[hud.callout.tone]}`}
+            >
+              <div className="font-display text-lg md:text-xl font-bold uppercase tracking-wide leading-tight">
                 {hud.callout.text}
               </div>
               {hud.callout.subtext && (
-                <div className="text-xs text-slate-200 mt-0.5">{hud.callout.subtext}</div>
+                <div className="text-xs font-mono-tabular text-slate-200 mt-0.5">
+                  {hud.callout.subtext}
+                </div>
               )}
             </div>
           )}
@@ -222,54 +259,64 @@ export const GameHud: React.FC<GameHudProps> = ({
             <button
               type="button"
               onClick={onCycleMusic}
-              title="Switch Rock Track"
-              className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-slate-950/88 hover:bg-slate-800 border border-white/15 text-xs font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+              title={t.switchMusicHint}
+              className="flex items-center gap-1.5 px-3 py-2 cyber-btn-slant bg-slate-950/90 hover:bg-slate-800 border border-amber-500/35 hover:border-amber-400 text-xs font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Music className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">{soundEngine.getTrackName(hud.musicTrackIdx)}</span>
+              <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="hidden sm:inline max-w-[165px] truncate font-display font-bold">
+                {soundEngine.getTrackName(hud.musicTrackIdx)}
+              </span>
+              <kbd className="px-1.5 py-0.5 bg-slate-800 border border-white/10 text-amber-300 font-mono-tabular text-[10px] font-bold">
+                M
+              </kbd>
             </button>
 
             <button
               type="button"
               onClick={onOpenShop}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-950/88 hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 px-3.5 py-2 cyber-btn-slant bg-slate-950/90 hover:bg-slate-800 border border-cyan-400/40 text-xs font-display font-bold uppercase text-white transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Wrench className="w-3.5 h-3.5 text-sky-400" />
-              <span>Garage</span>
+              <Wrench className="w-3.5 h-3.5 text-cyan-400" />
+              <span>{t.garage}</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleMute}
-              aria-label={muted ? 'Unmute' : 'Mute'}
-              className="p-2 rounded-lg bg-slate-950/88 hover:bg-slate-800 border border-white/15 text-slate-100 transition-colors cursor-pointer"
+              aria-label={muted ? t.unmute : t.mute}
+              className="p-2 cyber-chamfer-sm bg-slate-950/90 hover:bg-slate-800 border border-white/15 text-slate-100 transition-colors cursor-pointer"
             >
-              {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-sky-400" />}
+              {muted ? (
+                <VolumeX className="w-4 h-4 text-rose-400" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-cyan-400" />
+              )}
             </button>
 
             <button
               type="button"
               onClick={onPause}
-              aria-label="Pause"
-              className="p-2 rounded-lg bg-slate-950/88 hover:bg-slate-800 border border-white/15 text-slate-100 transition-colors cursor-pointer"
+              aria-label={t.pause}
+              className="p-2 cyber-chamfer-sm bg-slate-950/90 hover:bg-slate-800 border border-white/15 text-slate-100 transition-colors cursor-pointer"
             >
               <Pause className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="w-28 h-28 md:w-32 md:h-32 rounded-xl bg-slate-950/86 border border-white/12 p-2 shadow-xl">
+          <div className="w-28 h-28 md:w-32 md:h-32 cyber-panel p-2.5">
             <svg viewBox="0 0 100 100" className="w-full h-full">
               <path
                 d={hud.minimapPath}
                 fill="none"
-                stroke="#475569"
+                stroke="#334155"
                 strokeWidth="7"
                 strokeLinejoin="round"
               />
               <path
                 d={hud.minimapPath}
                 fill="none"
-                stroke="#94a3b8"
+                stroke="#00f0ff"
+                strokeOpacity="0.65"
                 strokeWidth="2.2"
                 strokeLinejoin="round"
               />
@@ -278,9 +325,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                   key={idx}
                   cx={dot.x}
                   cy={dot.y}
-                  r={dot.isPlayer ? 4.8 : 3.4}
+                  r={dot.isPlayer ? 5.0 : 3.4}
                   fill={dot.color}
-                  stroke="#0f172a"
+                  stroke="#090d16"
                   strokeWidth="1.2"
                 />
               ))}
@@ -296,7 +343,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             onTouchStart={() => onVirtualInput(1, 1, false)}
             onTouchEnd={() => onVirtualInput(0, 0, false)}
-            className="w-10 h-10 rounded-xl bg-slate-950/85 border border-white/20 text-white font-bold"
+            className="w-10 h-10 cyber-chamfer-sm bg-slate-950/85 border border-white/20 text-white font-bold"
           >
             ◀
           </button>
@@ -304,7 +351,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             onTouchStart={() => onVirtualInput(1, 0, false)}
             onTouchEnd={() => onVirtualInput(0, 0, false)}
-            className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 font-bold"
+            className="w-10 h-10 cyber-chamfer-sm bg-amber-500 text-slate-950 font-bold"
           >
             ▲
           </button>
@@ -312,92 +359,137 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             onTouchStart={() => onVirtualInput(1, -1, false)}
             onTouchEnd={() => onVirtualInput(0, 0, false)}
-            className="w-10 h-10 rounded-xl bg-slate-950/85 border border-white/20 text-white font-bold"
+            className="w-10 h-10 cyber-chamfer-sm bg-slate-950/85 border border-white/20 text-white font-bold"
           >
             ▶
           </button>
           <button
             type="button"
             onTouchStart={onFire}
-            className="px-2.5 h-10 rounded-xl bg-rose-600 text-white text-xs font-bold"
+            className="px-2.5 h-10 cyber-chamfer-sm bg-rose-600 text-white text-xs font-bold"
           >
-            FIRE
+            {t.touchFire}
           </button>
           <button
             type="button"
             onTouchStart={onMine}
-            className="px-2.5 h-10 rounded-xl bg-orange-600 text-white text-xs font-bold"
+            className="px-2.5 h-10 cyber-chamfer-sm bg-orange-600 text-white text-xs font-bold"
           >
-            TRAP
+            {t.touchTrap}
           </button>
           <button
             type="button"
             onTouchStart={onJump}
-            className="px-2.5 h-10 rounded-xl bg-sky-600 text-white text-xs font-bold"
+            className="px-2.5 h-10 cyber-chamfer-sm bg-sky-600 text-white text-xs font-bold"
           >
-            JUMP
+            {t.touchJump}
           </button>
           <button
             type="button"
             onTouchStart={onEmp}
-            className={`px-2.5 h-10 rounded-xl text-xs font-bold ${
+            className={`px-2.5 h-10 cyber-chamfer-sm text-xs font-bold ${
               hud.empCharge >= 100
                 ? 'bg-cyan-400 text-slate-950'
                 : 'bg-slate-800 text-slate-400'
             }`}
           >
-            EMP
+            {t.touchEmp}
           </button>
           {hud.chopperReady && (
             <button
               type="button"
               onTouchStart={onChopper}
-              className="px-2.5 h-10 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold"
+              className="px-2.5 h-10 cyber-chamfer-sm bg-amber-400 text-slate-950 text-xs font-extrabold"
             >
-              CHOPPER
+              {t.touchChopper}
             </button>
           )}
         </div>
 
-        <div className="hidden md:block text-xs text-slate-300/85 bg-slate-950/78 border border-white/10 rounded-lg px-3 py-1.5">
-          WASD Drive · Space Drift · Shift Nitro · C Jump · E Fire · Q Trap · F EMP · R Gunship
+        <div className="hidden md:block text-xs font-mono-tabular text-slate-300/90 bg-slate-950/85 border border-amber-500/25 cyber-chamfer-sm px-3.5 py-1.5">
+          {t.controlsBar}
         </div>
 
-        {/* Bottom-Right Speedometer, Gear, HP, Nitro, Jumpers, Weapons */}
-        <div className="bg-slate-950/88 border border-white/12 rounded-xl px-4 py-3 min-w-[260px] shadow-xl">
-          <div className="flex items-baseline justify-between mb-2">
-            <div className="flex items-baseline gap-2">
-              <span className="font-mono-tabular text-3xl font-bold text-white leading-none">
-                {hud.speedKmh}
-              </span>
-              <span className="text-xs text-slate-400 font-semibold">KM/H</span>
-              <span className="font-mono-tabular text-xs font-bold text-amber-300 ml-1">
-                G{hud.gear}
-              </span>
+        {/* Bottom-Right Arc Tachometer + Combat Rig Telemetry */}
+        <div className="cyber-panel px-4 py-3 min-w-[285px]">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            {/* SVG Arc Tachometer & Speedometer */}
+            <div className="relative w-28 h-24 shrink-0 flex items-center justify-center">
+              <svg viewBox="0 0 120 105" className="w-full h-full overflow-visible">
+                <g transform="translate(60,60) rotate(145)">
+                  <circle
+                    r={arcRadius}
+                    fill="none"
+                    stroke="rgba(30, 41, 59, 0.9)"
+                    strokeWidth="8"
+                    strokeDasharray={`${totalSweepLen} ${arcCirc}`}
+                    strokeLinecap="butt"
+                  />
+                  <circle
+                    r={arcRadius}
+                    fill="none"
+                    stroke={
+                      hud.isBoosting || hud.isMiniTurbo
+                        ? '#00f0ff'
+                        : rpmClamped > 0.82
+                        ? '#ff2a4b'
+                        : '#ff9d00'
+                    }
+                    strokeWidth="8"
+                    strokeDasharray={`${activeSweepLen} ${arcCirc}`}
+                    strokeLinecap="butt"
+                    style={{ transition: 'stroke-dasharray 75ms linear' }}
+                  />
+                </g>
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center pt-2">
+                <span className="font-mono-tabular text-2xl font-extrabold text-white leading-none">
+                  {hud.speedKmh}
+                </span>
+                <span className="text-[9px] font-mono-tabular text-slate-400 mt-0.5">KM/H</span>
+              </div>
             </div>
-            <div className="text-xs font-mono-tabular text-orange-300 font-semibold">
-              KO: {hud.takedowns}
+
+            <div className="flex-1 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-mono-tabular">
+                <span className="text-slate-400">{t.gear}</span>
+                <span className="text-amber-300 font-extrabold text-sm">G{hud.gear}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs font-mono-tabular">
+                <span className="text-slate-400">{t.ko}</span>
+                <span className="text-orange-300 font-extrabold text-sm">{hud.takedowns}</span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-mono-tabular">
+                <span className="text-slate-400">{t.hull}</span>
+                <span className={`font-bold ${hpPct < 35 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                  {hud.hp} HP
+                </span>
+              </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 mb-1.5">
             <Shield className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <div className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+            <div className="flex-1 h-2 bg-slate-800 overflow-hidden">
               <div
                 className={`h-full transition-all duration-100 ${hpPct < 35 ? 'bg-rose-500' : 'bg-emerald-400'}`}
                 style={{ width: `${hpPct}%` }}
               />
             </div>
             <span className="font-mono-tabular text-[11px] text-slate-300 w-9 text-right">
-              {hud.hp}
+              {hpPct}%
             </span>
           </div>
 
           <div className="flex items-center gap-2 mb-1.5">
-            <Zap className={`w-3.5 h-3.5 shrink-0 ${hud.isBoosting ? 'text-amber-300' : 'text-sky-400'}`} />
-            <div className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+            <Zap
+              className={`w-3.5 h-3.5 shrink-0 ${hud.isBoosting ? 'text-amber-300' : 'text-cyan-400'}`}
+            />
+            <div className="flex-1 h-2 bg-slate-800 overflow-hidden">
               <div
-                className={`h-full transition-all duration-100 ${hud.isBoosting ? 'bg-amber-400' : 'bg-sky-400'}`}
+                className={`h-full transition-all duration-100 ${
+                  hud.isBoosting ? 'bg-amber-400' : 'bg-cyan-400'
+                }`}
                 style={{ width: `${hud.nitro}%` }}
               />
             </div>
@@ -407,8 +499,12 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           <div className="flex items-center gap-2 mb-1.5">
-            <ArrowUpCircle className={`w-3.5 h-3.5 shrink-0 ${hud.jumpCharge >= 100 ? 'text-amber-400' : 'text-slate-500'}`} />
-            <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <ArrowUpCircle
+              className={`w-3.5 h-3.5 shrink-0 ${
+                hud.jumpCharge >= 100 ? 'text-amber-400' : 'text-slate-500'
+              }`}
+            />
+            <div className="flex-1 h-1.5 bg-slate-800 overflow-hidden">
               <div
                 className="h-full bg-amber-400 transition-all duration-100"
                 style={{ width: `${hud.jumpCharge}%` }}
@@ -421,10 +517,16 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {/* EMP Electro-Wave Charge */}
           <div className="flex items-center gap-2 mb-1.5 pointer-events-auto">
-            <Radio className={`w-3.5 h-3.5 shrink-0 ${hud.empCharge >= 100 ? 'text-cyan-400' : 'text-slate-500'}`} />
-            <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <Radio
+              className={`w-3.5 h-3.5 shrink-0 ${
+                hud.empCharge >= 100 ? 'text-cyan-400' : 'text-slate-500'
+              }`}
+            />
+            <div className="flex-1 h-1.5 bg-slate-800 overflow-hidden">
               <div
-                className={`h-full transition-all duration-100 ${hud.empCharge >= 100 ? 'bg-cyan-400' : 'bg-cyan-700'}`}
+                className={`h-full transition-all duration-100 ${
+                  hud.empCharge >= 100 ? 'bg-cyan-400' : 'bg-cyan-700'
+                }`}
                 style={{ width: `${hud.empCharge}%` }}
               />
             </div>
@@ -449,23 +551,23 @@ export const GameHud: React.FC<GameHudProps> = ({
                     ? 'text-orange-400'
                     : hud.driftCharge >= 85
                     ? 'text-rose-400'
-                    : 'text-sky-400'
+                    : 'text-cyan-400'
                 }`}
               />
-              <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div className="flex-1 h-1.5 bg-slate-800 overflow-hidden">
                 <div
                   className={`h-full transition-all duration-75 ${
                     hud.isMiniTurbo
                       ? 'bg-orange-400'
                       : hud.driftCharge >= 85
                       ? 'bg-rose-500'
-                      : 'bg-sky-400'
+                      : 'bg-cyan-400'
                   }`}
                   style={{ width: `${hud.isMiniTurbo ? 100 : hud.driftCharge}%` }}
                 />
               </div>
               <span className="font-mono-tabular text-[10px] font-bold text-orange-300 w-9 text-right">
-                {hud.isMiniTurbo ? 'TURBO' : `${hud.driftCharge}%`}
+                {hud.isMiniTurbo ? t.turbo : `${hud.driftCharge}%`}
               </span>
             </div>
           )}
@@ -484,37 +586,37 @@ export const GameHud: React.FC<GameHudProps> = ({
           {/* Gunship Strike Charge / Call Button */}
           <div className="mt-2 pt-2 border-t border-white/10 pointer-events-auto">
             {hud.chopperActive === 'hostile' ? (
-              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-rose-950 border border-rose-500/70 text-[11px] font-bold text-rose-200">
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 cyber-chamfer-sm bg-rose-950 border border-rose-500/70 text-[11px] font-bold text-rose-200">
                 <span className="flex items-center gap-1.5">
                   <Crosshair className="w-3.5 h-3.5 text-rose-400" />
-                  BOUNTY CHOPPER!
+                  {t.bountyChopper}
                 </span>
-                <span className="font-mono-tabular text-rose-300">EVADE</span>
+                <span className="font-mono-tabular text-rose-300">{t.evade}</span>
               </div>
             ) : hud.chopperActive === 'allied' ? (
-              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-sky-950 border border-sky-400/60 text-[11px] font-bold text-sky-200">
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 cyber-chamfer-sm bg-cyan-950 border border-cyan-400/60 text-[11px] font-bold text-cyan-200">
                 <span className="flex items-center gap-1.5">
-                  <Crosshair className="w-3.5 h-3.5 text-sky-400" />
-                  GUNSHIP HUNTING
+                  <Crosshair className="w-3.5 h-3.5 text-cyan-400" />
+                  {t.gunshipHunting}
                 </span>
-                <span className="font-mono-tabular text-sky-300">ACTIVE</span>
+                <span className="font-mono-tabular text-cyan-300">{t.active}</span>
               </div>
             ) : hud.chopperReady ? (
               <button
                 type="button"
                 onClick={onChopper}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold tracking-wide transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 cyber-btn-slant bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-display font-extrabold uppercase tracking-wide transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-1.5">
                   <Crosshair className="w-3.5 h-3.5" />
-                  CALL GUNSHIP
+                  {t.callGunship}
                 </span>
                 <span className="font-mono-tabular">[R]</span>
               </button>
             ) : (
               <div className="flex items-center gap-2">
                 <Crosshair className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div className="flex-1 h-1.5 bg-slate-800 overflow-hidden">
                   <div
                     className="h-full bg-amber-400 transition-all duration-150"
                     style={{ width: `${Math.min(100, hud.strikePoints)}%` }}

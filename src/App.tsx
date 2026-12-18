@@ -1,17 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Sparkles, Wrench } from 'lucide-react';
+import { CareerMapScreen } from './components/CareerMapScreen';
+import { GalaxyPlanetsScreen } from './components/GalaxyPlanetsScreen';
 import { GameHud } from './components/GameHud';
 import { GarageModal } from './components/GarageModal';
-import { OutcomeModal } from './components/OutcomeModal';
+import { PauseModal } from './components/PauseModal';
+import { PilotSettingsModal } from './components/PilotSettingsModal';
+import { PostRaceCascade } from './components/PostRaceCascade';
+import { RaceBriefingScreen } from './components/RaceBriefingScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { soundEngine } from './game/audio';
 import { RockRacingEngine } from './game/engine';
 import {
+  getCarInfo,
+  getContractInfo,
+  getFrontWeaponInfo,
+  getLocale,
+  getPaintName,
+  getPlanetInfo,
+  getRearWeaponInfo,
+  getUpgradeInfo,
+} from './game/i18n';
+import {
   CAR_CATALOG,
   CarId,
+  CONTRACT_CATALOG,
+  ContractId,
   FRONT_WEAPONS,
   FrontWeaponId,
   GamePhase,
   HudSnapshot,
+  Language,
   PAINT_OPTIONS,
   PaintId,
   PLANETS,
@@ -24,6 +43,16 @@ import {
 } from './game/types';
 
 const SAVE_KEY = 'rock_carnage_save_v2';
+
+type ScreenId =
+  | 'title'
+  | 'galaxy_map'
+  | 'career_map'
+  | 'briefing'
+  | 'garage'
+  | 'settings'
+  | 'playing'
+  | 'post_race';
 
 const DEFAULT_SAVE: SaveState = {
   cash: 600,
@@ -46,6 +75,15 @@ const DEFAULT_SAVE: SaveState = {
     weapons: 1,
     nitro: 1,
   },
+  pilotName: 'ACE DRIVER',
+  selectedContract: 'takedowns_2',
+  contractsCompleted: 0,
+  planetProgress: {
+    chem_vi: { wins: 0, bestPlace: null, races: 0 },
+    drakonis: { wins: 0, bestPlace: null, races: 0 },
+    new_mojave: { wins: 0, bestPlace: null, races: 0 },
+  },
+  language: 'en',
 };
 
 function loadSaveState(): SaveState {
@@ -60,35 +98,81 @@ function loadSaveState(): SaveState {
         ...DEFAULT_SAVE.upgrades,
         ...(parsed.upgrades ?? {}),
       },
-      unlockedCars: Array.isArray(parsed.unlockedCars) && parsed.unlockedCars.length > 0
-        ? parsed.unlockedCars
-        : ['dirt_devil'],
-      unlockedPlanets: Array.isArray(parsed.unlockedPlanets) && parsed.unlockedPlanets.length > 0
-        ? parsed.unlockedPlanets
-        : ['chem_vi', 'drakonis'],
-      unlockedPaints: Array.isArray(parsed.unlockedPaints) && parsed.unlockedPaints.length > 0
-        ? parsed.unlockedPaints
-        : ['crimson'],
-      unlockedFrontWeapons: Array.isArray(parsed.unlockedFrontWeapons) && parsed.unlockedFrontWeapons.length > 0
-        ? parsed.unlockedFrontWeapons
-        : ['plasma'],
-      unlockedRearWeapons: Array.isArray(parsed.unlockedRearWeapons) && parsed.unlockedRearWeapons.length > 0
-        ? parsed.unlockedRearWeapons
-        : ['mine'],
+      planetProgress: {
+        ...DEFAULT_SAVE.planetProgress,
+        ...(parsed.planetProgress ?? {}),
+      },
+      unlockedCars:
+        Array.isArray(parsed.unlockedCars) && parsed.unlockedCars.length > 0
+          ? parsed.unlockedCars
+          : ['dirt_devil'],
+      unlockedPlanets:
+        Array.isArray(parsed.unlockedPlanets) && parsed.unlockedPlanets.length > 0
+          ? parsed.unlockedPlanets
+          : ['chem_vi', 'drakonis'],
+      unlockedPaints:
+        Array.isArray(parsed.unlockedPaints) && parsed.unlockedPaints.length > 0
+          ? parsed.unlockedPaints
+          : ['crimson'],
+      unlockedFrontWeapons:
+        Array.isArray(parsed.unlockedFrontWeapons) && parsed.unlockedFrontWeapons.length > 0
+          ? parsed.unlockedFrontWeapons
+          : ['plasma'],
+      unlockedRearWeapons:
+        Array.isArray(parsed.unlockedRearWeapons) && parsed.unlockedRearWeapons.length > 0
+          ? parsed.unlockedRearWeapons
+          : ['mine'],
     };
   } catch {
     return DEFAULT_SAVE;
   }
 }
 
+interface ToastItem {
+  id: number;
+  title: string;
+  detail: string;
+  tone: 'amber' | 'cyan' | 'emerald';
+}
+
 export default function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<RockRacingEngine | null>(null);
   const returnPhaseRef = useRef<GamePhase>('title');
+  const toastIdRef = useRef(1);
 
   const [saveState, setSaveState] = useState<SaveState>(() => loadSaveState());
+  const [screenStack, setScreenStack] = useState<ScreenId[]>(['title']);
   const [muted, setMuted] = useState(false);
   const [musicTrackIdx, setMusicTrackIdx] = useState(-1);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [lastSettlement, setLastSettlement] = useState<{
+    contract: ContractId;
+    passed: boolean;
+    bonus: number;
+  }>({ contract: 'none', passed: false, bonus: 0 });
+
+  const activeScreen = screenStack[screenStack.length - 1] ?? 'title';
+
+  const navigateTo = useCallback((screen: ScreenId) => {
+    setScreenStack((prev) => {
+      if (prev[prev.length - 1] === screen) return prev;
+      return [...prev, screen];
+    });
+  }, []);
+
+  const replaceStack = useCallback((stack: ScreenId[]) => {
+    setScreenStack(stack.length > 0 ? stack : ['title']);
+  }, []);
+
+  const pushToast = useCallback((title: string, detail: string, tone: ToastItem['tone'] = 'cyan') => {
+    const id = toastIdRef.current++;
+    setToasts((prev) => [...prev.slice(-2), { id, title, detail, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  }, []);
+
   const [hud, setHud] = useState<HudSnapshot>({
     phase: 'title',
     planetId: 'chem_vi',
@@ -100,6 +184,9 @@ export default function App() {
     countdown: -1,
     cash: saveState.cash,
     raceEarnings: 0,
+    prizeCash: 0,
+    playerWrecks: 0,
+    raceElapsedSec: 0,
     speedKmh: 0,
     gear: 1,
     rpmRatio: 0,
@@ -134,6 +221,7 @@ export default function App() {
   });
 
   useEffect(() => {
+    document.documentElement.lang = saveState.language;
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(saveState));
     } catch {
@@ -162,6 +250,12 @@ export default function App() {
       (requestedPhase) => {
         if (requestedPhase === 'shop') {
           returnPhaseRef.current = 'playing';
+          setScreenStack((prev) =>
+            prev[prev.length - 1] === 'garage' ? prev : [...prev, 'garage'],
+          );
+        }
+        if (requestedPhase === 'raceFinish') {
+          setScreenStack(['title', 'galaxy_map', 'career_map', 'briefing', 'post_race']);
         }
         if (
           requestedPhase === 'raceFinish' ||
@@ -186,33 +280,138 @@ export default function App() {
     };
   }, []);
 
+  // Evaluate Sponsor Contract & Sector Medals on Race Finish
   const prevPhaseRef = useRef<GamePhase>('title');
   useEffect(() => {
-    if (prevPhaseRef.current !== 'raceFinish' && hud.phase === 'raceFinish' && hud.place === 1) {
-      setSaveState((prev) => ({ ...prev, wins: prev.wins + 1 }));
+    if (prevPhaseRef.current !== 'raceFinish' && hud.phase === 'raceFinish') {
+      const contractId = saveState.selectedContract;
+      const spec = CONTRACT_CATALOG.find((c) => c.id === contractId);
+      const passed =
+        contractId === 'takedowns_2'
+          ? hud.takedowns >= 2
+          : contractId === 'no_wrecks'
+          ? hud.playerWrecks === 0
+          : contractId === 'podium_1'
+          ? hud.place === 1
+          : false;
+      const bonus = passed && spec ? spec.bonusCash : 0;
+
+      if (bonus > 0) {
+        engineRef.current?.awardBonusCash(bonus);
+        const toastT = getLocale(saveState.language).toasts;
+        const cInfo = getContractInfo(contractId, saveState.language);
+        pushToast(toastT.contractCleared, `${cInfo.name} +$${bonus.toLocaleString()}`, 'emerald');
+      }
+
+      setLastSettlement({
+        contract: contractId,
+        passed,
+        bonus,
+      });
+
+      setSaveState((prev) => {
+        const curProg = prev.planetProgress[hud.planetId] ?? {
+          wins: 0,
+          bestPlace: null,
+          races: 0,
+        };
+        const nextBest =
+          curProg.bestPlace === null ? hud.place : Math.min(curProg.bestPlace, hud.place);
+        return {
+          ...prev,
+          cash: prev.cash + bonus,
+          wins: prev.wins + (hud.place === 1 ? 1 : 0),
+          contractsCompleted: prev.contractsCompleted + (passed ? 1 : 0),
+          planetProgress: {
+            ...prev.planetProgress,
+            [hud.planetId]: {
+              wins: curProg.wins + (hud.place === 1 ? 1 : 0),
+              bestPlace: nextBest,
+              races: curProg.races + 1,
+            },
+          },
+        };
+      });
     }
     prevPhaseRef.current = hud.phase;
-  }, [hud.phase, hud.place]);
+  }, [hud.phase, hud.place, hud.takedowns, hud.playerWrecks, hud.planetId, saveState.selectedContract, saveState.language, pushToast]);
 
-  const handleStartRace = () => {
+  const handleStartRace = useCallback(() => {
     soundEngine.unlock();
     engineRef.current?.startRace();
     setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
-  };
+    setScreenStack(['playing']);
+  }, []);
 
-  const handleOpenShop = () => {
+  const handleOpenGarage = useCallback(() => {
     soundEngine.unlock();
+    soundEngine.playUiClick();
     syncCashFromEngine();
     returnPhaseRef.current = hud.phase === 'shop' ? returnPhaseRef.current : hud.phase;
     engineRef.current?.setPhase('shop');
-  };
+    navigateTo('garage');
+  }, [hud.phase, navigateTo, syncCashFromEngine]);
 
-  const handleCloseShop = () => {
-    const prev = returnPhaseRef.current;
-    const targetPhase: GamePhase =
-      prev === 'title' || prev === 'raceFinish' || prev === 'paused' ? prev : 'playing';
-    engineRef.current?.setPhase(targetPhase);
-  };
+  const handleCloseGarage = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    const prevStack = screenStack.slice(0, -1);
+    const parentScreen = prevStack[prevStack.length - 1] ?? 'title';
+    setScreenStack(prevStack.length > 0 ? prevStack : ['title']);
+
+    if (parentScreen === 'playing') {
+      const prevPhase = returnPhaseRef.current;
+      engineRef.current?.setPhase(prevPhase === 'paused' ? 'paused' : 'playing');
+    } else if (parentScreen === 'post_race') {
+      engineRef.current?.setPhase('raceFinish');
+    } else {
+      engineRef.current?.setPhase('title');
+    }
+  }, [screenStack]);
+
+  const handleGoBack = useCallback(() => {
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    if (activeScreen === 'garage') {
+      handleCloseGarage();
+      return;
+    }
+    setScreenStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : ['title']));
+  }, [activeScreen, handleCloseGarage]);
+
+  // Screen-aware Enter / Escape navigation outside active racing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if (e.code === 'Enter') {
+        if (activeScreen === 'title') {
+          e.preventDefault();
+          soundEngine.unlock();
+          soundEngine.playUiClick();
+          navigateTo('galaxy_map');
+        } else if (activeScreen === 'briefing') {
+          e.preventDefault();
+          handleStartRace();
+        }
+      } else if (e.code === 'Escape') {
+        if (
+          activeScreen === 'galaxy_map' ||
+          activeScreen === 'career_map' ||
+          activeScreen === 'briefing' ||
+          activeScreen === 'garage' ||
+          activeScreen === 'settings'
+        ) {
+          e.preventDefault();
+          handleGoBack();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeScreen, handleGoBack, handleStartRace, navigateTo]);
 
   const handlePause = () => {
     engineRef.current?.setPhase('paused');
@@ -222,10 +421,18 @@ export default function App() {
     engineRef.current?.setPhase('playing');
   };
 
+  const handleReturnToBriefing = () => {
+    syncCashFromEngine();
+    engineRef.current?.setPhase('title');
+    setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+    replaceStack(['title', 'galaxy_map', 'career_map', 'briefing']);
+  };
+
   const handleQuitToTitle = () => {
     syncCashFromEngine();
     engineRef.current?.setPhase('title');
     setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+    replaceStack(['title']);
   };
 
   const handleToggleMute = () => {
@@ -235,9 +442,32 @@ export default function App() {
 
   const handleCycleMusic = () => {
     soundEngine.unlock();
-    const idx = soundEngine.cycleMusicTrack(hud.phase === 'title');
+    const idx = engineRef.current
+      ? engineRef.current.cycleMusic()
+      : soundEngine.cycleMusicTrack(hud.phase === 'title');
     setMusicTrackIdx(idx);
     setHud((prev) => ({ ...prev, musicTrackIdx: idx }));
+  };
+
+  const handleUpdatePilotName = (name: string) => {
+    const toastT = getLocale(saveState.language).toasts;
+    setSaveState((prev) => ({ ...prev, pilotName: name }));
+    pushToast(toastT.pilotUpdated, `${toastT.callsignPrefix}: ${name}`, 'cyan');
+  };
+
+  const handleChangeLanguage = (language: Language) => {
+    const toastT = getLocale(language).toasts;
+    setSaveState((prev) => {
+      if (prev.language === language) return prev;
+      const updated: SaveState = { ...prev, language };
+      engineRef.current?.syncSaveState(updated);
+      return updated;
+    });
+    pushToast(toastT.languageChanged, toastT.languageDetail, 'cyan');
+  };
+
+  const handleSelectContract = (contractId: ContractId) => {
+    setSaveState((prev) => ({ ...prev, selectedContract: contractId }));
   };
 
   const handleBuyUpgrade = (key: keyof UpgradeLevels) => {
@@ -245,18 +475,27 @@ export default function App() {
     const cfg = UPGRADE_CONFIGS.find((u) => u.key === key);
     if (!cfg) return;
 
+    const curLevel = saveState.upgrades[key];
+    if (curLevel >= cfg.maxLevel) return;
+    const cost = cfg.costs[curLevel];
+    if (saveState.cash < cost) return;
+
+    const toastT = getLocale(saveState.language).toasts;
+    const uInfo = getUpgradeInfo(cfg.key, saveState.language);
+    pushToast(toastT.upgradeInstalled, `${uInfo.name} · ${toastT.levelLabel} ${curLevel + 1}/${cfg.maxLevel}`, 'cyan');
+
     setSaveState((prev) => {
       const level = prev.upgrades[key];
       if (level >= cfg.maxLevel) return prev;
-      const cost = cfg.costs[level];
-      if (prev.cash < cost) return prev;
+      const nextCost = cfg.costs[level];
+      if (prev.cash < nextCost) return prev;
 
       const updated: SaveState = {
         ...prev,
-        cash: prev.cash - cost,
+        cash: prev.cash - nextCost,
         upgrades: { ...prev.upgrades, [key]: level + 1 },
       };
-      soundEngine.playPickup();
+      soundEngine.playGaragePurchase('upgrade');
       engineRef.current?.syncSaveState(updated);
       return updated;
     });
@@ -267,6 +506,15 @@ export default function App() {
     const car = CAR_CATALOG.find((c) => c.id === carId);
     if (!car) return;
 
+    const toastT = getLocale(saveState.language).toasts;
+    const carInfo = getCarInfo(carId, saveState.language);
+    const alreadyOwned = saveState.unlockedCars.includes(carId);
+    if (alreadyOwned && saveState.selectedCar !== carId) {
+      pushToast(toastT.chassisSelected, `${carInfo.name} — ${toastT.readyForCombat}`, 'emerald');
+    } else if (!alreadyOwned && saveState.cash >= car.price) {
+      pushToast(toastT.newVehicleUnlocked, `${carInfo.name} — ${toastT.addedToGarage}`, 'amber');
+    }
+
     setSaveState((prev) => {
       const owned = prev.unlockedCars.includes(carId);
       const sigWeapon = car.defaultFrontWeapon;
@@ -275,6 +523,9 @@ export default function App() {
         : [...prev.unlockedFrontWeapons, sigWeapon];
 
       if (owned) {
+        if (prev.selectedCar !== carId) {
+          soundEngine.playUiClick();
+        }
         const updated: SaveState = {
           ...prev,
           selectedCar: carId,
@@ -293,7 +544,7 @@ export default function App() {
         selectedFrontWeapon: sigWeapon,
         unlockedFrontWeapons: nextFrontWeapons,
       };
-      soundEngine.playPickup();
+      soundEngine.playGaragePurchase('major');
       engineRef.current?.syncSaveState(updated);
       return updated;
     });
@@ -304,9 +555,21 @@ export default function App() {
     const fw = FRONT_WEAPONS.find((w) => w.id === weaponId);
     if (!fw) return;
 
+    const toastT = getLocale(saveState.language).toasts;
+    const fwInfo = getFrontWeaponInfo(weaponId, saveState.language);
+    const alreadyOwned = saveState.unlockedFrontWeapons.includes(weaponId);
+    if (alreadyOwned && saveState.selectedFrontWeapon !== weaponId) {
+      pushToast(toastT.primaryEquipped, fwInfo.name, 'cyan');
+    } else if (!alreadyOwned && saveState.cash >= fw.price) {
+      pushToast(toastT.ordnancePurchased, `${fwInfo.name} — ${toastT.mounted}`, 'amber');
+    }
+
     setSaveState((prev) => {
       const owned = prev.unlockedFrontWeapons.includes(weaponId);
       if (owned) {
+        if (prev.selectedFrontWeapon !== weaponId) {
+          soundEngine.playUiClick();
+        }
         const updated: SaveState = { ...prev, selectedFrontWeapon: weaponId };
         engineRef.current?.syncSaveState(updated);
         return updated;
@@ -318,7 +581,7 @@ export default function App() {
         selectedFrontWeapon: weaponId,
         unlockedFrontWeapons: [...prev.unlockedFrontWeapons, weaponId],
       };
-      soundEngine.playPickup();
+      soundEngine.playGaragePurchase('major');
       engineRef.current?.syncSaveState(updated);
       return updated;
     });
@@ -329,9 +592,21 @@ export default function App() {
     const rw = REAR_WEAPONS.find((w) => w.id === weaponId);
     if (!rw) return;
 
+    const toastT = getLocale(saveState.language).toasts;
+    const rwInfo = getRearWeaponInfo(weaponId, saveState.language);
+    const alreadyOwned = saveState.unlockedRearWeapons.includes(weaponId);
+    if (alreadyOwned && saveState.selectedRearWeapon !== weaponId) {
+      pushToast(toastT.rearTrapEquipped, rwInfo.name, 'cyan');
+    } else if (!alreadyOwned && saveState.cash >= rw.price) {
+      pushToast(toastT.trapPurchased, `${rwInfo.name} — ${toastT.armed}`, 'amber');
+    }
+
     setSaveState((prev) => {
       const owned = prev.unlockedRearWeapons.includes(weaponId);
       if (owned) {
+        if (prev.selectedRearWeapon !== weaponId) {
+          soundEngine.playUiClick();
+        }
         const updated: SaveState = { ...prev, selectedRearWeapon: weaponId };
         engineRef.current?.syncSaveState(updated);
         return updated;
@@ -343,7 +618,7 @@ export default function App() {
         selectedRearWeapon: weaponId,
         unlockedRearWeapons: [...prev.unlockedRearWeapons, weaponId],
       };
-      soundEngine.playPickup();
+      soundEngine.playGaragePurchase('major');
       engineRef.current?.syncSaveState(updated);
       return updated;
     });
@@ -354,9 +629,21 @@ export default function App() {
     const opt = PAINT_OPTIONS.find((p) => p.id === paintId);
     if (!opt) return;
 
+    const toastT = getLocale(saveState.language).toasts;
+    const pName = getPaintName(paintId, saveState.language);
+    const alreadyOwned = saveState.unlockedPaints.includes(paintId);
+    if (!alreadyOwned && saveState.cash >= opt.price) {
+      pushToast(toastT.liveryUnlocked, pName, 'emerald');
+    } else if (alreadyOwned && saveState.selectedPaint !== paintId) {
+      pushToast(toastT.coatingApplied, pName, 'cyan');
+    }
+
     setSaveState((prev) => {
       const owned = prev.unlockedPaints.includes(paintId);
       if (owned) {
+        if (prev.selectedPaint !== paintId) {
+          soundEngine.playUiClick();
+        }
         const updated: SaveState = { ...prev, selectedPaint: paintId };
         engineRef.current?.syncSaveState(updated);
         return updated;
@@ -368,7 +655,7 @@ export default function App() {
         selectedPaint: paintId,
         unlockedPaints: [...prev.unlockedPaints, paintId],
       };
-      soundEngine.playPickup();
+      soundEngine.playGaragePurchase('upgrade');
       engineRef.current?.syncSaveState(updated);
       return updated;
     });
@@ -379,9 +666,19 @@ export default function App() {
     const pl = PLANETS.find((p) => p.id === planetId);
     if (!pl) return;
 
+    const toastT = getLocale(saveState.language).toasts;
+    const pInfo = getPlanetInfo(planetId, saveState.language);
+    const alreadyUnlocked = saveState.unlockedPlanets.includes(planetId);
+    if (!alreadyUnlocked && saveState.cash >= pl.unlockPrice) {
+      pushToast(toastT.circuitUnlocked, `${pInfo.name} — ${toastT.championshipOpen}`, 'amber');
+    }
+
     setSaveState((prev) => {
       const owned = prev.unlockedPlanets.includes(planetId);
       if (owned) {
+        if (prev.selectedPlanet !== planetId) {
+          soundEngine.playUiClick();
+        }
         const updated: SaveState = { ...prev, selectedPlanet: planetId };
         engineRef.current?.syncSaveState(updated);
         return updated;
@@ -393,7 +690,7 @@ export default function App() {
         selectedPlanet: planetId,
         unlockedPlanets: [...prev.unlockedPlanets, planetId],
       };
-      soundEngine.playPickup();
+      soundEngine.playGaragePurchase('major');
       engineRef.current?.syncSaveState(updated);
       return updated;
     });
@@ -403,26 +700,94 @@ export default function App() {
     <main className="relative w-screen h-screen overflow-hidden bg-slate-950">
       <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
 
-      {hud.phase === 'title' && (
+      {/* LEVEL 1: TITLE SCREEN / ATTRACT MODE */}
+      {activeScreen === 'title' && hud.phase === 'title' && (
         <TitleScreen
           saveState={saveState}
           muted={muted}
           musicTrackIdx={hud.musicTrackIdx ?? musicTrackIdx}
-          onStartRace={handleStartRace}
-          onOpenShop={handleOpenShop}
-          onSelectOrBuyPlanet={handleSelectOrBuyPlanet}
-          onSelectOrBuyCar={handleSelectOrBuyCar}
-          onSelectOrBuyPaint={handleSelectOrBuyPaint}
+          onOpenCareerMap={() => navigateTo('galaxy_map')}
+          onQuickRace={handleStartRace}
+          onOpenGarage={handleOpenGarage}
+          onOpenSettings={() => navigateTo('settings')}
           onToggleMute={handleToggleMute}
           onCycleMusic={handleCycleMusic}
         />
       )}
 
-      {hud.phase === 'playing' && (
+      {/* LEVEL 2: COSMIC PLANETARY CAREER HUB (ANIMATED 3D PLANETS) */}
+      {activeScreen === 'galaxy_map' && (
+        <GalaxyPlanetsScreen
+          saveState={saveState}
+          onBack={handleGoBack}
+          onOpenGarage={handleOpenGarage}
+          onEnterTerraSectors={() => navigateTo('career_map')}
+        />
+      )}
+
+      {/* LEVEL 3: TERRA PRIME TRACK SECTORS & DIVISIONS */}
+      {activeScreen === 'career_map' && (
+        <CareerMapScreen
+          saveState={saveState}
+          onBack={handleGoBack}
+          onOpenGarage={handleOpenGarage}
+          onSelectPlanetForBriefing={(planetId) => {
+            handleSelectOrBuyPlanet(planetId);
+            navigateTo('briefing');
+          }}
+          onUnlockPlanet={(planetId) => {
+            handleSelectOrBuyPlanet(planetId);
+          }}
+        />
+      )}
+
+      {/* LEVEL 3: PRE-RACE BRIEFING & CONTRACTS */}
+      {activeScreen === 'briefing' && (
+        <RaceBriefingScreen
+          saveState={saveState}
+          onBack={handleGoBack}
+          onOpenGarage={handleOpenGarage}
+          onSelectContract={handleSelectContract}
+          onLaunchRace={handleStartRace}
+        />
+      )}
+
+      {/* PILOT PROFILE & SETTINGS */}
+      {activeScreen === 'settings' && (
+        <PilotSettingsModal
+          saveState={saveState}
+          muted={muted}
+          musicTrackIdx={hud.musicTrackIdx ?? musicTrackIdx}
+          onUpdatePilotName={handleUpdatePilotName}
+          onChangeLanguage={handleChangeLanguage}
+          onToggleMute={handleToggleMute}
+          onCycleMusic={handleCycleMusic}
+          onBack={handleGoBack}
+        />
+      )}
+
+      {/* LEVEL 4: FULL-SCREEN 3-TIER GARAGE / DEALERSHIP & ARMORY */}
+      {(activeScreen === 'garage' || hud.phase === 'shop') && (
+        <GarageModal
+          saveState={saveState}
+          onBuyUpgrade={handleBuyUpgrade}
+          onSelectOrBuyCar={handleSelectOrBuyCar}
+          onSelectOrBuyFrontWeapon={handleSelectOrBuyFrontWeapon}
+          onSelectOrBuyRearWeapon={handleSelectOrBuyRearWeapon}
+          onSelectOrBuyPaint={handleSelectOrBuyPaint}
+          onSelectOrBuyPlanet={handleSelectOrBuyPlanet}
+          onClose={handleCloseGarage}
+        />
+      )}
+
+      {/* LEVEL 5: COMBAT HUD + TACTICAL PAUSE */}
+      {hud.phase === 'playing' && activeScreen !== 'garage' && (
         <GameHud
           hud={hud}
           muted={muted}
-          onOpenShop={handleOpenShop}
+          language={saveState.language}
+          selectedContract={saveState.selectedContract}
+          onOpenShop={handleOpenGarage}
           onPause={handlePause}
           onToggleMute={handleToggleMute}
           onCycleMusic={handleCycleMusic}
@@ -435,27 +800,75 @@ export default function App() {
         />
       )}
 
-      {hud.phase === 'shop' && (
-        <GarageModal
-          saveState={saveState}
-          onBuyUpgrade={handleBuyUpgrade}
-          onSelectOrBuyCar={handleSelectOrBuyCar}
-          onSelectOrBuyFrontWeapon={handleSelectOrBuyFrontWeapon}
-          onSelectOrBuyRearWeapon={handleSelectOrBuyRearWeapon}
-          onSelectOrBuyPaint={handleSelectOrBuyPaint}
-          onSelectOrBuyPlanet={handleSelectOrBuyPlanet}
-          onClose={handleCloseShop}
+      {hud.phase === 'paused' && activeScreen !== 'garage' && (
+        <PauseModal
+          hud={hud}
+          muted={muted}
+          language={saveState.language}
+          selectedContract={saveState.selectedContract}
+          onResume={handleResume}
+          onRestart={handleStartRace}
+          onOpenShop={handleOpenGarage}
+          onCycleMusic={handleCycleMusic}
+          onToggleMute={handleToggleMute}
+          onReturnToBriefing={handleReturnToBriefing}
+          onQuitToTitle={handleQuitToTitle}
         />
       )}
 
-      {(hud.phase === 'paused' || hud.phase === 'raceFinish') && (
-        <OutcomeModal
+      {/* LEVEL 6: 3-STEP POST-RACE CASCADE */}
+      {hud.phase === 'raceFinish' && activeScreen === 'post_race' && (
+        <PostRaceCascade
           hud={hud}
-          onResume={hud.phase === 'paused' ? handleResume : undefined}
-          onRematch={handleStartRace}
-          onOpenShop={handleOpenShop}
+          saveState={saveState}
+          raceContract={lastSettlement.contract}
+          contractPassed={lastSettlement.passed}
+          contractBonus={lastSettlement.bonus}
+          onNextRace={handleStartRace}
+          onOpenGarage={handleOpenGarage}
+          onOpenCareerMap={() => {
+            syncCashFromEngine();
+            engineRef.current?.setPhase('title');
+            replaceStack(['title', 'galaxy_map', 'career_map']);
+          }}
           onQuitToTitle={handleQuitToTitle}
         />
+      )}
+
+      {/* Top-Right Tactical Toast Notifications */}
+      {toasts.length > 0 && (
+        <div className="fixed top-20 right-4 z-[80] flex flex-col gap-2 pointer-events-none max-w-xs w-full">
+          {toasts.map((toast) => {
+            const borderCls =
+              toast.tone === 'amber'
+                ? 'border-amber-400/75 text-amber-300'
+                : toast.tone === 'emerald'
+                ? 'border-emerald-400/75 text-emerald-300'
+                : 'border-cyan-400/75 text-cyan-300';
+            return (
+              <div
+                key={toast.id}
+                className={`cyber-chamfer-sm bg-slate-950/95 border px-4 py-2.5 shadow-2xl animate-toast-in flex items-center gap-3 ${borderCls}`}
+              >
+                {toast.tone === 'amber' ? (
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                ) : toast.tone === 'emerald' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Wrench className="w-4 h-4 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <div className="font-display text-xs font-bold uppercase tracking-wider truncate">
+                    {toast.title}
+                  </div>
+                  <div className="text-[11px] font-mono-tabular text-slate-300 truncate">
+                    {toast.detail}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
     </main>
   );

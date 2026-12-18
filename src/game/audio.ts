@@ -37,6 +37,62 @@ export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
     name: 'Powerful Metal Action',
     src: '/assets/aistudio/strawberry_candy-action-music-powerful-metal-651391_df51d3f8.mp3',
   },
+  {
+    name: 'Thrash Metal',
+    src: '/assets/aistudio/alex-morgan-thrash-metal-591343_db4e3a7b.mp3',
+  },
+  {
+    name: 'Sport Intense Metal',
+    src: '/assets/aistudio/strawberry_candy-sport-intense-metal-fast-and-strong-622134_47ca495f.mp3',
+  },
+  {
+    name: 'Burning Up Heavy Metal',
+    src: '/assets/aistudio/strawberry_candy-action-heavy-metal-burning-up-640297_0cf87018.mp3',
+  },
+  {
+    name: 'Angry Maiden Nu-Metal',
+    src: '/assets/aistudio/nickpanek-angry-maiden-nu-metal-flute-instrumental-391312_a51d1e19.mp3',
+  },
+  {
+    name: 'Blood Ascendant Metal',
+    src: '/assets/aistudio/davidjbarrios-epic-boss-battle-instrumental-metal-quotblood-ascendantquot-515739_ba063d70.mp3',
+  },
+  {
+    name: 'Coffee First Grunge Metal',
+    src: '/assets/aistudio/nickpanek-coffee-first-heavy-grunge-metal-instrumental-391308_deb6f515.mp3',
+  },
+  {
+    name: 'Affliction Heavy Metal',
+    src: '/assets/aistudio/strawberry_candy-intense-heavy-metal-affliction-582060_9e47f9ac.mp3',
+  },
+  {
+    name: 'Alternative Metal Macfly',
+    src: '/assets/aistudio/williamsmyname-altenative-metal-macfly-588662_f6384a1c.mp3',
+  },
+  {
+    name: 'Epic Metal Trailer',
+    src: '/assets/aistudio/alec_koff-epic-metal-trailer-484518_3664443f.mp3',
+  },
+  {
+    name: 'Biker Metal',
+    src: '/assets/aistudio/the_mountain-biker-metal-158055_0f880da4.mp3',
+  },
+  {
+    name: 'Metal Dark Matter',
+    src: '/assets/aistudio/alexgrohl-metal-dark-matter-111451_ad975a03.mp3',
+  },
+  {
+    name: 'Industrial Metal',
+    src: '/assets/aistudio/mrclaps-industrial-487142_0a5c978c.mp3',
+  },
+  {
+    name: 'Epic Cyber Rock Industrial',
+    src: '/assets/aistudio/alec_koff-epic-cyber-rock-industrial-metal-493403_f3af65d5.mp3',
+  },
+  {
+    name: 'Heavy Industrial Metal',
+    src: '/assets/aistudio/331music-industrial-metal-603036_210a9e6c.mp3',
+  },
 ];
 
 const MENU_TRACK_IDX = -1;
@@ -63,6 +119,10 @@ const LASER_SFX_SRC = '/assets/aistudio/dragon-studio-laser-sfx-570449_8d713ea7.
 const POWER_UP_SFX_SRC = '/assets/aistudio/ribhavagrawal-power-up-type-1-230548_6d7189f5.mp3';
 const BOMB_COUNTDOWN_SFX_SRC = '/assets/aistudio/freesound_community-bomb-countdown-beeps-6868_d6cbbdae.mp3';
 const LOCK_ON_WARNING_SFX_SRC = '/assets/aistudio/freesound_community-beep-warning-6387_d545b67d.mp3';
+const RACE_START_BEEPS_SFX_SRC = '/assets/aistudio/transcendedlifting-race-start-beeps-125125_7eb950fb.mp3';
+const FINISH_VICTORY_SFX_SRC = '/assets/aistudio/floraphonic-level-up-bonus-sequence-1-186890_c60e13fd.mp3';
+const CASH_UPGRADE_SFX_SRC = '/assets/aistudio/freesound_community-cash-register-fake-88639_f67007f3.mp3';
+const CASH_MAJOR_SFX_SRC = '/assets/aistudio/vadim_makes_sound-retro-cash-register-ka-ching-with-coin-drawer-1-546555_9cfdecb0.mp3';
 
 interface CarEngineSampleSpec {
   url: string;
@@ -192,12 +252,14 @@ class RockAudioEngine {
   private initialized = false;
   private sfxMuted = false;
   private musicMuted = false;
+  private sfxVolumeScale = 1.0;
+  private musicVolumeScale = 1.0;
   private musicActive = false;
   private pendingPlay = false;
   private gestureBound = false;
   private currentTrack = MENU_TRACK_IDX;
   private userPickedRaceTrack = false;
-  private racePlaylistCursor = 5; // Start with newly added metal track, then rotate through all race tracks
+  private racePlaylistCursor = 17; // Start with newly added metal tracks, then rotate through all race tracks
 
   // Sample-based Realistic SFX & Engine Buffers
   private missileFireBuffer: AudioBuffer | null = null;
@@ -220,8 +282,13 @@ class RockAudioEngine {
   private powerUpBuffer: AudioBuffer | null = null;
   private bombCountdownBuffer: AudioBuffer | null = null;
   private lockOnWarningBuffer: AudioBuffer | null = null;
+  private raceStartBeepsBuffer: AudioBuffer | null = null;
+  private finishVictoryBuffer: AudioBuffer | null = null;
+  private cashUpgradeBuffer: AudioBuffer | null = null;
+  private cashMajorBuffer: AudioBuffer | null = null;
   private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
   private activeBombCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
+  private activeCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private sfxPreloadStarted = false;
 
   // Cooldowns to prevent overlapping impact spam
@@ -270,7 +337,7 @@ class RockAudioEngine {
         const audio = new Audio(MENU_MUSIC_TRACK.src);
         audio.loop = true;
         audio.preload = 'auto';
-        audio.volume = MUSIC_VOLUME;
+        audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
         audio.muted = this.musicMuted;
         this.menuAudio = audio;
       }
@@ -282,7 +349,7 @@ class RockAudioEngine {
       const audio = new Audio(RACE_MUSIC_TRACKS[norm].src);
       audio.loop = false;
       audio.preload = 'auto';
-      audio.volume = MUSIC_VOLUME;
+      audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
       audio.muted = this.musicMuted;
       audio.addEventListener('ended', () => {
         if (this.musicActive && this.currentTrack === norm) {
@@ -298,7 +365,7 @@ class RockAudioEngine {
     const audio = this.activeAudio;
     if (!audio || !this.musicActive) return;
 
-    audio.volume = MUSIC_VOLUME;
+    audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
     audio.muted = this.musicMuted;
 
     const playPromise = audio.play();
@@ -478,7 +545,7 @@ class RockAudioEngine {
     this.compressor = comp;
 
     const sfx = ctx.createGain();
-    sfx.gain.value = this.sfxMuted ? 0 : SFX_VOLUME;
+    sfx.gain.value = this.sfxMuted ? 0 : SFX_VOLUME * this.sfxVolumeScale;
     sfx.connect(comp);
     this.sfxGain = sfx;
 
@@ -713,6 +780,12 @@ class RockAudioEngine {
   private async preloadSampleSfx(ctx: AudioContext): Promise<void> {
     if (this.sfxPreloadStarted) return;
     this.sfxPreloadStarted = true;
+    // Decode start countdown beeps immediately without waiting on larger engine/explosion assets
+    void this.loadAudioBuffer(ctx, RACE_START_BEEPS_SFX_SRC).then((buf) => {
+      if (buf && this.ctx === ctx) {
+        this.raceStartBeepsBuffer = buf;
+      }
+    });
     const carIds = Object.keys(CAR_ENGINE_SPECS) as CarId[];
 
     const [
@@ -734,6 +807,9 @@ class RockAudioEngine {
       powerUpBuf,
       bombCountdownBuf,
       lockOnWarningBuf,
+      finishVictoryBuf,
+      cashUpgradeBuf,
+      cashMajorBuf,
       ...carRawBufs
     ] = await Promise.all([
       this.loadAudioBuffer(ctx, MISSILE_FIRE_SFX_SRC),
@@ -754,6 +830,9 @@ class RockAudioEngine {
       this.loadAudioBuffer(ctx, POWER_UP_SFX_SRC),
       this.loadAudioBuffer(ctx, BOMB_COUNTDOWN_SFX_SRC),
       this.loadAudioBuffer(ctx, LOCK_ON_WARNING_SFX_SRC),
+      this.loadAudioBuffer(ctx, FINISH_VICTORY_SFX_SRC),
+      this.loadAudioBuffer(ctx, CASH_UPGRADE_SFX_SRC),
+      this.loadAudioBuffer(ctx, CASH_MAJOR_SFX_SRC),
       this.loadAudioBuffer(ctx, METAL_SCRAPE_SFX_SRC),
       ...carIds.map((id) => this.loadAudioBuffer(ctx, CAR_ENGINE_SPECS[id].url)),
     ]);
@@ -774,6 +853,9 @@ class RockAudioEngine {
     this.powerUpBuffer = powerUpBuf;
     this.bombCountdownBuffer = bombCountdownBuf;
     this.lockOnWarningBuffer = lockOnWarningBuf;
+    this.finishVictoryBuffer = finishVictoryBuf;
+    this.cashUpgradeBuffer = cashUpgradeBuf;
+    this.cashMajorBuffer = cashMajorBuf;
     const scrapeBuf = carRawBufs.shift() ?? null;
     if (scrapeBuf) {
       this.metalScrapeLoopBuffer = this.makeSeamlessLoopBuffer(ctx, scrapeBuf, 0.22, 3.15, 0.09);
@@ -900,12 +982,41 @@ class RockAudioEngine {
     return this.sfxMuted && this.musicMuted;
   }
 
+  public getMusicVolume(): number {
+    return this.musicVolumeScale;
+  }
+
+  public getSfxVolume(): number {
+    return this.sfxVolumeScale;
+  }
+
+  public setMusicVolume(scale: number): void {
+    this.musicVolumeScale = Math.max(0, Math.min(1, scale));
+    const vol = MUSIC_VOLUME * this.musicVolumeScale;
+    if (this.menuAudio) this.menuAudio.volume = vol;
+    this.raceAudios.forEach((a) => {
+      if (a) a.volume = vol;
+    });
+    if (this.activeAudio) this.activeAudio.volume = vol;
+  }
+
+  public setSfxVolume(scale: number): void {
+    this.sfxVolumeScale = Math.max(0, Math.min(1, scale));
+    if (this.ctx && !this.sfxMuted) {
+      this.sfxGain?.gain.setTargetAtTime(SFX_VOLUME * this.sfxVolumeScale, this.ctx.currentTime, 0.04);
+    }
+  }
+
   public toggleMuteAll(): boolean {
     const next = !(this.sfxMuted && this.musicMuted);
     this.sfxMuted = next;
     this.musicMuted = next;
     if (this.ctx) {
-      this.sfxGain?.gain.setTargetAtTime(next ? 0 : SFX_VOLUME, this.ctx.currentTime, 0.04);
+      this.sfxGain?.gain.setTargetAtTime(
+        next ? 0 : SFX_VOLUME * this.sfxVolumeScale,
+        this.ctx.currentTime,
+        0.04,
+      );
     }
     if (this.menuAudio) this.menuAudio.muted = next;
     this.raceAudios.forEach((a) => {
@@ -1894,7 +2005,31 @@ class RockAudioEngine {
       return;
     }
 
-    // Cash crate metallic chime
+    // Cash crate pickup: snappy cash-register ka-ching (trimmed past initial 80ms silence)
+    if (this.cashUpgradeBuffer) {
+      const buf = this.cashUpgradeBuffer;
+      const offset = Math.min(0.08, Math.max(0, buf.duration - 0.3));
+      const dur = Math.max(0.25, buf.duration - offset);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.setValueAtTime(0.99 + Math.random() * 0.06, now);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.78, now);
+
+      src.connect(g);
+      g.connect(this.sfxGain);
+      if (this.reverbSend) {
+        const rs = this.ctx.createGain();
+        rs.gain.value = 0.14;
+        g.connect(rs);
+        rs.connect(this.reverbSend);
+      }
+      src.start(now, offset, dur);
+      return;
+    }
+
+    // Fallback metallic chime while sample is decoding
     [659.25, 987.77].forEach((freq, idx) => {
       if (!this.ctx || !this.sfxGain) return;
       const osc = this.ctx.createOscillator();
@@ -1912,12 +2047,117 @@ class RockAudioEngine {
     });
   }
 
-  // Motorsports Starting-Gantry Traffic Light Horn (Red Lights -> Green GO Airhorn!)
-  public playCountdownBeep(finalGo: boolean): void {
+  // Garage & Dealership Purchase SFX:
+  // 'major' -> Retro cash register with coin drawer (cars, weapons, planets)
+  // 'upgrade' -> Snappy cash-register ka-ching (tuning upgrades, paints)
+  public playGaragePurchase(tier: 'upgrade' | 'major' = 'upgrade'): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
 
-    // Relay mechanical clack
+    if (tier === 'major' && this.cashMajorBuffer) {
+      if (this.playSampleBuffer(this.cashMajorBuffer, 0.86, 1.0, 0.16)) {
+        return;
+      }
+    }
+
+    if (this.cashUpgradeBuffer) {
+      const buf = this.cashUpgradeBuffer;
+      const offset = Math.min(0.08, Math.max(0, buf.duration - 0.3));
+      const dur = Math.max(0.25, buf.duration - offset);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.setValueAtTime(tier === 'major' ? 0.96 : 1.02, now);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.84, now);
+
+      src.connect(g);
+      g.connect(this.sfxGain);
+      if (this.reverbSend) {
+        const rs = this.ctx.createGain();
+        rs.gain.value = 0.15;
+        g.connect(rs);
+        rs.connect(this.reverbSend);
+      }
+      src.start(now, offset, dur);
+      return;
+    }
+
+    this.playPickup('cash');
+  }
+
+  // Crisp mechanical click for Garage tabs, inspecting, and equipping owned items
+  public playUiClick(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+
+    this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.022, 'bandpass', 2400, 1400, 2.2, 0.16, 0.06);
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(680, now);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 0.032);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.04);
+  }
+
+  // Motorsports Starting-Gantry Traffic Light Countdown (3-2-1-GO)
+  public playCountdownBeep(finalGo: boolean, step?: number): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+
+    if (this.raceStartBeepsBuffer) {
+      const buf = this.raceStartBeepsBuffer;
+      let offset = 2.0;
+      let dur = 0.62;
+      if (finalGo || step === 0) {
+        offset = Math.min(3.0, Math.max(0, buf.duration - 0.5));
+        dur = Math.max(0.45, buf.duration - offset);
+      } else if (step === 3) {
+        offset = 0.0;
+        dur = Math.min(0.62, buf.duration);
+      } else if (step === 2) {
+        offset = Math.min(1.0, Math.max(0, buf.duration - 0.62));
+        dur = Math.min(0.62, Math.max(0.25, buf.duration - offset));
+      } else {
+        offset = Math.min(2.0, Math.max(0, buf.duration - 0.62));
+        dur = Math.min(0.62, Math.max(0.25, buf.duration - offset));
+      }
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+
+      const g = this.ctx.createGain();
+      const level = finalGo ? 0.72 : 0.62;
+      const fadeStart = Math.max(0.05, dur - 0.025);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(level, now + 0.008);
+      g.gain.setValueAtTime(level, now + fadeStart);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      src.connect(g);
+      g.connect(this.sfxGain);
+      if (this.reverbSend) {
+        const rs = this.ctx.createGain();
+        rs.gain.value = 0.12;
+        g.connect(rs);
+        rs.connect(this.reverbSend);
+      }
+
+      this.activeCountdownSrcs.add(src);
+      src.onended = () => {
+        this.activeCountdownSrcs.delete(src);
+      };
+      src.start(now, offset, dur);
+      return;
+    }
+
+    // Relay mechanical clack + synth fallback while sample buffer is decoding
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.025, 'highpass', 2000, 1200, 1.5, 0.18, 0.1);
 
     const freqs = finalGo ? [523.25, 659.25, 783.99] : [329.63, 493.88];
@@ -1948,8 +2188,29 @@ class RockAudioEngine {
     });
   }
 
+  public stopCountdownBeeps(): void {
+    for (const src of this.activeCountdownSrcs) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.activeCountdownSrcs.clear();
+  }
+
   public playFinishFanfare(won: boolean): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+
+    if (this.finishVictoryBuffer) {
+      const rate = won ? 1.0 : 0.92;
+      const level = won ? 0.9 : 0.72;
+      if (this.playSampleBuffer(this.finishVictoryBuffer, level, rate, 0.22)) {
+        return;
+      }
+    }
+
     const now = this.ctx.currentTime;
     const notes = won ? [523.25, 659.25, 783.99, 1046.5] : [392.0, 349.23, 311.13];
 
@@ -2154,7 +2415,7 @@ class RockAudioEngine {
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.26, 'bandpass', 2400, 720, 2.6, 0.34, 0.35, true);
   }
 
-  public announce(text: string, priority = false): void {
+  public announce(text: string, priority = false, lang: 'en' | 'uk' = 'en'): void {
     if (this.sfxMuted) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const nowMs = performance.now();
@@ -2165,6 +2426,7 @@ class RockAudioEngine {
       if (priority) synth.cancel();
       else if (synth.speaking) return;
       const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = lang === 'uk' ? 'uk-UA' : 'en-US';
       utter.rate = 1.18;
       utter.pitch = 0.95;
       utter.volume = 0.72;
@@ -2234,9 +2496,14 @@ class RockAudioEngine {
     this.trapDropBuffer = null;
     this.laserBuffer = null;
     this.stopBombCountdowns();
+    this.stopCountdownBeeps();
     this.powerUpBuffer = null;
     this.bombCountdownBuffer = null;
     this.lockOnWarningBuffer = null;
+    this.raceStartBeepsBuffer = null;
+    this.finishVictoryBuffer = null;
+    this.cashUpgradeBuffer = null;
+    this.cashMajorBuffer = null;
     this.carEngineLoopBuffers = {};
   }
 }

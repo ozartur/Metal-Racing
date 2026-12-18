@@ -1,0 +1,355 @@
+import React, { useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Globe,
+  Lock,
+  ShieldAlert,
+  Skull,
+  Trophy,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { soundEngine } from '../game/audio';
+import { getCarInfo, getDivisionInfo, getLocale, getPlanetInfo } from '../game/i18n';
+import { getPlanetTrackPreview } from '../game/track';
+import { PLANETS, PlanetConfig, PlanetId, SaveState } from '../game/types';
+
+interface CareerMapScreenProps {
+  saveState: SaveState;
+  onBack: () => void;
+  onOpenGarage: () => void;
+  onSelectPlanetForBriefing: (planetId: PlanetId) => void;
+  onUnlockPlanet: (planetId: PlanetId) => void;
+}
+
+export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
+  saveState,
+  onBack,
+  onOpenGarage,
+  onSelectPlanetForBriefing,
+  onUnlockPlanet,
+}) => {
+  const [unlockTarget, setUnlockTarget] = useState<PlanetConfig | null>(null);
+  const lang = saveState.language;
+  const t = getLocale(lang).careerMap;
+  const activeCar = getCarInfo(saveState.selectedCar, lang);
+
+  const totalGoldMedals = Object.values(saveState.planetProgress).reduce(
+    (sum, p) => sum + (p.wins > 0 ? 1 : 0),
+    0,
+  );
+
+  return (
+    <div className="fixed inset-0 z-30 flex flex-col justify-between p-4 md:p-6 bg-slate-950/78 backdrop-blur-sm tactical-scanlines animate-layer-in">
+      {/* Top Navigation Bar */}
+      <header className="flex flex-wrap items-center justify-between gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-amber-500 px-5 py-3 shadow-2xl">
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              soundEngine.playUiClick();
+              onBack();
+            }}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/70 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer cyber-btn-slant whitespace-nowrap"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span>{t.back}</span>
+          </button>
+
+          <div>
+            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.2em] text-cyan-300">
+              {t.levelLabel}
+            </div>
+            <h1 className="font-display text-lg md:text-2xl font-bold uppercase text-white leading-tight">
+              {t.heading}
+            </h1>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-4">
+          <div className="hidden sm:flex items-center gap-3 text-xs font-mono-tabular">
+            <span className="text-amber-300 font-bold flex items-center gap-1.5">
+              <Trophy className="w-3.5 h-3.5" />
+              {totalGoldMedals}/{PLANETS.length} {t.sectorsWon}
+            </span>
+            <span className="text-slate-600">/</span>
+            <span className="text-emerald-400 font-extrabold text-sm">
+              ${saveState.cash.toLocaleString()}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              soundEngine.playUiClick();
+              onOpenGarage();
+            }}
+            className="flex items-center gap-1.5 px-4 py-2 cyber-btn-slant bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-400/50 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Wrench className="w-3.5 h-3.5" />
+            <span>{t.garage}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Center Sector Map Nodes */}
+      <div className="my-auto py-4 overflow-y-auto tactical-scroll">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+          {PLANETS.map((planet, idx) => {
+            const pInfo = getPlanetInfo(planet.id, lang);
+            const divInfo = getDivisionInfo(planet.id, lang);
+            const unlocked = saveState.unlockedPlanets.includes(planet.id);
+            const selected = saveState.selectedPlanet === planet.id;
+            const prog = saveState.planetProgress[planet.id] ?? {
+              wins: 0,
+              bestPlace: null,
+              races: 0,
+            };
+            const preview = getPlanetTrackPreview(planet.id);
+            const strokeHex = `#${planet.accentHex.toString(16).padStart(6, '0')}`;
+            const goldTarget = Math.min(3, prog.wins);
+
+            return (
+              <div
+                key={planet.id}
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  if (unlocked) {
+                    onSelectPlanetForBriefing(planet.id);
+                  } else {
+                    setUnlockTarget(planet);
+                  }
+                }}
+                className={`cyber-panel flex flex-col justify-between transition-all cursor-pointer group ${
+                  selected
+                    ? 'ring-1 ring-amber-400/80'
+                    : unlocked
+                    ? 'hover:-translate-y-1'
+                    : 'opacity-90 hover:opacity-100'
+                }`}
+              >
+                <div
+                  className={`h-1.5 w-full ${
+                    unlocked ? 'hazard-stripes' : 'bg-slate-800'
+                  }`}
+                />
+
+                <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-[0.18em] mb-1.5">
+                      <span className="text-cyan-300 font-bold">{divInfo.division}</span>
+                      <span className="text-slate-400">0{idx + 1} / 0{PLANETS.length}</span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <h2 className="font-display text-2xl font-bold text-white uppercase">
+                        {pInfo.name}
+                      </h2>
+                      {!unlocked ? (
+                        <Lock className="w-5 h-5 text-amber-400 shrink-0" />
+                      ) : prog.wins > 0 ? (
+                        <span className="flex items-center gap-1 text-xs font-mono-tabular font-bold text-amber-300">
+                          <Trophy className="w-4 h-4" />
+                          {goldTarget}/3 {t.gold}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <p className="text-xs text-slate-300 leading-relaxed mb-4">
+                      {pInfo.subtitle}
+                    </p>
+
+                    {/* Track Hologram Box */}
+                    <div className="relative h-32 w-full bg-slate-950/90 border border-white/12 p-3 mb-4 flex items-center justify-center">
+                      <svg viewBox="0 0 100 64" className="w-full h-full">
+                        <path
+                          d={preview.path}
+                          fill="none"
+                          stroke="#1e293b"
+                          strokeWidth="7.5"
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d={preview.path}
+                          fill="none"
+                          stroke={unlocked ? strokeHex : '#64748b'}
+                          strokeWidth="2.8"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                      <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400">
+                        <span>{t.alt} {preview.minAlt}m..+{preview.maxAlt}m</span>
+                        <span>{preview.ramps} {t.jumpRamps}</span>
+                      </div>
+                    </div>
+
+                    {/* Sector Intel */}
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-mono-tabular text-[11px]">{t.threatLevel}</span>
+                        <div className="flex gap-1">
+                          {Array.from({ length: 5 }).map((_, i) => (
+                            <span
+                              key={i}
+                              className={`w-3.5 h-2 cyber-btn-slant ${
+                                i < divInfo.threatLevel ? 'bg-rose-500' : 'bg-slate-800'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-mono-tabular text-[11px] flex items-center gap-1">
+                          <Skull className="w-3.5 h-3.5 text-rose-400" />
+                          {t.sectorAce}
+                        </span>
+                        <span className="font-display font-bold text-rose-300 uppercase">
+                          {divInfo.bossName}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-mono-tabular text-[11px]">
+                          {t.firstPlacePurse}
+                        </span>
+                        <span className="font-mono-tabular font-extrabold text-emerald-400">
+                          ${planet.prizeTable[0].toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div className="flex items-start gap-1.5 pt-2 border-t border-white/10 text-[11px] text-slate-400">
+                        <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        <span>{divInfo.hazardNote}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`w-full py-3 font-display text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                      unlocked
+                        ? 'btn-launch'
+                        : saveState.cash >= planet.unlockPrice
+                        ? 'cyber-btn-slant bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+                        : 'cyber-btn-slant bg-slate-800 text-slate-400 border border-white/10'
+                    }`}
+                  >
+                    {unlocked ? (
+                      <>
+                        <span>{t.enterBriefing}</span>
+                        <ChevronRight className="w-4 h-4" />
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>{t.unlockSector} · ${planet.unlockPrice.toLocaleString()}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Bottom Sector Progression Footer */}
+      <footer className="flex items-center justify-between text-xs font-mono-tabular text-slate-400 px-2">
+        <span>{t.footerHint}</span>
+        <span className="hidden sm:inline text-cyan-300">
+          {t.activeRig}: {activeCar.name.toUpperCase()}
+        </span>
+      </footer>
+
+      {/* Layer-3 Sector Unlock Confirmation Sub-Modal */}
+      {unlockTarget && (
+        <div
+          className="fixed inset-0 z-60 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-layer-in"
+          onClick={() => setUnlockTarget(null)}
+        >
+          <div
+            className="w-full max-w-md cyber-panel-cyan p-6 animate-submodal-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between text-[11px] font-mono-tabular text-cyan-300 tracking-[0.16em] uppercase mb-3">
+              <span className="flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5" />
+                {t.licenseHeader}
+              </span>
+              <button
+                type="button"
+                onClick={() => setUnlockTarget(null)}
+                aria-label={t.close}
+                className="p-1 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <h3 className="font-display text-2xl font-bold text-white uppercase">
+              {getPlanetInfo(unlockTarget.id, lang).name}
+            </h3>
+            <p className="text-xs text-slate-300 mt-1 mb-4">
+              {getPlanetInfo(unlockTarget.id, lang).subtitle}
+            </p>
+
+            <div className="bg-cyan-500/10 border border-cyan-400/35 p-3.5 cyber-chamfer-sm mb-5 space-y-2 text-xs font-mono-tabular">
+              <div className="flex justify-between">
+                <span className="text-slate-300">{t.division}</span>
+                <span className="text-cyan-300 font-bold">
+                  {getDivisionInfo(unlockTarget.id, lang).division}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-300">{t.firstPrize}</span>
+                <span className="text-emerald-400 font-bold">
+                  ${unlockTarget.prizeTable[0].toLocaleString()}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-300">{t.licenseFee}</span>
+                <span className="text-amber-300 font-bold">
+                  ${unlockTarget.unlockPrice.toLocaleString()}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setUnlockTarget(null)}
+                className="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-white/20 font-display text-xs font-bold uppercase tracking-wider cursor-pointer cyber-btn-slant"
+              >
+                {t.abort}
+              </button>
+              <button
+                type="button"
+                disabled={saveState.cash < unlockTarget.unlockPrice}
+                onClick={() => {
+                  const id = unlockTarget.id;
+                  setUnlockTarget(null);
+                  onUnlockPlanet(id);
+                  onSelectPlanetForBriefing(id);
+                }}
+                className={`flex-[2] py-2.5 font-display text-xs font-extrabold uppercase tracking-wider cursor-pointer cyber-btn-slant ${
+                  saveState.cash >= unlockTarget.unlockPrice
+                    ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+                    : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                {saveState.cash >= unlockTarget.unlockPrice
+                  ? `${t.unlockAndEnter} · $${unlockTarget.unlockPrice.toLocaleString()}`
+                  : `${t.needCash} $${unlockTarget.unlockPrice.toLocaleString()}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

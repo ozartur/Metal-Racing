@@ -373,6 +373,216 @@ export const PAINT_OPTIONS: PaintOption[] = [
   { id: 'gold', name: 'Champion Gold', primary: '#d97706', accent: '#ffffff', price: 1200 },
 ];
 
+export type ContractId = 'none' | 'takedowns_2' | 'no_wrecks' | 'podium_1';
+
+export interface ContractSpec {
+  id: ContractId;
+  name: string;
+  sponsor: string;
+  objective: string;
+  bonusCash: number;
+}
+
+export const CONTRACT_CATALOG: ContractSpec[] = [
+  {
+    id: 'takedowns_2',
+    name: 'Bounty Hunter',
+    sponsor: 'Valkyrie Munitions',
+    objective: 'Score 2 or more combat takedowns',
+    bonusCash: 650,
+  },
+  {
+    id: 'no_wrecks',
+    name: 'Iron Hull',
+    sponsor: 'Titan Heavy Plate',
+    objective: 'Finish the race without getting wrecked',
+    bonusCash: 500,
+  },
+  {
+    id: 'podium_1',
+    name: 'Apex Predator',
+    sponsor: 'Redline Fuel Corp',
+    objective: 'Claim 1st Place Victory',
+    bonusCash: 750,
+  },
+  {
+    id: 'none',
+    name: 'Freelance Run',
+    sponsor: 'Independent',
+    objective: 'Standard race purse with no contract clause',
+    bonusCash: 0,
+  },
+];
+
+export interface RivalDossier {
+  name: string;
+  carId: CarId;
+  vehicleName: string;
+  frontWeapon: string;
+  rearWeapon: string;
+  aggression: number; // 1..10
+  bio: string;
+}
+
+export const RIVAL_DOSSIERS: RivalDossier[] = [
+  {
+    name: 'Rip',
+    carId: 'marauder',
+    vehicleName: 'V8 Interceptor',
+    frontWeapon: 'KO-800 Homing Missile',
+    rearWeapon: 'Cryo-Oil Slick',
+    aggression: 8,
+    bio: 'Corner-ambush specialist who chains oil slicks with homing salvos.',
+  },
+  {
+    name: 'Shredder',
+    carId: 'battle_trak',
+    vehicleName: 'Iron Rhino',
+    frontWeapon: 'Hellfire Tri-Barrage',
+    rearWeapon: 'Cluster Time-Bomb',
+    aggression: 9,
+    bio: 'Heavy armored brawler that dominates pack fights with cluster mines.',
+  },
+  {
+    name: 'Viper',
+    carId: 'air_blade',
+    vehicleName: 'Hover-Viper',
+    frontWeapon: 'X-90 Ion Laser',
+    rearWeapon: 'Repulsor Shock-Trap',
+    aggression: 10,
+    bio: 'Division ace piloting a grav-racer with instant-beam sniping.',
+  },
+];
+
+export interface PlanetDivisionInfo {
+  division: string;
+  sectorCode: string;
+  threatLevel: number; // 1..5
+  bossName: string;
+  hazardNote: string;
+  unlockHint: string;
+}
+
+export const PLANET_DIVISIONS: Record<PlanetId, PlanetDivisionInfo> = {
+  chem_vi: {
+    division: 'Division B',
+    sectorCode: 'SECTOR 01 · CHEM-VI',
+    threatLevel: 2,
+    bossName: 'Rip',
+    hazardNote: 'High-altitude canyon jumps & tight hairpin walls',
+    unlockHint: 'Open Circuit',
+  },
+  drakonis: {
+    division: 'Division A',
+    sectorCode: 'SECTOR 02 · DRAKONIS',
+    threatLevel: 4,
+    bossName: 'Shredder',
+    hazardNote: 'Elevated ice bridges, steep drops & ambush straights',
+    unlockHint: 'Open Circuit',
+  },
+  new_mojave: {
+    division: 'Apex League',
+    sectorCode: 'SECTOR 03 · NEW MOJAVE',
+    threatLevel: 5,
+    bossName: 'Viper',
+    hazardNote: 'Volcanic caldera chasms, banked turns & mega ramps',
+    unlockHint: 'Requires $1,200 License Fee',
+  },
+};
+
+export type CareerWorldId = 'terra_prime' | 'luna_ix' | 'ares_iv' | 'kronos_v';
+
+export interface CareerWorldSpec {
+  id: CareerWorldId;
+  code: string;
+  name: string;
+  designation: string;
+  description: string;
+  gravity: string;
+  atmosphere: string;
+  temperature: string;
+  sectorsCount: number;
+  threatLevel: number;
+  unlocked: boolean;
+  accentHex: string;
+  hasRings?: boolean;
+  hasMoon?: boolean;
+}
+
+export const CAREER_WORLDS: CareerWorldSpec[] = [
+  {
+    id: 'terra_prime',
+    code: 'SYS-01',
+    name: 'Terra Prime',
+    designation: 'Homeworld Championship Orbit',
+    description:
+      'Blue-crust industrial frontier housing the Red Canyon, Frostpeak Alpine & New Mojave caldera circuits.',
+    gravity: '1.00 G',
+    atmosphere: 'N₂ / O₂ Dense',
+    temperature: '+18°C',
+    sectorsCount: 3,
+    threatLevel: 3,
+    unlocked: true,
+    accentHex: '#00f0ff',
+    hasMoon: true,
+  },
+  {
+    id: 'luna_ix',
+    code: 'SYS-02',
+    name: 'Luna-IX',
+    designation: 'Crater Basin Outpost',
+    description:
+      'Low-gravity regolith wasteland with helium-3 refinery tunnels, zero-air mega jumps & dark-side craters.',
+    gravity: '0.17 G',
+    atmosphere: 'Vacuum · Sealed',
+    temperature: '-130°C',
+    sectorsCount: 3,
+    threatLevel: 4,
+    unlocked: false,
+    accentHex: '#cbd5e1',
+  },
+  {
+    id: 'ares_iv',
+    code: 'SYS-03',
+    name: 'Ares IV',
+    designation: 'Red Forge Expanse',
+    description:
+      'Crimson iron-oxide canyons, Olympus volcanic cliffs & razor-wind dust storms across terraforming domes.',
+    gravity: '0.38 G',
+    atmosphere: 'CO₂ Thin',
+    temperature: '-45°C',
+    sectorsCount: 3,
+    threatLevel: 5,
+    unlocked: false,
+    accentHex: '#f97316',
+    hasMoon: true,
+  },
+  {
+    id: 'kronos_v',
+    code: 'SYS-04',
+    name: 'Kronos-V',
+    designation: 'Apex Ringed Citadel',
+    description:
+      'Suspended orbital hyper-tracks weaving through crystalline ice rings above a raging storm giant.',
+    gravity: '1.42 G',
+    atmosphere: 'Plasma Storm',
+    temperature: '-165°C',
+    sectorsCount: 3,
+    threatLevel: 5,
+    unlocked: false,
+    accentHex: '#a855f7',
+    hasRings: true,
+  },
+];
+
+export interface PlanetProgress {
+  wins: number;
+  bestPlace: number | null;
+  races: number;
+}
+
+export type Language = 'en' | 'uk';
+
 export interface SaveState {
   cash: number;
   wins: number;
@@ -388,6 +598,20 @@ export interface SaveState {
   selectedRearWeapon: RearWeaponId;
   unlockedRearWeapons: RearWeaponId[];
   upgrades: UpgradeLevels;
+  pilotName: string;
+  selectedContract: ContractId;
+  contractsCompleted: number;
+  planetProgress: Record<PlanetId, PlanetProgress>;
+  language: Language;
+}
+
+export function getPilotRank(wins: number, takedowns: number): { title: string; nextAt: number; score: number } {
+  const score = wins * 3 + takedowns;
+  if (score >= 45) return { title: 'Apex Warlord', nextAt: 45, score };
+  if (score >= 28) return { title: 'Galactic Destroyer', nextAt: 45, score };
+  if (score >= 16) return { title: 'Canyon Raider', nextAt: 28, score };
+  if (score >= 6) return { title: 'Scrapyard Brawler', nextAt: 16, score };
+  return { title: 'Rookie Contender', nextAt: 6, score };
 }
 
 export interface MinimapDot {
@@ -426,6 +650,9 @@ export interface HudSnapshot {
   countdown: number;
   cash: number;
   raceEarnings: number;
+  prizeCash: number;
+  playerWrecks: number;
+  raceElapsedSec: number;
   speedKmh: number;
   gear: number;
   rpmRatio: number;

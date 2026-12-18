@@ -250,6 +250,9 @@ export class RockRacingEngine {
   private saveState: SaveState;
   private cash = 0;
   private raceEarnings = 0;
+  private prizeCash = 0;
+  private playerWrecks = 0;
+  private raceElapsedSec = 0;
   private takedowns = 0;
   private countdownTimer = 0;
   private lastCountdownInt = 4;
@@ -538,7 +541,7 @@ export class RockRacingEngine {
       if (this.phase === 'playing') {
         this.setPhase('paused');
         this.onPhaseRequest('paused');
-      } else if (this.phase === 'paused' || this.phase === 'shop') {
+      } else if (this.phase === 'paused') {
         this.setPhase('playing');
         this.onPhaseRequest('playing');
       }
@@ -551,17 +554,11 @@ export class RockRacingEngine {
         this.setPhase('shop');
         this.onPhaseRequest('shop');
         return;
-      } else if (this.phase === 'shop') {
-        e.preventDefault();
-        this.setPhase('playing');
-        this.onPhaseRequest('playing');
-        return;
       }
     }
 
-    if (this.phase === 'title' && (code === 'Enter' || code === 'Space')) {
-      e.preventDefault();
-      this.startRace();
+    if (!e.repeat && code === 'KeyM') {
+      this.cycleMusic();
       return;
     }
 
@@ -606,6 +603,21 @@ export class RockRacingEngine {
     this.empQueued = true;
   }
 
+  public cycleMusic(): number {
+    soundEngine.unlock();
+    const idx = soundEngine.cycleMusicTrack(this.phase === 'title');
+    const uk = this.saveState.language === 'uk';
+    if (this.phase === 'playing' && !this.callout) {
+      this.triggerCallout(
+        soundEngine.getTrackName(idx),
+        uk ? 'Трек змінено · Натисни M' : 'Music Switched · Press M',
+        'cyan',
+      );
+    }
+    this.emitHud();
+    return idx;
+  }
+
   public triggerChopper(): void {
     soundEngine.unlock();
     if (this.phase !== 'playing' || this.countdownTimer > 0) return;
@@ -624,7 +636,12 @@ export class RockRacingEngine {
     this.chopperReadyNotified = false;
     this.spawnChopper(true, target);
     soundEngine.playChopperLock(true);
-    this.triggerCallout('GUNSHIP STRIKE INBOUND!', `Hunting ${target.name}!`, 'gold');
+    const uk = this.saveState.language === 'uk';
+    this.triggerCallout(
+      uk ? 'БОЙОВИЙ ВЕРТОЛІТ У ПОВІТРІ!' : 'GUNSHIP STRIKE INBOUND!',
+      uk ? `Полювання на ${target.name}!` : `Hunting ${target.name}!`,
+      'gold',
+    );
     this.emitHud();
   }
 
@@ -918,6 +935,7 @@ export class RockRacingEngine {
     this.traps = [];
     this.clusterBombs?.clear();
     soundEngine.stopBombCountdowns();
+    soundEngine.stopCountdownBeeps();
     this.track.pickups.forEach((pk) => {
       pk.respawnTimer = 0;
       pk.mesh.visible = true;
@@ -930,6 +948,9 @@ export class RockRacingEngine {
     this.spawnRacers();
 
     this.raceEarnings = 0;
+    this.prizeCash = 0;
+    this.playerWrecks = 0;
+    this.raceElapsedSec = 0;
     this.takedowns = 0;
     this.strikePoints = 0;
     this.chopperReadyNotified = false;
@@ -944,12 +965,20 @@ export class RockRacingEngine {
     this.slowMoTimer = 0;
     this.slowMoScale = 1.0;
     this.finishCamTimer = 0;
-    this.countdownTimer = 2.95;
+    this.countdownTimer = 3.0;
     this.lastCountdownInt = 4;
     this.phase = 'playing';
     this.snapCameraToPlayer();
-    this.triggerCallout(`${this.planet.name.toUpperCase()}`, 'Engines roaring — get ready!', 'cyan');
-    soundEngine.announce(`${this.planet.name}. Drivers, start your engines!`, true);
+    const uk = this.saveState.language === 'uk';
+    this.triggerCallout(
+      `${this.planet.name.toUpperCase()}`,
+      uk ? 'Двигуни ревуть — готуйся до старту!' : 'Engines roaring — get ready!',
+      'cyan',
+    );
+    soundEngine.announce(
+      uk ? `${this.planet.name}. Пілоти, заводьте двигуни!` : `${this.planet.name}. Drivers, start your engines!`,
+      true,
+    );
     this.onPhaseRequest('playing');
     this.emitHud();
   }
@@ -990,6 +1019,7 @@ export class RockRacingEngine {
     if (phase !== 'playing') {
       soundEngine.updateEngine(false, 0, false, false);
       soundEngine.updateChopperAudio(false, 999);
+      soundEngine.stopCountdownBeeps();
     }
     if (phase === 'title') {
       soundEngine.startMenuMusic();
@@ -1001,6 +1031,12 @@ export class RockRacingEngine {
 
   public getCash(): number {
     return Math.round(this.cash);
+  }
+
+  public awardBonusCash(amount: number): void {
+    if (amount <= 0) return;
+    this.cash += amount;
+    this.emitHud();
   }
 
   public getTakedowns(): number {
@@ -1017,7 +1053,7 @@ export class RockRacingEngine {
     this.callout = { id: this.calloutId++, text, subtext, tone };
     this.calloutTimer = 2.2;
     if (voiceLine) {
-      soundEngine.announce(voiceLine, priorityVoice);
+      soundEngine.announce(voiceLine, priorityVoice, this.saveState.language);
     }
   }
 
@@ -1246,16 +1282,17 @@ export class RockRacingEngine {
       const nextInt = Math.ceil(this.countdownTimer);
       if (nextInt < this.lastCountdownInt && nextInt >= 1) {
         this.lastCountdownInt = nextInt;
-        soundEngine.playCountdownBeep(false);
+        soundEngine.playCountdownBeep(false, nextInt);
       }
       if (this.countdownTimer <= 0) {
-        soundEngine.playCountdownBeep(true);
+        soundEngine.playCountdownBeep(true, 0);
         soundEngine.playEngineRoar(this.saveState.selectedCar, 0.72);
+        const uk = this.saveState.language === 'uk';
         this.triggerCallout(
-          'LET THE CARNAGE BEGIN!',
-          'Use [E] Rockets, [Q] Traps, [F] EMP, [C] Jump-Jets',
+          uk ? 'БІЙ РОЗПОЧАТО!' : 'LET THE CARNAGE BEGIN!',
+          uk ? '[E] Ракети, [Q] Пастки, [F] EMP, [C] Стрибок' : 'Use [E] Rockets, [Q] Traps, [F] EMP, [C] Jump-Jets',
           'gold',
-          'Let the carnage begin!',
+          uk ? 'Вперед! Бій розпочато!' : 'Let the carnage begin!',
           true,
         );
       }
@@ -1287,6 +1324,9 @@ export class RockRacingEngine {
 
     // Photo-finish slow-mo orbit & fireworks before showing Podium modal
     const player = this.racers[0];
+    if (player && !player.finished && this.finishCamTimer <= 0) {
+      this.raceElapsedSec += simDt;
+    }
     if (this.finishCamTimer > 0) {
       this.finishCamTimer -= dt;
       if (player && Math.random() < 0.35) {
@@ -1334,14 +1374,25 @@ export class RockRacingEngine {
 
     if (player && !player.finished && this.finishCamTimer <= 0) {
       const curPlace = this.getRacerPlace(player);
+      const uk = this.saveState.language === 'uk';
       if (curPlace === 1 && this.lastPlayerPlace > 1 && this.elapsed > 5) {
-        this.triggerCallout('TAKING THE LEAD!', 'Hold 1st place to the checkered flag!', 'gold', 'Taking the lead!');
+        this.triggerCallout(
+          uk ? 'ТИ ЛІДИРУЄШ!' : 'TAKING THE LEAD!',
+          uk ? 'Тримай 1-ше місце до самого фінішу!' : 'Hold 1st place to the checkered flag!',
+          'gold',
+          uk ? 'Вихід у лідери!' : 'Taking the lead!',
+        );
       }
       this.lastPlayerPlace = curPlace;
 
       if (player.hp < player.maxHp * 0.28 && !this.lowArmorAnnounced && player.respawnTimer <= 0) {
         this.lowArmorAnnounced = true;
-        this.triggerCallout('CRITICAL ARMOR!', 'Grab green repair orb!', 'red', 'Warning! Critical armor!');
+        this.triggerCallout(
+          uk ? 'КРИТИЧНА БРОНЯ!' : 'CRITICAL ARMOR!',
+          uk ? 'Збирай зелений ремкомплект!' : 'Grab green repair orb!',
+          'red',
+          uk ? 'Увага! Критична броня!' : 'Warning! Critical armor!',
+        );
       } else if (player.hp > player.maxHp * 0.5) {
         this.lowArmorAnnounced = false;
       }
@@ -1350,16 +1401,30 @@ export class RockRacingEngine {
     if (player && player.finished && this.finishCamTimer <= 0) {
       const place = this.getRacerPlace(player);
       const prize = this.planet.prizeTable[place - 1] ?? 180;
+      const uk = this.saveState.language === 'uk';
+      this.prizeCash = prize;
       this.cash += prize;
       this.raceEarnings += prize;
       soundEngine.playFinishFanfare(place === 1);
       this.finishCamTimer = 2.2;
       this.triggerSlowMo(2.2, 0.34);
       this.triggerCallout(
-        place === 1 ? 'PHOTO FINISH — 1ST PLACE!' : `FINISHED #${place}!`,
-        `Prize +$${prize.toLocaleString()}`,
+        place === 1
+          ? uk
+            ? 'ФОТОФІНІШ — 1-ШЕ МІСЦЕ!'
+            : 'PHOTO FINISH — 1ST PLACE!'
+          : uk
+          ? `ФІНІШ #${place}!`
+          : `FINISHED #${place}!`,
+        uk ? `Призові +$${prize.toLocaleString()}` : `Prize +$${prize.toLocaleString()}`,
         place === 1 ? 'gold' : 'cyan',
-        place === 1 ? 'Victory! First place champion!' : `Finished in position ${place}!`,
+        place === 1
+          ? uk
+            ? 'Перемога! Чемпіон гонки!'
+            : 'Victory! First place champion!'
+          : uk
+          ? `Фініш на позиції ${place}!`
+          : `Finished in position ${place}!`,
         true,
       );
       this.emitHud();
@@ -1677,7 +1742,12 @@ export class RockRacingEngine {
           if (tier === 2) {
             this.cash += 25;
             this.raceEarnings += 25;
-            this.triggerCallout('SUPER MINI-TURBO! +$25', 'Explosive drift slingshot!', 'cyan');
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'СУПЕР МІНІ-ТУРБО! +$25' : 'SUPER MINI-TURBO! +$25',
+              uk ? 'Вибуховий вихід із дрифту!' : 'Explosive drift slingshot!',
+              'cyan',
+            );
           }
         }
         this.spawnSparks(r.x - nfx * 1.8, r.y + 0.35, r.z - nfz * 1.8, -nfx * 14, -nfz * 14, 12, 1.1);
@@ -1861,7 +1931,12 @@ export class RockRacingEngine {
           this.cash += 50;
           this.raceEarnings += 50;
           this.addStrikePoints(14);
-          this.triggerCallout('PERFECT LANDING! +$50', '+18% Nitro & Speed Surge', 'emerald');
+          const uk = this.saveState.language === 'uk';
+          this.triggerCallout(
+            uk ? 'ІДЕАЛЬНЕ ПРИЗЕМЛЕННЯ! +$50' : 'PERFECT LANDING! +$50',
+            uk ? '+18% Нітро та ривок швидкості' : '+18% Nitro & Speed Surge',
+            'emerald',
+          );
         }
         r.vy = 0;
         r.airborne = false;
@@ -1891,7 +1966,12 @@ export class RockRacingEngine {
             this.cash += 35;
             this.raceEarnings += 35;
             this.addStrikePoints(20);
-            this.triggerCallout('AIRBORNE! +$35', 'Mega ramp launch', 'cyan');
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'ПОЛІТ! +$35' : 'AIRBORNE! +$35',
+              uk ? 'Стрибок із мегатрампліну' : 'Mega ramp launch',
+              'cyan',
+            );
           }
           break;
         }
@@ -1931,7 +2011,12 @@ export class RockRacingEngine {
           if (r.isPlayer) {
             soundEngine.playRepulsor();
             this.shakeIntensity = 0.72;
-            this.triggerCallout('REPULSOR BLAST!', 'Knocked backwards!', 'red');
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'ІМПУЛЬСНИЙ УДАР!' : 'REPULSOR BLAST!',
+              uk ? 'Відкинуто назад!' : 'Knocked backwards!',
+              'red',
+            );
           }
           break;
         }
@@ -1948,7 +2033,12 @@ export class RockRacingEngine {
           r.vz *= 0.62;
           if (r.isPlayer) {
             soundEngine.playOilSlip();
-            this.triggerCallout('OIL SLICK!', 'Spinout!', 'red');
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'МАСЛЯНА ПЛЯМА!' : 'OIL SLICK!',
+              uk ? 'Втрата зчеплення!' : 'Spinout!',
+              'red',
+            );
           }
           break;
         }
@@ -1969,7 +2059,12 @@ export class RockRacingEngine {
           if (r.isPlayer) {
             soundEngine.playPickup('ammo');
             this.addStrikePoints(14);
-            this.triggerCallout('WEAPONS RELOADED', '+3 Rockets · +2 Traps · +40% EMP', 'gold');
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'БОЄЗАПАС ПОПОВНЕНО' : 'WEAPONS RELOADED',
+              uk ? '+3 Ракети · +2 Пастки · +40% EMP' : '+3 Rockets · +2 Traps · +40% EMP',
+              'gold',
+            );
           }
         } else if (pk.kind === 'repair') {
           r.hp = Math.min(r.maxHp, r.hp + 45);
@@ -1977,14 +2072,24 @@ export class RockRacingEngine {
           if (r.isPlayer) {
             soundEngine.playPickup('repair');
             this.addStrikePoints(14);
-            this.triggerCallout('ARMOR RESTORED', '+45 Hull HP', 'emerald');
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'БРОНЮ ВІДНОВЛЕНО' : 'ARMOR RESTORED',
+              uk ? '+45 міцності корпусу' : '+45 Hull HP',
+              'emerald',
+            );
           }
         } else if (pk.kind === 'nitro') {
           r.nitro = Math.min(100, r.nitro + 55);
           if (r.isPlayer) {
             soundEngine.playPickup('nitro');
             this.addStrikePoints(14);
-            this.triggerCallout('NITRO CELL +55%', 'Afterburners supercharged!', 'cyan');
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'НІТРО-ЯЧЕЙКА +55%' : 'NITRO CELL +55%',
+              uk ? 'Форсаж заряджено!' : 'Afterburners supercharged!',
+              'cyan',
+            );
           }
         } else {
           if (r.isPlayer) {
@@ -1992,7 +2097,12 @@ export class RockRacingEngine {
             this.raceEarnings += 120;
             soundEngine.playPickup('cash');
             this.addStrikePoints(16);
-            this.triggerCallout('CASH CRATE +$120', 'Track bonus collected', 'gold');
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'ЯЩИК З КЕШЕМ +$120' : 'CASH CRATE +$120',
+              uk ? 'Трасовий бонус зібрано' : 'Track bonus collected',
+              'gold',
+            );
           }
         }
       }
@@ -2019,7 +2129,12 @@ export class RockRacingEngine {
           this.spawnSparks(r.x, r.y + 0.5, r.z, -nfx * 8, -nfz * 8, 14, 1.1);
           this.applyDamage(r, 20, 'track_hazard', 0, 0, false);
           if (r.isPlayer) {
-            this.triggerCallout('THERMAL GEYSER HIT!', 'Time your boost past eruptions!', 'red');
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'ТЕРМАЛЬНИЙ ГЕЙЗЕР!' : 'THERMAL GEYSER HIT!',
+              uk ? 'Проскакуй виверження на нітро!' : 'Time your boost past eruptions!',
+              'red',
+            );
           }
           break;
         }
@@ -2035,13 +2150,26 @@ export class RockRacingEngine {
       r.lap += 1;
       if (r.isPlayer && r.lap <= this.planet.laps) {
         const isFinal = r.lap === this.planet.laps;
+        const uk = this.saveState.language === 'uk';
         soundEngine.playPickup('lap', isFinal);
         this.addStrikePoints(22);
         this.triggerCallout(
-          isFinal ? 'FINAL LAP! ALL OUT!' : `LAP ${r.lap} / ${this.planet.laps}`,
-          isFinal ? 'Full throttle to the finish!' : undefined,
+          isFinal
+            ? uk
+              ? 'ФІНАЛЬНЕ КОЛО! ПОВНИЙ ГАЗ!'
+              : 'FINAL LAP! ALL OUT!'
+            : uk
+            ? `КОЛО ${r.lap} / ${this.planet.laps}`
+            : `LAP ${r.lap} / ${this.planet.laps}`,
+          isFinal ? (uk ? 'Тисни на максимум до фінішу!' : 'Full throttle to the finish!') : undefined,
           'gold',
-          isFinal ? 'Final lap! Go all out!' : `Lap ${r.lap}!`,
+          isFinal
+            ? uk
+              ? 'Фінальне коло! Повний вперед!'
+              : 'Final lap! Go all out!'
+            : uk
+            ? `Коло ${r.lap}!`
+            : `Lap ${r.lap}!`,
           isFinal,
         );
       }
@@ -2422,11 +2550,24 @@ export class RockRacingEngine {
     }
 
     if (r.isPlayer) {
+      const uk = this.saveState.language === 'uk';
       this.triggerCallout(
-        hits > 0 ? `EMP SHOCKWAVE! (${hits} STALLED)` : 'EMP SHOCKWAVE!',
-        hits > 0 ? 'Rivals stunned & knocked off-line!' : 'No targets in 16m blast radius',
+        hits > 0
+          ? uk
+            ? `ЕЛЕКТРОШОК EMP! (${hits} ЗАГЛУШЕНО)`
+            : `EMP SHOCKWAVE! (${hits} STALLED)`
+          : uk
+          ? 'ЕЛЕКТРОШОК EMP!'
+          : 'EMP SHOCKWAVE!',
+        hits > 0
+          ? uk
+            ? 'Суперників приголомшено й збито з курсу!'
+            : 'Rivals stunned & knocked off-line!'
+          : uk
+          ? 'Цілей у радіусі 16 м не виявлено'
+          : 'No targets in 16m blast radius',
         'cyan',
-        hits > 0 ? 'EMP blast! Rivals stalled!' : undefined,
+        hits > 0 ? (uk ? 'Імпульс EMP! Суперники зупинені!' : 'EMP blast! Rivals stalled!') : undefined,
       );
     }
   }
@@ -2458,7 +2599,14 @@ export class RockRacingEngine {
     if (attackerId === 'player' && blasted > 0) {
       this.cash += 65;
       this.raceEarnings += 65;
-      this.triggerCallout('BARREL BLAST! +$65', `${blasted} rival${blasted > 1 ? 's' : ''} caught in explosion!`, 'gold');
+      const uk = this.saveState.language === 'uk';
+      this.triggerCallout(
+        uk ? 'ПІДРИВ БОЧКИ! +$65' : 'BARREL BLAST! +$65',
+        uk
+          ? `Уражено суперників: ${blasted}!`
+          : `${blasted} rival${blasted > 1 ? 's' : ''} caught in explosion!`,
+        'gold',
+      );
     }
   }
 
@@ -2638,7 +2786,12 @@ export class RockRacingEngine {
     if (this.strikePoints >= 100 && !this.chopperReadyNotified) {
       this.chopperReadyNotified = true;
       soundEngine.playChopperLock(true);
-      this.triggerCallout('GUNSHIP READY! [R]', 'Press [R] to call Attack Chopper on leader', 'gold');
+      const uk = this.saveState.language === 'uk';
+      this.triggerCallout(
+        uk ? 'ВЕРТОЛІТ ГОТОВИЙ! [R]' : 'GUNSHIP READY! [R]',
+        uk ? 'Натисни [R], щоб викликати ударний гелікоптер' : 'Press [R] to call Attack Chopper on leader',
+        'gold',
+      );
     }
   }
 
@@ -2684,7 +2837,12 @@ export class RockRacingEngine {
           this.hostileChopperSpawned = true;
           this.spawnChopper(false, player);
           soundEngine.playChopperLock(false);
-          this.triggerCallout('BOUNTY CHOPPER INBOUND!', 'Circling you — weave or boost to evade!', 'red');
+          const uk = this.saveState.language === 'uk';
+          this.triggerCallout(
+            uk ? 'ВОРОЖИЙ ВЕРТОЛІТ!' : 'BOUNTY CHOPPER INBOUND!',
+            uk ? 'Кружить над тобою — маневруй або тисни нітро!' : 'Circling you — weave or boost to evade!',
+            'red',
+          );
         }
       }
     }
@@ -2966,51 +3124,66 @@ export class RockRacingEngine {
           target.rig.setNemesis(false);
           const pl = this.racers[0];
           if (pl) pl.nitro = 100;
+          const uk = this.saveState.language === 'uk';
           this.triggerCallout(
-            `NEMESIS SLAIN! +$${bounty}`,
-            `${target.name} crushed · 3X Bounty & Full Nitro!`,
+            uk ? `НЕМЕЗІДУ ЗНИЩЕНО! +$${bounty}` : `NEMESIS SLAIN! +$${bounty}`,
+            uk ? `${target.name} розгромлено · 3X Нагорода і Повне Нітро!` : `${target.name} crushed · 3X Bounty & Full Nitro!`,
             'gold',
-            `Nemesis eliminated! Triple bounty!`,
+            uk ? 'Немезіду знищено! Потрійна нагорода!' : 'Nemesis eliminated! Triple bounty!',
             true,
           );
         } else if (!this.firstBloodDone) {
           this.firstBloodDone = true;
+          const uk = this.saveState.language === 'uk';
           this.triggerCallout(
-            `FIRST BLOOD! +$${bounty}`,
-            `${target.name} wiped out!`,
+            uk ? `ПЕРШЕ ЗНИЩЕННЯ! +$${bounty}` : `FIRST BLOOD! +$${bounty}`,
+            uk ? `${target.name} вибув із боротьби!` : `${target.name} wiped out!`,
             'gold',
-            `First blood! ${target.name} wiped out!`,
+            uk ? `Перше знищення! ${target.name} підбито!` : `First blood! ${target.name} wiped out!`,
             true,
           );
         } else {
+          const uk = this.saveState.language === 'uk';
           this.triggerCallout(
-            `${target.name.toUpperCase()} WIPED OUT! +$${bounty}`,
-            'Rival delayed 3s',
+            uk ? `${target.name.toUpperCase()} ЗНИЩЕНО! +$${bounty}` : `${target.name.toUpperCase()} WIPED OUT! +$${bounty}`,
+            uk ? 'Суперник затриманий на 3 с' : 'Rival delayed 3s',
             'gold',
-            `${target.name} wiped out!`,
+            uk ? `${target.name} знищено!` : `${target.name} wiped out!`,
           );
         }
       } else if (target.isPlayer) {
+        this.playerWrecks += 1;
         const attacker = this.racers.find((r) => r.id === attackerId && !r.isPlayer);
+        const uk = this.saveState.language === 'uk';
         if (attacker) {
           this.racers.forEach((r) => r.rig.setNemesis(r.id === attacker.id));
           this.nemesisId = attacker.id;
           this.triggerCallout(
-            `NEMESIS: ${attacker.name.toUpperCase()}!`,
-            'Destroy them for 3X Cash & Full Nitro!',
+            uk ? `ВОРОГ: ${attacker.name.toUpperCase()}!` : `NEMESIS: ${attacker.name.toUpperCase()}!`,
+            uk ? 'Знищ його за 3X Кешу та Повне Нітро!' : 'Destroy them for 3X Cash & Full Nitro!',
             'red',
-            `Destroyed by ${attacker.name}! Revenge target marked!`,
+            uk ? `Вас підбив ${attacker.name}! Помста активована!` : `Destroyed by ${attacker.name}! Revenge target marked!`,
             true,
           );
         } else {
-          this.triggerCallout('VEHICLE DESTROYED!', 'Pit drop respawning...', 'red', 'Vehicle destroyed!');
+          this.triggerCallout(
+            uk ? 'АВТО ЗНИЩЕНО!' : 'VEHICLE DESTROYED!',
+            uk ? 'Повернення на трасу...' : 'Pit drop respawning...',
+            'red',
+            uk ? 'Авто знищено!' : 'Vehicle destroyed!',
+          );
         }
       }
     } else if (attackerId === 'player' && !target.isPlayer) {
       this.cash += 40;
       this.raceEarnings += 40;
       this.addStrikePoints(22);
-      this.triggerCallout('DIRECT HIT! +$40', `${target.name} HP: ${Math.round(target.hp)}`, 'cyan');
+      const uk = this.saveState.language === 'uk';
+      this.triggerCallout(
+        uk ? 'ПРЯМЕ ВЛУЧАННЯ! +$40' : 'DIRECT HIT! +$40',
+        `${target.name} HP: ${Math.round(target.hp)}`,
+        'cyan',
+      );
     }
   }
 
@@ -3047,7 +3220,14 @@ export class RockRacingEngine {
                 this.cash += 90;
                 this.raceEarnings += 90;
                 this.addStrikePoints(25);
-                this.triggerCallout('ROOF SLAM! +$90', `Crushed ${victim.name} from above!`, 'gold', 'Roof slam!', true);
+                const uk = this.saveState.language === 'uk';
+                this.triggerCallout(
+                  uk ? 'ТАРАН ЗГОРИ! +$90' : 'ROOF SLAM! +$90',
+                  uk ? `Розчавлено ${victim.name} зверху!` : `Crushed ${victim.name} from above!`,
+                  'gold',
+                  uk ? 'Таран згори!' : 'Roof slam!',
+                  true,
+                );
               }
             }
             continue;
@@ -3109,7 +3289,12 @@ export class RockRacingEngine {
               this.applyDamage(b, ramDmg, a.id, nx * 10, nz * 10, false);
               if (a.isPlayer) {
                 this.addStrikePoints(12);
-                this.triggerCallout('NITRO RAM!', `Slammed ${b.name}!`, 'gold');
+                const uk = this.saveState.language === 'uk';
+                this.triggerCallout(
+                  uk ? 'НІТРО-ТАРАН!' : 'NITRO RAM!',
+                  uk ? `Збито ${b.name}!` : `Slammed ${b.name}!`,
+                  'gold',
+                );
               }
             }
             if (bNitroRam && a.ramHitCooldown <= 0 && a.shieldTimer <= 0) {
@@ -3496,6 +3681,9 @@ export class RockRacingEngine {
       countdown: this.countdownTimer > 0 ? Math.ceil(this.countdownTimer) : -1,
       cash: Math.round(this.cash),
       raceEarnings: Math.round(this.raceEarnings),
+      prizeCash: Math.round(this.prizeCash),
+      playerWrecks: this.playerWrecks,
+      raceElapsedSec: Math.round(this.raceElapsedSec * 10) / 10,
       speedKmh,
       gear,
       rpmRatio,

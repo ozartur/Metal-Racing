@@ -1,0 +1,321 @@
+import React, { useState } from 'react';
+import {
+  Award,
+  ChevronLeft,
+  Crosshair,
+  Globe,
+  Music,
+  Sliders,
+  Trophy,
+  User,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { soundEngine } from '../game/audio';
+import { getLocale, getLocalizedRank } from '../game/i18n';
+import { CAR_CATALOG, Language, PLANETS, SaveState } from '../game/types';
+
+interface PilotSettingsModalProps {
+  saveState: SaveState;
+  muted: boolean;
+  musicTrackIdx: number;
+  onUpdatePilotName: (name: string) => void;
+  onChangeLanguage: (lang: Language) => void;
+  onToggleMute: () => void;
+  onCycleMusic: () => void;
+  onBack: () => void;
+}
+
+export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
+  saveState,
+  muted,
+  musicTrackIdx,
+  onUpdatePilotName,
+  onChangeLanguage,
+  onToggleMute,
+  onCycleMusic,
+  onBack,
+}) => {
+  const [musicVol, setMusicVol] = useState<number>(() => Math.round(soundEngine.getMusicVolume() * 100));
+  const [sfxVol, setSfxVol] = useState<number>(() => Math.round(soundEngine.getSfxVolume() * 100));
+  const [callsign, setCallsign] = useState(saveState.pilotName);
+
+  const lang = saveState.language;
+  const t = getLocale(lang).settings;
+  const rank = getLocalizedRank(saveState.wins, saveState.takedowns, lang);
+
+  const handleMusicChange = (val: number) => {
+    setMusicVol(val);
+    soundEngine.setMusicVolume(val / 100);
+  };
+
+  const handleSfxChange = (val: number) => {
+    setSfxVol(val);
+    soundEngine.setSfxVolume(val / 100);
+  };
+
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col justify-between p-4 md:p-6 bg-slate-950/85 backdrop-blur-md tactical-scanlines animate-layer-in">
+      <header className="flex items-center justify-between gap-4 cyber-topbar bg-slate-950/92 border-b-2 border-cyan-400 px-5 py-3 shadow-2xl">
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              soundEngine.playUiClick();
+              onBack();
+            }}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/70 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer cyber-btn-slant"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span>{t.back}</span>
+          </button>
+          <div>
+            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.2em] text-cyan-300">
+              {t.subtitle}
+            </div>
+            <h1 className="font-display text-lg md:text-2xl font-bold uppercase text-white">
+              {t.heading}
+            </h1>
+          </div>
+        </div>
+      </header>
+
+      <div className="my-auto py-4 overflow-y-auto tactical-scroll">
+        <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5">
+          {/* Left: Pilot Identity & Records */}
+          <section className="cyber-panel p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-amber-500/30 pb-2">
+              <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400 flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5" />
+                {t.identityTitle}
+              </span>
+              <span className="font-mono-tabular text-xs font-bold text-cyan-300">{rank.title}</span>
+            </div>
+
+            <div>
+              <label
+                htmlFor="pilot-callsign"
+                className="block text-[10px] font-mono-tabular uppercase tracking-wider text-slate-400 mb-1.5"
+              >
+                {t.pilotCallsign}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="pilot-callsign"
+                  type="text"
+                  maxLength={18}
+                  value={callsign}
+                  onChange={(e) => setCallsign(e.target.value.toUpperCase())}
+                  onBlur={() => onUpdatePilotName(callsign.trim() || 'ACE DRIVER')}
+                  className="flex-1 bg-slate-900 border border-cyan-400/40 px-3.5 py-2 text-sm font-display font-bold text-white uppercase focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onUpdatePilotName(callsign.trim() || 'ACE DRIVER');
+                  }}
+                  className="px-4 py-2 cyber-btn-slant bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display text-xs font-extrabold uppercase cursor-pointer"
+                >
+                  {t.save}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 cyber-chamfer-sm bg-slate-900/80 border border-white/10">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular text-slate-400">
+                  <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                  {t.raceWins}
+                </div>
+                <div className="font-mono-tabular text-2xl font-extrabold text-amber-300 mt-1">
+                  {saveState.wins}
+                </div>
+              </div>
+              <div className="p-3 cyber-chamfer-sm bg-slate-900/80 border border-white/10">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular text-slate-400">
+                  <Crosshair className="w-3.5 h-3.5 text-orange-400" />
+                  {t.takedowns}
+                </div>
+                <div className="font-mono-tabular text-2xl font-extrabold text-orange-300 mt-1">
+                  {saveState.takedowns}
+                </div>
+              </div>
+              <div className="p-3 cyber-chamfer-sm bg-slate-900/80 border border-white/10">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular text-slate-400">
+                  <Award className="w-3.5 h-3.5 text-emerald-400" />
+                  {t.contractsWon}
+                </div>
+                <div className="font-mono-tabular text-2xl font-extrabold text-emerald-400 mt-1">
+                  {saveState.contractsCompleted}
+                </div>
+              </div>
+              <div className="p-3 cyber-chamfer-sm bg-slate-900/80 border border-white/10">
+                <div className="text-[10px] font-mono-tabular text-slate-400">{t.garageFleet}</div>
+                <div className="font-mono-tabular text-2xl font-extrabold text-cyan-300 mt-1">
+                  {saveState.unlockedCars.length}/{CAR_CATALOG.length}
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/10">
+              <div className="flex justify-between text-[11px] font-mono-tabular text-slate-400 mb-1.5">
+                <span>
+                  {t.rankProgress} ({rank.title.toUpperCase()})
+                </span>
+                <span className="text-cyan-300">
+                  {rank.score}/{rank.nextAt} {t.pts}
+                </span>
+              </div>
+              <div className="h-2 bg-slate-900 border border-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-500 to-cyan-400"
+                  style={{ width: `${Math.min(100, Math.round((rank.score / rank.nextAt) * 100))}%` }}
+                />
+              </div>
+              <div className="text-[10px] font-mono-tabular text-slate-500 mt-1.5">
+                {t.sectorsUnlocked}: {saveState.unlockedPlanets.length}/{PLANETS.length}
+              </div>
+            </div>
+          </section>
+
+          {/* Right: Language Switcher, Audio Mixer & Controls */}
+          <section className="cyber-panel p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-amber-500/30 pb-2">
+              <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400 flex items-center gap-1.5">
+                <Sliders className="w-3.5 h-3.5" />
+                {t.mixerTitle}
+              </span>
+            </div>
+
+            {/* Language Selector */}
+            <div className="p-3.5 cyber-chamfer-sm bg-slate-900/85 border border-cyan-400/35 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-xs font-mono-tabular font-bold text-cyan-300">
+                  <Globe className="w-3.5 h-3.5" />
+                  {t.languageLabel}
+                </span>
+                <span className="text-[10px] font-mono-tabular text-slate-400">
+                  {lang === 'uk' ? 'УКР' : 'ENG'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onChangeLanguage('en');
+                  }}
+                  className={`py-2 px-3 cyber-btn-slant font-display text-xs font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+                    lang === 'en'
+                      ? 'bg-cyan-400 text-slate-950 border-cyan-300 shadow-[0_0_16px_rgba(0,240,255,0.35)]'
+                      : 'bg-slate-950 text-slate-300 border-white/15 hover:border-cyan-400/50 hover:text-white'
+                  }`}
+                >
+                  English (EN)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onChangeLanguage('uk');
+                  }}
+                  className={`py-2 px-3 cyber-btn-slant font-display text-xs font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+                    lang === 'uk'
+                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-[0_0_16px_rgba(255,157,0,0.35)]'
+                      : 'bg-slate-950 text-slate-300 border-white/15 hover:border-amber-400/50 hover:text-white'
+                  }`}
+                >
+                  Українська (UK)
+                </button>
+              </div>
+              <div className="text-[10px] font-mono-tabular text-slate-400">{t.languageHint}</div>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <div className="flex justify-between text-xs font-mono-tabular mb-1.5">
+                  <span className="text-slate-300">{t.musicVolume}</span>
+                  <span className="text-amber-300 font-bold">{musicVol}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={musicVol}
+                  onChange={(e) => handleMusicChange(Number(e.target.value))}
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs font-mono-tabular mb-1.5">
+                  <span className="text-slate-300">{t.sfxVolume}</span>
+                  <span className="text-cyan-300 font-bold">{sfxVol}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={sfxVol}
+                  onChange={(e) => handleSfxChange(Number(e.target.value))}
+                  className="w-full accent-cyan-400 cursor-pointer"
+                />
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={onCycleMusic}
+                  className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 cyber-btn-slant bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-xs font-display font-bold text-white cursor-pointer"
+                >
+                  <Music className="w-4 h-4 text-amber-400" />
+                  <span className="truncate">{soundEngine.getTrackName(musicTrackIdx)}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className="px-4 py-2.5 cyber-btn-slant bg-slate-900 hover:bg-slate-800 border border-cyan-400/40 text-xs font-display font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                >
+                  {muted ? (
+                    <VolumeX className="w-4 h-4 text-rose-400" />
+                  ) : (
+                    <Volume2 className="w-4 h-4 text-cyan-400" />
+                  )}
+                  <span>{muted ? t.unmute : t.mute}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-white/10">
+              <div className="text-[10px] font-mono-tabular uppercase tracking-[0.16em] text-slate-400 mb-2.5">
+                {t.bindingsTitle}
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs font-mono-tabular">
+                {t.bindings.map(([key, action]) => (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-900/80 border border-white/8"
+                  >
+                    <span className="text-amber-300 font-bold shrink-0">{key}</span>
+                    <span className="text-slate-300 truncate">{action}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <footer className="text-center text-[11px] font-mono-tabular text-slate-500">
+        {t.autoSaveFooter}
+      </footer>
+    </div>
+  );
+};

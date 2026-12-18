@@ -3,36 +3,176 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildCombatCar, CombatCarRig } from '../game/models';
 import { createProceduralTextures } from '../game/textures';
-import { CAR_CATALOG, CarId, PAINT_OPTIONS, PaintId } from '../game/types';
+import { CAR_CATALOG, CarId, FrontWeaponId, PAINT_OPTIONS, PaintId } from '../game/types';
+
+export type HullFinish = 'metallic' | 'matte';
 
 interface CarShowcase3DProps {
   carId: CarId;
   paintId: PaintId;
+  frontWeaponId?: FrontWeaponId;
+  finish?: HullFinish;
   demoActive?: boolean;
+  cameraZoom?: number;
+  highlightRoofGun?: boolean;
   className?: string;
 }
 
 const MAX_SHOWCASE_PARTICLES = 90;
 
+const ROOF_Y_BY_CAR: Record<CarId, number> = {
+  dirt_devil: 1.48,
+  marauder: 1.42,
+  battle_trak: 1.72,
+  air_blade: 1.08,
+  havoc_titan: 1.32,
+};
+
+function buildRoofWeaponPreview(weaponId: FrontWeaponId): THREE.Group {
+  const group = new THREE.Group();
+  const darkMetal = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    metalness: 0.85,
+    roughness: 0.28,
+  });
+  const gunSteel = new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    metalness: 0.9,
+    roughness: 0.22,
+  });
+
+  // Turret swivel base
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.14, 16), darkMetal);
+  base.castShadow = true;
+  group.add(base);
+
+  if (weaponId === 'plasma') {
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    });
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.22, 0.62), darkMetal);
+    housing.position.y = 0.18;
+    group.add(housing);
+
+    [-0.17, 0.17].forEach((x) => {
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.92, 12), gunSteel);
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(x, 0.19, 0.48);
+      group.add(barrel);
+
+      const coil = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.022, 8, 16), glowMat);
+      coil.position.set(x, 0.19, 0.72);
+      group.add(coil);
+    });
+  } else if (weaponId === 'missile') {
+    const warheadMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xea580c,
+      emissiveIntensity: 1.6,
+      roughness: 0.3,
+    });
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.34, 0.78), darkMetal);
+    pod.position.y = 0.24;
+    group.add(pod);
+
+    [
+      [-0.16, 0.31],
+      [0.16, 0.31],
+      [-0.16, 0.16],
+      [0.16, 0.16],
+    ].forEach(([x, y]) => {
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.84, 12), gunSteel);
+      tube.rotation.x = Math.PI / 2;
+      tube.position.set(x, y, 0.06);
+      group.add(tube);
+
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.14, 10), warheadMat);
+      tip.rotation.x = Math.PI / 2;
+      tip.position.set(x, y, 0.48);
+      group.add(tip);
+    });
+  } else if (weaponId === 'scatter') {
+    const bandMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xdc2626,
+      emissiveIntensity: 1.5,
+      roughness: 0.25,
+    });
+    const rack = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.24, 0.56), darkMetal);
+    rack.position.y = 0.2;
+    group.add(rack);
+
+    [-0.26, 0, 0.26].forEach((x, idx) => {
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.09, 0.96, 12), gunSteel);
+      tube.rotation.x = Math.PI / 2;
+      tube.rotation.y = (idx - 1) * 0.1;
+      tube.position.set(x, 0.22, 0.36);
+      group.add(tube);
+
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.1, 12), bandMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(x, 0.22, 0.72);
+      group.add(ring);
+    });
+  } else {
+    // X-90 Ion Laser
+    const laserCore = new THREE.MeshStandardMaterial({
+      color: 0x00f0ff,
+      emissive: 0x00f0ff,
+      emissiveIntensity: 2.8,
+      roughness: 0.15,
+    });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.85), darkMetal);
+    body.position.y = 0.2;
+    group.add(body);
+
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 1.15), gunSteel);
+    rail.position.set(0, 0.22, 0.52);
+    group.add(rail);
+
+    const beamCore = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.05, 12), laserCore);
+    beamCore.rotation.x = Math.PI / 2;
+    beamCore.position.set(0, 0.24, 0.58);
+    group.add(beamCore);
+  }
+
+  return group;
+}
+
 export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   carId,
   paintId,
+  frontWeaponId,
+  finish = 'metallic',
   demoActive = true,
+  cameraZoom = 7.4,
+  highlightRoofGun = false,
   className = '',
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const carIdRef = useRef<CarId>(carId);
   const paintIdRef = useRef<PaintId>(paintId);
+  const weaponIdRef = useRef<FrontWeaponId | undefined>(frontWeaponId);
+  const finishRef = useRef<HullFinish>(finish);
   const demoActiveRef = useRef<boolean>(demoActive);
+  const highlightGunRef = useRef<boolean>(highlightRoofGun);
+  const targetDistRef = useRef<number>(cameraZoom);
   const rebuildCarRef = useRef<(() => void) | null>(null);
 
   carIdRef.current = carId;
   paintIdRef.current = paintId;
+  weaponIdRef.current = frontWeaponId;
+  finishRef.current = finish;
   demoActiveRef.current = demoActive;
+  highlightGunRef.current = highlightRoofGun;
+  targetDistRef.current = cameraZoom;
 
   useEffect(() => {
     rebuildCarRef.current?.();
-  }, [carId, paintId]);
+  }, [carId, paintId, frontWeaponId, finish]);
 
   useEffect(() => {
     const container = hostRef.current;
@@ -55,7 +195,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.2;
+    renderer.toneMappingExposure = 1.24;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -70,8 +210,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x070b14);
-    scene.fog = new THREE.FogExp2(0x070b14, 0.028);
+    scene.background = new THREE.Color(0x060911);
+    scene.fog = new THREE.FogExp2(0x060911, 0.025);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -84,7 +224,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.95);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
+    const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.3);
     keyLight.position.set(6, 10, 6);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.width = 1024;
@@ -97,15 +237,15 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.1);
+    const rimLight = new THREE.DirectionalLight(0x00f0ff, 1.25);
     rimLight.position.set(-7, 4.5, -6);
     scene.add(rimLight);
 
-    // Studio Turntable Platform
+    // Studio Turntable Platform with Tactical Hex Rings
     const turntableGroup = new THREE.Group();
     const deck = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.45, 3.7, 0.34, 48),
-      new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.78, roughness: 0.28 }),
+      new THREE.CylinderGeometry(3.45, 3.75, 0.34, 48),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.82, roughness: 0.25 }),
     );
     deck.position.y = -0.17;
     deck.receiveShadow = true;
@@ -113,9 +253,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     const rimRing = new THREE.Mesh(
       new THREE.TorusGeometry(3.48, 0.045, 8, 48),
       new THREE.MeshStandardMaterial({
-        color: 0xf59e0b,
-        emissive: 0xd97706,
-        emissiveIntensity: 1.5,
+        color: 0xff9d00,
+        emissive: 0xea580c,
+        emissiveIntensity: 1.65,
         metalness: 0.85,
         roughness: 0.22,
       }),
@@ -123,15 +263,28 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     rimRing.rotation.x = Math.PI / 2;
     rimRing.position.y = 0.01;
 
+    const outerCyanRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.2, 0.025, 6, 48),
+      new THREE.MeshStandardMaterial({
+        color: 0x00f0ff,
+        emissive: 0x00f0ff,
+        emissiveIntensity: 1.1,
+        metalness: 0.7,
+        roughness: 0.25,
+      }),
+    );
+    outerCyanRing.rotation.x = Math.PI / 2;
+    outerCyanRing.position.y = -0.3;
+
     const floor = new THREE.Mesh(
       new THREE.CircleGeometry(28, 36),
-      new THREE.MeshStandardMaterial({ color: 0x090e1a, metalness: 0.4, roughness: 0.65 }),
+      new THREE.MeshStandardMaterial({ color: 0x060a13, metalness: 0.4, roughness: 0.65 }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.34;
     floor.receiveShadow = true;
 
-    turntableGroup.add(deck, rimRing, floor);
+    turntableGroup.add(deck, rimRing, outerCyanRing, floor);
     scene.add(turntableGroup);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -161,6 +314,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     scene.add(pPoints);
 
     let activeRig: CombatCarRig | null = null;
+    let weaponMount: THREE.Group | null = null;
     const carAnchor = new THREE.Group();
     scene.add(carAnchor);
 
@@ -180,10 +334,31 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         carAnchor.remove(activeRig.root);
         disposeObject(activeRig.root);
         activeRig = null;
+        weaponMount = null;
       }
       const paint = PAINT_OPTIONS.find((p) => p.id === paintIdRef.current) ?? PAINT_OPTIONS[0];
       const spec = CAR_CATALOG.find((c) => c.id === carIdRef.current) ?? CAR_CATALOG[0];
       const rig = buildCombatCar(spec.id, paint, textures, isSoftwareGl, false, true);
+
+      // Apply Metallic vs Matte shader finish
+      if (finishRef.current === 'matte') {
+        rig.primaryMat.roughness = 0.78;
+        rig.primaryMat.metalness = 0.16;
+        rig.primaryMat.clearcoat = 0.05;
+      } else {
+        rig.primaryMat.roughness = 0.22;
+        rig.primaryMat.metalness = 0.74;
+        rig.primaryMat.clearcoat = 0.92;
+      }
+      rig.primaryMat.needsUpdate = true;
+
+      if (weaponIdRef.current) {
+        const wGroup = buildRoofWeaponPreview(weaponIdRef.current);
+        wGroup.position.set(0, ROOF_Y_BY_CAR[spec.id] ?? 1.45, 0.15);
+        rig.bodyGroup.add(wGroup);
+        weaponMount = wGroup;
+      }
+
       rig.root.position.y = spec.hoverHeight;
       carAnchor.add(rig.root);
       activeRig = rig;
@@ -204,8 +379,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     let currentYaw = 0.65;
     let targetPitch = 0.32;
     let currentPitch = 0.32;
-    let targetDist = 7.4;
-    let currentDist = 7.4;
+    let userDistOffset = 0;
+    let currentDist = targetDistRef.current;
 
     const onPointerDown = (e: PointerEvent) => {
       dragging = true;
@@ -228,10 +403,13 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      targetDist = THREE.MathUtils.clamp(targetDist + e.deltaY * 0.005, 5.2, 10.5);
+      userDistOffset = THREE.MathUtils.clamp(userDistOffset + e.deltaY * 0.005, -2.2, 3.2);
     };
     const onContextLost = (e: Event) => {
       e.preventDefault();
+    };
+    const onContextRestored = () => {
+      mountCar();
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -239,6 +417,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     window.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const resizeObserver = new ResizeObserver(() => {
       const w = container.clientWidth || 480;
@@ -280,19 +459,24 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       elapsed += dt;
 
       if (!dragging) {
-        targetYaw += dt * 0.42;
+        targetYaw += dt * 0.38;
       }
+      const desiredDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 11.2);
       currentYaw = THREE.MathUtils.damp(currentYaw, targetYaw, 8, dt);
       currentPitch = THREE.MathUtils.damp(currentPitch, targetPitch, 8, dt);
-      currentDist = THREE.MathUtils.damp(currentDist, targetDist, 8, dt);
+      currentDist = THREE.MathUtils.damp(currentDist, desiredDist, 6, dt);
 
       const cosP = Math.cos(currentPitch);
       camera.position.set(
         Math.sin(currentYaw) * cosP * currentDist,
-        Math.sin(currentPitch) * currentDist + 0.8,
+        Math.sin(currentPitch) * currentDist + (highlightGunRef.current ? 1.15 : 0.8),
         Math.cos(currentYaw) * cosP * currentDist,
       );
-      camera.lookAt(0, 1.0, 0);
+      camera.lookAt(0, highlightGunRef.current ? 1.25 : 0.98, 0);
+
+      if (weaponMount) {
+        weaponMount.rotation.y = highlightGunRef.current ? Math.sin(elapsed * 1.4) * 0.35 : 0;
+      }
 
       if (activeRig) {
         const spec = CAR_CATALOG.find((c) => c.id === carIdRef.current) ?? CAR_CATALOG[0];
@@ -383,6 +567,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       window.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       textures.dispose();
       pGeo.dispose();
       pMat.dispose();
