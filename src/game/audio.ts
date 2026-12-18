@@ -1742,6 +1742,33 @@ class RockAudioEngine {
     this.playExplosion(1.6);
   }
 
+  public playDemolitionBlast(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+    this.lastMassiveExplosionAt = now;
+    if (this.bigExplosionBuffer) {
+      this.playSampleBuffer(this.bigExplosionBuffer, 1.45, 0.86, 0.28);
+    } else {
+      this.playExplosion(1.6);
+    }
+    // Deep structural collapse rumble + shearing steel groan
+    const rumble = this.ctx.createOscillator();
+    const rg = this.ctx.createGain();
+    rumble.type = 'sawtooth';
+    rumble.frequency.setValueAtTime(92, now);
+    rumble.frequency.exponentialRampToValueAtTime(24, now + 0.95);
+    rg.gain.setValueAtTime(0.45, now);
+    rg.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+    rumble.connect(rg);
+    rg.connect(this.sfxGain);
+    if (this.reverbSend) rg.connect(this.reverbSend);
+    rumble.start(now);
+    rumble.stop(now + 1.05);
+
+    this.triggerNoiseBurst(this.brownNoiseBuffer, now + 0.08, 0.9, 'lowpass', 1400, 90, 1.2, 0.65, 0.45, true);
+    this.triggerNoiseBurst(this.whiteNoiseBuffer, now + 0.14, 0.45, 'bandpass', 1900, 520, 2.4, 0.26, 0.35);
+  }
+
   public playBombCountdown(distance = 0): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     if (!this.bombCountdownBuffer) return;

@@ -221,6 +221,7 @@ export default function App() {
     callout: null,
     bombAlert: null,
     threatAlert: null,
+    routeChangerPrompt: null,
     cinematic: { active: false, mode: null, caption: '', tone: 'amber' },
     standings: [],
   });
@@ -802,6 +803,7 @@ export default function App() {
           onJump={() => engineRef.current?.triggerJump()}
           onEmp={() => engineRef.current?.triggerEmp()}
           onChopper={() => engineRef.current?.triggerChopper()}
+          onDetonateRouteChanger={() => engineRef.current?.triggerDetonateRouteChanger()}
         />
       )}
 

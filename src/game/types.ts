@@ -764,6 +764,10 @@ export interface HudSnapshot {
     dist: number;
     laneHint?: 'left' | 'right';
   } | null;
+  routeChangerPrompt?: {
+    kind: 'hangar' | 'overpass';
+    dist: number;
+  } | null;
   cinematic: {
     active: boolean;
     mode:
@@ -775,6 +779,7 @@ export interface HudSnapshot {
       | 'wrecked'
       | 'victory'
       | 'artillery_deploy'
+      | 'route_changer'
       | null;
     caption: string;
     tone: 'amber' | 'red' | 'cyan';

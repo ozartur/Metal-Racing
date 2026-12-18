@@ -25,6 +25,7 @@ import {
   StrikeDroneRig,
 } from './models';
 import { ThreatAttackMode, ThreatDirector } from './threatDirector';
+import { RouteChangerCallbacks, RouteChangerSystem } from './routeChanger';
 import { createProceduralTextures, ProceduralTextures } from './textures';
 import { OccluderProp, RaceTrack } from './track';
 import {
@@ -450,6 +451,7 @@ export class RockRacingEngine {
   private hostileChopperTimer = 0;
   private hostileChopperSpawned = false;
   private impactCutsceneCooldown = 0;
+  private routeChangers: RouteChangerSystem | null = null;
   private callout: AnnouncerCallout | null = null;
   private calloutTimer = 0;
   private calloutId = 1;
@@ -762,11 +764,23 @@ export class RockRacingEngine {
     }
 
     if (!e.repeat && this.phase === 'playing') {
-      if (code === 'KeyE' || code === 'KeyJ') this.fireQueued = true;
+      if (code === 'KeyE') {
+        if (!this.triggerDetonateRouteChanger()) {
+          this.fireQueued = true;
+        }
+      }
+      if (code === 'KeyJ') this.fireQueued = true;
       if (code === 'KeyQ' || code === 'KeyK') this.trapQueued = true;
       if (code === 'KeyC' || code === 'KeyV') this.jumpQueued = true;
       if (code === 'KeyF') this.empQueued = true;
-      if (code === 'KeyR' || code === 'KeyH') this.triggerChopper();
+      if (code === 'KeyR') {
+        if (this.strikePoints >= 100 && !this.activeChopper) {
+          this.triggerChopper();
+        } else if (!this.triggerDetonateRouteChanger()) {
+          this.triggerChopper();
+        }
+      }
+      if (code === 'KeyH') this.triggerChopper();
     }
 
     this.keysHeld.add(code);
@@ -842,6 +856,99 @@ export class RockRacingEngine {
       'gold',
     );
     this.emitHud();
+  }
+
+  public triggerDetonateRouteChanger(): boolean {
+    soundEngine.unlock();
+    if (this.phase !== 'playing' || this.countdownTimer > 0 || !this.routeChangers) return false;
+    const player = this.racers[0];
+    if (!player || player.respawnTimer > 0 || player.finished) return false;
+    const hit = this.routeChangers.detonateNearest(
+      player.x,
+      player.z,
+      'player',
+      this.getRouteChangerCallbacks(),
+    );
+    if (hit) {
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  private getRouteChangerCallbacks(): RouteChangerCallbacks {
+    return {
+      onRouteChangerDetonated: (rc, attackerId) => {
+        soundEngine.playDemolitionBlast();
+        this.spawnExplosion(rc.blastX, rc.blastY, rc.blastZ, 64, 1.9, 'car');
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.92);
+        const tHud = getLocale(this.saveState.language).hud;
+        if (attackerId === 'player') {
+          this.cash += 110;
+          this.raceEarnings += 110;
+          this.addStrikePoints(18);
+        }
+        this.triggerCallout(tHud.routeChangedTitle, tHud.routeChangedSub, 'gold');
+        if (
+          attackerId === 'player' &&
+          this.phase === 'playing' &&
+          this.finishCamTimer <= 0 &&
+          !this.cinematic.isActive
+        ) {
+          this.cinematic.playRouteChangerBlast(
+            new THREE.Vector3(rc.blastX, rc.blastY, rc.blastZ),
+            new THREE.Vector3(rc.approachTx, 0, rc.approachTz),
+            tHud.routeChangerCaption,
+          );
+        }
+      },
+      onTacticalPropTriggered: (prop, bx, by, bz, attackerId, hitRivalCount) => {
+        soundEngine.playDemolitionBlast();
+        this.spawnExplosion(bx, by, bz, 52, 1.65, 'barrel');
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.8);
+        this.triggerSlowMo(0.32, 0.42);
+        if (attackerId === 'player') {
+          const bonus = 95 + hitRivalCount * 40;
+          this.cash += bonus;
+          this.raceEarnings += bonus;
+          this.addStrikePoints(18);
+          const tHud = getLocale(this.saveState.language).hud;
+          const title = prop.kind === 'fuel_station' ? tHud.tacticalTakedownFuel : tHud.tacticalTakedownCrane;
+          const uk = this.saveState.language === 'uk';
+          this.triggerCallout(
+            title,
+            hitRivalCount > 0
+              ? uk
+                ? `Уражено суперників: ${hitRivalCount}! +$${bonus}`
+                : `${hitRivalCount} rival${hitRivalCount > 1 ? 's' : ''} blasted! +$${bonus}`
+              : uk
+              ? `Шлях частково перекрито уламками! +$${bonus}`
+              : `Road partially blocked by wreckage! +$${bonus}`,
+            'gold',
+          );
+        }
+      },
+      onDamageRacer: (racerId, damage, attackerId, impulseX, impulseZ, heavyLaunch) => {
+        const target = this.racers.find((rc) => rc.id === racerId);
+        if (target) {
+          this.applyDamage(target, damage, attackerId, impulseX, impulseZ, heavyLaunch);
+        }
+      },
+      onDebrisSmashed: (_prop, racerId, x, y, z) => {
+        this.spawnExplosion(x, y, z, 36, 1.35, 'barrel');
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+        if (racerId === 'player') {
+          this.cash += 75;
+          this.raceEarnings += 75;
+          this.addStrikePoints(12);
+          const tHud = getLocale(this.saveState.language).hud;
+          this.triggerCallout(tHud.debrisSmashed, undefined, 'emerald');
+        }
+      },
+      onImpactSparks: (x, y, z, vx, vz, count) => {
+        this.spawnSparks(x, y, z, vx, vz, count ?? 10, 1.0);
+      },
+    };
   }
 
   private clearActiveChopper(): void {
@@ -925,6 +1032,11 @@ export class RockRacingEngine {
       b.outerMat.dispose();
     });
     this.laserBeams = [];
+    if (this.routeChangers) {
+      this.scene.remove(this.routeChangers.group);
+      this.routeChangers.dispose();
+      this.routeChangers = null;
+    }
     if (this.collapsingTrack) {
       this.scene.remove(this.collapsingTrack.group);
       this.collapsingTrack.dispose();
@@ -945,6 +1057,8 @@ export class RockRacingEngine {
     this.scene.add(this.track.group);
     this.collapsingTrack = new CollapsingTrackManager(this.track.collapsingSpecs, this.textures);
     this.scene.add(this.collapsingTrack.group);
+    this.routeChangers = new RouteChangerSystem(this.track, planet.accentHex, this.textures);
+    this.scene.add(this.routeChangers.group);
     this.spawnRacers();
   }
 
@@ -1623,6 +1737,7 @@ export class RockRacingEngine {
     this.updateProjectiles(simDt);
     this.updateTraps(simDt);
     this.clusterBombs.update(simDt, this.racers);
+    this.routeChangers?.update(simDt, this.elapsed, this.racers, this.getRouteChangerCallbacks());
 
     const player = this.racers[0];
     const hasOngoingThreat =
@@ -1969,10 +2084,12 @@ export class RockRacingEngine {
         if (!r.isPlayer && !r.aiShortcutId && r.aiShortcutTimer <= 0) {
           for (let si = 0; si < this.track.shortcuts.length; si++) {
             const sc = this.track.shortcuts[si];
+            if (sc.unlocked === false) continue;
             const distToEntry = (sc.tEntry - proj.t + 1) % 1;
             if (distToEntry >= 0.002 && distToEntry <= 0.025) {
               r.aiShortcutTimer = 6.5;
-              if (Math.random() < 0.38) {
+              const chance = sc.isRouteChanger ? 0.62 : 0.38;
+              if (Math.random() < chance) {
                 r.aiShortcutId = sc.id;
               }
               break;
@@ -1981,7 +2098,7 @@ export class RockRacingEngine {
         }
 
         const activeSc = r.aiShortcutId
-          ? this.track.shortcuts.find((sc) => sc.id === r.aiShortcutId) ?? null
+          ? this.track.shortcuts.find((sc) => sc.id === r.aiShortcutId && sc.unlocked !== false) ?? null
           : null;
         if (activeSc && (proj.t > activeSc.tExit + 0.008 || proj.t < activeSc.tEntry - 0.03)) {
           r.aiShortcutId = null;
@@ -2033,6 +2150,18 @@ export class RockRacingEngine {
             } else if (g.kind === 'full') {
               targetLat = 0;
               forceJumpBoost = true;
+            }
+          }
+
+          // Steer smoothly around fallen Stage 4 tactical debris into open bypass lane
+          const fallenObs = this.routeChangers?.getFallenObstacles() ?? [];
+          for (let oi = 0; oi < fallenObs.length; oi++) {
+            const obs = fallenObs[oi];
+            const distToObs = (obs.t - proj.t + 1) % 1;
+            if (distToObs < 0.042 || distToObs > 0.992) {
+              const safeSide = -obs.side;
+              targetLat = safeSide * Math.min(targetSample.halfWidth - 2.1, targetSample.halfWidth * 0.64);
+              break;
             }
           }
 
@@ -2998,6 +3127,26 @@ export class RockRacingEngine {
           }
         }
 
+        const rcHitDist =
+          this.routeChangers?.checkRayHit(
+            sx,
+            sy,
+            sz,
+            fx,
+            fz,
+            closestDist,
+            r.id,
+            this.racers,
+            this.getRouteChangerCallbacks(),
+          ) ?? null;
+        let hitRouteObj = false;
+        if (rcHitDist !== null && rcHitDist < closestDist) {
+          closestDist = rcHitDist;
+          hitRacer = null;
+          hitBarrel = null;
+          hitRouteObj = true;
+        }
+
         const ex = sx + fx * closestDist;
         const ez = sz + fz * closestDist;
         const ey = hitRacer ? hitRacer.y + 0.95 : hitBarrel ? hitBarrel.y + 0.65 : sy;
@@ -3015,6 +3164,8 @@ export class RockRacingEngine {
           this.spawnSparks(ex, ey, ez, -fx * 10, -fz * 10, 14, 1.1);
         } else if (hitBarrel) {
           this.detonateBarrel(hitBarrel, r.id);
+        } else if (hitRouteObj) {
+          this.spawnSparks(ex, ey, ez, -fx * 12, -fz * 12, 16, 1.2);
         } else {
           this.spawnSparks(ex, ey, ez, -fx * 6, -fz * 6, 4, 0.6);
         }
@@ -3350,6 +3501,22 @@ export class RockRacingEngine {
         }
       }
 
+      // Check collision with Stage 4 Route Changers & Tactical Takedown Props
+      if (
+        !hit &&
+        this.routeChangers?.checkProjectileHit(
+          p.x,
+          p.y,
+          p.z,
+          2.8,
+          p.ownerId,
+          this.racers,
+          this.getRouteChangerCallbacks(),
+        )
+      ) {
+        hit = true;
+      }
+
       if (hit || groundImpact || p.life <= 0) {
         if (hit || groundImpact) this.spawnExplosion(p.x, p.y, p.z, 26);
         this.scene.remove(p.mesh);
@@ -3643,6 +3810,28 @@ export class RockRacingEngine {
         }
       }
 
+      // Avoid Stage 4 fallen tactical debris & stay in open bypass lane
+      const fallenObs = this.routeChangers?.getFallenObstacles() ?? [];
+      for (let j = 0; j < fallenObs.length; j++) {
+        const obs = fallenObs[j];
+        const midObsX = (obs.x1 + obs.x2) * 0.5;
+        const midObsZ = (obs.z1 + obs.z2) * 0.5;
+        const qx = (obs.x1 + midObsX) * 0.5;
+        const qz = (obs.z1 + midObsZ) * 0.5;
+        const tqx = (midObsX + obs.x2) * 0.5;
+        const tqz = (midObsZ + obs.z2) * 0.5;
+        const dSq = Math.min(
+          this.pointToSegDistSq(obs.x1, obs.z1, r.x, r.z, mx, mz),
+          this.pointToSegDistSq(qx, qz, r.x, r.z, mx, mz),
+          this.pointToSegDistSq(midObsX, midObsZ, mx, mz, ex, ez),
+          this.pointToSegDistSq(tqx, tqz, mx, mz, ex, ez),
+          this.pointToSegDistSq(obs.x2, obs.z2, mx, mz, ex, ez),
+        );
+        if (dSq < 3.6 * 3.6) {
+          penalty += 620 * (1 - Math.sqrt(dSq) / 3.6);
+        }
+      }
+
       // Slight positive pull toward boost pads when safe
       for (let j = 0; j < this.track.boostPads.length; j++) {
         const bp = this.track.boostPads[j];
@@ -3669,9 +3858,10 @@ export class RockRacingEngine {
   }
 
   private isAlliedAutopilotActive(): boolean {
+    if (!this.cinematic.isActive) return false;
+    if (this.cinematic.mode === 'route_changer') return true;
     return (
       !!this.activeChopper?.friendly &&
-      this.cinematic.isActive &&
       (this.cinematic.mode === 'threat_intro' ||
         this.cinematic.mode === 'threat_chase' ||
         this.cinematic.mode === 'allied_strike')
@@ -5678,6 +5868,15 @@ export class RockRacingEngine {
       }
     }
 
+    const rcPrompt =
+      player.respawnTimer <= 0 &&
+      !player.finished &&
+      !this.cinematic.isActive &&
+      this.countdownTimer <= 0 &&
+      this.finishCamTimer <= 0
+        ? this.routeChangers?.getProximityPrompt(player.x, player.z) ?? null
+        : null;
+
     this.onHudUpdate({
       phase: this.phase,
       planetId: this.planet.id,
@@ -5730,6 +5929,7 @@ export class RockRacingEngine {
       callout: this.callout,
       bombAlert,
       threatAlert,
+      routeChangerPrompt: rcPrompt ? { kind: rcPrompt.kind, dist: rcPrompt.dist } : null,
       cinematic: {
         active: this.cinematic.showLetterbox,
         mode: this.cinematic.mode,

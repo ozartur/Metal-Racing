@@ -34,6 +34,7 @@ interface GameHudProps {
   onJump: () => void;
   onEmp: () => void;
   onChopper: () => void;
+  onDetonateRouteChanger: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -51,6 +52,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onJump,
   onEmp,
   onChopper,
+  onDetonateRouteChanger,
 }) => {
   const t = getLocale(language).hud;
   const contractInfo = getContractInfo(selectedContract, language);
@@ -447,6 +449,27 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Route Changer Remote Detonation Prompt (Stage 4) */}
+      {hud.routeChangerPrompt && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 md:bottom-16 z-20 pointer-events-auto">
+          <button
+            type="button"
+            onClick={onDetonateRouteChanger}
+            className="flex items-center gap-3 px-5 py-2.5 cyber-chamfer-sm bg-rose-950/92 hover:bg-rose-900/95 border-2 border-rose-500 shadow-[0_0_24px_rgba(244,63,94,0.55)] cursor-pointer transition-colors"
+          >
+            <Flame className="w-5 h-5 text-amber-300 animate-pulse shrink-0" />
+            <div className="text-left">
+              <div className="font-display text-xs md:text-sm font-extrabold uppercase tracking-wider text-rose-100">
+                {t.detonateCharge}
+              </div>
+              <div className="font-mono-tabular text-[11px] text-amber-300/95">
+                {hud.routeChangerPrompt.kind === 'hangar' ? t.detonateHangarSub : t.detonateOverpassSub} · {hud.routeChangerPrompt.dist}m
+              </div>
+            </div>
+          </button>
+        </div>
+      )}
 
       {/* Bottom Row */}
       <div className="flex items-end justify-between gap-4">

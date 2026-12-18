@@ -3295,3 +3295,422 @@ export function buildSpikeStripMesh(width = 6.0): THREE.Group {
   return g;
 }
 
+export interface RouteChangerHangarRig {
+  root: THREE.Group;
+  intactGateGroup: THREE.Group;
+  breachedWreckGroup: THREE.Group;
+  chargeBeacon: THREE.Mesh;
+  shieldMesh: THREE.Mesh;
+}
+
+export function buildRouteChangerHangar(
+  halfWidth: number,
+  accentHex: number,
+  textures: ProceduralTextures,
+): RouteChangerHangarRig {
+  const root = new THREE.Group();
+  const clearHalf = Math.max(5.8, halfWidth);
+  const shellW = clearHalf * 2 + 2.8;
+  const shellH = 9.2;
+  const shellD = 18.5;
+
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    map: textures.metalPanel,
+    bumpMap: textures.metalBump,
+    bumpScale: 0.05,
+    roughness: 0.5,
+    metalness: 0.72,
+  });
+  const darkArmorMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.46,
+    metalness: 0.78,
+  });
+  const hazMat = new THREE.MeshStandardMaterial({
+    map: textures.hazardStripe,
+    roughness: 0.45,
+    metalness: 0.3,
+  });
+  const accentGlowMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.6,
+    roughness: 0.3,
+  });
+  const furnaceMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xea580c,
+    emissiveIntensity: 2.0,
+    roughness: 0.25,
+  });
+  const chargeRedMat = new THREE.MeshStandardMaterial({
+    color: 0xff2244,
+    emissive: 0xef4444,
+    emissiveIntensity: 2.2,
+    roughness: 0.25,
+  });
+
+  // 1. Permanent outer industrial ore-smelter / hangar tunnel shell (clear interior!)
+  [-clearHalf - 0.85, clearHalf + 0.85].forEach((wx) => {
+    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(1.7, shellH, shellD), steelMat);
+    sideWall.position.set(wx, shellH * 0.5, 0);
+    sideWall.castShadow = true;
+    sideWall.receiveShadow = true;
+    root.add(sideWall);
+
+    // Angled armored buttresses
+    [-6.0, 0, 6.0].forEach((bz) => {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(2.3, shellH + 0.6, 1.3), darkArmorMat);
+      rib.position.set(wx * 1.03, shellH * 0.5, bz);
+      root.add(rib);
+    });
+
+    // Vertical glowing smelter conduits inside tunnel
+    [-4.5, 4.5].forEach((cz) => {
+      const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, shellH * 0.78, 8), furnaceMat);
+      conduit.position.set(wx - Math.sign(wx) * 0.78, shellH * 0.44, cz);
+      root.add(conduit);
+    });
+  });
+
+  // Roof deck & twin smokestacks
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(shellW + 1.2, 1.35, shellD), darkArmorMat);
+  roof.position.set(0, shellH + 0.55, 0);
+  roof.castShadow = true;
+  root.add(roof);
+
+  const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(shellW + 1.4, 0.42, 1.2), hazMat);
+  roofTrim.position.set(0, shellH - 0.2, -shellD * 0.5 + 0.4);
+  root.add(roofTrim);
+
+  [-clearHalf * 0.6, clearHalf * 0.6].forEach((sx) => {
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.35, 5.2, 10), steelMat);
+    stack.position.set(sx, shellH + 3.4, -2.5);
+    const glowRing = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, 0.35, 10), furnaceMat);
+    glowRing.position.set(sx, shellH + 5.7, -2.5);
+    root.add(stack, glowRing);
+  });
+
+  // 2. Intact Gate Group (Energy shield + locked blast doors + explosive charge pods)
+  const intactGateGroup = new THREE.Group();
+  intactGateGroup.position.set(0, 0, -shellD * 0.46);
+
+  [-clearHalf * 0.52, clearHalf * 0.52].forEach((dx) => {
+    const door = new THREE.Mesh(new THREE.BoxGeometry(clearHalf * 0.96, 6.8, 0.75), darkArmorMat);
+    door.position.set(dx, 3.4, 0);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(clearHalf * 0.85, 0.85, 0.84), hazMat);
+    stripe.position.set(dx, 1.5, 0);
+    // Explosive charge tank bolted to each door
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 2.2, 10), chargeRedMat);
+    tank.position.set(dx * 0.65, 2.2, -0.55);
+    intactGateGroup.add(door, stripe, tank);
+  });
+
+  const shieldMat = new THREE.MeshBasicMaterial({
+    color: 0xff2a4b,
+    transparent: true,
+    opacity: 0.44,
+    side: THREE.DoubleSide,
+  });
+  const shieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(clearHalf * 1.92, 6.9), shieldMat);
+  shieldMesh.position.set(0, 3.55, -0.45);
+  intactGateGroup.add(shieldMesh);
+
+  // Floating target diamond beacon above gate
+  const chargeBeacon = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.95, 0),
+    new THREE.MeshBasicMaterial({ color: 0xff2a4b }),
+  );
+  chargeBeacon.position.set(0, shellH + 2.4, -shellD * 0.46);
+  intactGateGroup.add(chargeBeacon);
+  root.add(intactGateGroup);
+
+  // 3. Breached Wreckage Group (Blasted open doors + interior launch ramp + burning side debris)
+  const breachedWreckGroup = new THREE.Group();
+  breachedWreckGroup.visible = false;
+
+  [-1, 1].forEach((side) => {
+    const blownDoor = new THREE.Mesh(new THREE.BoxGeometry(clearHalf * 0.82, 5.4, 0.7), darkArmorMat);
+    blownDoor.position.set(side * (clearHalf - 0.55), 2.5, -shellD * 0.4);
+    blownDoor.rotation.y = side * 1.18;
+    blownDoor.rotation.z = -side * 0.22;
+    const scrap = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.5, 2.4), hazMat);
+    scrap.position.set(side * (clearHalf - 0.75), 0.3, -shellD * 0.28);
+    scrap.rotation.set(0.18, side * 0.4, side * 0.22);
+    const ember = new THREE.Mesh(new THREE.SphereGeometry(0.75, 8, 6), furnaceMat);
+    ember.scale.set(1.3, 0.4, 1.3);
+    ember.position.set(side * (clearHalf - 0.9), 0.15, -shellD * 0.34);
+    breachedWreckGroup.add(blownDoor, scrap, ember);
+  });
+
+  // Interior glowing launch ramp near tunnel exit so racers fly out!
+  const rampShape = new THREE.Shape();
+  rampShape.moveTo(-3.6, 0);
+  rampShape.lineTo(3.6, 0);
+  rampShape.lineTo(3.6, 1.45);
+  rampShape.closePath();
+  const rampW = clearHalf * 1.45;
+  const rampGeo = new THREE.ExtrudeGeometry(rampShape, { depth: rampW, bevelEnabled: false });
+  rampGeo.rotateY(-Math.PI / 2);
+  rampGeo.translate(rampW * 0.5, 0, 0);
+  const rampMesh = new THREE.Mesh(rampGeo, hazMat);
+  rampMesh.position.set(0, 0.04, shellD * 0.24);
+  const rampGlow = new THREE.Mesh(new THREE.BoxGeometry(rampW + 0.2, 0.22, 0.45), accentGlowMat);
+  rampGlow.position.set(0, 1.5, shellD * 0.24 + 3.5);
+  breachedWreckGroup.add(rampMesh, rampGlow);
+
+  root.add(breachedWreckGroup);
+
+  return { root, intactGateGroup, breachedWreckGroup, chargeBeacon, shieldMesh };
+}
+
+export interface RouteChangerOverpassRig {
+  root: THREE.Group;
+  overheadGroup: THREE.Group;
+  collapsedBridgeGroup: THREE.Group;
+  chargeBeacon: THREE.Mesh;
+}
+
+export function buildRouteChangerOverpass(
+  mainHalfWidth: number,
+  shortcutHalfWidth: number,
+  accentHex: number,
+  textures: ProceduralTextures,
+): RouteChangerOverpassRig {
+  const root = new THREE.Group();
+  const spanW = mainHalfWidth * 2 + 8.5;
+
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    map: textures.metalPanel,
+    bumpMap: textures.metalBump,
+    bumpScale: 0.04,
+    roughness: 0.48,
+    metalness: 0.78,
+  });
+  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.45 });
+  const pipeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4, metalness: 0.55 });
+  const chargeMat = new THREE.MeshStandardMaterial({
+    color: 0xff2244,
+    emissive: 0xff2a4b,
+    emissiveIntensity: 2.2,
+  });
+  const neonMat = new THREE.MeshBasicMaterial({ color: accentHex });
+
+  // Permanent side support towers outside main track shoulders
+  [-mainHalfWidth - 2.6, mainHalfWidth + 2.6].forEach((tx) => {
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(2.2, 11.5, 3.2), steelMat);
+    tower.position.set(tx, 5.75, 0);
+    tower.castShadow = true;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.8, 3.5), hazMat);
+    cap.position.set(tx, 11.6, 0);
+    root.add(tower, cap);
+  });
+
+  // 1. Intact Overhead Metal Pipeline & Freight Viaduct spanning high over the main track
+  const overheadGroup = new THREE.Group();
+  const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(spanW, 1.45, 4.4), steelMat);
+  bridgeDeck.position.set(0, 8.6, 0);
+  bridgeDeck.castShadow = true;
+  overheadGroup.add(bridgeDeck);
+
+  [-1.55, 1.55].forEach((pz) => {
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, spanW + 1.2, 12), pipeMat);
+    pipe.rotation.z = Math.PI / 2;
+    pipe.position.set(0, 9.8, pz);
+    const hazTrim = new THREE.Mesh(new THREE.BoxGeometry(spanW * 0.9, 0.42, 0.25), hazMat);
+    hazTrim.position.set(0, 8.2, pz * 1.45);
+    overheadGroup.add(pipe, hazTrim);
+  });
+
+  // Suspended armored freight container + twin demolition charge canisters
+  const container = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.4, 3.2), steelMat);
+  container.position.set(0, 10.6, 0);
+  overheadGroup.add(container);
+
+  [-4.2, 0, 4.2].forEach((cx) => {
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1.6, 10), chargeMat);
+    pod.position.set(cx, 7.6, -2.1);
+    overheadGroup.add(pod);
+  });
+
+  const chargeBeacon = new THREE.Mesh(
+    new THREE.OctahedronGeometry(1.0, 0),
+    new THREE.MeshBasicMaterial({ color: 0xff2a4b }),
+  );
+  chargeBeacon.position.set(0, 13.2, 0);
+  overheadGroup.add(chargeBeacon);
+  root.add(overheadGroup);
+
+  // 2. Collapsed Bypass Ramp & Twisted Overhead Ruins (revealed after detonation!)
+  const collapsedBridgeGroup = new THREE.Group();
+  collapsedBridgeGroup.visible = false;
+
+  // Sheared steel girder stubs remaining on towers
+  [-mainHalfWidth - 1.0, mainHalfWidth + 1.0].forEach((sx) => {
+    const stub = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.2, 4.0), steelMat);
+    stub.position.set(sx, 8.1, 0);
+    stub.rotation.z = -Math.sign(sx) * 0.34;
+    collapsedBridgeGroup.add(stub);
+  });
+
+  // Fallen twisted pipeline ramp leading smoothly onto the viaduct shortcut
+  const rampW = shortcutHalfWidth * 1.75;
+  const fallenDeck = new THREE.Mesh(new THREE.BoxGeometry(rampW, 0.65, 12.5), steelMat);
+  fallenDeck.position.set(0, 0.35, 3.5);
+  fallenDeck.rotation.x = -0.09;
+  const deckStrip = new THREE.Mesh(new THREE.BoxGeometry(rampW * 0.86, 0.14, 11.5), neonMat);
+  deckStrip.position.set(0, 0.72, 3.5);
+  deckStrip.rotation.x = -0.09;
+  const edgeTrim = new THREE.Mesh(new THREE.BoxGeometry(rampW + 0.5, 0.45, 12.2), hazMat);
+  edgeTrim.position.set(0, 0.25, 3.5);
+  collapsedBridgeGroup.add(fallenDeck, deckStrip, edgeTrim);
+
+  root.add(collapsedBridgeGroup);
+
+  return { root, overheadGroup, collapsedBridgeGroup, chargeBeacon };
+}
+
+export interface PlasmaFuelStationRig {
+  root: THREE.Group;
+  canopyGroup: THREE.Group;
+  glowTanks: THREE.Mesh[];
+}
+
+export function buildPlasmaFuelStation(
+  accentHex: number,
+  textures: ProceduralTextures,
+): PlasmaFuelStationRig {
+  const root = new THREE.Group();
+
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.15 });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    map: textures.metalPanel,
+    roughness: 0.46,
+    metalness: 0.78,
+  });
+  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.45 });
+  const tankMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xdc2626,
+    emissiveIntensity: 1.5,
+    roughness: 0.28,
+  });
+  const neonMat = new THREE.MeshBasicMaterial({ color: accentHex });
+
+  // Fixed concrete base pad
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.35, 7.6), concreteMat);
+  pad.position.set(0, 0.17, 0);
+  root.add(pad);
+
+  // Pivot group sitting at y=0 so rotating around Z by ±Math.PI/2 topples canopy cleanly across road!
+  const canopyGroup = new THREE.Group();
+  const pylonH = 5.6;
+
+  [-2.2, 2.2].forEach((pz) => {
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.65, pylonH, 0.65), steelMat);
+    pylon.position.set(0, pylonH * 0.5, pz);
+    pylon.castShadow = true;
+    const baseCollar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), hazMat);
+    baseCollar.position.set(0, 0.45, pz);
+    canopyGroup.add(pylon, baseCollar);
+  });
+
+  // Heavy upper steel fuel station roof canopy extending out from y = 5.6..7.2 (+ taller beacon mast up to 9.8m)
+  const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.35, 8.2), steelMat);
+  canopyRoof.position.set(0, pylonH + 0.68, 0);
+  canopyRoof.castShadow = true;
+  const canopyFascia = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.42, 8.3), neonMat);
+  canopyFascia.position.set(0, pylonH + 1.05, 0);
+  const beaconMast = new THREE.Mesh(new THREE.BoxGeometry(1.1, 3.2, 6.2), hazMat);
+  beaconMast.position.set(0, pylonH + 2.8, 0);
+  canopyGroup.add(canopyRoof, canopyFascia, beaconMast);
+
+  // 3 explosive plasma tanks mounted right between pylons
+  const glowTanks: THREE.Mesh[] = [];
+  [-1.6, 0, 1.6].forEach((tz) => {
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 2.6, 12), tankMat);
+    tank.position.set(0, 1.5, tz);
+    tank.castShadow = true;
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.58, 10, 8), neonMat);
+    cap.position.set(0, 2.82, tz);
+    canopyGroup.add(tank, cap);
+    glowTanks.push(tank);
+  });
+
+  root.add(canopyGroup);
+  return { root, canopyGroup, glowTanks };
+}
+
+export interface TacticalCraneOrTowerRig {
+  root: THREE.Group;
+  toppleGroup: THREE.Group;
+}
+
+export function buildTacticalCraneOrTower(
+  variant: 'crane' | 'tower',
+  accentHex: number,
+  textures: ProceduralTextures,
+): TacticalCraneOrTowerRig {
+  const root = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 });
+  const craneYellowMat = new THREE.MeshStandardMaterial({
+    color: variant === 'crane' ? 0xf59e0b : 0x475569,
+    map: textures.metalPanel,
+    roughness: 0.45,
+    metalness: 0.65,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.78 });
+  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.45 });
+  const containerMat = new THREE.MeshStandardMaterial({
+    color: variant === 'crane' ? 0xdc2626 : accentHex,
+    roughness: 0.42,
+    metalness: 0.52,
+  });
+  const strobeMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
+
+  const footing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.45, 2.8), baseMat);
+  footing.position.y = 0.22;
+  root.add(footing);
+
+  const toppleGroup = new THREE.Group();
+
+  // Tall steel column (~10.8m tall so when toppled sideways it spans ~1.5 lanes!)
+  const mast = new THREE.Mesh(new THREE.BoxGeometry(1.15, 10.6, 1.15), craneYellowMat);
+  mast.position.set(0, 5.3, 0);
+  mast.castShadow = true;
+
+  const baseHaz = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.4, 1.35), hazMat);
+  baseHaz.position.set(0, 0.9, 0);
+  toppleGroup.add(mast, baseHaz);
+
+  if (variant === 'crane') {
+    const boom = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 6.2), craneYellowMat);
+    boom.position.set(0, 9.8, 0.4);
+    const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.6, 5.4), containerMat);
+    cargo.position.set(0, 7.3, 0);
+    cargo.castShadow = true;
+    const counterweight = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.4, 2.0), darkMat);
+    counterweight.position.set(0, 9.7, -2.5);
+    toppleGroup.add(boom, cargo, counterweight);
+  } else {
+    [4.4, 7.4, 9.8].forEach((hy, idx) => {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.45, 4.6 - idx * 0.8), darkMat);
+      arm.position.set(0, hy, 0);
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.3, 10), containerMat);
+      pod.position.set(0, hy + 0.5, (idx % 2 === 0 ? 1 : -1) * 1.4);
+      toppleGroup.add(arm, pod);
+    });
+  }
+
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.48, 8, 8), strobeMat);
+  beacon.position.set(0, 10.9, 0);
+  toppleGroup.add(beacon);
+
+  root.add(toppleGroup);
+  return { root, toppleGroup };
+}
+
+

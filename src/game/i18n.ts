@@ -294,6 +294,15 @@ export interface UiLocale {
     shortcutSub: string;
     bridgeCracked: string;
     bridgeCollapsed: string;
+    detonateCharge: string;
+    detonateHangarSub: string;
+    detonateOverpassSub: string;
+    routeChangedTitle: string;
+    routeChangedSub: string;
+    routeChangerCaption: string;
+    tacticalTakedownFuel: string;
+    tacticalTakedownCrane: string;
+    debrisSmashed: string;
   };
   pause: {
     levelLabel: string;
@@ -665,6 +674,15 @@ const EN_LOCALE: UiLocale = {
     shortcutSub: 'Tight canyon bypass · High risk, faster split',
     bridgeCracked: 'CRACKING BRIDGE DECK!',
     bridgeCollapsed: 'DECK COLLAPSE BEHIND YOU!',
+    detonateCharge: '[E] DETONATE CHARGE // OPEN SHORTCUT',
+    detonateHangarSub: 'BREACH SMELTER HANGAR SHIELD',
+    detonateOverpassSub: 'DROP OVERHEAD FREIGHT VIADUCT',
+    routeChangedTitle: 'ROUTE ALTERED! SHORTCUT OPEN',
+    routeChangedSub: 'Demolition charge blasted a direct path open!',
+    routeChangerCaption: 'DETONATION CONFIRMED // NEW ROUTE BREACHED',
+    tacticalTakedownFuel: 'FUEL STATION OBLITERATED! +$95',
+    tacticalTakedownCrane: 'STRUCTURE TOPPLED ON RIVALS! +$95',
+    debrisSmashed: 'WRECKAGE SHATTERED! +$75',
   },
   pause: {
     levelLabel: 'Level 05 · Tactical Race Pause',
@@ -1036,6 +1054,15 @@ const UK_LOCALE: UiLocale = {
     shortcutSub: 'Вузький об’їзд через каньйон · Високий ризик',
     bridgeCracked: 'ПЛИТА МОСТУ ТРІСКАЄ!',
     bridgeCollapsed: 'МІСТ ОБВАЛИВСЯ ПОЗАДУ!',
+    detonateCharge: '[E] ПІДІРВАТИ ЗАРЯД // ВІДКРИТИ ЗРІЗКУ',
+    detonateHangarSub: 'ПРОБИТИ ЕНЕРГОЩИТ АНГАРУ',
+    detonateOverpassSub: 'ОБВАЛИТИ ВАНТАЖНУ ЕСТАКАДУ',
+    routeChangedTitle: 'МАРШРУТ ЗМІНЕНО! ЗРІЗКУ ВІДКРИТО',
+    routeChangedSub: 'Підрив пробив прямий бойовий проїзд!',
+    routeChangerCaption: 'ПІДРИВ ПІДТВЕРДЖЕНО // ПРОЇЗД ВІДКРИТО',
+    tacticalTakedownFuel: 'ПАЛИВНУ СТАНЦІЮ ЗНЕСЕНО! +$95',
+    tacticalTakedownCrane: 'ОПОРУ ЗВАЛЕНО НА СУПЕРНИКІВ! +$95',
+    debrisSmashed: 'УЛАМКИ ПРОТАРАНЕНО! +$75',
   },
   pause: {
     levelLabel: 'Рівень 05 · Тактична пауза гонки',

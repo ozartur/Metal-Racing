@@ -54,6 +54,9 @@ export interface ShortcutBranch {
   halfWidth: number;
   samples: TrackSample[];
   length: number;
+  isRouteChanger?: boolean;
+  routeChangerKind?: 'hangar' | 'overpass';
+  unlocked?: boolean;
 }
 
 export interface JumpRamp {
@@ -767,6 +770,49 @@ function getShortcutDefs(planetId: PlanetId): Array<{
   ];
 }
 
+function getRouteChangerDefs(planetId: PlanetId): Array<{
+  id: string;
+  kind: 'hangar' | 'overpass';
+  tEntry: number;
+  tExit: number;
+  side: -1 | 1;
+}> {
+  if (planetId === 'chem_vi') {
+    return [
+      { id: 'chem_rc_hangar', kind: 'hangar', tEntry: 0.16, tExit: 0.25, side: 1 },
+      { id: 'chem_rc_overpass', kind: 'overpass', tEntry: 0.56, tExit: 0.65, side: -1 },
+    ];
+  }
+  if (planetId === 'drakonis') {
+    return [
+      { id: 'drak_rc_hangar', kind: 'hangar', tEntry: 0.18, tExit: 0.27, side: 1 },
+      { id: 'drak_rc_overpass', kind: 'overpass', tEntry: 0.6, tExit: 0.69, side: -1 },
+    ];
+  }
+  if (planetId === 'new_mojave') {
+    return [
+      { id: 'moj_rc_hangar', kind: 'hangar', tEntry: 0.17, tExit: 0.26, side: 1 },
+      { id: 'moj_rc_overpass', kind: 'overpass', tEntry: 0.6, tExit: 0.69, side: -1 },
+    ];
+  }
+  if (planetId === 'rust_gorge') {
+    return [
+      { id: 'rust_rc_hangar', kind: 'hangar', tEntry: 0.352, tExit: 0.442, side: 1 },
+      { id: 'rust_rc_overpass', kind: 'overpass', tEntry: 0.81, tExit: 0.895, side: -1 },
+    ];
+  }
+  if (planetId === 'cryo_spire') {
+    return [
+      { id: 'cryo_rc_hangar', kind: 'hangar', tEntry: 0.075, tExit: 0.165, side: 1 },
+      { id: 'cryo_rc_overpass', kind: 'overpass', tEntry: 0.455, tExit: 0.54, side: -1 },
+    ];
+  }
+  return [
+    { id: 'obs_rc_hangar', kind: 'hangar', tEntry: 0.315, tExit: 0.42, side: 1 },
+    { id: 'obs_rc_overpass', kind: 'overpass', tEntry: 0.83, tExit: 0.915, side: -1 },
+  ];
+}
+
 function buildShortcutCurve(
   getSample: (t: number) => TrackSample,
   def: { tEntry: number; tExit: number; side: -1 | 1 },
@@ -1132,9 +1178,27 @@ export class RaceTrack {
       });
     }
 
-    const scDefs = getShortcutDefs(planet.id);
+    const allBranchDefs: Array<{
+      id: string;
+      tEntry: number;
+      tExit: number;
+      side: -1 | 1;
+      isRouteChanger: boolean;
+      routeChangerKind?: 'hangar' | 'overpass';
+    }> = [
+      ...getShortcutDefs(planet.id).map((d) => ({ ...d, isRouteChanger: false })),
+      ...getRouteChangerDefs(planet.id).map((d) => ({
+        id: d.id,
+        tEntry: d.tEntry,
+        tExit: d.tExit,
+        side: d.side,
+        isRouteChanger: true,
+        routeChangerKind: d.kind,
+      })),
+    ];
+
     const scHalfWidth = 6.2;
-    for (const def of scDefs) {
+    for (const def of allBranchDefs) {
       const scCurve = buildShortcutCurve((t) => this.getSampleAtT(t), def);
       const scCount = 68;
       const scSamples: TrackSample[] = [];
@@ -1176,19 +1240,53 @@ export class RaceTrack {
         halfWidth: scHalfWidth,
         samples: scSamples,
         length: scCurve.getLength(),
+        isRouteChanger: def.isRouteChanger,
+        routeChangerKind: def.routeChangerKind,
+        unlocked: !def.isRouteChanger,
       });
     }
 
+    this.refreshShortcutMinimapPaths();
+  }
+
+  public refreshShortcutMinimapPaths(): void {
     // Build shortcut minimap paths after unified bounding box (minX..maxZ) includes all shortcuts
-    this.shortcutMinimapPaths = this.shortcuts.map((sc) => {
-      const miniPts = sc.samples
-        .filter((_, idx) => idx % 4 === 0 || idx === sc.samples.length - 1)
-        .map((s) => {
-          const m = this.worldToMinimap(s.x, s.z);
-          return `${m.x.toFixed(1)},${m.y.toFixed(1)}`;
+    this.shortcutMinimapPaths = this.shortcuts
+      .filter((sc) => sc.unlocked !== false)
+      .map((sc) => {
+        const miniPts = sc.samples
+          .filter((_, idx) => idx % 4 === 0 || idx === sc.samples.length - 1)
+          .map((s) => {
+            const m = this.worldToMinimap(s.x, s.z);
+            return `${m.x.toFixed(1)},${m.y.toFixed(1)}`;
+          });
+        return `M ${miniPts.join(' L ')}`;
+      });
+  }
+
+  public unlockRouteChangerBranch(id: string): ShortcutBranch | null {
+    const sc = this.shortcuts.find((item) => item.id === id);
+    if (!sc) return null;
+    if (sc.unlocked !== true) {
+      sc.unlocked = true;
+      this.refreshShortcutMinimapPaths();
+
+      // Register launch ramp physics inside breached hangar or collapsed overpass bypass
+      const rampIdx = sc.routeChangerKind === 'hangar' ? 18 : 5;
+      const sRamp = sc.samples[Math.min(sc.samples.length - 1, rampIdx)];
+      if (sRamp) {
+        this.ramps.push({
+          t: sRamp.t,
+          x: sRamp.x,
+          y: sRamp.y,
+          z: sRamp.z,
+          tx: sRamp.tx,
+          tz: sRamp.tz,
+          mesh: new THREE.Group(),
         });
-      return `M ${miniPts.join(' L ')}`;
-    });
+      }
+    }
+    return sc;
   }
 
   public updateEnvironment(dt: number, elapsed: number): void {
@@ -1536,10 +1634,21 @@ export class RaceTrack {
     return { isCollapsingCutout: false, gapKind: null };
   }
 
-  public isShortcutMouthOpen(tMid: number, side: -1 | 1): boolean {
+  public hasAnyShortcutMouth(tMid: number, side: -1 | 1): boolean {
     for (let i = 0; i < this.shortcuts.length; i++) {
       const sc = this.shortcuts[i];
       if (sc.side !== side) continue;
+      if (Math.abs(tMid - sc.tEntry) < 0.015 || Math.abs(tMid - sc.tExit) < 0.015) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public isShortcutMouthOpen(tMid: number, side: -1 | 1): boolean {
+    for (let i = 0; i < this.shortcuts.length; i++) {
+      const sc = this.shortcuts[i];
+      if (sc.unlocked === false || sc.side !== side) continue;
       if (Math.abs(tMid - sc.tEntry) < 0.015 || Math.abs(tMid - sc.tExit) < 0.015) {
         return true;
       }
@@ -1706,8 +1815,8 @@ export class RaceTrack {
         }
 
         const cb = i * 4;
-        const leftOpen = this.isShortcutMouthOpen(tMid, -1) || gapKind === 'full';
-        const rightOpen = this.isShortcutMouthOpen(tMid, 1) || gapKind === 'full';
+        const leftOpen = this.hasAnyShortcutMouth(tMid, -1) || gapKind === 'full';
+        const rightOpen = this.hasAnyShortcutMouth(tMid, 1) || gapKind === 'full';
 
         if (!leftOpen) {
           if (!isCollapsingCutout && gapKind !== 'left') {
@@ -1901,7 +2010,7 @@ export class RaceTrack {
       const railOffset = s.halfWidth + curbWidth;
       const outerBankY = Math.sin(s.bankAngle) * railOffset;
       ([-1, 1] as const).forEach((side) => {
-        if (this.isShortcutMouthOpen(s.t, side)) return;
+        if (this.hasAnyShortcutMouth(s.t, side)) return;
         const px = s.x + s.nx * (railOffset + 0.24) * side;
         const py = s.y + outerBankY * side + curbHeight;
         const pz = s.z + s.nz * (railOffset + 0.24) * side;
@@ -2224,26 +2333,28 @@ export class RaceTrack {
       const gMesh = new THREE.Mesh(gGeo, scRailMat);
       this.group.add(rMesh, cMesh, gMesh);
 
-      // Glowing Cyan Shortcut Entry Arch near entry mouth (sample 6)
-      const sGate = sc.samples[6];
-      const gate = new THREE.Group();
-      const gateYaw = Math.atan2(sGate.tx, sGate.tz);
-      gate.position.set(sGate.x, sGate.y, sGate.z);
-      gate.rotation.y = gateYaw;
-      [-hw - 0.5, hw + 0.5].forEach((gx) => {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.75, 6.2, 0.75), portalFrameMat);
-        leg.position.set(gx, 3.1, 0);
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 5.4, 0.85), portalMat);
-        strip.position.set(gx, 3.1, 0);
-        gate.add(leg, strip);
-      });
-      const beam = new THREE.Mesh(new THREE.BoxGeometry((hw + 1.2) * 2, 0.85, 0.85), portalFrameMat);
-      beam.position.set(0, 6.2, 0);
-      const glowBar = new THREE.Mesh(new THREE.BoxGeometry(hw * 1.8, 0.34, 0.95), portalMat);
-      glowBar.position.set(0, 6.2, 0);
-      gate.add(beam, glowBar);
-      this.group.add(gate);
-      this.registerOccluder(gate, sGate.x, sGate.y, sGate.y + 6.8, sGate.z, hw + 2.5);
+      // Glowing Cyan Shortcut Entry Arch near entry mouth for static shortcuts (Route Changers own their portals)
+      if (!sc.isRouteChanger) {
+        const sGate = sc.samples[6];
+        const gate = new THREE.Group();
+        const gateYaw = Math.atan2(sGate.tx, sGate.tz);
+        gate.position.set(sGate.x, sGate.y, sGate.z);
+        gate.rotation.y = gateYaw;
+        [-hw - 0.5, hw + 0.5].forEach((gx) => {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.75, 6.2, 0.75), portalFrameMat);
+          leg.position.set(gx, 3.1, 0);
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 5.4, 0.85), portalMat);
+          strip.position.set(gx, 3.1, 0);
+          gate.add(leg, strip);
+        });
+        const beam = new THREE.Mesh(new THREE.BoxGeometry((hw + 1.2) * 2, 0.85, 0.85), portalFrameMat);
+        beam.position.set(0, 6.2, 0);
+        const glowBar = new THREE.Mesh(new THREE.BoxGeometry(hw * 1.8, 0.34, 0.95), portalMat);
+        glowBar.position.set(0, 6.2, 0);
+        gate.add(beam, glowBar);
+        this.group.add(gate);
+        this.registerOccluder(gate, sGate.x, sGate.y, sGate.y + 6.8, sGate.z, hw + 2.5);
+      }
 
       // Shortcut reward pad + pickup + barrel inside the branch
       const sBoost = sc.samples[Math.floor(scN * 0.45)];
@@ -2366,7 +2477,7 @@ export class RaceTrack {
       const s = this.samples[i];
       if (Math.abs(s.bankAngle) >= 0.085) {
         const outerSide = (s.bankAngle > 0 ? 1 : -1) as -1 | 1;
-        if (this.isShortcutMouthOpen(s.t, outerSide)) continue;
+        if (this.hasAnyShortcutMouth(s.t, outerSide)) continue;
         const edgeDist = s.halfWidth + 2.3;
         const sx = s.x + s.nx * edgeDist * outerSide;
         const sy = s.y + Math.sin(s.bankAngle) * edgeDist * outerSide;
@@ -2410,7 +2521,7 @@ export class RaceTrack {
       const s = this.samples[i];
       if (s.y > 14 || this.isTInAbyssZone(s.t)) continue;
       const side = ((i / 32) % 2 === 0 ? 1 : -1) as -1 | 1;
-      if (this.isShortcutMouthOpen(s.t, side)) continue;
+      if (this.hasAnyShortcutMouth(s.t, side)) continue;
       const dist = s.halfWidth + 4.2 + (i % 3) * 0.6;
       const px = s.x + s.nx * dist * side;
       const pz = s.z + s.nz * dist * side;
@@ -2755,7 +2866,7 @@ export class RaceTrack {
       const s = this.samples[i];
       if (this.isTInAbyssZone(s.t)) continue;
       const side = ((i / 44) % 2 === 0 ? 1 : -1) as -1 | 1;
-      if (this.isShortcutMouthOpen(s.t, side)) continue;
+      if (this.hasAnyShortcutMouth(s.t, side)) continue;
       const tower = buildFloodlightTower(planet.accentHex, textures);
       const dist = s.halfWidth + 7.2;
       const tx = s.x + s.nx * dist * side;
@@ -3124,6 +3235,7 @@ export class RaceTrack {
 
     for (let i = 0; i < this.shortcuts.length; i++) {
       const sc = this.shortcuts[i];
+      if (sc.unlocked === false) continue;
       if (mainProj.t < sc.tEntry - 0.025 || mainProj.t > sc.tExit + 0.025) continue;
       const scProj = this.projectOnPolyline(sc.samples, false, x, z);
       if (scProj.distSq <= (sc.halfWidth + 2.2) ** 2 && scProj.distSq < mainProj.distSq) {

@@ -8,7 +8,8 @@ export type CinematicMode =
   | 'abyss_fall'
   | 'wrecked'
   | 'victory'
-  | 'artillery_deploy';
+  | 'artillery_deploy'
+  | 'route_changer';
 export type CinematicTone = 'amber' | 'red' | 'cyan';
 
 export interface CinematicTargetCar {
@@ -255,6 +256,33 @@ export class CinematicDirector {
     this.onStateChange?.();
   }
 
+  public playRouteChangerBlast(
+    blastPos: THREE.Vector3,
+    approachDir: THREE.Vector3,
+    caption: string,
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = true;
+    this.mode = 'route_changer';
+    this.threatObject = null;
+    this.getThreatAimTarget = null;
+    this.wreckPos.copy(blastPos);
+    this.artilleryRoadDir.copy(approachDir);
+    this.artilleryRoadDir.y = 0;
+    if (this.artilleryRoadDir.lengthSq() < 0.01) {
+      this.artilleryRoadDir.set(0, 0, 1);
+    }
+    this.artilleryRoadDir.normalize();
+    this.caption = caption;
+    this.tone = 'amber';
+    this.timer = 1.5;
+    this.duration = 1.5;
+    this.timeScale = 0.36;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
   public cancel(): void {
     if (!this.isActive) return;
     this.isActive = false;
@@ -427,6 +455,27 @@ export class CinematicDirector {
       const damp = 1 - Math.exp(-10 * rawDt);
       this.camera.position.lerp(_desiredCam, damp);
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 40, 8, rawDt);
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(_desiredLook);
+    } else if (this.mode === 'route_changer') {
+      _sideVec.set(-this.artilleryRoadDir.z, 0, this.artilleryRoadDir.x).normalize();
+      const player = this.getPlayer();
+      const camSide = player
+        ? Math.sign((player.x - this.wreckPos.x) * _sideVec.x + (player.z - this.wreckPos.z) * _sideVec.z) || 1
+        : 1;
+      const sweep = (progress - 0.5) * 6.5;
+      _desiredCam
+        .copy(this.wreckPos)
+        .addScaledVector(this.artilleryRoadDir, -19.5 + progress * 3.5)
+        .addScaledVector(_sideVec, camSide * (11.5 + sweep))
+        .add(new THREE.Vector3(0, 7.2 + progress * 2.2, 0));
+      const floorY = this.getTerrainHeight(_desiredCam.x, _desiredCam.z);
+      if (_desiredCam.y < floorY + 2.8) _desiredCam.y = floorY + 2.8;
+
+      _desiredLook.set(this.wreckPos.x, this.wreckPos.y + 3.2, this.wreckPos.z);
+      const damp = 1 - Math.exp(-9.5 * rawDt);
+      this.camera.position.lerp(_desiredCam, damp);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 44, 7, rawDt);
       this.camera.updateProjectionMatrix();
       this.camera.lookAt(_desiredLook);
     } else if (this.mode === 'victory') {
