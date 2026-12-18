@@ -96,11 +96,11 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/84 backdrop-blur-md tactical-scanlines animate-layer-in">
-      <div className="w-full max-w-xl cyber-panel overflow-hidden animate-submodal-in">
+    <div className="fixed inset-0 z-40 flex items-center justify-center safe-inset-hud md:p-6 bg-slate-950/84 backdrop-blur-md tactical-scanlines animate-layer-in">
+      <div className="w-full max-w-xl max-h-[92dvh] overflow-y-auto tactical-scroll cyber-panel animate-submodal-in">
         <div className="h-2 w-full hazard-stripes" />
 
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           {/* Step Progress Indicator */}
           <div className="flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-[0.18em] text-cyan-300 mb-3">
             <span>{t.stepLabel(step)}</span>

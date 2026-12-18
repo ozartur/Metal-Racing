@@ -20,7 +20,7 @@ interface CarShowcase3DProps {
 
 const MAX_SHOWCASE_PARTICLES = 90;
 
-const ROOF_Y_BY_CAR: Record<CarId, number> = {
+const ROOF_Y_BY_CAR: Partial<Record<CarId, number>> = {
   dirt_devil: 1.48,
   marauder: 1.42,
   battle_trak: 1.72,
@@ -352,7 +352,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       }
       rig.primaryMat.needsUpdate = true;
 
-      if (weaponIdRef.current) {
+      if (weaponIdRef.current && !spec.id.startsWith('spec_')) {
         const wGroup = buildRoofWeaponPreview(weaponIdRef.current);
         wGroup.position.set(0, ROOF_Y_BY_CAR[spec.id] ?? 1.45, 0.15);
         rig.bodyGroup.add(wGroup);
@@ -360,6 +360,15 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       }
 
       rig.root.position.y = spec.hoverHeight;
+      const tScale =
+        spec.showcaseZoom && spec.showcaseZoom >= 13.5
+          ? 1.95
+          : spec.showcaseZoom && spec.showcaseZoom >= 10.5
+          ? 1.65
+          : 1.0;
+      deck.scale.set(tScale, 1, tScale);
+      rimRing.scale.set(tScale, tScale, 1);
+      outerCyanRing.scale.set(tScale, tScale, 1);
       carAnchor.add(rig.root);
       activeRig = rig;
     };
@@ -403,7 +412,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      userDistOffset = THREE.MathUtils.clamp(userDistOffset + e.deltaY * 0.005, -2.2, 3.2);
+      userDistOffset = THREE.MathUtils.clamp(userDistOffset + e.deltaY * 0.005, -3.5, 6.0);
     };
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -415,6 +424,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
@@ -461,7 +471,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       if (!dragging) {
         targetYaw += dt * 0.38;
       }
-      const desiredDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 11.2);
+      const desiredDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 22.0);
       currentYaw = THREE.MathUtils.damp(currentYaw, targetYaw, 8, dt);
       currentPitch = THREE.MathUtils.damp(currentPitch, targetPitch, 8, dt);
       currentDist = THREE.MathUtils.damp(currentDist, desiredDist, 6, dt);
@@ -493,6 +503,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         activeRig.allWheelSpinners.forEach((w) => {
           w.rotation.x = wheelSpin;
         });
+
+        activeRig.onAnimate?.(dt, elapsed, steerSweep);
 
         activeRig.nitroFlames.forEach((fl) => {
           fl.visible = isDemo;
@@ -565,6 +577,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);

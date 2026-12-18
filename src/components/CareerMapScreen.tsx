@@ -43,9 +43,9 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between p-4 md:p-6 bg-slate-950/78 backdrop-blur-sm tactical-scanlines animate-layer-in">
+    <div className="fixed inset-0 z-30 flex flex-col justify-between safe-inset-hud md:p-6 bg-slate-950/78 backdrop-blur-sm tactical-scanlines animate-layer-in">
       {/* Top Navigation Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-amber-500 px-5 py-3 shadow-2xl">
+      <header className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-amber-500 px-3 sm:px-5 py-2.5 sm:py-3 shadow-2xl">
         <div className="flex items-center gap-4">
           <button
             type="button"
@@ -303,7 +303,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
           onClick={() => setUnlockTarget(null)}
         >
           <div
-            className="w-full max-w-md cyber-panel-cyan p-6 animate-submodal-in"
+            className="w-full max-w-md max-h-[92dvh] overflow-y-auto tactical-scroll cyber-panel-cyan p-4 sm:p-6 animate-submodal-in"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between text-[11px] font-mono-tabular text-cyan-300 tracking-[0.16em] uppercase mb-3">

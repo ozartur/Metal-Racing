@@ -411,9 +411,11 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
     };
 
     const domEl = renderer.domElement;
+    domEl.style.touchAction = 'none';
     domEl.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
 
     const onResize = () => {
       if (!container) return;
@@ -470,6 +472,7 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
       domEl.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('resize', onResize);
       domEl.removeEventListener('webglcontextlost', onContextLost);
       domEl.removeEventListener('webglcontextrestored', onContextRestored);
@@ -483,5 +486,5 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
     };
   }, []);
 
-  return <div ref={hostRef} className="w-full h-full cursor-grab active:cursor-grabbing" />;
+  return <div ref={hostRef} className="w-full h-full cursor-grab active:cursor-grabbing touch-none" />;
 };

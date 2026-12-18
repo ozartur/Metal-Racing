@@ -54,9 +54,9 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
   const activeRear = getRearWeaponInfo(saveState.selectedRearWeapon, lang);
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between p-4 md:p-6 bg-slate-950/82 backdrop-blur-sm tactical-scanlines animate-layer-in">
+    <div className="fixed inset-0 z-30 flex flex-col justify-between safe-inset-hud md:p-6 bg-slate-950/82 backdrop-blur-sm tactical-scanlines animate-layer-in">
       {/* Top Command Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-cyan-400 px-5 py-3 shadow-2xl">
+      <header className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-cyan-400 px-3 sm:px-5 py-2.5 sm:py-3 shadow-2xl shrink-0">
         <div className="flex items-center gap-4">
           <button
             type="button"
@@ -94,7 +94,7 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
       </header>
 
       {/* Main 3-Column Briefing Layout */}
-      <div className="my-auto py-4 overflow-y-auto tactical-scroll">
+      <div className="flex-1 min-h-0 py-3 overflow-y-auto tactical-scroll">
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
           {/* Column 1: Track Hologram & Circuit Telemetry */}
           <section className="cyber-panel p-5 flex flex-col justify-between">

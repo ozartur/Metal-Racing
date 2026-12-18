@@ -51,6 +51,10 @@ import {
 const _camTarget = new THREE.Vector3();
 const _camLook = new THREE.Vector3();
 const _sunTarget = new THREE.Vector3();
+const _fpEyePos = new THREE.Vector3();
+const _fpEyeLook = new THREE.Vector3();
+const _fpChasePos = new THREE.Vector3();
+const _fpChaseLook = new THREE.Vector3();
 
 function disposeObject3D(obj: THREE.Object3D): void {
   obj.traverse((child) => {
@@ -132,6 +136,7 @@ interface RacerState {
   rampCooldown: number;
   boostPadCooldown: number;
   wrongWay: boolean;
+  wrongWayTimer: number;
   laneOffset: number;
   aiFireCooldown: number;
   aiMineCooldown: number;
@@ -423,7 +428,14 @@ export class RockRacingEngine {
   private virtualThrottle = 0;
   private virtualSteer = 0;
   private virtualDrift = false;
+  private virtualNitro = false;
   private cameraMode: CameraMode = 'third';
+  private fpAirCamBlend = 0;
+  private fpAirCamHold = 0;
+  private fpAirCamYaw = 0;
+  private fpAirCamInit = false;
+  private fpRoadLookY = 0;
+  private fpRoadLookInit = false;
 
   private phase: GamePhase = 'title';
   private saveState: SaveState;
@@ -734,6 +746,7 @@ export class RockRacingEngine {
     this.virtualThrottle = 0;
     this.virtualSteer = 0;
     this.virtualDrift = false;
+    this.virtualNitro = false;
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -797,10 +810,11 @@ export class RockRacingEngine {
     this.keysHeld.delete(e.code);
   };
 
-  public setVirtualInput(throttle: number, steer: number, drift: boolean): void {
+  public setVirtualInput(throttle: number, steer: number, drift: boolean, nitro = false): void {
     this.virtualThrottle = throttle;
     this.virtualSteer = steer;
     this.virtualDrift = drift;
+    this.virtualNitro = nitro;
   }
 
   public triggerFire(): void {
@@ -829,9 +843,13 @@ export class RockRacingEngine {
     const order: CameraMode[] = ['third', 'hood', 'cockpit'];
     const nextIdx = (order.indexOf(this.cameraMode) + 1) % order.length;
     this.cameraMode = order[nextIdx];
+    this.fpAirCamBlend = 0;
+    this.fpAirCamHold = 0;
+    this.fpAirCamInit = false;
+    this.fpRoadLookInit = false;
     const player = this.racers[0];
     if (player && !this.cinematic.isActive && this.phase === 'playing') {
-      player.rig.setCameraView(this.cameraMode);
+      player.rig.setCameraView(this.cameraMode === 'cockpit' ? 'third' : this.cameraMode);
     }
     this.emitHud();
     return this.cameraMode;
@@ -1257,6 +1275,7 @@ export class RockRacingEngine {
       rampCooldown: 0,
       boostPadCooldown: 0,
       wrongWay: false,
+      wrongWayTimer: 0,
       laneOffset: pLat,
       aiFireCooldown: 0,
       aiMineCooldown: 0,
@@ -1347,6 +1366,7 @@ export class RockRacingEngine {
         rampCooldown: 0,
         boostPadCooldown: 0,
         wrongWay: false,
+        wrongWayTimer: 0,
         laneOffset: rc.lat,
         aiFireCooldown: 3.6 + idx * 1.4,
         aiMineCooldown: 5.5 + idx * 1.6,
@@ -2033,6 +2053,8 @@ export class RockRacingEngine {
         r.rockets = r.maxRockets;
         r.mines = r.maxMines;
         r.shieldTimer = 2.4;
+        r.wrongWay = false;
+        r.wrongWayTimer = 0;
         r.rig.bodyGroup.rotation.z = 0;
         r.rig.bodyGroup.rotation.x = 0;
         r.rig.root.visible = true;
@@ -2127,7 +2149,7 @@ export class RockRacingEngine {
         (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft') ? 1 : 0) -
         (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight') ? 1 : 0) || this.virtualSteer;
       driftHeld = this.keysHeld.has('Space') || this.virtualDrift;
-      boostHeld = this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight');
+      boostHeld = this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight') || this.virtualNitro;
 
       if (this.fireQueued) {
         this.fireQueued = false;
@@ -2621,9 +2643,31 @@ export class RockRacingEngine {
       }
     }
 
-    // Wrong-way check
+    // Wrong-way check + automatic fast recovery after 5 seconds
     const flowDot = (nfx * proj.sample.tx + nfz * proj.sample.tz);
     r.wrongWay = r.isPlayer && flowDot < -0.35 && speed > 5;
+    if (r.isPlayer && this.phase === 'playing' && this.finishCamTimer <= 0 && !r.finished) {
+      if (r.wrongWay) {
+        r.wrongWayTimer += dt;
+        if (r.wrongWayTimer >= 5.0) {
+          r.wrongWayTimer = 0;
+          r.wrongWay = false;
+          r.respawnTimer = 0.55;
+          r.rig.root.visible = false;
+          this.spawnSparks(r.x, r.y + 0.9, r.z, 0, 0, 18, 1.0);
+          soundEngine.playUiClick();
+          const uk = this.saveState.language === 'uk';
+          this.triggerCallout(
+            uk ? 'ПОВЕРНЕННЯ НА ТРАСУ' : 'RECOVERING TO TRACK',
+            uk ? 'Рух проти напрямку траси' : 'Wrong-way auto reset',
+            'gold',
+          );
+          return;
+        }
+      } else {
+        r.wrongWayTimer = Math.max(0, r.wrongWayTimer - dt * 2.0);
+      }
+    }
 
     // Exact banked road height beneath car + Road Gap / Collapsing Deck detection
     const clampedLatNow = THREE.MathUtils.clamp(proj.lateral, -proj.sample.halfWidth, proj.sample.halfWidth);
@@ -3017,6 +3061,7 @@ export class RockRacingEngine {
     r.rig.allWheelSpinners.forEach((w) => {
       w.rotation.x = r.wheelSpin;
     });
+    r.rig.onAnimate?.(dt, this.elapsed, r.steerAngle);
     if (r.isPlayer) {
       const liveSpd = Math.hypot(r.vx, r.vz);
       const { rpmRatio } = this.computeGearRpm(liveSpd, capSpeed);
@@ -5687,6 +5732,10 @@ export class RockRacingEngine {
     if (!player) return;
     this.camLeadX = 0;
     this.camLeadZ = 0;
+    this.fpAirCamBlend = 0;
+    this.fpAirCamHold = 0;
+    this.fpAirCamInit = false;
+    this.fpRoadLookInit = false;
     _camLook.set(player.x, player.y + 1.4, player.z);
     this.camera.position.set(player.x + 38, player.y + 44, player.z + 38);
     const camFloor = this.track.getTerrainHeightAt(this.camera.position.x, this.camera.position.z);
@@ -5831,33 +5880,203 @@ export class RockRacingEngine {
       this.finishCamTimer <= 0 &&
       (this.cameraMode === 'cockpit' || this.cameraMode === 'hood')
     ) {
-      player.rig.setCameraView(this.cameraMode);
-      player.rig.root.updateMatrixWorld(true);
+      // Sample road heights near and further ahead to track descents & detect jump crests
+      const proj = this.track.projectDrivingSurface(player.x, player.z);
+      const groundY = proj.sample.y;
+      const clearance = player.y - groundY;
+      const pfx = Math.sin(player.heading);
+      const pfz = Math.cos(player.heading);
+      const forwardSign = pfx * proj.sample.tx + pfz * proj.sample.tz >= 0 ? 1 : -1;
+      const samples = this.track.samples;
+      const sampleAhead = (dist: number) => {
+        if (!proj.onShortcut && samples.length > 0) {
+          const dtAhead = THREE.MathUtils.clamp(
+            dist / Math.max(100, this.track.totalLength),
+            0.002,
+            0.08,
+          );
+          const aheadT = (proj.t + forwardSign * dtAhead + 1) % 1;
+          const aheadIdx = Math.floor(aheadT * samples.length) % samples.length;
+          return samples[aheadIdx];
+        }
+        return null;
+      };
 
-      const eyeSrc =
-        this.cameraMode === 'cockpit' ? player.rig.cockpitEyeOffset : player.rig.hoodCamOffset;
-      _camTarget.copy(eyeSrc).applyMatrix4(player.rig.bodyGroup.matrixWorld);
+      const nearDist = 14 + speed * 0.22;
+      const farDist = 30 + speed * 0.34;
+      const nearSample = sampleAhead(nearDist);
+      const farSample = sampleAhead(farDist);
+      const aheadGroundY = nearSample ? nearSample.y : groundY + proj.sample.ty * nearDist;
+      const farGroundY = farSample ? farSample.y : groundY + proj.sample.ty * farDist;
+      const crestDrop = groundY - aheadGroundY; // positive when road drops sharply ahead
+      const slopeDown = Math.max(0, groundY - farGroundY);
 
-      _camLook.copy(player.rig.cockpitLookOffset);
-      _camLook.x -= player.steerAngle * 2.2;
-      _camLook.applyMatrix4(player.rig.bodyGroup.matrixWorld);
+      // Trigger jump pullback when airborne OR cresting a sharp downhill drop
+      const wantAirCam =
+        (player.airborne && (player.vy > 1.8 || clearance > 0.45 || player.airTime > 0.06)) ||
+        (speed > 18 && crestDrop > 2.4);
 
-      this.camera.position.copy(_camTarget);
-      if (this.shakeIntensity > 0.005) {
-        const sAmp = this.shakeIntensity * 0.28;
-        this.camera.position.x += (Math.random() - 0.5) * sAmp;
-        this.camera.position.y += (Math.random() - 0.5) * sAmp * 0.7;
-        this.camera.position.z += (Math.random() - 0.5) * sAmp;
-        this.shakeIntensity *= Math.exp(-9.5 * dt);
-      } else {
-        this.shakeIntensity = 0;
+      if (wantAirCam) {
+        this.fpAirCamHold = 0.14;
+      } else if (this.fpAirCamHold > 0) {
+        this.fpAirCamHold = Math.max(0, this.fpAirCamHold - dt);
       }
 
-      const baseFpFov = this.cameraMode === 'cockpit' ? 62 : 56;
-      const targetFpFov = baseFpFov + (speed / 70) * 6.5 + boostFov * 0.75 + (player.airborne ? 2 : 0);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFpFov, 8, dt);
-      this.camera.updateProjectionMatrix();
-      this.camera.lookAt(_camLook);
+      const targetBlend = wantAirCam || (this.fpAirCamHold > 0 && this.fpAirCamBlend > 0.25) ? 1 : 0;
+      const blendRate = targetBlend > this.fpAirCamBlend ? 7.8 : 4.4;
+      this.fpAirCamBlend = THREE.MathUtils.damp(this.fpAirCamBlend, targetBlend, blendRate, dt);
+      if (this.fpAirCamBlend < 0.002 && targetBlend === 0) {
+        this.fpAirCamBlend = 0;
+      }
+      const eased = this.fpAirCamBlend * this.fpAirCamBlend * (3 - 2 * this.fpAirCamBlend);
+      const rigScale = THREE.MathUtils.clamp((player.spec.showcaseZoom ?? 7.2) / 7.2, 0.85, 1.5);
+
+      // Smooth flight-direction heading so mid-air spin/wobble never disorients the driver
+      const flightYaw = speed > 10 ? Math.atan2(player.vx, player.vz) : player.heading;
+      if (!this.fpAirCamInit) {
+        this.fpAirCamYaw = flightYaw;
+        this.fpAirCamInit = true;
+      } else {
+        const yawDiff = Math.atan2(
+          Math.sin(flightYaw - this.fpAirCamYaw),
+          Math.cos(flightYaw - this.fpAirCamYaw),
+        );
+        const yawDamp = this.cameraMode === 'cockpit' && eased < 0.2 ? 10.5 : 8.0;
+        this.fpAirCamYaw += yawDiff * (1 - Math.exp(-yawDamp * dt));
+      }
+      const cy = Math.sin(this.fpAirCamYaw);
+      const cz = Math.cos(this.fpAirCamYaw);
+
+      if (this.cameraMode === 'cockpit') {
+        // Reworked Close-Chase mode (no interior steering wheel/reticle) -> pulls WAY back like nitro on jumps!
+        player.rig.setCameraView('third');
+        player.rig.root.updateMatrixWorld(true);
+
+        const baseBack =
+          9.2 * rigScale + (player.isBoostingNow ? 1.5 : 0) + (speed / 75) * 1.3;
+        const baseUp = 4.15 * rigScale + (player.isBoostingNow ? 0.35 : 0);
+
+        const airBack =
+          20.5 * rigScale +
+          THREE.MathUtils.clamp(clearance * 0.45, 0, 9.5) +
+          (player.isBoostingNow ? 2.5 : 0);
+        const airUp =
+          12.0 * rigScale +
+          THREE.MathUtils.clamp(Math.max(0, player.vy) * 0.16 + Math.max(0, clearance) * 0.34, 0, 8.0);
+
+        const backDist = THREE.MathUtils.lerp(baseBack, airBack, eased);
+        const upDist = THREE.MathUtils.lerp(baseUp, airUp, eased);
+
+        _camTarget.set(player.x - cy * backDist, player.y + upDist, player.z - cz * backDist);
+
+        // Aim past the car and tilt downward onto the road whenever the track drops ahead
+        const lookDist = THREE.MathUtils.lerp(13 + speed * 0.12, 18 + speed * 0.16, eased);
+        const roadAimY = Math.min(
+          player.y + 0.65,
+          Math.max(groundY, aheadGroundY) + (eased > 0.1 ? 1.0 : 0.9),
+        );
+        const rawLookY = THREE.MathUtils.lerp(
+          player.y + 0.85,
+          roadAimY,
+          THREE.MathUtils.clamp(0.45 + eased * 0.25 + (crestDrop > 0.6 ? 0.3 : 0), 0.45, 0.92),
+        );
+        if (!this.fpRoadLookInit) {
+          this.fpRoadLookY = rawLookY;
+          this.fpRoadLookInit = true;
+        } else {
+          this.fpRoadLookY = THREE.MathUtils.damp(this.fpRoadLookY, rawLookY, 9.5, dt);
+        }
+        _camLook.set(player.x + cy * lookDist, this.fpRoadLookY, player.z + cz * lookDist);
+
+        this.camera.position.copy(_camTarget);
+        if (this.shakeIntensity > 0.005) {
+          const sAmp = this.shakeIntensity * THREE.MathUtils.lerp(0.38, 0.55, eased);
+          this.camera.position.x += (Math.random() - 0.5) * sAmp;
+          this.camera.position.y += (Math.random() - 0.5) * sAmp * 0.7;
+          this.camera.position.z += (Math.random() - 0.5) * sAmp;
+          this.shakeIntensity *= Math.exp(-9.5 * dt);
+        } else {
+          this.shakeIntensity = 0;
+        }
+
+        const targetChaseFov = 58 + (speed / 70) * 6.5 + boostFov * 0.8 + eased * 8.5;
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetChaseFov, 7.5, dt);
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(_camLook);
+      } else {
+        // HOOD FPV mode: tilts automatically downward to follow descending roads -> close-chase pullback on jumps
+        player.rig.setCameraView(eased >= 0.14 ? 'third' : 'hood');
+        player.rig.root.updateMatrixWorld(true);
+
+        _fpEyePos.copy(player.rig.hoodCamOffset).applyMatrix4(player.rig.bodyGroup.matrixWorld);
+        // Subtle crest lift so the hood never hides a plunging road directly beneath the nose
+        _fpEyePos.y += THREE.MathUtils.clamp(slopeDown * 0.06 + Math.max(0, crestDrop) * 0.14, 0, 0.75);
+
+        _fpEyeLook.copy(player.rig.cockpitLookOffset);
+        _fpEyeLook.x -= player.steerAngle * 2.2;
+        _fpEyeLook.applyMatrix4(player.rig.bodyGroup.matrixWorld);
+
+        // Road-tracking target so camera pitches down with the road even if the hood points up/level
+        const roadDirX = nearSample ? nearSample.tx * forwardSign * 0.45 + pfx * 0.55 : pfx;
+        const roadDirZ = nearSample ? nearSample.tz * forwardSign * 0.45 + pfz * 0.55 : pfz;
+        const dirLen = Math.hypot(roadDirX, roadDirZ) || 1;
+        const aimDist = 17 + speed * 0.14;
+        const roadSurfaceAhead = Math.min(aheadGroundY, aheadGroundY * 0.65 + farGroundY * 0.35);
+        const roadDownDrop = Math.max(0, _fpEyeLook.y - (roadSurfaceAhead + 1.1));
+        const downBlend = THREE.MathUtils.clamp(0.4 + roadDownDrop * 0.16 + Math.max(0, crestDrop) * 0.14, 0.4, 0.94);
+        const rawHoodLookY = THREE.MathUtils.lerp(_fpEyeLook.y, roadSurfaceAhead + 1.1, downBlend);
+        if (!this.fpRoadLookInit) {
+          this.fpRoadLookY = rawHoodLookY;
+          this.fpRoadLookInit = true;
+        } else {
+          this.fpRoadLookY = THREE.MathUtils.damp(this.fpRoadLookY, rawHoodLookY, 10.5, dt);
+        }
+        _fpEyeLook.set(
+          player.x + (roadDirX / dirLen) * aimDist - player.steerAngle * 1.4 * Math.cos(player.heading),
+          this.fpRoadLookY,
+          player.z + (roadDirZ / dirLen) * aimDist + player.steerAngle * 1.4 * Math.sin(player.heading),
+        );
+
+        if (eased > 0.001) {
+          // On jumps from hood view, pull back cleanly to the tight close-chase framing
+          const backDist =
+            9.0 * rigScale +
+            THREE.MathUtils.clamp(clearance * 0.14, 0, 2.2) +
+            (player.isBoostingNow ? 1.3 : 0);
+          const upDist =
+            4.1 * rigScale +
+            THREE.MathUtils.clamp(Math.max(0, player.vy) * 0.075 + Math.max(0, clearance) * 0.15, 0, 2.8);
+
+          _fpChasePos.set(player.x - cy * backDist, player.y + upDist, player.z - cz * backDist);
+          const lookDist = 13 + speed * 0.12;
+          const targetRoadY = Math.min(player.y + 0.6, Math.max(groundY, aheadGroundY) + 1.0);
+          const lookY = THREE.MathUtils.lerp(player.y + 0.85, targetRoadY, 0.58);
+          _fpChaseLook.set(player.x + cy * lookDist, lookY, player.z + cz * lookDist);
+
+          _camTarget.lerpVectors(_fpEyePos, _fpChasePos, eased);
+          _camTarget.y += Math.sin(eased * Math.PI) * 1.1;
+          _camLook.lerpVectors(_fpEyeLook, _fpChaseLook, eased);
+        } else {
+          _camTarget.copy(_fpEyePos);
+          _camLook.copy(_fpEyeLook);
+        }
+
+        this.camera.position.copy(_camTarget);
+        if (this.shakeIntensity > 0.005) {
+          const sAmp = this.shakeIntensity * THREE.MathUtils.lerp(0.26, 0.44, eased);
+          this.camera.position.x += (Math.random() - 0.5) * sAmp;
+          this.camera.position.y += (Math.random() - 0.5) * sAmp * 0.7;
+          this.camera.position.z += (Math.random() - 0.5) * sAmp;
+          this.shakeIntensity *= Math.exp(-9.5 * dt);
+        } else {
+          this.shakeIntensity = 0;
+        }
+
+        const targetFpFov = 58 + (speed / 70) * 6.5 + boostFov * 0.75 + eased * 5.0;
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFpFov, 8, dt);
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(_camLook);
+      }
 
       this.updateOccluders(dt);
       _sunTarget.set(player.x, player.y, player.z);
@@ -5866,6 +6085,10 @@ export class RockRacingEngine {
       return;
     }
 
+    this.fpAirCamBlend = 0;
+    this.fpAirCamHold = 0;
+    this.fpAirCamInit = false;
+    this.fpRoadLookInit = false;
     player.rig.setCameraView('third');
 
     this.camLeadX = THREE.MathUtils.damp(this.camLeadX, player.vx * 0.26, 8, dt);
@@ -6154,6 +6377,7 @@ export class RockRacingEngine {
       isMiniTurbo: player.miniTurboTimer > 0,
       isAirborne: player.airborne,
       wrongWay: player.wrongWay,
+      wrongWayResetSec: player.wrongWay ? Math.max(0, 5.0 - player.wrongWayTimer) : undefined,
       photoFinish: this.finishCamTimer > 0 && !this.cinematic.showLetterbox,
       takedowns: this.takedowns,
       strikePoints: Math.round(this.strikePoints),

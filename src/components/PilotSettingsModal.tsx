@@ -55,8 +55,8 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col justify-between p-4 md:p-6 bg-slate-950/85 backdrop-blur-md tactical-scanlines animate-layer-in">
-      <header className="flex items-center justify-between gap-4 cyber-topbar bg-slate-950/92 border-b-2 border-cyan-400 px-5 py-3 shadow-2xl">
+    <div className="fixed inset-0 z-40 flex flex-col justify-between safe-inset-hud md:p-6 bg-slate-950/85 backdrop-blur-md tactical-scanlines animate-layer-in">
+      <header className="flex items-center justify-between gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-cyan-400 px-3 sm:px-5 py-2.5 sm:py-3 shadow-2xl shrink-0">
         <div className="flex items-center gap-4">
           <button
             type="button"
@@ -81,7 +81,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
         </div>
       </header>
 
-      <div className="my-auto py-4 overflow-y-auto tactical-scroll">
+      <div className="flex-1 min-h-0 py-3 overflow-y-auto tactical-scroll">
         <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5">
           {/* Left: Pilot Identity & Records */}
           <section className="cyber-panel p-6 space-y-5">

@@ -34,6 +34,7 @@ export interface CombatCarRig {
   setDamageFlash: (strength: number, isRed?: boolean) => void;
   setFlameStyle: (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo') => void;
   setNemesis: (active: boolean) => void;
+  onAnimate?: (dt: number, elapsed: number, steerAngle: number) => void;
 }
 
 export interface ChopperRig {
@@ -1380,6 +1381,31 @@ function buildCockpitInterior(
     cockpitLookOffset = new THREE.Vector3(0, 1.34, 16);
     hoodCamOffset = new THREE.Vector3(0, 1.32, 1.50);
     dashPos = new THREE.Vector3(0, 1.18, 0.56);
+  } else if (
+    carId === 'spec_chopper' ||
+    carId === 'spec_police_chopper' ||
+    carId === 'spec_lunar_dropship' ||
+    carId === 'spec_mars_tiltjet'
+  ) {
+    cockpitEyeOffset = new THREE.Vector3(0, 1.85, 0.92);
+    cockpitLookOffset = new THREE.Vector3(0, 1.55, 18);
+    hoodCamOffset = new THREE.Vector3(0, 1.55, 2.25);
+    dashPos = new THREE.Vector3(0, 1.52, 1.36);
+  } else if (carId === 'spec_drone') {
+    cockpitEyeOffset = new THREE.Vector3(0, 1.35, 0.35);
+    cockpitLookOffset = new THREE.Vector3(0, 1.18, 16);
+    hoodCamOffset = new THREE.Vector3(0, 1.25, 1.15);
+    dashPos = new THREE.Vector3(0, 1.05, 0.75);
+  } else if (carId === 'spec_police_car') {
+    cockpitEyeOffset = new THREE.Vector3(0, 1.46, 0.16);
+    cockpitLookOffset = new THREE.Vector3(0, 1.32, 16);
+    hoodCamOffset = new THREE.Vector3(0, 1.30, 1.45);
+    dashPos = new THREE.Vector3(0, 1.16, 0.62);
+  } else if (carId.startsWith('spec_')) {
+    cockpitEyeOffset = new THREE.Vector3(0, 1.92, 1.05);
+    cockpitLookOffset = new THREE.Vector3(0, 1.72, 18);
+    hoodCamOffset = new THREE.Vector3(0, 1.82, 2.15);
+    dashPos = new THREE.Vector3(0, 1.58, 1.48);
   }
 
   cockpitGroup.position.copy(dashPos);
@@ -1579,8 +1605,20 @@ export function buildCombatCar(
     }),
   };
 
+  const isSpecial = carId.startsWith('spec_');
   let hullRes: CarHullBuildResult;
-  if (carId === 'dirt_devil') {
+  let specialWheelSpinners: THREE.Object3D[] = [];
+  let specialAnimate: ((dt: number, elapsed: number, steerAngle: number) => void) | undefined;
+
+  if (isSpecial) {
+    const specRig = buildSpecialVehicleHull(carId, bodyGroup, textures, enableHeadlights);
+    hullRes = {
+      exhaustOffsets: specRig.exhaustOffsets,
+      cockpitHiddenMeshes: specRig.cockpitHiddenMeshes,
+    };
+    specialWheelSpinners = specRig.wheelSpinners;
+    specialAnimate = specRig.onAnimate;
+  } else if (carId === 'dirt_devil') {
     hullRes = buildDuneCrusher(bodyGroup, mats);
   } else if (carId === 'marauder') {
     hullRes = buildV8Interceptor(bodyGroup, mats);
@@ -1596,22 +1634,24 @@ export function buildCombatCar(
   const cockpitData = buildCockpitInterior(carId, mats);
   bodyGroup.add(cockpitData.cockpitGroup);
 
-  // Headlights, Taillights & Real PointLight Beams
+  // Headlights, Taillights & Real PointLight Beams (racer chassis only — special rigs bring their own lights)
   const hlY = carId === 'battle_trak' ? 1.12 : carId === 'dirt_devil' ? 1.05 : 0.84;
   const hlZ = carId === 'battle_trak' ? 2.28 : carId === 'air_blade' ? 1.48 : 2.04;
   const hlX = carId === 'dirt_devil' ? 0.44 : 0.68;
   const tlY = carId === 'battle_trak' ? 1.14 : 0.86;
   const tlZ = carId === 'battle_trak' ? -2.28 : -2.04;
 
-  [-hlX, hlX].forEach((x) => {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.13, 0.1), mats.headlightMat);
-    hl.position.set(x, hlY, hlZ);
-    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.19, 0.08), mats.chromeMat);
-    bezel.position.set(x, hlY, hlZ - 0.03);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.1), mats.taillightMat);
-    tl.position.set(x, tlY, tlZ);
-    bodyGroup.add(hl, bezel, tl);
-  });
+  if (!isSpecial) {
+    [-hlX, hlX].forEach((x) => {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.13, 0.1), mats.headlightMat);
+      hl.position.set(x, hlY, hlZ);
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.19, 0.08), mats.chromeMat);
+      bezel.position.set(x, hlY, hlZ - 0.03);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.1), mats.taillightMat);
+      tl.position.set(x, tlY, tlZ);
+      bodyGroup.add(hl, bezel, tl);
+    });
+  }
 
   const headlightLights: THREE.PointLight[] = [];
   if (enableHeadlights) {
@@ -1699,11 +1739,13 @@ export function buildCombatCar(
 
   root.add(hpBarGroup);
 
-  // Detailed Wheels / Hover-Skis / Tracks
+  // Detailed Wheels / Hover-Skis / Tracks (racer chassis only — special rigs manage own wheels/tracks)
   const frontWheels: THREE.Group[] = [];
-  const allWheelSpinners: THREE.Object3D[] = [];
+  const allWheelSpinners: THREE.Object3D[] = [...specialWheelSpinners];
 
-  if (carId === 'air_blade') {
+  if (isSpecial) {
+    // Special units already include their authentic tracks, wheels, or skids inside bodyGroup.
+  } else if (carId === 'air_blade') {
     // Hover-Viper: Twin front grav-turbine skis (NO front wheels) + Twin rear armored crawler tracks
     [-1.12, 1.12].forEach((wx) => {
       const sideSign = Math.sign(wx);
@@ -1892,7 +1934,159 @@ export function buildCombatCar(
     setDamageFlash,
     setFlameStyle,
     setNemesis,
+    onAnimate: specialAnimate,
   };
+}
+
+function buildSpecialVehicleHull(
+  carId: CarId,
+  bodyGroup: THREE.Group,
+  textures: ProceduralTextures,
+  enableHeadlights: boolean,
+): {
+  exhaustOffsets: THREE.Vector3[];
+  cockpitHiddenMeshes: THREE.Object3D[];
+  wheelSpinners: THREE.Object3D[];
+  onAnimate: (dt: number, elapsed: number, steerAngle: number) => void;
+} {
+  const wrapper = new THREE.Group();
+  bodyGroup.add(wrapper);
+  const cockpitHiddenMeshes: THREE.Object3D[] = [wrapper];
+  const exhaustOffsets: THREE.Vector3[] = [];
+  const wheelSpinners: THREE.Object3D[] = [];
+  let onAnimate: (dt: number, elapsed: number, steerAngle: number) => void = () => {};
+
+  if (
+    carId === 'spec_chopper' ||
+    carId === 'spec_police_chopper' ||
+    carId === 'spec_lunar_dropship' ||
+    carId === 'spec_mars_tiltjet'
+  ) {
+    const ch =
+      carId === 'spec_police_chopper'
+        ? buildAttackChopper(false, true)
+        : carId === 'spec_lunar_dropship'
+        ? buildPlanetAirUnit('luna', true, false)
+        : carId === 'spec_mars_tiltjet'
+        ? buildPlanetAirUnit('mars', true, false)
+        : buildAttackChopper(true, false);
+
+    if (ch.searchCone) {
+      ch.searchCone.visible = true;
+      ch.searchCone.scale.set(0.55, 0.55, 5.2);
+    }
+    ch.laserBeam.visible = !ch.isPolice;
+    if (ch.laserBeam.visible) {
+      ch.laserBeam.scale.set(0.85, 0.85, 4.6);
+    }
+    ch.muzzleFlash.visible = false;
+    if (!enableHeadlights && ch.policeLight) {
+      ch.policeLight.visible = false;
+    }
+
+    // Exact 1:1 original in-game model scale (no downscaling)
+    wrapper.scale.setScalar(1.0);
+    wrapper.position.set(0, 0.85, 0.3);
+    wrapper.add(ch.root);
+
+    if (carId === 'spec_lunar_dropship' || carId === 'spec_mars_tiltjet') {
+      exhaustOffsets.push(new THREE.Vector3(-1.35, 1.13, -3.15), new THREE.Vector3(1.35, 1.13, -3.15));
+    }
+
+    const spinMain = carId !== 'spec_lunar_dropship';
+    onAnimate = (dt, elapsed) => {
+      if (spinMain) {
+        ch.mainRotor.rotation.y += dt * 24;
+        ch.tailRotor.rotation.x += dt * 32;
+      }
+      if (ch.isPolice && ch.redBeaconMat && ch.blueBeaconMat) {
+        const redOn = Math.floor(elapsed * 8) % 2 === 0;
+        ch.redBeaconMat.color.setHex(redOn ? 0xff1e3a : 0x3b0a14);
+        ch.blueBeaconMat.color.setHex(redOn ? 0x0f1d3d : 0x38bdf8);
+        if (ch.policeLight) {
+          ch.policeLight.color.setHex(redOn ? 0xff1e3a : 0x3b82f6);
+        }
+      }
+    };
+  } else if (carId === 'spec_mlrs') {
+    const mlrs = buildMlrsArtilleryRig('terra');
+    mlrs.muzzleGlow.visible = false;
+    wrapper.scale.setScalar(1.0);
+    wrapper.position.set(0, 0, 0);
+    wrapper.add(mlrs.root);
+    onAnimate = (_dt, elapsed) => {
+      mlrs.turretYaw.rotation.y = Math.sin(elapsed * 0.65) * 0.38;
+      mlrs.podPitch.rotation.x = -0.34 + Math.sin(elapsed * 1.1) * 0.12;
+    };
+  } else if (carId === 'spec_drone') {
+    const drone = buildStrikeDroneRig('terra');
+    drone.laserBeam.visible = true;
+    drone.laserBeam.scale.set(0.75, 0.75, 3.8);
+    wrapper.scale.setScalar(1.0);
+    wrapper.position.set(0, 0.8, 0);
+    wrapper.add(drone.root);
+    onAnimate = (dt, elapsed) => {
+      for (let i = 0; i < drone.rotors.length; i++) {
+        drone.rotors[i].rotation.y += dt * 28 * (i % 2 === 0 ? 1 : -1);
+      }
+      drone.statusLedMat.color.setHex(Math.sin(elapsed * 10) > 0 ? 0xff2233 : 0x660011);
+    };
+  } else if (carId === 'spec_police_car') {
+    const cop = buildPursuitInterceptorRig(enableHeadlights);
+    cop.hpBarGroup.visible = false;
+    wrapper.add(cop.root);
+    wheelSpinners.push(...cop.wheels);
+    exhaustOffsets.push(new THREE.Vector3(-0.62, 0.44, -2.3), new THREE.Vector3(0.62, 0.44, -2.3));
+    onAnimate = (_dt, elapsed) => {
+      const redOn = Math.floor(elapsed * 9) % 2 === 0;
+      cop.redMat.color.setHex(redOn ? 0xff1e3a : 0x3b0a14);
+      cop.blueMat.color.setHex(redOn ? 0x0f1d3d : 0x3b82f6);
+      if (cop.strobeLight) {
+        cop.strobeLight.color.setHex(redOn ? 0xff1e3a : 0x3b82f6);
+      }
+    };
+  } else if (
+    carId === 'spec_semi_truck' ||
+    carId === 'spec_lunar_rover' ||
+    carId === 'spec_mars_hauler'
+  ) {
+    const biome: PlanetBiomeTheme =
+      carId === 'spec_lunar_rover' ? 'luna' : carId === 'spec_mars_hauler' ? 'mars' : 'terra';
+    const cargo = buildPlanetCargoUnit(biome, textures);
+    // Exact 1:1 original in-game scale
+    wrapper.scale.setScalar(1.0);
+    wrapper.add(cargo.root);
+    wheelSpinners.push(...cargo.wheels);
+    onAnimate = (_dt, elapsed) => {
+      const blink = Math.floor(elapsed * 4.5) % 2 === 0;
+      cargo.beaconMat.color.setHex(blink ? 0xf59e0b : 0x451a03);
+      for (let i = 0; i < cargo.hazardMats.length; i++) {
+        cargo.hazardMats[i].color.setHex(blink ? 0xffa800 : 0x451a03);
+      }
+    };
+  } else {
+    const biome: PlanetBiomeTheme =
+      carId === 'spec_lunar_harvester' ? 'luna' : carId === 'spec_mars_cutter' ? 'mars' : 'terra';
+    const exc = buildPlanetRoadworkRig(biome, textures);
+    // Exact 1:1 original in-game scale
+    wrapper.scale.setScalar(1.0);
+    wrapper.add(exc.root);
+    onAnimate = (dt, elapsed) => {
+      exc.turretGroup.rotation.y = Math.sin(elapsed * 0.6) * 0.32;
+      exc.boomGroup.rotation.x = -0.04 + Math.sin(elapsed * 1.15) * 0.08;
+      exc.stickGroup.rotation.x = Math.sin(elapsed * 1.15) * 0.1;
+      if (exc.drillBit) {
+        if (carId === 'spec_lunar_harvester') exc.drillBit.rotation.y += dt * 14;
+        else exc.drillBit.rotation.x += dt * 14;
+      }
+      const blink = Math.floor(elapsed * 4) % 2 === 0;
+      exc.beaconMat.color.setHex(
+        carId === 'spec_lunar_harvester' ? (blink ? 0x38bdf8 : 0x0c4a6e) : blink ? 0xffa800 : 0x451a03,
+      );
+    };
+  }
+
+  return { exhaustOffsets, cockpitHiddenMeshes, wheelSpinners, onAnimate };
 }
 
 export function buildProjectileMesh(kind: FrontWeaponId): THREE.Group {

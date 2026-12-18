@@ -167,6 +167,10 @@ export interface UiLocale {
     availableCredits: string;
     selectCombatRig: string;
     ownedCount: string;
+    filterAll: string;
+    filterRacers: string;
+    filterSpecial: string;
+    specialBadge: string;
     active: string;
     owned: string;
     inspectUnlock: string;
@@ -259,6 +263,11 @@ export interface UiLocale {
     touchJump: string;
     touchEmp: string;
     touchChopper: string;
+    touchGas: string;
+    touchBrake: string;
+    touchDrift: string;
+    touchNitro: string;
+    touchModeToggle: string;
     controlsBar: string;
     gear: string;
     ko: string;
@@ -549,6 +558,10 @@ const EN_LOCALE: UiLocale = {
     availableCredits: 'Available Credits',
     selectCombatRig: 'Select Combat Rig',
     ownedCount: 'OWNED',
+    filterAll: 'ALL',
+    filterRacers: 'RACERS',
+    filterSpecial: 'SPECIAL TECH',
+    specialBadge: 'SPEC',
     active: 'ACTIVE',
     owned: 'OWNED',
     inspectUnlock: 'Inspect & Unlock',
@@ -640,11 +653,11 @@ const EN_LOCALE: UiLocale = {
     wrongWay: 'WRONG WAY · TURN AROUND',
     clusterBomb: 'CLUSTER BOMB',
     garage: 'Garage',
-    switchCameraHint: 'Cycle Camera View (V): Chase / Hood / Cockpit',
+    switchCameraHint: 'Cycle Camera View (V): Overview / Hood / Close Chase',
     cameraModes: {
-      third: 'CHASE',
+      third: 'OVERVIEW',
       hood: 'HOOD',
-      cockpit: 'COCKPIT',
+      cockpit: 'CLOSE CHASE',
     },
     touchCam: 'CAM',
     switchMusicHint: 'Switch Music Track (M)',
@@ -656,6 +669,11 @@ const EN_LOCALE: UiLocale = {
     touchJump: 'JUMP',
     touchEmp: 'EMP',
     touchChopper: 'CHOPPER',
+    touchGas: 'GAS',
+    touchBrake: 'REV',
+    touchDrift: 'DRIFT',
+    touchNitro: 'NITRO',
+    touchModeToggle: 'TOUCH',
     controlsBar: 'WASD Drive · Space Drift · Shift Nitro · C Jump · V Camera · E Fire · Q Trap · F EMP · R Gunship · M Music',
     gear: 'GEAR',
     ko: 'K.O.',
@@ -946,6 +964,10 @@ const UK_LOCALE: UiLocale = {
     availableCredits: 'Доступні кредити',
     selectCombatRig: 'Обери бойовий болід',
     ownedCount: 'В ГАРАЖІ',
+    filterAll: 'УСІ',
+    filterRacers: 'ГОНОЧНІ',
+    filterSpecial: 'СПЕЦТЕХНІКА',
+    specialBadge: 'СПЕЦ',
     active: 'АКТИВНИЙ',
     owned: 'У ГАРАЖІ',
     inspectUnlock: 'Оглянути і купити',
@@ -1037,11 +1059,11 @@ const UK_LOCALE: UiLocale = {
     wrongWay: 'ЗУСТРІЧНА · РОЗВЕРНИСЬ',
     clusterBomb: 'КАСЕТНА БОМБА',
     garage: 'Гараж',
-    switchCameraHint: 'Перемкнути камеру (V): Зовнішня / Капот / Кабіна',
+    switchCameraHint: 'Перемкнути камеру (V): Огляд / Капот / Позаду',
     cameraModes: {
-      third: 'ЗОВНІ',
+      third: 'ОГЛЯД',
       hood: 'КАПОТ',
-      cockpit: 'КАБІНА',
+      cockpit: 'ПОЗАДУ',
     },
     touchCam: 'ВИД',
     switchMusicHint: 'Перемкнути трек (M)',
@@ -1053,6 +1075,11 @@ const UK_LOCALE: UiLocale = {
     touchJump: 'СТРИБОК',
     touchEmp: 'EMP',
     touchChopper: 'ГЕЛІКОП.',
+    touchGas: 'ГАЗ',
+    touchBrake: 'ГАЛЬМ.',
+    touchDrift: 'ДРИФТ',
+    touchNitro: 'НІТРО',
+    touchModeToggle: 'СЕНСОР',
     controlsBar: 'WASD Їзда · Space Дрифт · Shift Нітро · C Стрибок · V Камера · E Вогонь · Q Пастка · F EMP · R Вертоліт · M Музика',
     gear: 'ПЕРЕД.',
     ko: 'ЗНИЩ.',
@@ -1220,6 +1247,58 @@ const CAR_UK: Record<CarId, { name: string; tagline: string }> = {
   havoc_titan: {
     name: 'Havoc Titan',
     tagline: 'Елітний супер-перехоплювач із подвійною туреллю, активним сплитером та ракетами',
+  },
+  spec_chopper: {
+    name: 'Бойовий вертоліт',
+    tagline: 'Ударний гелікоптер із крилами озброєння, підборідною гарматою та бойовим гвинтом',
+  },
+  spec_police_chopper: {
+    name: 'Поліцейський вертоліт',
+    tagline: 'Перехоплювач правоохоронців із червоно-синіми маяками та прожектором погоні',
+  },
+  spec_lunar_dropship: {
+    name: 'Десантний шатл (Luna)',
+    tagline: 'Орбітальний шатл із золотистим візором, теплозахистом та подвійними іонними турбінами',
+  },
+  spec_mars_tiltjet: {
+    name: 'Штурмовий конвертоплан (Mars)',
+    tagline: 'Важкий марсіанський штурмовик із поворотними гондолами двигунів на кінцівках крил',
+  },
+  spec_mlrs: {
+    name: 'Військова РСЗВ (Град)',
+    tagline: 'Гусенична ракетна установка з 12-ствольною туреллю залпового вогню та кабіною',
+  },
+  spec_drone: {
+    name: 'Військовий ударний дрон',
+    tagline: 'Бойовий квадрокоптер-камікадзе зі стелс-корпусом, боєголовкою та пропелерами',
+  },
+  spec_police_car: {
+    name: 'Поліцейський перехоплювач',
+    tagline: 'Маслкар патрульної служби зі сталевим тараном та проблисковою люстрою',
+  },
+  spec_semi_truck: {
+    name: 'Вантажна фура-тягач',
+    tagline: 'Важкий магістральний тягач із довгим причепом, хромованими трубами та проблисковим маяком',
+  },
+  spec_lunar_rover: {
+    name: 'Місячний вантажний ровер',
+    tagline: '8-колісний герметичний транспортер із сонячними батареями та кевларовими дисками',
+  },
+  spec_mars_hauler: {
+    name: 'Марсіанський рудовоз',
+    tagline: 'Армований кар’єрний самоскид із високим кліренсом для важких рудних трас',
+  },
+  spec_excavator: {
+    name: 'Гусеничний екскаватор',
+    tagline: 'Важка дорожньо-будівельна машина з поворотною баштою, стрілою та зубастим ковшем',
+  },
+  spec_lunar_harvester: {
+    name: 'Місячний буровий харвестер',
+    tagline: 'Космічний екскаватор-бурильник з обертовим шнеком та плазмовим буром',
+  },
+  spec_mars_cutter: {
+    name: 'Марсіанський траншеєріз',
+    tagline: 'Кар’єрна машина з величезним дисковим різаком породи замість стандартного ковша',
   },
 };
 

@@ -1,6 +1,24 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'shop' | 'raceFinish';
 
-export type CarId = 'dirt_devil' | 'marauder' | 'battle_trak' | 'air_blade' | 'havoc_titan';
+export type CarId =
+  | 'dirt_devil'
+  | 'marauder'
+  | 'battle_trak'
+  | 'air_blade'
+  | 'havoc_titan'
+  | 'spec_chopper'
+  | 'spec_police_chopper'
+  | 'spec_lunar_dropship'
+  | 'spec_mars_tiltjet'
+  | 'spec_mlrs'
+  | 'spec_drone'
+  | 'spec_police_car'
+  | 'spec_semi_truck'
+  | 'spec_lunar_rover'
+  | 'spec_mars_hauler'
+  | 'spec_excavator'
+  | 'spec_lunar_harvester'
+  | 'spec_mars_cutter';
 export type PlanetId =
   | 'chem_vi'
   | 'drakonis'
@@ -152,6 +170,8 @@ export interface CarSpec {
   id: CarId;
   name: string;
   tagline: string;
+  category?: 'racer' | 'special';
+  showcaseZoom?: number;
   price: number;
   baseSpeed: number;
   baseAccel: number;
@@ -165,11 +185,28 @@ export interface CarSpec {
   defaultFrontWeapon: FrontWeaponId;
 }
 
+export const SPECIAL_CAR_IDS: CarId[] = [
+  'spec_chopper',
+  'spec_police_chopper',
+  'spec_lunar_dropship',
+  'spec_mars_tiltjet',
+  'spec_mlrs',
+  'spec_drone',
+  'spec_police_car',
+  'spec_semi_truck',
+  'spec_lunar_rover',
+  'spec_mars_hauler',
+  'spec_excavator',
+  'spec_lunar_harvester',
+  'spec_mars_cutter',
+];
+
 export const CAR_CATALOG: CarSpec[] = [
   {
     id: 'dirt_devil',
     name: 'Dune Crusher',
     tagline: 'Tubular roll-cage off-road buggy with high clearance, mud-lug tires & twin blasters',
+    category: 'racer',
     price: 0,
     baseSpeed: 6,
     baseAccel: 8,
@@ -186,6 +223,7 @@ export const CAR_CATALOG: CarSpec[] = [
     id: 'marauder',
     name: 'V8 Interceptor',
     tagline: 'Drag-stance muscle interceptor with exposed V8 blower, front scoop & homing missiles',
+    category: 'racer',
     price: 600,
     baseSpeed: 8,
     baseAccel: 7,
@@ -202,6 +240,7 @@ export const CAR_CATALOG: CarSpec[] = [
     id: 'battle_trak',
     name: 'Iron Rhino',
     tagline: '6x6 armored tank-pickup with serrated dozer ram, blast plates & tri-rocket barrage',
+    category: 'racer',
     price: 1200,
     baseSpeed: 7,
     baseAccel: 6,
@@ -218,6 +257,7 @@ export const CAR_CATALOG: CarSpec[] = [
     id: 'air_blade',
     name: 'Hover-Viper',
     tagline: 'Wedge grav-racer with twin front hover-turbines, rear dual tracks & X-90 ion laser',
+    category: 'racer',
     price: 1900,
     baseSpeed: 10,
     baseAccel: 9,
@@ -234,6 +274,7 @@ export const CAR_CATALOG: CarSpec[] = [
     id: 'havoc_titan',
     name: 'Havoc Titan',
     tagline: 'Apex twin-turret super-interceptor with active aero splitter & tri-rocket salvo',
+    category: 'racer',
     price: 3000,
     baseSpeed: 10,
     baseAccel: 10,
@@ -243,6 +284,240 @@ export const CAR_CATALOG: CarSpec[] = [
     accelForce: 58,
     turnRate: 3.1,
     maxHp: 175,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'scatter',
+  },
+  {
+    id: 'spec_chopper',
+    name: 'Apache Gunship',
+    tagline: 'Twin-rotor tactical attack helicopter with nose cannon & laser targeting pod',
+    category: 'special',
+    showcaseZoom: 12.2,
+    price: 0,
+    baseSpeed: 9,
+    baseAccel: 9,
+    baseHandling: 9,
+    baseArmor: 8,
+    maxSpeed: 68,
+    accelForce: 54,
+    turnRate: 3.0,
+    maxHp: 165,
+    hoverHeight: 1.35,
+    defaultFrontWeapon: 'laser',
+  },
+  {
+    id: 'spec_police_chopper',
+    name: 'Police Gunship',
+    tagline: 'Law-enforcement pursuit helicopter with red-blue strobe beacons & searchlight',
+    category: 'special',
+    showcaseZoom: 12.2,
+    price: 0,
+    baseSpeed: 9,
+    baseAccel: 9,
+    baseHandling: 9,
+    baseArmor: 7,
+    maxSpeed: 69,
+    accelForce: 55,
+    turnRate: 3.05,
+    maxHp: 155,
+    hoverHeight: 1.35,
+    defaultFrontWeapon: 'plasma',
+  },
+  {
+    id: 'spec_lunar_dropship',
+    name: 'Orbital Dropship',
+    tagline: 'Lunar delta-wing space shuttle with gold canopy & twin cyan ion thrusters',
+    category: 'special',
+    showcaseZoom: 11.8,
+    price: 0,
+    baseSpeed: 10,
+    baseAccel: 10,
+    baseHandling: 8,
+    baseArmor: 8,
+    maxSpeed: 71,
+    accelForce: 57,
+    turnRate: 2.95,
+    maxHp: 160,
+    hoverHeight: 1.35,
+    defaultFrontWeapon: 'laser',
+  },
+  {
+    id: 'spec_mars_tiltjet',
+    name: 'Mars Tilt-Jet',
+    tagline: 'Crimson Martian gunship with armored wingtip tilt-nacelles & heavy ordnance',
+    category: 'special',
+    showcaseZoom: 12.2,
+    price: 0,
+    baseSpeed: 10,
+    baseAccel: 9,
+    baseHandling: 9,
+    baseArmor: 8,
+    maxSpeed: 70,
+    accelForce: 56,
+    turnRate: 3.0,
+    maxHp: 170,
+    hoverHeight: 1.35,
+    defaultFrontWeapon: 'scatter',
+  },
+  {
+    id: 'spec_mlrs',
+    name: 'MLRS Rocket Launcher',
+    tagline: 'Tracked military artillery carrier with 12-tube rotating rocket launcher pod',
+    category: 'special',
+    showcaseZoom: 10.8,
+    price: 0,
+    baseSpeed: 7,
+    baseAccel: 6,
+    baseHandling: 6,
+    baseArmor: 10,
+    maxSpeed: 58,
+    accelForce: 42,
+    turnRate: 2.45,
+    maxHp: 220,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'scatter',
+  },
+  {
+    id: 'spec_drone',
+    name: 'Strike Drone',
+    tagline: 'Stealth quad-rotor tactical drone with underslung warhead & laser designator',
+    category: 'special',
+    showcaseZoom: 7.4,
+    price: 0,
+    baseSpeed: 10,
+    baseAccel: 10,
+    baseHandling: 10,
+    baseArmor: 5,
+    maxSpeed: 70,
+    accelForce: 58,
+    turnRate: 3.2,
+    maxHp: 110,
+    hoverHeight: 1.25,
+    defaultFrontWeapon: 'missile',
+  },
+  {
+    id: 'spec_police_car',
+    name: 'Police Interceptor',
+    tagline: 'High-speed patrol muscle cruiser with steel push-bar & flashing roof lightbar',
+    category: 'special',
+    showcaseZoom: 7.2,
+    price: 0,
+    baseSpeed: 9,
+    baseAccel: 9,
+    baseHandling: 8,
+    baseArmor: 8,
+    maxSpeed: 66,
+    accelForce: 52,
+    turnRate: 2.85,
+    maxHp: 155,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'plasma',
+  },
+  {
+    id: 'spec_semi_truck',
+    name: 'Heavy Semi-Truck',
+    tagline: 'Armored freight tractor-trailer with twin chrome stacks & warning beacons',
+    category: 'special',
+    showcaseZoom: 14.5,
+    price: 0,
+    baseSpeed: 7,
+    baseAccel: 6,
+    baseHandling: 5,
+    baseArmor: 10,
+    maxSpeed: 57,
+    accelForce: 40,
+    turnRate: 2.35,
+    maxHp: 240,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'missile',
+  },
+  {
+    id: 'spec_lunar_rover',
+    name: '8x8 Lunar Rover',
+    tagline: 'Pressurized 8-wheel moon cargo transporter with Helium-3 tanks & solar array',
+    category: 'special',
+    showcaseZoom: 12.0,
+    price: 0,
+    baseSpeed: 8,
+    baseAccel: 7,
+    baseHandling: 7,
+    baseArmor: 9,
+    maxSpeed: 60,
+    accelForce: 45,
+    turnRate: 2.6,
+    maxHp: 205,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'plasma',
+  },
+  {
+    id: 'spec_mars_hauler',
+    name: 'Mars Ore Hauler',
+    tagline: 'Red-armored heavy planetary freighter built for volcanic canyon runs',
+    category: 'special',
+    showcaseZoom: 14.5,
+    price: 0,
+    baseSpeed: 7,
+    baseAccel: 6,
+    baseHandling: 6,
+    baseArmor: 10,
+    maxSpeed: 58,
+    accelForce: 42,
+    turnRate: 2.4,
+    maxHp: 235,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'scatter',
+  },
+  {
+    id: 'spec_excavator',
+    name: 'Heavy Excavator',
+    tagline: 'Industrial tracked excavator with articulated hydraulic boom & bucket rig',
+    category: 'special',
+    showcaseZoom: 11.2,
+    price: 0,
+    baseSpeed: 6,
+    baseAccel: 6,
+    baseHandling: 6,
+    baseArmor: 10,
+    maxSpeed: 55,
+    accelForce: 40,
+    turnRate: 2.45,
+    maxHp: 230,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'plasma',
+  },
+  {
+    id: 'spec_lunar_harvester',
+    name: 'Lunar Harvester',
+    tagline: 'White titanium moon drilling rig with spinning conical plasma auger bit',
+    category: 'special',
+    showcaseZoom: 11.2,
+    price: 0,
+    baseSpeed: 7,
+    baseAccel: 7,
+    baseHandling: 7,
+    baseArmor: 10,
+    maxSpeed: 57,
+    accelForce: 43,
+    turnRate: 2.55,
+    maxHp: 225,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'laser',
+  },
+  {
+    id: 'spec_mars_cutter',
+    name: 'Mars Trench Cutter',
+    tagline: 'Crimson planetary excavator fitted with high-RPM rotary trench saw blade',
+    category: 'special',
+    showcaseZoom: 11.2,
+    price: 0,
+    baseSpeed: 7,
+    baseAccel: 6,
+    baseHandling: 6,
+    baseArmor: 10,
+    maxSpeed: 57,
+    accelForce: 42,
+    turnRate: 2.5,
+    maxHp: 230,
     hoverHeight: 0,
     defaultFrontWeapon: 'scatter',
   },
@@ -790,6 +1065,7 @@ export interface HudSnapshot {
   isMiniTurbo: boolean;
   isAirborne: boolean;
   wrongWay: boolean;
+  wrongWayResetSec?: number;
   photoFinish: boolean;
   takedowns: number;
   strikePoints: number;

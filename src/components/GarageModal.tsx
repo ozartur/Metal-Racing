@@ -91,6 +91,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<GarageTab>('chassis');
+  const [chassisFilter, setChassisFilter] = useState<'all' | 'racer' | 'special'>('all');
   const [inspectCarId, setInspectCarId] = useState<CarId>(saveState.selectedCar);
   const [previewPaintId, setPreviewPaintId] = useState<PaintId>(saveState.selectedPaint);
   const [previewFrontWeaponId, setPreviewFrontWeaponId] = useState<FrontWeaponId>(
@@ -99,6 +100,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   const [hullFinish, setHullFinish] = useState<HullFinish>('metallic');
   const [demoActive, setDemoActive] = useState(true);
   const [subModal, setSubModal] = useState<SubModalTarget | null>(null);
+  const [mobilePanel, setMobilePanel] = useState<'controls' | 'telemetry' | 'hidden'>('controls');
 
   const lang = saveState.language;
   const t = getLocale(lang).garage;
@@ -207,7 +209,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           frontWeaponId={previewFrontWeaponId}
           finish={hullFinish}
           demoActive={demoActive}
-          cameraZoom={activeTab === 'arsenal' ? 6.4 : 7.0}
+          cameraZoom={activeTab === 'arsenal' ? 6.4 : inspectedCar.showcaseZoom ?? 7.0}
           highlightRoofGun={activeTab === 'arsenal'}
         />
         <div className="absolute inset-0 pointer-events-none tactical-scanlines" />
@@ -261,8 +263,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
       </div>
 
       {/* === TIER 1: TOP COMMAND HEADER BAR === */}
-      <header className="relative z-20 mx-3 md:mx-6 mt-3 flex flex-wrap items-center justify-between gap-3 bg-slate-950/92 border-b-2 border-amber-500 px-4 md:px-6 py-3 cyber-topbar backdrop-blur-md shadow-2xl">
-        <div className="flex items-center gap-3 md:gap-4">
+      <header className="relative z-20 mx-2.5 sm:mx-3 md:mx-6 mt-[max(0.5rem,env(safe-area-inset-top))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-slate-950/92 border-b-2 border-amber-500 px-3 sm:px-4 md:px-6 py-2 sm:py-3 cyber-topbar backdrop-blur-md shadow-2xl">
+        <div className="flex items-center gap-2.5 sm:gap-3 md:gap-4">
           <button
             type="button"
             onClick={() => {
@@ -270,7 +272,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               soundEngine.playUiClick();
               onClose();
             }}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/70 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer cyber-btn-slant whitespace-nowrap"
+            className="flex items-center gap-1.5 min-h-[38px] px-3 sm:px-3.5 py-1.5 sm:py-2 bg-slate-900 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/70 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer cyber-btn-slant whitespace-nowrap"
           >
             <ChevronLeft className="w-4 h-4" />
             <span>{t.exitToCircuit}</span>
@@ -287,7 +289,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
         </div>
 
         {/* 4 Tier Tabs */}
-        <nav className="flex items-center gap-1.5 md:gap-2 overflow-x-auto">
+        <nav className="order-3 lg:order-2 w-full lg:w-auto flex items-center gap-1.5 md:gap-2 overflow-x-auto no-scrollbar pb-0.5 lg:pb-0">
           {(
             [
               { id: 'chassis', label: t.tabs.chassis },
@@ -315,12 +317,12 @@ export const GarageModal: React.FC<GarageModalProps> = ({
         </nav>
 
         {/* Credits Readout */}
-        <div className="flex items-center gap-4 shrink-0">
+        <div className="order-2 lg:order-3 flex items-center gap-4 shrink-0">
           <div className="text-right">
-            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.16em] text-slate-400">
+            <div className="text-[9px] sm:text-[10px] font-mono-tabular uppercase tracking-[0.16em] text-slate-400">
               {t.availableCredits}
             </div>
-            <div className="font-mono-tabular text-lg md:text-xl font-extrabold text-emerald-400 leading-tight">
+            <div className="font-mono-tabular text-base sm:text-lg md:text-xl font-extrabold text-emerald-400 leading-tight">
               ${saveState.cash.toLocaleString()}
             </div>
           </div>
@@ -328,13 +330,41 @@ export const GarageModal: React.FC<GarageModalProps> = ({
       </header>
 
       {/* === TIER 2: FLOATING LEFT & RIGHT WORKSPACE PANELS === */}
-      <div className="relative z-20 flex-1 flex flex-col lg:flex-row items-stretch justify-between gap-4 px-3 md:px-6 py-4 pointer-events-none overflow-hidden">
+      <div className="relative z-20 flex-1 flex flex-col lg:flex-row items-stretch justify-end lg:justify-between gap-2.5 lg:gap-4 px-2.5 sm:px-3 md:px-6 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] lg:py-4 pointer-events-none overflow-hidden">
+        {/* Mobile/Tablet compact panel switcher so 3D showcase stays visible above */}
+        <div className="lg:hidden pointer-events-auto self-center mt-auto flex items-center gap-1.5 bg-slate-950/90 border border-white/15 p-1 cyber-chamfer-sm backdrop-blur-md">
+          {(
+            [
+              { id: 'controls', label: activeTab === 'chassis' ? t.tabs.chassis : activeTab === 'upgrades' ? t.tabs.upgrades : activeTab === 'arsenal' ? t.tabs.arsenal : t.tabs.circuits },
+              { id: 'telemetry', label: t.chassisTelemetry },
+              { id: 'hidden', label: '3D' },
+            ] as const
+          ).map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playUiClick();
+                setMobilePanel(mode.id);
+              }}
+              className={`px-3 py-1.5 font-display text-[10px] font-bold uppercase tracking-wider cyber-btn-slant border cursor-pointer whitespace-nowrap ${
+                mobilePanel === mode.id
+                  ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                  : 'bg-slate-900 text-slate-300 border-white/10'
+              }`}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+
         {/* LEFT MODULE STACK */}
-        <aside className="pointer-events-auto w-full lg:w-[360px] max-h-[44vh] lg:max-h-full cyber-panel p-4 md:p-5 flex flex-col overflow-hidden">
+        <aside className={`${mobilePanel === 'controls' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[360px] max-h-[42dvh] lg:max-h-full cyber-panel p-3.5 sm:p-4 md:p-5 flex-col overflow-hidden`}>
           {activeTab === 'chassis' && (
             <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-1 space-y-4">
               <div>
-                <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-3">
+                <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-2.5">
                   <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400">
                     {t.selectCombatRig}
                   </span>
@@ -343,12 +373,50 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   </span>
                 </div>
 
+                {/* Category Filter Tabs (ALL / RACERS / SPECIAL) */}
+                <div className="grid grid-cols-3 gap-1.5 mb-3">
+                  {(
+                    [
+                      { id: 'all', label: t.filterAll },
+                      { id: 'racer', label: t.filterRacers },
+                      { id: 'special', label: t.filterSpecial },
+                    ] as const
+                  ).map((f) => {
+                    const active = chassisFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.unlock();
+                          soundEngine.playUiClick();
+                          setChassisFilter(f.id);
+                        }}
+                        className={`py-1.5 px-2 font-display text-[10px] font-bold uppercase tracking-wider border transition-colors cursor-pointer cyber-btn-slant ${
+                          active
+                            ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                            : 'bg-slate-900/80 text-slate-300 border-white/10 hover:border-cyan-400/50'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <div className="space-y-2">
-                  {CAR_CATALOG.map((car) => {
+                  {CAR_CATALOG.filter((c) =>
+                    chassisFilter === 'all'
+                      ? true
+                      : chassisFilter === 'special'
+                      ? c.category === 'special'
+                      : c.category !== 'special',
+                  ).map((car) => {
                     const carInfo = getCarInfo(car.id, lang);
                     const owned = saveState.unlockedCars.includes(car.id);
                     const equipped = saveState.selectedCar === car.id;
                     const inspecting = inspectCarId === car.id;
+                    const isSpec = car.category === 'special';
                     return (
                       <div
                         key={car.id}
@@ -370,19 +438,26 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-display font-bold text-sm text-white uppercase">
-                            {carInfo.name}
-                          </span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-display font-bold text-sm text-white uppercase truncate">
+                              {carInfo.name}
+                            </span>
+                            {isSpec && (
+                              <span className="shrink-0 px-1.5 py-0.5 bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-mono-tabular text-[9px] font-bold uppercase tracking-wider">
+                                {t.specialBadge}
+                              </span>
+                            )}
+                          </div>
                           {equipped ? (
-                            <span className="font-mono-tabular text-[10px] font-extrabold text-emerald-400">
+                            <span className="font-mono-tabular text-[10px] font-extrabold text-emerald-400 shrink-0">
                               {t.active}
                             </span>
                           ) : owned ? (
-                            <span className="font-mono-tabular text-[10px] font-bold text-sky-300">
+                            <span className="font-mono-tabular text-[10px] font-bold text-sky-300 shrink-0">
                               {t.owned}
                             </span>
                           ) : (
-                            <span className="font-mono-tabular text-[11px] font-bold text-amber-300 flex items-center gap-1">
+                            <span className="font-mono-tabular text-[11px] font-bold text-amber-300 flex items-center gap-1 shrink-0">
                               <Lock className="w-3 h-3" />${car.price.toLocaleString()}
                             </span>
                           )}
@@ -765,7 +840,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
         </div>
 
         {/* RIGHT LIVE TELEMETRY PANEL */}
-        <aside className="pointer-events-auto w-full lg:w-[340px] max-h-[38vh] lg:max-h-full cyber-panel p-4 md:p-5 flex flex-col justify-between overflow-y-auto tactical-scroll">
+        <aside className={`${mobilePanel === 'telemetry' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[340px] max-h-[42dvh] lg:max-h-full cyber-panel p-3.5 sm:p-4 md:p-5 flex-col justify-between overflow-y-auto tactical-scroll`}>
           <div>
             <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-3">
               <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400">
@@ -866,7 +941,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           onClick={() => setSubModal(null)}
         >
           <div
-            className="w-full max-w-md cyber-panel-cyan p-6 animate-submodal-in"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto tactical-scroll cyber-panel-cyan p-4 sm:p-6 animate-submodal-in"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between text-[11px] font-mono-tabular text-cyan-300 tracking-[0.16em] uppercase mb-3">

@@ -60,11 +60,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       : t.noActiveContract;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/82 backdrop-blur-md tactical-scanlines animate-layer-in">
-      <div className="w-full max-w-2xl cyber-panel overflow-hidden animate-submodal-in">
+    <div className="fixed inset-0 z-40 flex items-center justify-center safe-inset-hud md:p-6 bg-slate-950/82 backdrop-blur-md tactical-scanlines animate-layer-in">
+      <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto tactical-scroll cyber-panel animate-submodal-in">
         <div className="h-2 w-full hazard-stripes" />
 
-        <div className="p-6 space-y-5">
+        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/30 pb-3">
             <div>
               <div className="text-[10px] font-mono-tabular uppercase tracking-[0.2em] text-cyan-300">

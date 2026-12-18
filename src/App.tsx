@@ -38,6 +38,7 @@ import {
   REAR_WEAPONS,
   RearWeaponId,
   SaveState,
+  SPECIAL_CAR_IDS,
   UPGRADE_CONFIGS,
   UpgradeLevels,
 } from './game/types';
@@ -59,7 +60,7 @@ const DEFAULT_SAVE: SaveState = {
   wins: 0,
   takedowns: 0,
   selectedCar: 'dirt_devil',
-  unlockedCars: ['dirt_devil'],
+  unlockedCars: ['dirt_devil', ...SPECIAL_CAR_IDS],
   selectedPlanet: 'chem_vi',
   unlockedPlanets: ['chem_vi', 'drakonis', 'luna_crater'],
   selectedPaint: 'crimson',
@@ -102,6 +103,13 @@ function loadSaveState(): SaveState {
     const mergedUnlockedPlanets = Array.from(
       new Set<PlanetId>([...rawUnlockedPlanets, 'luna_crater']),
     );
+    const rawUnlockedCars: CarId[] =
+      Array.isArray(parsed.unlockedCars) && parsed.unlockedCars.length > 0
+        ? parsed.unlockedCars
+        : ['dirt_devil'];
+    const mergedUnlockedCars = Array.from(
+      new Set<CarId>([...rawUnlockedCars, ...SPECIAL_CAR_IDS]),
+    );
     return {
       ...DEFAULT_SAVE,
       ...parsed,
@@ -113,10 +121,7 @@ function loadSaveState(): SaveState {
         ...DEFAULT_SAVE.planetProgress,
         ...(parsed.planetProgress ?? {}),
       },
-      unlockedCars:
-        Array.isArray(parsed.unlockedCars) && parsed.unlockedCars.length > 0
-          ? parsed.unlockedCars
-          : ['dirt_devil'],
+      unlockedCars: mergedUnlockedCars,
       unlockedPlanets: mergedUnlockedPlanets,
       unlockedPaints:
         Array.isArray(parsed.unlockedPaints) && parsed.unlockedPaints.length > 0
@@ -816,7 +821,7 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onCycleMusic={handleCycleMusic}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
-          onVirtualInput={(t, s, d) => engineRef.current?.setVirtualInput(t, s, d)}
+          onVirtualInput={(t, s, d, n) => engineRef.current?.setVirtualInput(t, s, d, n)}
           onFire={() => engineRef.current?.triggerFire()}
           onMine={() => engineRef.current?.triggerMine()}
           onJump={() => engineRef.current?.triggerJump()}

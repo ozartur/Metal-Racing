@@ -47,10 +47,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const rank = getLocalizedRank(saveState.wins, saveState.takedowns, lang);
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-6 pointer-events-none tactical-scanlines animate-layer-in">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between safe-inset-hud md:p-6 overflow-y-auto tactical-scroll pointer-events-none tactical-scanlines animate-layer-in">
       {/* Top Telemetry & Audio Strip */}
-      <header className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex flex-wrap items-center gap-3 md:gap-4 px-5 py-2.5 cyber-chamfer-sm bg-slate-950/90 border border-amber-500/35 shadow-xl pointer-events-auto text-xs md:text-sm">
+      <header className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0 pointer-events-auto">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 md:gap-4 px-3 sm:px-5 py-2 sm:py-2.5 cyber-chamfer-sm bg-slate-950/90 border border-amber-500/35 shadow-xl text-[11px] sm:text-xs md:text-sm">
           <div className="flex items-center gap-1.5">
             <Award className="w-3.5 h-3.5 text-cyan-400" />
             <span className="font-display font-bold text-white uppercase">{saveState.pilotName}</span>
@@ -90,11 +90,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             type="button"
             onClick={onCycleMusic}
             title={t.switchMusicHint}
-            className="flex items-center gap-2 px-4 py-2 cyber-btn-slant text-xs font-semibold text-slate-100 bg-slate-950/90 border border-amber-500/35 hover:border-amber-400 hover:bg-slate-900 transition-colors cursor-pointer whitespace-nowrap shadow-lg"
+            className="flex items-center gap-1.5 sm:gap-2 min-h-[38px] px-3 sm:px-4 py-1.5 sm:py-2 cyber-btn-slant text-xs font-semibold text-slate-100 bg-slate-950/90 border border-amber-500/35 hover:border-amber-400 hover:bg-slate-900 transition-colors cursor-pointer whitespace-nowrap shadow-lg"
           >
-            <Music className="w-3.5 h-3.5 text-amber-400" />
-            <span className="font-display font-bold">{soundEngine.getTrackName(musicTrackIdx)}</span>
-            <kbd className="px-1.5 py-0.5 bg-slate-800 border border-white/15 text-amber-300 font-mono-tabular text-[10px] font-bold">
+            <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="font-display font-bold max-w-[115px] sm:max-w-none truncate">{soundEngine.getTrackName(musicTrackIdx)}</span>
+            <kbd className="hidden sm:inline px-1.5 py-0.5 bg-slate-800 border border-white/15 text-amber-300 font-mono-tabular text-[10px] font-bold">
               M
             </kbd>
           </button>
@@ -116,11 +116,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       </header>
 
       {/* Center Stage: Metallic Title Logo & 4-Command Entry Stack */}
-      <div className="my-auto flex flex-col items-center text-center pointer-events-none">
+      <div className="my-auto py-3 flex flex-col items-center text-center pointer-events-none shrink-0">
         <div className="pointer-events-auto max-w-2xl w-full cyber-panel overflow-hidden animate-submodal-in">
           <div className="h-2 w-full hazard-stripes" />
 
-          <div className="px-6 py-7 md:px-10 md:py-9 flex flex-col items-center">
+          <div className="px-4 py-5 sm:px-6 sm:py-7 md:px-10 md:py-9 flex flex-col items-center">
             <div className="flex items-center gap-3 mb-3">
               <svg viewBox="0 0 64 64" className="w-12 h-12 md:w-14 md:h-14 shrink-0" aria-hidden="true">
                 <polygon

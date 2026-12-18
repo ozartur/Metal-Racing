@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -30,7 +30,7 @@ interface GameHudProps {
   onToggleMute: () => void;
   onCycleMusic: () => void;
   onCycleCamera: () => void;
-  onVirtualInput: (throttle: number, steer: number, drift: boolean) => void;
+  onVirtualInput: (throttle: number, steer: number, drift: boolean, nitro?: boolean) => void;
   onFire: () => void;
   onMine: () => void;
   onJump: () => void;
@@ -38,6 +38,8 @@ interface GameHudProps {
   onChopper: () => void;
   onDetonateRouteChanger: () => void;
 }
+
+type TouchControlKey = 'left' | 'right' | 'gas' | 'brake' | 'drift' | 'nitro';
 
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
@@ -61,6 +63,148 @@ export const GameHud: React.FC<GameHudProps> = ({
   const contractInfo = getContractInfo(selectedContract, language);
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100)));
   const showSpeedLines = hud.isBoosting || hud.isMiniTurbo || hud.speedKmh > 195;
+
+  // Detect touch-first devices (phones/tablets in portrait or landscape) or narrow viewports
+  const [showTouchControls, setShowTouchControls] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    return coarse || window.innerWidth < 1024;
+  });
+
+  useEffect(() => {
+    const syncTouchMode = () => {
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+      setShowTouchControls(coarse || window.innerWidth < 1024);
+    };
+    window.addEventListener('resize', syncTouchMode);
+    const mq = window.matchMedia?.('(pointer: coarse)');
+    mq?.addEventListener?.('change', syncTouchMode);
+    return () => {
+      window.removeEventListener('resize', syncTouchMode);
+      mq?.removeEventListener?.('change', syncTouchMode);
+    };
+  }, []);
+
+  // Multi-touch active pointer tracking so simultaneous steer + gas + drift + nitro never conflict
+  const activePointersRef = useRef<Map<number, TouchControlKey>>(new Map());
+  const [pressedState, setPressedState] = useState<Record<TouchControlKey, boolean>>({
+    left: false,
+    right: false,
+    gas: false,
+    brake: false,
+    drift: false,
+    nitro: false,
+  });
+
+  const emitTouchState = useCallback(() => {
+    const counts: Record<TouchControlKey, boolean> = {
+      left: false,
+      right: false,
+      gas: false,
+      brake: false,
+      drift: false,
+      nitro: false,
+    };
+    activePointersRef.current.forEach((key) => {
+      counts[key] = true;
+    });
+    const throttle = (counts.gas ? 1 : 0) - (counts.brake ? 1 : 0);
+    // In engine.ts: steer +1 turns LEFT, steer -1 turns RIGHT
+    const steer = (counts.left ? 1 : 0) - (counts.right ? 1 : 0);
+    onVirtualInput(throttle, steer, counts.drift, counts.nitro);
+    setPressedState(counts);
+  }, [onVirtualInput]);
+
+  useEffect(() => {
+    const clearAll = () => {
+      if (activePointersRef.current.size === 0) return;
+      activePointersRef.current.clear();
+      emitTouchState();
+    };
+    window.addEventListener('blur', clearAll);
+    window.addEventListener('visibilitychange', clearAll);
+    return () => {
+      window.removeEventListener('blur', clearAll);
+      window.removeEventListener('visibilitychange', clearAll);
+      clearAll();
+    };
+  }, [emitTouchState]);
+
+  const bindTouchKey = (key: TouchControlKey) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      e.preventDefault();
+      soundEngine.unlock();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      activePointersRef.current.set(e.pointerId, key);
+      emitTouchState();
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+      if (activePointersRef.current.delete(e.pointerId)) {
+        emitTouchState();
+      }
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLElement>) => {
+      if (activePointersRef.current.delete(e.pointerId)) {
+        emitTouchState();
+      }
+    },
+    onLostPointerCapture: (e: React.PointerEvent<HTMLElement>) => {
+      if (activePointersRef.current.delete(e.pointerId)) {
+        emitTouchState();
+      }
+    },
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+  });
+
+  // Slide-steering pad handler: slide thumb seamlessly between LEFT and RIGHT without lifting
+  const steerPadRef = useRef<HTMLDivElement | null>(null);
+  const resolveSteerFromClientX = (clientX: number): TouchControlKey => {
+    const rect = steerPadRef.current?.getBoundingClientRect();
+    if (!rect) return 'left';
+    return clientX < rect.left + rect.width * 0.5 ? 'left' : 'right';
+  };
+  const steerPadHandlers = {
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      soundEngine.unlock();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      activePointersRef.current.set(e.pointerId, resolveSteerFromClientX(e.clientX));
+      emitTouchState();
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!activePointersRef.current.has(e.pointerId)) return;
+      const next = resolveSteerFromClientX(e.clientX);
+      if (activePointersRef.current.get(e.pointerId) !== next) {
+        activePointersRef.current.set(e.pointerId, next);
+        emitTouchState();
+      }
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (activePointersRef.current.delete(e.pointerId)) {
+        emitTouchState();
+      }
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (activePointersRef.current.delete(e.pointerId)) {
+        emitTouchState();
+      }
+    },
+    onLostPointerCapture: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (activePointersRef.current.delete(e.pointerId)) {
+        emitTouchState();
+      }
+    },
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+  };
+
+  const triggerInstantTouch = (fn: () => void) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      soundEngine.unlock();
+      fn();
+    },
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+  });
 
   // Arc tachometer geometry (230° sweep)
   const rpmClamped = Math.max(0, Math.min(1, hud.rpmRatio || Math.min(1, hud.speedKmh / 240)));
@@ -136,7 +280,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         }`}
       >
         <div
-          className={`px-6 py-2 cyber-chamfer-sm bg-slate-950/92 border shadow-2xl font-display text-sm md:text-base font-bold uppercase tracking-[0.16em] whitespace-nowrap ${captionToneClass}`}
+          className={`px-4 sm:px-6 py-2 cyber-chamfer-sm bg-slate-950/92 border shadow-2xl font-display text-xs sm:text-sm md:text-base font-bold uppercase tracking-[0.14em] max-w-[92vw] text-center whitespace-normal sm:whitespace-nowrap ${captionToneClass}`}
         >
           {hud.cinematic.caption}
         </div>
@@ -144,7 +288,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Standard Gameplay HUD Wrapper (hidden during active cutscenes) */}
       <div
-        className={`fixed inset-0 flex flex-col justify-between p-3.5 md:p-4 transition-all duration-200 ${
+        className={`fixed inset-0 flex flex-col justify-between safe-inset-hud md:p-4 transition-all duration-200 ${
           isCinematic ? 'opacity-0 invisible' : 'opacity-100 visible'
         }`}
       >
@@ -185,30 +329,59 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Top Row */}
-      <div className="flex items-start justify-between gap-4">
-        {/* Top-Left Standing, Lap, Rival HP Strip */}
-        <div className="cyber-panel px-4 py-3 min-w-[242px]">
-          <div className="flex items-baseline justify-between gap-4">
-            <div className="font-display text-3xl font-bold text-amber-400 leading-none tabular-nums">
+      <div className="flex items-start justify-between gap-2 sm:gap-4">
+        {/* Top-Left Standing, Lap, Rival HP Strip (compact on mobile/tablet) */}
+        <div className="cyber-panel px-2.5 py-2 sm:px-3.5 sm:py-2.5 lg:px-4 lg:py-3 min-w-[138px] sm:min-w-[190px] lg:min-w-[242px]">
+          <div className="flex items-baseline justify-between gap-2 sm:gap-4">
+            <div className="font-display text-xl sm:text-2xl lg:text-3xl font-bold text-amber-400 leading-none tabular-nums">
               {formatOrdinalPlace(hud.place, language)}
-              <span className="text-sm text-slate-400 font-semibold ml-1">/ {hud.totalRacers}</span>
+              <span className="text-[11px] sm:text-sm text-slate-400 font-semibold ml-1">/ {hud.totalRacers}</span>
             </div>
-            <div className="font-mono-tabular text-sm font-bold text-cyan-300">
+            <div className="font-mono-tabular text-xs sm:text-sm font-bold text-cyan-300 whitespace-nowrap">
               {t.lap} {hud.lap}/{hud.totalLaps}
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-xs text-slate-300 mt-2 pt-2 border-t border-white/10">
-            <span className="font-display font-bold uppercase tracking-wide text-slate-200">
+          <div className="flex items-center justify-between gap-2 text-[10px] sm:text-xs text-slate-300 mt-1.5 pt-1.5 lg:mt-2 lg:pt-2 border-t border-white/10">
+            <span className="font-display font-bold uppercase tracking-wide text-slate-200 truncate max-w-[92px] sm:max-w-[130px] lg:max-w-none">
               {hud.planetName}
             </span>
-            <span className="font-mono-tabular text-emerald-400 font-bold text-sm">
+            <span className="font-mono-tabular text-emerald-400 font-bold text-xs sm:text-sm shrink-0">
               ${hud.cash.toLocaleString()}
             </span>
           </div>
 
-          {/* Live Compact Standings */}
-          <div className="mt-2 pt-2 border-t border-white/10 space-y-1.5">
+          {/* Narrow portrait phone speed / gear / HP / nitro mini readout */}
+          {showTouchControls && (
+            <div className="sm:hidden mt-1.5 pt-1.5 border-t border-white/10 space-y-1">
+              <div className="flex items-baseline justify-between font-mono-tabular text-[10px]">
+                <span className="text-white font-extrabold text-xs leading-none">
+                  {hud.speedKmh} <span className="text-[8px] text-slate-400 font-semibold">KM/H</span>
+                </span>
+                <span className="text-amber-300 font-bold">G{hud.gear}</span>
+                <span className={hpPct < 35 ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
+                  {hpPct}%
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <div className="h-1 bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full ${hpPct < 35 ? 'bg-rose-500' : 'bg-emerald-400'}`}
+                    style={{ width: `${hpPct}%` }}
+                  />
+                </div>
+                <div className="h-1 bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full ${hud.isBoosting ? 'bg-amber-400' : 'bg-cyan-400'}`}
+                    style={{ width: `${hud.nitro}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Live Compact Standings (desktop / large tablets only to keep mobile track view open) */}
+          <div className="hidden lg:block mt-2 pt-2 border-t border-white/10 space-y-1.5">
             {hud.standings.map((st) => (
               <div key={st.name} className="flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -288,8 +461,13 @@ export const GameHud: React.FC<GameHudProps> = ({
           )}
 
           {hud.wrongWay && (
-            <div className="px-5 py-2 cyber-chamfer-sm bg-rose-950/95 border border-rose-500 text-rose-200 font-display text-lg font-bold uppercase tracking-wide shadow-2xl">
-              {t.wrongWay}
+            <div className="px-5 py-2 cyber-chamfer-sm bg-rose-950/95 border border-rose-500 text-rose-200 font-display text-lg font-bold uppercase tracking-wide shadow-2xl flex items-center gap-2.5">
+              <span>{t.wrongWay}</span>
+              {typeof hud.wrongWayResetSec === 'number' && (
+                <span className="font-mono-tabular px-2 py-0.5 bg-rose-600 text-white text-sm">
+                  {Math.max(1, Math.ceil(hud.wrongWayResetSec))}s
+                </span>
+              )}
             </div>
           )}
 
@@ -390,13 +568,13 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
 
         {/* Top-Right Minimap & Audio/Utility Controls */}
-        <div className="flex flex-col items-end gap-2">
-          <div className="flex items-center gap-1.5 pointer-events-auto">
+        <div className="flex flex-col items-end gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto">
             <button
               type="button"
               onClick={onCycleCamera}
               title={t.switchCameraHint}
-              className={`flex items-center gap-1.5 px-3 py-2 cyber-btn-slant border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 min-w-[38px] min-h-[38px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-2 cyber-btn-slant border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 hud.cameraMode === 'cockpit'
                   ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
                   : hud.cameraMode === 'hood'
@@ -404,11 +582,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                   : 'bg-slate-950/90 hover:bg-slate-800 border-white/15 hover:border-cyan-400 text-slate-100'
               }`}
             >
-              <Eye className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-              <span className="hidden sm:inline font-display font-bold uppercase">
+              <Eye className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-cyan-400 shrink-0" />
+              <span className="hidden md:inline font-display font-bold uppercase">
                 {t.cameraModes[hud.cameraMode]}
               </span>
-              <kbd className="px-1.5 py-0.5 bg-slate-800 border border-white/10 text-cyan-300 font-mono-tabular text-[10px] font-bold">
+              <kbd className="hidden lg:inline px-1.5 py-0.5 bg-slate-800 border border-white/10 text-cyan-300 font-mono-tabular text-[10px] font-bold">
                 V
               </kbd>
             </button>
@@ -417,13 +595,13 @@ export const GameHud: React.FC<GameHudProps> = ({
               type="button"
               onClick={onCycleMusic}
               title={t.switchMusicHint}
-              className="flex items-center gap-1.5 px-3 py-2 cyber-btn-slant bg-slate-950/90 hover:bg-slate-800 border border-amber-500/35 hover:border-amber-400 text-xs font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 min-w-[38px] min-h-[38px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-2 cyber-btn-slant bg-slate-950/90 hover:bg-slate-800 border border-amber-500/35 hover:border-amber-400 text-xs font-semibold text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span className="hidden sm:inline max-w-[165px] truncate font-display font-bold">
+              <Music className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-amber-400 shrink-0" />
+              <span className="hidden xl:inline max-w-[165px] truncate font-display font-bold">
                 {soundEngine.getTrackName(hud.musicTrackIdx)}
               </span>
-              <kbd className="px-1.5 py-0.5 bg-slate-800 border border-white/10 text-amber-300 font-mono-tabular text-[10px] font-bold">
+              <kbd className="hidden lg:inline px-1.5 py-0.5 bg-slate-800 border border-white/10 text-amber-300 font-mono-tabular text-[10px] font-bold">
                 M
               </kbd>
             </button>
@@ -431,17 +609,18 @@ export const GameHud: React.FC<GameHudProps> = ({
             <button
               type="button"
               onClick={onOpenShop}
-              className="flex items-center gap-1.5 px-3.5 py-2 cyber-btn-slant bg-slate-950/90 hover:bg-slate-800 border border-cyan-400/40 text-xs font-display font-bold uppercase text-white transition-colors cursor-pointer whitespace-nowrap"
+              aria-label={t.garage}
+              className="flex items-center justify-center gap-1.5 min-w-[38px] min-h-[38px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 lg:px-3.5 py-2 cyber-btn-slant bg-slate-950/90 hover:bg-slate-800 border border-cyan-400/40 text-xs font-display font-bold uppercase text-white transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Wrench className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{t.garage}</span>
+              <Wrench className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-cyan-400 shrink-0" />
+              <span className="hidden sm:inline">{t.garage}</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleMute}
               aria-label={muted ? t.unmute : t.mute}
-              className="p-2 cyber-chamfer-sm bg-slate-950/90 hover:bg-slate-800 border border-white/15 text-slate-100 transition-colors cursor-pointer"
+              className="flex items-center justify-center min-w-[38px] min-h-[38px] lg:min-w-0 lg:min-h-0 p-2 cyber-chamfer-sm bg-slate-950/90 hover:bg-slate-800 border border-white/15 text-slate-100 transition-colors cursor-pointer"
             >
               {muted ? (
                 <VolumeX className="w-4 h-4 text-rose-400" />
@@ -454,13 +633,13 @@ export const GameHud: React.FC<GameHudProps> = ({
               type="button"
               onClick={onPause}
               aria-label={t.pause}
-              className="p-2 cyber-chamfer-sm bg-slate-950/90 hover:bg-slate-800 border border-white/15 text-slate-100 transition-colors cursor-pointer"
+              className="flex items-center justify-center min-w-[38px] min-h-[38px] lg:min-w-0 lg:min-h-0 p-2 cyber-chamfer-sm bg-slate-950/90 hover:bg-slate-800 border border-white/15 text-slate-100 transition-colors cursor-pointer"
             >
               <Pause className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="w-28 h-28 md:w-32 md:h-32 cyber-panel p-2.5">
+          <div className="w-20 h-20 sm:w-24 sm:h-24 lg:w-32 lg:h-32 cyber-panel p-1.5 sm:p-2 lg:p-2.5">
             <svg viewBox="0 0 100 100" className="w-full h-full">
               <path
                 d={hud.minimapPath}
@@ -508,18 +687,22 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Route Changer Remote Detonation Prompt (Stage 4) */}
       {hud.routeChangerPrompt && (
-        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 md:bottom-16 z-20 pointer-events-auto">
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 z-20 pointer-events-auto ${
+            showTouchControls ? 'bottom-40 sm:bottom-36' : 'bottom-24 md:bottom-16'
+          }`}
+        >
           <button
             type="button"
             onClick={onDetonateRouteChanger}
-            className="flex items-center gap-3 px-5 py-2.5 cyber-chamfer-sm bg-rose-950/92 hover:bg-rose-900/95 border-2 border-rose-500 shadow-[0_0_24px_rgba(244,63,94,0.55)] cursor-pointer transition-colors"
+            className="flex items-center gap-2.5 sm:gap-3 px-4 sm:px-5 py-2.5 cyber-chamfer-sm bg-rose-950/92 hover:bg-rose-900/95 border-2 border-rose-500 shadow-[0_0_24px_rgba(244,63,94,0.55)] cursor-pointer transition-colors"
           >
             <Flame className="w-5 h-5 text-amber-300 animate-pulse shrink-0" />
             <div className="text-left">
               <div className="font-display text-xs md:text-sm font-extrabold uppercase tracking-wider text-rose-100">
                 {t.detonateCharge}
               </div>
-              <div className="font-mono-tabular text-[11px] text-amber-300/95">
+              <div className="font-mono-tabular text-[10px] sm:text-[11px] text-amber-300/95">
                 {hud.routeChangerPrompt.kind === 'hangar' ? t.detonateHangarSub : t.detonateOverpassSub} · {hud.routeChangerPrompt.dist}m
               </div>
             </div>
@@ -528,83 +711,194 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Bottom Row */}
-      <div className="flex items-end justify-between gap-4">
-        <div className="flex md:hidden items-center gap-1.5 pointer-events-auto">
-          <button
-            type="button"
-            onTouchStart={() => onVirtualInput(1, 1, false)}
-            onTouchEnd={() => onVirtualInput(0, 0, false)}
-            className="w-10 h-10 cyber-chamfer-sm bg-slate-950/85 border border-white/20 text-white font-bold"
-          >
-            ◀
-          </button>
-          <button
-            type="button"
-            onTouchStart={() => onVirtualInput(1, 0, false)}
-            onTouchEnd={() => onVirtualInput(0, 0, false)}
-            className="w-10 h-10 cyber-chamfer-sm bg-amber-500 text-slate-950 font-bold"
-          >
-            ▲
-          </button>
-          <button
-            type="button"
-            onTouchStart={() => onVirtualInput(1, -1, false)}
-            onTouchEnd={() => onVirtualInput(0, 0, false)}
-            className="w-10 h-10 cyber-chamfer-sm bg-slate-950/85 border border-white/20 text-white font-bold"
-          >
-            ▶
-          </button>
-          <button
-            type="button"
-            onTouchStart={onFire}
-            className="px-2.5 h-10 cyber-chamfer-sm bg-rose-600 text-white text-xs font-bold"
-          >
-            {t.touchFire}
-          </button>
-          <button
-            type="button"
-            onTouchStart={onMine}
-            className="px-2.5 h-10 cyber-chamfer-sm bg-orange-600 text-white text-xs font-bold"
-          >
-            {t.touchTrap}
-          </button>
-          <button
-            type="button"
-            onTouchStart={onJump}
-            className="px-2.5 h-10 cyber-chamfer-sm bg-sky-600 text-white text-xs font-bold"
-          >
-            {t.touchJump}
-          </button>
-          <button
-            type="button"
-            onTouchStart={onEmp}
-            className={`px-2.5 h-10 cyber-chamfer-sm text-xs font-bold ${
-              hud.empCharge >= 100
-                ? 'bg-cyan-400 text-slate-950'
-                : 'bg-slate-800 text-slate-400'
-            }`}
-          >
-            {t.touchEmp}
-          </button>
-          {hud.chopperReady && (
-            <button
-              type="button"
-              onTouchStart={onChopper}
-              className="px-2.5 h-10 cyber-chamfer-sm bg-amber-400 text-slate-950 text-xs font-extrabold"
-            >
-              {t.touchChopper}
-            </button>
-          )}
-          <button
-            type="button"
-            onTouchStart={onCycleCamera}
-            className="px-2.5 h-10 cyber-chamfer-sm bg-slate-800 border border-cyan-400/50 text-cyan-200 text-xs font-bold"
-          >
-            {t.touchCam}
-          </button>
-        </div>
+      {showTouchControls ? (
+        <div className="flex items-end justify-between gap-2 sm:gap-4 w-full">
+          {/* LEFT THUMB ZONE: Slide-to-steer pad + Drift / Reverse */}
+          <div className="flex flex-col gap-2 pointer-events-auto touch-none shrink-0">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-active={pressedState.drift}
+                {...bindTouchKey('drift')}
+                className={`touch-pad-btn h-11 sm:h-12 px-3.5 sm:px-4 cyber-btn-slant border font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider ${
+                  pressedState.drift
+                    ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                    : 'bg-slate-950/85 text-cyan-300 border-cyan-400/50'
+                }`}
+              >
+                {t.touchDrift}
+              </button>
+              <button
+                type="button"
+                data-active={pressedState.brake}
+                {...bindTouchKey('brake')}
+                className={`touch-pad-btn h-11 sm:h-12 px-3.5 sm:px-4 cyber-btn-slant border font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider ${
+                  pressedState.brake
+                    ? 'bg-rose-500 text-white border-rose-300'
+                    : 'bg-slate-950/85 text-rose-300 border-rose-400/45'
+                }`}
+              >
+                {t.touchBrake}
+              </button>
+            </div>
 
-        <div className="hidden md:block text-xs font-mono-tabular text-slate-300/90 bg-slate-950/85 border border-amber-500/25 cyber-chamfer-sm px-3.5 py-1.5">
+            <div
+              ref={steerPadRef}
+              {...steerPadHandlers}
+              className="touch-pad-btn flex items-stretch gap-1.5 p-1 bg-slate-950/65 border border-white/15 backdrop-blur-sm cyber-chamfer-sm"
+            >
+              <div
+                data-active={pressedState.left}
+                className={`touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 cyber-chamfer-sm flex items-center justify-center border text-2xl sm:text-3xl font-bold select-none ${
+                  pressedState.left
+                    ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-[0_0_20px_rgba(251,191,36,0.5)]'
+                    : 'bg-slate-900/90 text-white border-white/20'
+                }`}
+              >
+                ◀
+              </div>
+              <div
+                data-active={pressedState.right}
+                className={`touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 cyber-chamfer-sm flex items-center justify-center border text-2xl sm:text-3xl font-bold select-none ${
+                  pressedState.right
+                    ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-[0_0_20px_rgba(251,191,36,0.5)]'
+                    : 'bg-slate-900/90 text-white border-white/20'
+                }`}
+              >
+                ▶
+              </div>
+            </div>
+          </div>
+
+          {/* CENTER COMPACT TELEMETRY STRIP (tablets & landscape phones) */}
+          <div className="hidden sm:flex flex-col items-center gap-1 px-3 py-2 cyber-panel pointer-events-none shrink min-w-[116px] max-w-[190px]">
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-mono-tabular text-2xl font-extrabold text-white leading-none">
+                {hud.speedKmh}
+              </span>
+              <span className="text-[9px] font-mono-tabular text-slate-400">KM/H</span>
+              <span className="font-mono-tabular text-xs font-extrabold text-amber-300 ml-1">
+                G{hud.gear}
+              </span>
+            </div>
+            <div className="w-full space-y-1">
+              <div className="w-full h-1.5 bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-100 ${hpPct < 35 ? 'bg-rose-500' : 'bg-emerald-400'}`}
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+              <div className="w-full h-1.5 bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-100 ${hud.isBoosting ? 'bg-amber-400' : 'bg-cyan-400'}`}
+                  style={{ width: `${hud.nitro}%` }}
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-between w-full text-[9px] font-mono-tabular text-slate-300">
+              <span>{hpPct}% HP</span>
+              <span className="text-orange-300">{hud.takedowns} K.O.</span>
+            </div>
+          </div>
+
+          {/* RIGHT THUMB ZONE: Combat Triggers + Nitro + Gas */}
+          <div className="flex flex-col items-end gap-2 pointer-events-auto touch-none shrink-0">
+            {/* Combat action bar */}
+            <div className="flex items-center justify-end gap-1.5 flex-wrap max-w-[230px] sm:max-w-none">
+              {hud.chopperReady && hud.chopperActive === 'none' && (
+                <button
+                  type="button"
+                  {...triggerInstantTouch(onChopper)}
+                  className="touch-pad-btn h-11 px-3 cyber-btn-slant bg-amber-400 text-slate-950 border border-amber-200 font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex items-center gap-1 shadow-[0_0_16px_rgba(251,191,36,0.55)]"
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                  <span>{t.touchChopper}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                {...triggerInstantTouch(onEmp)}
+                className={`touch-pad-btn h-11 min-w-[48px] px-2.5 cyber-chamfer-sm border font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex items-center justify-center gap-1 ${
+                  hud.empCharge >= 100
+                    ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow-[0_0_14px_rgba(34,211,238,0.5)]'
+                    : 'bg-slate-950/80 text-slate-400 border-white/15'
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5" />
+                <span>{t.touchEmp}</span>
+              </button>
+
+              <button
+                type="button"
+                {...triggerInstantTouch(onJump)}
+                className={`touch-pad-btn h-11 min-w-[50px] px-2.5 cyber-chamfer-sm border font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex items-center justify-center gap-1 ${
+                  hud.jumpCharge >= 100
+                    ? 'bg-sky-500 text-slate-950 border-sky-200'
+                    : 'bg-slate-950/80 text-sky-300/70 border-sky-500/35'
+                }`}
+              >
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+                <span>{t.touchJump}</span>
+              </button>
+
+              <button
+                type="button"
+                {...triggerInstantTouch(onMine)}
+                className="touch-pad-btn h-11 min-w-[52px] px-2.5 cyber-chamfer-sm bg-orange-600/90 border border-orange-300/60 text-white font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex flex-col items-center justify-center leading-none"
+              >
+                <span>{t.touchTrap}</span>
+                <span className="font-mono-tabular text-[9px] text-orange-100 mt-0.5">{hud.mines}</span>
+              </button>
+
+              <button
+                type="button"
+                {...triggerInstantTouch(onFire)}
+                className="touch-pad-btn h-11 min-w-[56px] px-3 cyber-chamfer-sm bg-rose-600/95 border border-rose-300/70 text-white font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex flex-col items-center justify-center leading-none shadow-[0_0_14px_rgba(244,63,94,0.4)]"
+              >
+                <span>{t.touchFire}</span>
+                <span className="font-mono-tabular text-[9px] text-rose-100 mt-0.5">{hud.rockets}</span>
+              </button>
+            </div>
+
+            {/* Primary Pedals: Nitro + Gas */}
+            <div className="flex items-stretch gap-2">
+              <button
+                type="button"
+                data-active={pressedState.nitro}
+                {...bindTouchKey('nitro')}
+                className={`touch-pad-btn relative overflow-hidden w-16 h-16 sm:w-20 sm:h-20 cyber-chamfer-sm border font-display text-[11px] sm:text-xs font-extrabold uppercase flex flex-col items-center justify-center gap-0.5 ${
+                  pressedState.nitro || hud.isBoosting
+                    ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.55)]'
+                    : hud.nitro > 10
+                    ? 'bg-cyan-950/90 text-cyan-200 border-cyan-400/60'
+                    : 'bg-slate-950/80 text-slate-500 border-white/15'
+                }`}
+              >
+                <Zap className="w-5 h-5" />
+                <span>{t.touchNitro}</span>
+                <span className="font-mono-tabular text-[9px] leading-none">{hud.nitro}%</span>
+              </button>
+
+              <button
+                type="button"
+                data-active={pressedState.gas}
+                {...bindTouchKey('gas')}
+                className={`touch-pad-btn w-20 h-16 sm:w-24 sm:h-20 cyber-chamfer-sm border-2 font-display text-xs sm:text-sm font-extrabold uppercase flex flex-col items-center justify-center gap-0.5 ${
+                  pressedState.gas
+                    ? 'bg-amber-300 text-slate-950 border-white shadow-[0_0_24px_rgba(255,157,0,0.65)]'
+                    : 'bg-amber-500 text-slate-950 border-amber-200'
+                }`}
+              >
+                <span className="text-xl leading-none">▲</span>
+                <span>{t.touchGas}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+      <div className="flex items-end justify-between gap-4">
+        <div className="text-xs font-mono-tabular text-slate-300/90 bg-slate-950/85 border border-amber-500/25 cyber-chamfer-sm px-3.5 py-1.5">
           {t.controlsBar}
         </div>
 
@@ -836,6 +1130,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         </div>
       </div>
+      )}
       </div>
     </div>
   );

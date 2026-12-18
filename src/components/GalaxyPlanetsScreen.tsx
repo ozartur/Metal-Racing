@@ -30,6 +30,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
   onEnterWorldSectors,
 }) => {
   const [selectedWorldId, setSelectedWorldId] = useState<CareerWorldId>('terra_prime');
+  const [mobilePanel, setMobilePanel] = useState<'route' | 'dossier'>('route');
 
   const lang = saveState.language;
   const t = getLocale(lang).galaxyMap;
@@ -62,7 +63,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
       </div>
 
       {/* Top Navigation Header */}
-      <header className="relative z-20 mx-3 md:mx-6 mt-3 flex flex-wrap items-center justify-between gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-cyan-400 px-4 md:px-6 py-3 backdrop-blur-md shadow-2xl">
+      <header className="relative z-20 mx-2.5 sm:mx-3 md:mx-6 mt-[max(0.5rem,env(safe-area-inset-top))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] flex flex-wrap items-center justify-between gap-2 sm:gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-cyan-400 px-3 sm:px-4 md:px-6 py-2.5 sm:py-3 backdrop-blur-md shadow-2xl">
         <div className="flex items-center gap-3 md:gap-4">
           <button
             type="button"
@@ -115,9 +116,43 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
       </header>
 
       {/* Main Split Stage: Orbital Route Selector (Left) + Live 3D Planet & Tactical Dossier Card (Right/Bottom) */}
-      <div className="relative z-20 flex-1 flex flex-col lg:flex-row items-stretch justify-between gap-4 px-3 md:px-6 py-4 pointer-events-none overflow-hidden">
+      <div className="relative z-20 flex-1 flex flex-col lg:flex-row items-stretch justify-end lg:justify-between gap-2.5 lg:gap-4 px-2.5 sm:px-3 md:px-6 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] lg:py-4 pointer-events-none overflow-hidden">
+        {/* Mobile/Tablet switcher so the 3D planet remains visible */}
+        <div className="lg:hidden pointer-events-auto self-center mt-auto flex items-center gap-1.5 bg-slate-950/90 border border-cyan-400/25 p-1 cyber-chamfer-sm backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              soundEngine.playUiClick();
+              setMobilePanel('route');
+            }}
+            className={`px-3.5 py-1.5 font-display text-[10px] font-bold uppercase tracking-wider cyber-btn-slant border cursor-pointer ${
+              mobilePanel === 'route'
+                ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                : 'bg-slate-900 text-slate-300 border-white/10'
+            }`}
+          >
+            {t.orbitalRoute}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              soundEngine.playUiClick();
+              setMobilePanel('dossier');
+            }}
+            className={`px-3.5 py-1.5 font-display text-[10px] font-bold uppercase tracking-wider cyber-btn-slant border cursor-pointer ${
+              mobilePanel === 'dossier'
+                ? 'bg-cyan-400 text-slate-950 border-cyan-200'
+                : 'bg-slate-900 text-slate-300 border-white/10'
+            }`}
+          >
+            {activeWorld.name}
+          </button>
+        </div>
+
         {/* Left: Cosmic Planet Route List */}
-        <aside className="pointer-events-auto w-full lg:w-[350px] max-h-[38vh] lg:max-h-full cyber-panel p-4 md:p-5 flex flex-col overflow-hidden">
+        <aside className={`${mobilePanel === 'route' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[350px] max-h-[42dvh] lg:max-h-full cyber-panel p-3.5 sm:p-4 md:p-5 flex-col overflow-hidden`}>
           <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-3 shrink-0">
             <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400 flex items-center gap-1.5">
               <Orbit className="w-3.5 h-3.5" />
@@ -200,7 +235,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
         </div>
 
         {/* Right: Planetary Telemetry Card + Launch/Deploy Action */}
-        <aside className="pointer-events-auto w-full lg:w-[370px] max-h-[45vh] lg:max-h-full cyber-panel-cyan p-5 flex flex-col justify-between overflow-y-auto tactical-scroll">
+        <aside className={`${mobilePanel === 'dossier' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[370px] max-h-[44dvh] lg:max-h-full cyber-panel-cyan p-4 sm:p-5 flex-col justify-between overflow-y-auto tactical-scroll`}>
           <div>
             <div className="flex items-center justify-between border-b border-cyan-400/30 pb-2 mb-3">
               <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-300 flex items-center gap-1.5">
@@ -314,7 +349,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
       </div>
 
       {/* Bottom Footer */}
-      <footer className="relative z-20 flex items-center justify-between text-xs font-mono-tabular text-slate-400 px-4 md:px-6 pb-3">
+      <footer className="relative z-20 hidden sm:flex items-center justify-between text-xs font-mono-tabular text-slate-400 px-4 md:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <span>{t.footerHint}</span>
       </footer>
     </div>
