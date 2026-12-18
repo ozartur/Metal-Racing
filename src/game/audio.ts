@@ -1,4 +1,6 @@
-// Multi-Track MP3 Music Player + AAA Multi-Layered Web Audio DSP Sound Design Engine
+import { CarId, FrontWeaponId } from './types';
+
+// Multi-Track MP3 Music Player + Sample-Driven Engine & Combat Audio Engine
 
 export interface MusicTrackInfo {
   name: string;
@@ -31,14 +33,109 @@ export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
     name: 'Action Rock Trailer',
     src: '/assets/aistudio/rocknstock-powerful-action-rock-trailer-178442_d606b7ed.mp3',
   },
+  {
+    name: 'Powerful Metal Action',
+    src: '/assets/aistudio/strawberry_candy-action-music-powerful-metal-651391_df51d3f8.mp3',
+  },
 ];
 
 const MENU_TRACK_IDX = -1;
 const MUSIC_VOLUME = 0.42;
-const SFX_VOLUME = 0.3;
+const SFX_VOLUME = 0.34;
 
 const MISSILE_FIRE_SFX_SRC = '/assets/aistudio/voicebosch-missile-explosion-168600_0c71f1c1.mp3';
 const CAR_HIT_EXPLOSION_SFX_SRC = '/assets/aistudio/dragon-studio-massive-explosion-3-397984_b2063ffe.mp3';
+
+const ENGINE_IGNITION_SFX_SRC = '/assets/aistudio/soumages-car-engine-335601_4a663945.mp3';
+const ENGINE_ROAR_SFX_SRC = '/assets/aistudio/dragon-studio-car-engine-roaring-376881_530f41c1.mp3';
+const CAR_PASSBY_STREET_SFX_SRC = '/assets/aistudio/dragon-studio-car-engine-372477_e88301a9.mp3';
+const CAR_PASSBY_RACE_SFX_SRC = '/assets/aistudio/soundreality-race-care-151963_2000df37.mp3';
+const NITRO_ACTIVATION_SFX_SRC = '/assets/aistudio/freesound_community-nitro-activation-48077_411910c0.mp3';
+const DRIFT_ENTRY_SFX_SRC = '/assets/aistudio/poorartistt-car-drift-sound-effect-type-1-406997_7ff0ac25.mp3';
+const DRIFT_SQUEAL_SFX_SRC = '/assets/aistudio/olenchic--110063_41f8ab1b.mp3';
+const LANDING_SLAM_SFX_SRC = '/assets/aistudio/universfield-heavy-object-falling-291096_138f1f71.mp3';
+const CAR_COLLISION_SFX_SRC = '/assets/aistudio/u_mgq59j5ayf-sound-effect-car-crash-394903_d028500d.mp3';
+const WALL_CRASH_SFX_SRC = '/assets/aistudio/rsf_studios-car-crash-swerving-and-crash-592672_3818bbb7.mp3';
+const METAL_SCRAPE_SFX_SRC = '/assets/aistudio/kai_audio-metal-scrape-478042_2e5e76f7.mp3';
+const BIG_EXPLOSION_SFX_SRC = '/assets/aistudio/kave_msri-big-explosion-sfx-369789_fbb38724.mp3';
+const TRAP_DROP_SFX_SRC = '/assets/aistudio/freesound_community-clank1-91862_e8d29b11.mp3';
+const LASER_SFX_SRC = '/assets/aistudio/dragon-studio-laser-sfx-570449_8d713ea7.mp3';
+
+interface CarEngineSampleSpec {
+  url: string;
+  loopStart: number;
+  loopEnd: number;
+  minRate: number;
+  maxRate: number;
+  baseGain: number;
+  ignitionPitch: number;
+  filterBaseHz: number;
+  filterSweepHz: number;
+  useRacePassBy: boolean;
+}
+
+const CAR_ENGINE_SPECS: Record<CarId, CarEngineSampleSpec> = {
+  dirt_devil: {
+    url: '/assets/aistudio/freesound_community-engine-6000_c688f12e.mp3',
+    loopStart: 0.08,
+    loopEnd: 1.12,
+    minRate: 0.82,
+    maxRate: 1.68,
+    baseGain: 0.62,
+    ignitionPitch: 1.08,
+    filterBaseHz: 520,
+    filterSweepHz: 2600,
+    useRacePassBy: false,
+  },
+  marauder: {
+    url: '/assets/aistudio/freesound_community-car-acceleration-inside-car-7087_a662a967.mp3',
+    loopStart: 12.2,
+    loopEnd: 24.0,
+    minRate: 0.76,
+    maxRate: 1.56,
+    baseGain: 0.68,
+    ignitionPitch: 0.94,
+    filterBaseHz: 460,
+    filterSweepHz: 2400,
+    useRacePassBy: false,
+  },
+  battle_trak: {
+    url: '/assets/aistudio/spinopel-car-engine-noise-321224_6fc8b5ea.mp3',
+    loopStart: 1.2,
+    loopEnd: 18.5,
+    minRate: 0.74,
+    maxRate: 1.42,
+    baseGain: 0.66,
+    ignitionPitch: 0.84,
+    filterBaseHz: 380,
+    filterSweepHz: 1850,
+    useRacePassBy: false,
+  },
+  air_blade: {
+    url: '/assets/aistudio/freesound_community-engine-47745_0ae17d58.mp3',
+    loopStart: 0.16,
+    loopEnd: 2.02,
+    minRate: 0.88,
+    maxRate: 1.95,
+    baseGain: 0.56,
+    ignitionPitch: 1.22,
+    filterBaseHz: 680,
+    filterSweepHz: 3400,
+    useRacePassBy: true,
+  },
+  havoc_titan: {
+    url: '/assets/aistudio/u_xg7ssi08yr-race-car-362035_ba07884b.mp3',
+    loopStart: 14.5,
+    loopEnd: 25.5,
+    minRate: 0.76,
+    maxRate: 1.58,
+    baseGain: 0.64,
+    ignitionPitch: 1.04,
+    filterBaseHz: 560,
+    filterSweepHz: 3200,
+    useRacePassBy: true,
+  },
+};
 
 class RockAudioEngine {
   private ctx: AudioContext | null = null;
@@ -52,7 +149,10 @@ class RockAudioEngine {
   private pinkNoiseBuffer: AudioBuffer | null = null;
   private brownNoiseBuffer: AudioBuffer | null = null;
 
-  // Continuous Multi-Cylinder V8 Engine Rig
+  // Sample-Based Engine Loop Rig + Fallback
+  private engineSampleSrc: AudioBufferSourceNode | null = null;
+  private engineSampleCarId: CarId | null = null;
+  private engineSampleGain: GainNode | null = null;
   private engineOsc1: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
   private engineSubOsc: OscillatorNode | null = null;
@@ -61,13 +161,20 @@ class RockAudioEngine {
   private engineFilter: BiquadFilterNode | null = null;
   private engineTurboGain: GainNode | null = null;
   private engineGain: GainNode | null = null;
+  private activeCarId: CarId = 'dirt_devil';
 
   // Continuous Tire Drift & Nitro Afterburner Layers
   private driftSrc: AudioBufferSourceNode | null = null;
   private driftFilter: BiquadFilterNode | null = null;
   private driftGain: GainNode | null = null;
+  private driftSampleSrc: AudioBufferSourceNode | null = null;
+  private driftSampleGain: GainNode | null = null;
+  private scrapeSampleSrc: AudioBufferSourceNode | null = null;
+  private scrapeSampleGain: GainNode | null = null;
   private nitroSrc: AudioBufferSourceNode | null = null;
   private nitroGain: GainNode | null = null;
+  private nitroSampleSrc: AudioBufferSourceNode | null = null;
+  private nitroSampleGain: GainNode | null = null;
 
   // Continuous Attack Chopper Rotor Chop Loop
   private chopperSrc: AudioBufferSourceNode | null = null;
@@ -87,18 +194,41 @@ class RockAudioEngine {
   private gestureBound = false;
   private currentTrack = MENU_TRACK_IDX;
   private userPickedRaceTrack = false;
-  private racePlaylistCursor = 3; // Start with newly added rock tracks, then rotate through all 5
+  private racePlaylistCursor = 5; // Start with newly added metal track, then rotate through all race tracks
 
-  // Sample-based Realistic SFX Buffers
+  // Sample-based Realistic SFX & Engine Buffers
   private missileFireBuffer: AudioBuffer | null = null;
   private carHitExplosionBuffer: AudioBuffer | null = null;
+  private engineIgnitionBuffer: AudioBuffer | null = null;
+  private engineRoarBuffer: AudioBuffer | null = null;
+  private passByStreetBuffer: AudioBuffer | null = null;
+  private passByRaceBuffer: AudioBuffer | null = null;
+  private nitroActivationBuffer: AudioBuffer | null = null;
+  private nitroLoopBuffer: AudioBuffer | null = null;
+  private driftEntryBuffer: AudioBuffer | null = null;
+  private driftSquealLoopBuffer: AudioBuffer | null = null;
+  private landingSlamBuffer: AudioBuffer | null = null;
+  private carCollisionBuffer: AudioBuffer | null = null;
+  private wallCrashBuffer: AudioBuffer | null = null;
+  private metalScrapeLoopBuffer: AudioBuffer | null = null;
+  private bigExplosionBuffer: AudioBuffer | null = null;
+  private trapDropBuffer: AudioBuffer | null = null;
+  private laserBuffer: AudioBuffer | null = null;
+  private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
   private sfxPreloadStarted = false;
 
   // Cooldowns to prevent overlapping impact spam
   private lastCollisionAt = 0;
   private lastGuardrailAt = 0;
   private lastArmorHitAt = 0;
+  private lastAnnounceAt = 0;
   private lastMassiveExplosionAt = 0;
+  private lastBigExplosionAt = 0;
+  private lastPassByAt = 0;
+  private lastEngineRoarAt = 0;
+  private lastBoostAt = 0;
+  private lastDriftEntryAt = 0;
+  private lastLandAt = 0;
 
   private handleFirstGesture = (): void => {
     this.unlock();
@@ -359,17 +489,21 @@ class RockAudioEngine {
     revReturn.connect(sfx);
     this.reverbSend = revSend;
 
-    // Continuous Multi-Cylinder V8 Engine Synthesizer
+    // Engine Mix Bus (Sample Loop Primary + Synth Fallback only before buffer loads)
+    const engSampleGain = ctx.createGain();
+    engSampleGain.gain.value = 0;
+    const engSampleFilter = ctx.createBiquadFilter();
+    engSampleFilter.type = 'lowpass';
+    engSampleFilter.frequency.value = 1800;
+    engSampleFilter.Q.value = 0.8;
+    engSampleFilter.connect(engSampleGain);
+    engSampleGain.connect(sfx);
+
     const engGain = ctx.createGain();
     engGain.gain.value = 0;
 
     const engDrive = ctx.createWaveShaper();
     engDrive.curve = this.softClipCurve;
-
-    const engFilter = ctx.createBiquadFilter();
-    engFilter.type = 'lowpass';
-    engFilter.frequency.value = 260;
-    engFilter.Q.value = 2.4;
 
     const osc1 = ctx.createOscillator();
     osc1.type = 'sawtooth';
@@ -401,15 +535,14 @@ class RockAudioEngine {
 
     osc1.connect(engDrive);
     osc2.connect(engDrive);
-    subOsc.connect(engFilter);
-    engDrive.connect(engFilter);
+    subOsc.connect(engGain);
+    engDrive.connect(engGain);
     engNoise.connect(engNoiseFilter);
     engNoiseFilter.connect(engNoiseGain);
-    engNoiseGain.connect(engFilter);
+    engNoiseGain.connect(engGain);
 
-    engFilter.connect(engGain);
     turboOsc.connect(turboGain);
-    turboGain.connect(engGain);
+    turboGain.connect(engSampleGain);
     engGain.connect(sfx);
 
     osc1.start();
@@ -424,10 +557,11 @@ class RockAudioEngine {
     this.engineTurboOsc = turboOsc;
     this.engineTurboGain = turboGain;
     this.engineNoiseSrc = engNoise;
-    this.engineFilter = engFilter;
+    this.engineFilter = engSampleFilter;
     this.engineGain = engGain;
+    this.engineSampleGain = engSampleGain;
 
-    // Continuous Drift / Gravel Skid Loop
+    // Continuous Drift / Gravel Skid Loop (fallback until real tire squeal loads)
     const driftSrc = ctx.createBufferSource();
     driftSrc.buffer = this.pinkNoiseBuffer;
     driftSrc.loop = true;
@@ -446,7 +580,19 @@ class RockAudioEngine {
     this.driftFilter = driftFilter;
     this.driftGain = driftGain;
 
-    // Continuous Nitro Afterburner Loop
+    const driftSampleGain = ctx.createGain();
+    driftSampleGain.gain.value = 0;
+    driftSampleGain.connect(sfx);
+    driftSampleGain.connect(revSend);
+    this.driftSampleGain = driftSampleGain;
+
+    const scrapeSampleGain = ctx.createGain();
+    scrapeSampleGain.gain.value = 0;
+    scrapeSampleGain.connect(sfx);
+    scrapeSampleGain.connect(revSend);
+    this.scrapeSampleGain = scrapeSampleGain;
+
+    // Continuous Nitro Afterburner Loop (fallback until real sample loads)
     const nitroSrc = ctx.createBufferSource();
     nitroSrc.buffer = this.brownNoiseBuffer;
     nitroSrc.loop = true;
@@ -463,6 +609,12 @@ class RockAudioEngine {
     nitroSrc.start();
     this.nitroSrc = nitroSrc;
     this.nitroGain = nitroGain;
+
+    const nitroSampleGain = ctx.createGain();
+    nitroSampleGain.gain.value = 0;
+    nitroSampleGain.connect(sfx);
+    nitroSampleGain.connect(revSend);
+    this.nitroSampleGain = nitroSampleGain;
 
     // Continuous Attack Chopper Twin-Blade Rotor Chop Loop (13.5 Hz blade thump)
     const chSrc = ctx.createBufferSource();
@@ -514,15 +666,188 @@ class RockAudioEngine {
     }
   }
 
+  private makeSeamlessLoopBuffer(
+    ctx: AudioContext,
+    src: AudioBuffer,
+    startSec: number,
+    endSec: number,
+    fadeSec = 0.065,
+  ): AudioBuffer {
+    const sr = src.sampleRate;
+    const startIdx = Math.max(0, Math.min(src.length - 1, Math.floor(startSec * sr)));
+    const endIdx = Math.min(src.length, Math.floor(endSec * sr));
+    const span = endIdx - startIdx;
+    const safeStart = span > sr * 0.35 ? startIdx : 0;
+    const safeEnd = span > sr * 0.35 ? endIdx : src.length;
+    const rawLen = safeEnd - safeStart;
+    const fadeLen = Math.min(Math.floor(fadeSec * sr), Math.floor(rawLen * 0.2));
+    const outLen = Math.max(1, rawLen - fadeLen);
+
+    const out = ctx.createBuffer(src.numberOfChannels, outLen, sr);
+    for (let ch = 0; ch < src.numberOfChannels; ch++) {
+      const srcData = src.getChannelData(ch);
+      const outData = out.getChannelData(ch);
+      for (let i = 0; i < outLen; i++) {
+        outData[i] = srcData[safeStart + i];
+      }
+      if (fadeLen > 0) {
+        for (let i = 0; i < fadeLen; i++) {
+          const alpha = i / fadeLen;
+          const tailSample = srcData[safeStart + outLen + i];
+          outData[i] = outData[i] * alpha + tailSample * (1 - alpha);
+        }
+      }
+    }
+    return out;
+  }
+
   private async preloadSampleSfx(ctx: AudioContext): Promise<void> {
     if (this.sfxPreloadStarted) return;
     this.sfxPreloadStarted = true;
-    const [missileBuf, hitExplosionBuf] = await Promise.all([
+    const carIds = Object.keys(CAR_ENGINE_SPECS) as CarId[];
+
+    const [
+      missileBuf,
+      hitExplosionBuf,
+      ignitionBuf,
+      roarBuf,
+      passStreetBuf,
+      passRaceBuf,
+      nitroBuf,
+      driftEntryBuf,
+      driftSquealBuf,
+      landingBuf,
+      carCrashBuf,
+      wallCrashBuf,
+      bigExplosionBuf,
+      trapDropBuf,
+      laserBuf,
+      ...carRawBufs
+    ] = await Promise.all([
       this.loadAudioBuffer(ctx, MISSILE_FIRE_SFX_SRC),
       this.loadAudioBuffer(ctx, CAR_HIT_EXPLOSION_SFX_SRC),
+      this.loadAudioBuffer(ctx, ENGINE_IGNITION_SFX_SRC),
+      this.loadAudioBuffer(ctx, ENGINE_ROAR_SFX_SRC),
+      this.loadAudioBuffer(ctx, CAR_PASSBY_STREET_SFX_SRC),
+      this.loadAudioBuffer(ctx, CAR_PASSBY_RACE_SFX_SRC),
+      this.loadAudioBuffer(ctx, NITRO_ACTIVATION_SFX_SRC),
+      this.loadAudioBuffer(ctx, DRIFT_ENTRY_SFX_SRC),
+      this.loadAudioBuffer(ctx, DRIFT_SQUEAL_SFX_SRC),
+      this.loadAudioBuffer(ctx, LANDING_SLAM_SFX_SRC),
+      this.loadAudioBuffer(ctx, CAR_COLLISION_SFX_SRC),
+      this.loadAudioBuffer(ctx, WALL_CRASH_SFX_SRC),
+      this.loadAudioBuffer(ctx, BIG_EXPLOSION_SFX_SRC),
+      this.loadAudioBuffer(ctx, TRAP_DROP_SFX_SRC),
+      this.loadAudioBuffer(ctx, LASER_SFX_SRC),
+      this.loadAudioBuffer(ctx, METAL_SCRAPE_SFX_SRC),
+      ...carIds.map((id) => this.loadAudioBuffer(ctx, CAR_ENGINE_SPECS[id].url)),
     ]);
+
     this.missileFireBuffer = missileBuf;
     this.carHitExplosionBuffer = hitExplosionBuf;
+    this.engineIgnitionBuffer = ignitionBuf;
+    this.engineRoarBuffer = roarBuf;
+    this.passByStreetBuffer = passStreetBuf;
+    this.passByRaceBuffer = passRaceBuf;
+    this.nitroActivationBuffer = nitroBuf;
+    this.landingSlamBuffer = landingBuf;
+    this.carCollisionBuffer = carCrashBuf;
+    this.wallCrashBuffer = wallCrashBuf;
+    this.bigExplosionBuffer = bigExplosionBuf;
+    this.trapDropBuffer = trapDropBuf;
+    this.laserBuffer = laserBuf;
+    const scrapeBuf = carRawBufs.shift() ?? null;
+    if (scrapeBuf) {
+      this.metalScrapeLoopBuffer = this.makeSeamlessLoopBuffer(ctx, scrapeBuf, 0.22, 3.15, 0.09);
+      if (this.scrapeSampleGain && !this.scrapeSampleSrc) {
+        const sSrc = ctx.createBufferSource();
+        sSrc.buffer = this.metalScrapeLoopBuffer;
+        sSrc.loop = true;
+        sSrc.connect(this.scrapeSampleGain);
+        sSrc.start(ctx.currentTime);
+        this.scrapeSampleSrc = sSrc;
+      }
+    }
+    if (nitroBuf) {
+      this.nitroLoopBuffer = this.makeSeamlessLoopBuffer(ctx, nitroBuf, 0.85, 2.3, 0.08);
+      if (this.nitroSampleGain && !this.nitroSampleSrc) {
+        const nSrc = ctx.createBufferSource();
+        nSrc.buffer = this.nitroLoopBuffer;
+        nSrc.loop = true;
+        nSrc.connect(this.nitroSampleGain);
+        nSrc.start(ctx.currentTime);
+        this.nitroSampleSrc = nSrc;
+      }
+    }
+
+    this.driftEntryBuffer = driftEntryBuf;
+    if (driftSquealBuf) {
+      this.driftSquealLoopBuffer = this.makeSeamlessLoopBuffer(ctx, driftSquealBuf, 0.25, 2.05, 0.08);
+      if (this.driftSampleGain && !this.driftSampleSrc) {
+        const dSrc = ctx.createBufferSource();
+        dSrc.buffer = this.driftSquealLoopBuffer;
+        dSrc.loop = true;
+        const dLp = ctx.createBiquadFilter();
+        dLp.type = 'lowpass';
+        dLp.frequency.value = 3400;
+        dSrc.connect(dLp);
+        dLp.connect(this.driftSampleGain);
+        dSrc.start(ctx.currentTime);
+        this.driftSampleSrc = dSrc;
+      }
+    }
+
+    carIds.forEach((id, idx) => {
+      const raw = carRawBufs[idx];
+      if (raw) {
+        const spec = CAR_ENGINE_SPECS[id];
+        this.carEngineLoopBuffers[id] = this.makeSeamlessLoopBuffer(
+          ctx,
+          raw,
+          spec.loopStart,
+          spec.loopEnd,
+          0.07,
+        );
+      }
+    });
+
+    this.ensureEngineSampleLoop(this.activeCarId);
+  }
+
+  private ensureEngineSampleLoop(carId: CarId): boolean {
+    if (!this.ctx || !this.engineFilter) return false;
+    const buf = this.carEngineLoopBuffers[carId];
+    if (!buf) return false;
+    if (this.engineSampleSrc && this.engineSampleCarId === carId) {
+      return true;
+    }
+
+    if (this.engineSampleSrc) {
+      try {
+        this.engineSampleSrc.stop();
+        this.engineSampleSrc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.engineSampleSrc = null;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.playbackRate.setValueAtTime(CAR_ENGINE_SPECS[carId].minRate, this.ctx.currentTime);
+    src.connect(this.engineFilter);
+    src.start(this.ctx.currentTime);
+    this.engineSampleSrc = src;
+    this.engineSampleCarId = carId;
+    return true;
+  }
+
+  public setCarProfile(carId: CarId): void {
+    this.activeCarId = carId;
+    if (this.initialized) {
+      this.ensureEngineSampleLoop(carId);
+    }
   }
 
   private playSampleBuffer(
@@ -620,7 +945,7 @@ class RockAudioEngine {
     } else if (this.userPickedRaceTrack) {
       target = this.racePlaylistCursor;
     } else {
-      // Rotate smoothly through all 5 action rock tracks across races
+      // Rotate smoothly through all action rock & metal tracks across races
       target = this.racePlaylistCursor;
       this.racePlaylistCursor = (this.racePlaylistCursor + 1) % RACE_MUSIC_TRACKS.length;
     }
@@ -691,74 +1016,156 @@ class RockAudioEngine {
     src.stop(startTime + duration + 0.03);
   }
 
-  // 1. Realistic Starter Solenoid + Crank Strokes + V8 Cold-Start Bark
-  public playEngineIgnition(): void {
+  // 1. Real Car Starter Ignition & Catch Sample (per-car pitch profile)
+  public playEngineIgnition(carId: CarId = this.activeCarId): void {
+    this.setCarProfile(carId);
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
+    const spec = CAR_ENGINE_SPECS[carId];
 
-    // Key switch & relay click
-    this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.03, 'highpass', 2400, 1200, 1.5, 0.25, 0.1);
+    if (this.engineIgnitionBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.engineIgnitionBuffer;
+      src.playbackRate.setValueAtTime(spec.ignitionPitch, now);
 
-    // 4 starter compression crank strokes
-    for (let i = 0; i < 4; i++) {
-      const t = now + 0.04 + i * 0.105;
-      const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(42 + i * 3, t);
-      osc.frequency.exponentialRampToValueAtTime(64 + i * 4, t + 0.08);
-      g.gain.setValueAtTime(0.2, t);
-      g.gain.exponentialRampToValueAtTime(0.01, t + 0.095);
-      osc.connect(g);
-      g.connect(this.sfxGain);
-      osc.start(t);
-      osc.stop(t + 0.1);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.85, now + 0.05);
+      g.gain.setValueAtTime(0.85, now + 1.85);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 2.75);
 
-      this.triggerNoiseBurst(this.brownNoiseBuffer, t, 0.085, 'bandpass', 220, 140, 2.0, 0.22, 0.15);
+      src.connect(g);
+      g.connect(this.sfxGain);
+      if (this.reverbSend) {
+        const rs = this.ctx.createGain();
+        rs.gain.value = 0.14;
+        g.connect(rs);
+        rs.connect(this.reverbSend);
+      }
+      src.start(now, 0, 2.8);
+      return;
     }
 
-    // Ignition catch & aggressive V8 rev flare
-    const catchAt = now + 0.48;
-    const flare = this.ctx.createOscillator();
-    const flareSub = this.ctx.createOscillator();
-    const flareFilter = this.ctx.createBiquadFilter();
-    const flareGain = this.ctx.createGain();
+    // Minimal fallback only if sample hasn't decoded yet
+    this.triggerNoiseBurst(this.brownNoiseBuffer, now, 0.35, 'lowpass', 620, 180, 1.0, 0.32, 0.2, true);
+  }
 
-    flare.type = 'sawtooth';
-    flare.frequency.setValueAtTime(48, catchAt);
-    flare.frequency.exponentialRampToValueAtTime(118, catchAt + 0.18);
-    flare.frequency.exponentialRampToValueAtTime(44, catchAt + 0.72);
+  // Aggressive engine roar burst for start-line launch, Nitro surge, or Garage car preview
+  public playEngineRoar(carId: CarId = this.activeCarId, level = 0.65): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastEngineRoarAt < 2.4) return;
+    this.lastEngineRoarAt = now;
 
-    flareSub.type = 'triangle';
-    flareSub.frequency.setValueAtTime(24, catchAt);
-    flareSub.frequency.exponentialRampToValueAtTime(59, catchAt + 0.18);
-    flareSub.frequency.exponentialRampToValueAtTime(22, catchAt + 0.72);
+    const spec = CAR_ENGINE_SPECS[carId];
+    if (this.engineRoarBuffer) {
+      const rate = spec.ignitionPitch * (carId === 'marauder' ? 0.96 : 1.02);
+      this.playSampleBuffer(this.engineRoarBuffer, level, rate, 0.16);
+    }
+  }
 
-    flareFilter.type = 'lowpass';
-    flareFilter.frequency.setValueAtTime(950, catchAt);
-    flareFilter.frequency.exponentialRampToValueAtTime(280, catchAt + 0.72);
+  public playCarSelectPreview(carId: CarId): void {
+    this.setCarProfile(carId);
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+    const loopBuf = this.carEngineLoopBuffers[carId];
+    const spec = CAR_ENGINE_SPECS[carId];
+    if (loopBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = loopBuf;
+      src.loop = true;
+      src.playbackRate.setValueAtTime(spec.minRate * 1.05, now);
+      src.playbackRate.exponentialRampToValueAtTime(spec.maxRate * 0.9, now + 0.45);
+      src.playbackRate.exponentialRampToValueAtTime(spec.minRate * 1.02, now + 1.15);
 
-    flareGain.gain.setValueAtTime(0.001, catchAt);
-    flareGain.gain.linearRampToValueAtTime(0.38, catchAt + 0.06);
-    flareGain.gain.exponentialRampToValueAtTime(0.001, catchAt + 0.76);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.6, now + 0.08);
+      g.gain.setValueAtTime(0.55, now + 0.7);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
 
-    flare.connect(flareFilter);
-    flareSub.connect(flareFilter);
-    flareFilter.connect(flareGain);
-    flareGain.connect(this.sfxGain);
+      src.connect(g);
+      g.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 1.3);
+      return;
+    }
+    this.playEngineRoar(carId, 0.52);
+  }
+
+  // Doppler pass-by whoosh when a rival car flies past close to the player
+  public playCarPassBy(carId: CarId, relSpeed: number, pan = 0): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastPassByAt < 1.55) return;
+    this.lastPassByAt = now;
+
+    const spec = CAR_ENGINE_SPECS[carId];
+    const useRace = spec.useRacePassBy || relSpeed > 42;
+    const buf = useRace ? (this.passByRaceBuffer ?? this.passByStreetBuffer) : (this.passByStreetBuffer ?? this.passByRaceBuffer);
+    if (!buf) return;
+
+    const offset = useRace ? 0.35 : 0.2;
+    const dur = Math.min(2.3, Math.max(0.8, buf.duration - offset - 0.1));
+    const speedFactor = Math.max(0.92, Math.min(1.25, 0.9 + relSpeed * 0.006));
+    const level = Math.max(0.32, Math.min(0.75, 0.32 + relSpeed * 0.008));
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(speedFactor, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(level, now + 0.12);
+    g.gain.setValueAtTime(level, now + Math.max(0.15, dur - 0.45));
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+      src.connect(g);
+      g.connect(panner);
+      panner.connect(this.sfxGain);
+    } else {
+      src.connect(g);
+      g.connect(this.sfxGain);
+    }
+
     if (this.reverbSend) {
       const rs = this.ctx.createGain();
-      rs.gain.value = 0.35;
-      flareGain.connect(rs);
+      rs.gain.value = 0.16;
+      g.connect(rs);
       rs.connect(this.reverbSend);
     }
 
-    flare.start(catchAt);
-    flareSub.start(catchAt);
-    flare.stop(catchAt + 0.78);
-    flareSub.stop(catchAt + 0.78);
+    src.start(now, offset, dur);
+  }
 
-    this.triggerNoiseBurst(this.brownNoiseBuffer, catchAt, 0.55, 'lowpass', 700, 180, 1.0, 0.45, 0.35, true);
+  public playDriftEntry(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.driftEntryBuffer) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastDriftEntryAt < 1.6) return;
+    this.lastDriftEntryAt = now;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.driftEntryBuffer;
+    src.playbackRate.setValueAtTime(0.98 + Math.random() * 0.08, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.45, now + 0.08);
+    g.gain.setValueAtTime(0.42, now + 0.9);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.85);
+
+    src.connect(g);
+    g.connect(this.sfxGain);
+    if (this.reverbSend) {
+      const rs = this.ctx.createGain();
+      rs.gain.value = 0.14;
+      g.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+    src.start(now, 0.06, 1.9);
   }
 
   public playGearShift(): void {
@@ -775,47 +1182,107 @@ class RockAudioEngine {
     boosting: boolean,
     airborne: boolean,
     drifting = false,
+    scrapeLevel = 0,
   ): void {
-    if (!this.initialized || !this.ctx || !this.engineGain) return;
+    if (!this.initialized || !this.ctx || !this.engineGain || !this.engineSampleGain) return;
     const now = this.ctx.currentTime;
 
     if (!active) {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
+      this.engineSampleGain.gain.setTargetAtTime(0, now, 0.08);
       this.driftGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.driftSampleGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.scrapeSampleGain?.gain.setTargetAtTime(0, now, 0.06);
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.nitroSampleGain?.gain.setTargetAtTime(0, now, 0.08);
       return;
     }
 
-    const baseHz = 32 + rpmRatio * 72 + (boosting ? 24 : 0) + (airborne ? 15 : 0);
-    this.engineOsc1?.frequency.setTargetAtTime(baseHz, now, 0.04);
-    this.engineOsc2?.frequency.setTargetAtTime(baseHz * 1.007, now, 0.04);
-    this.engineSubOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.04);
+    const spec = CAR_ENGINE_SPECS[this.activeCarId];
+    const hasSampleLoop = this.ensureEngineSampleLoop(this.activeCarId);
 
-    const cutoff = 210 + rpmRatio * 680 + (boosting ? 480 : 0);
-    this.engineFilter?.frequency.setTargetAtTime(cutoff, now, 0.05);
+    if (hasSampleLoop && this.engineSampleSrc) {
+      // Silence old synth oscillators once real car audio buffer is active
+      this.engineGain.gain.setTargetAtTime(0, now, 0.04);
 
-    const turboLevel = rpmRatio > 0.52 || boosting ? ((rpmRatio - 0.45) * 0.045 + (boosting ? 0.045 : 0)) : 0;
-    this.engineTurboOsc?.frequency.setTargetAtTime(340 + rpmRatio * 950 + (boosting ? 420 : 0), now, 0.05);
-    this.engineTurboGain?.gain.setTargetAtTime(Math.max(0, turboLevel), now, 0.06);
+      const clampedRpm = Math.max(0, Math.min(1, rpmRatio));
+      const rate =
+        spec.minRate +
+        clampedRpm * (spec.maxRate - spec.minRate) +
+        (boosting ? 0.18 : 0) +
+        (airborne ? 0.12 : 0);
+      this.engineSampleSrc.playbackRate.setTargetAtTime(rate, now, 0.05);
 
-    const vol = 0.14 + rpmRatio * 0.11 + (boosting ? 0.06 : 0);
-    this.engineGain.gain.setTargetAtTime(vol, now, 0.05);
+      const cutoff = spec.filterBaseHz + clampedRpm * spec.filterSweepHz + (boosting ? 900 : 0);
+      this.engineFilter?.frequency.setTargetAtTime(cutoff, now, 0.05);
 
-    // Continuous tire screech / gravel skid layer
-    this.driftFilter?.frequency.setTargetAtTime(980 + rpmRatio * 420, now, 0.06);
-    this.driftGain?.gain.setTargetAtTime(drifting && !airborne ? 0.14 : 0, now, 0.05);
+      const vol = spec.baseGain * (0.62 + clampedRpm * 0.42 + (boosting ? 0.15 : 0));
+      this.engineSampleGain.gain.setTargetAtTime(vol, now, 0.06);
 
-    // Continuous nitro jet layer
-    this.nitroGain?.gain.setTargetAtTime(boosting ? 0.24 : 0, now, 0.05);
+      // Keep subtle turbine whistle on Hover-Viper & boosted supercars
+      const turboLevel =
+        this.activeCarId === 'air_blade'
+          ? 0.02 + clampedRpm * 0.04 + (boosting ? 0.03 : 0)
+          : boosting || clampedRpm > 0.65
+          ? (clampedRpm - 0.55) * 0.025 + (boosting ? 0.025 : 0)
+          : 0;
+      this.engineTurboOsc?.frequency.setTargetAtTime(380 + clampedRpm * 900 + (boosting ? 400 : 0), now, 0.05);
+      this.engineTurboGain?.gain.setTargetAtTime(Math.max(0, turboLevel), now, 0.06);
+    } else {
+      // Temporary quiet fallback only while MP3 buffers finish fetching
+      const baseHz = 32 + rpmRatio * 72 + (boosting ? 24 : 0) + (airborne ? 15 : 0);
+      this.engineOsc1?.frequency.setTargetAtTime(baseHz, now, 0.04);
+      this.engineOsc2?.frequency.setTargetAtTime(baseHz * 1.007, now, 0.04);
+      this.engineSubOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.04);
+      this.engineGain.gain.setTargetAtTime(0.08 + rpmRatio * 0.06, now, 0.05);
+      this.engineSampleGain.gain.setTargetAtTime(0, now, 0.04);
+    }
+
+    // Continuous tire screech / gravel skid layer (real MP3 squeal loop when loaded)
+    if (this.driftSampleSrc && this.driftSampleGain) {
+      this.driftGain?.gain.setTargetAtTime(0, now, 0.04);
+      this.driftSampleSrc.playbackRate.setTargetAtTime(0.88 + rpmRatio * 0.26, now, 0.06);
+      this.driftSampleGain.gain.setTargetAtTime(drifting && !airborne ? 0.34 : 0, now, 0.05);
+    } else {
+      this.driftFilter?.frequency.setTargetAtTime(980 + rpmRatio * 420, now, 0.06);
+      this.driftGain?.gain.setTargetAtTime(drifting && !airborne ? 0.14 : 0, now, 0.05);
+    }
+
+    // Continuous guardrail metal-scrape layer
+    if (this.scrapeSampleSrc && this.scrapeSampleGain) {
+      const clampedScrape = Math.max(0, Math.min(1, scrapeLevel));
+      this.scrapeSampleSrc.playbackRate.setTargetAtTime(0.85 + clampedScrape * 0.35, now, 0.05);
+      this.scrapeSampleGain.gain.setTargetAtTime(
+        !airborne && clampedScrape > 0.02 ? 0.14 + clampedScrape * 0.38 : 0,
+        now,
+        0.04,
+      );
+    }
+
+    // Continuous nitro jet layer (real MP3 loop when loaded, brown-noise fallback otherwise)
+    if (this.nitroSampleSrc && this.nitroSampleGain) {
+      this.nitroGain?.gain.setTargetAtTime(0, now, 0.04);
+      this.nitroSampleGain.gain.setTargetAtTime(boosting ? 0.42 : 0, now, 0.06);
+    } else {
+      this.nitroGain?.gain.setTargetAtTime(boosting ? 0.22 : 0, now, 0.05);
+    }
   }
 
-  public playWeaponFire(kind: 'plasma' | 'missile' | 'scatter'): void {
+  public playWeaponFire(kind: FrontWeaponId, volumeScale = 1.0): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
 
-    // Play uploaded realistic missile launch sample when the car fires
+    // Dedicated ion laser cannon ('laser') uses the uploaded laser sample
+    if (kind === 'laser' && this.laserBuffer) {
+      const rate = 1.02 + Math.random() * 0.08;
+      if (this.playSampleBuffer(this.laserBuffer, 0.82 * volumeScale, rate, 0.16)) {
+        return;
+      }
+    }
+
+    // Plasma Twin, Homing Missiles & Tri-Barrage Rockets use the missile launch sample
     if (this.missileFireBuffer) {
       const rate = kind === 'plasma' ? 1.14 : kind === 'scatter' ? 0.96 : 1.0;
-      const level = kind === 'plasma' ? 0.85 : kind === 'scatter' ? 1.15 : 1.08;
+      const level = (kind === 'plasma' ? 0.85 : kind === 'scatter' ? 1.15 : 1.08) * volumeScale;
       if (this.playSampleBuffer(this.missileFireBuffer, level, rate, 0.15)) {
         return;
       }
@@ -897,12 +1364,29 @@ class RockAudioEngine {
   public playCarCollision(intensity = 0.7): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
-    if (now - this.lastCollisionAt < 0.09) return;
+    if (now - this.lastCollisionAt < 0.18) return;
     this.lastCollisionAt = now;
 
-    const power = Math.max(0.25, Math.min(1.0, intensity));
+    const power = Math.max(0.28, Math.min(1.0, intensity));
 
-    // Heavy chassis sub-thump
+    if (this.carCollisionBuffer) {
+      const rate = 0.94 + Math.random() * 0.12 + (1 - power) * 0.08;
+      this.playSampleBuffer(this.carCollisionBuffer, 0.45 + power * 0.55, rate, 0.18);
+      if (power >= 0.78 && this.wallCrashBuffer) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.wallCrashBuffer;
+        src.playbackRate.setValueAtTime(0.96, now);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.42, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+        src.connect(g);
+        g.connect(this.sfxGain);
+        src.start(now, 1.0, 1.45);
+      }
+      return;
+    }
+
+    // Fallback only if buffer hasn't decoded yet
     const thump = this.ctx.createOscillator();
     const tg = this.ctx.createGain();
     thump.type = 'sine';
@@ -915,48 +1399,49 @@ class RockAudioEngine {
     thump.start(now);
     thump.stop(now + 0.21);
 
-    // Sheet-metal crunch & deformation burst
     this.triggerNoiseBurst(this.pinkNoiseBuffer, now, 0.22, 'bandpass', 1350, 240, 1.4, 0.48 * power, 0.35, true);
-
-    // Inharmonic steel body clang partials
-    [312, 487, 742].forEach((freq, idx) => {
-      if (!this.ctx || !this.sfxGain) return;
-      const clang = this.ctx.createOscillator();
-      const cg = this.ctx.createGain();
-      clang.type = idx === 0 ? 'triangle' : 'square';
-      clang.frequency.setValueAtTime(freq, now);
-      clang.frequency.exponentialRampToValueAtTime(freq * 0.88, now + 0.14);
-      cg.gain.setValueAtTime((0.12 - idx * 0.025) * power, now);
-      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-      clang.connect(cg);
-      cg.connect(this.sfxGain);
-      if (this.reverbSend) cg.connect(this.reverbSend);
-      clang.start(now);
-      clang.stop(now + 0.16);
-    });
   }
 
   public playGuardrailHit(intensity = 0.6): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
-    if (now - this.lastGuardrailAt < 0.16) return;
+    if (now - this.lastGuardrailAt < 0.24) return;
     this.lastGuardrailAt = now;
 
     const power = Math.max(0.25, Math.min(1.0, intensity));
-    // Metallic Armco rail ring + spark scrape
-    [520, 885, 1340].forEach((freq, idx) => {
-      if (!this.ctx || !this.sfxGain) return;
-      const osc = this.ctx.createOscillator();
+
+    if (this.wallCrashBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.wallCrashBuffer;
+      // Start right at the crash impact transient (skip pre-crash skid)
+      const rate = 1.02 + Math.random() * 0.12 + (1 - power) * 0.08;
+      src.playbackRate.setValueAtTime(rate, now);
+
       const g = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now);
-      g.gain.setValueAtTime((0.11 - idx * 0.02) * power, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.connect(g);
+      const level = 0.36 + power * 0.56;
+      const dur = 0.9 + power * 0.9;
+      g.gain.setValueAtTime(level, now);
+      g.gain.setValueAtTime(level * 0.7, now + dur * 0.45);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      src.connect(g);
       g.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.19);
-    });
+      if (this.reverbSend) {
+        const rs = this.ctx.createGain();
+        rs.gain.value = 0.16;
+        g.connect(rs);
+        rs.connect(this.reverbSend);
+      }
+      src.start(now, 0.98, dur + 0.05);
+      return;
+    }
+
+    if (this.carCollisionBuffer) {
+      this.playSampleBuffer(this.carCollisionBuffer, 0.38 + power * 0.45, 1.15, 0.16);
+      return;
+    }
+
+    // Fallback only if buffer hasn't decoded yet
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.16, 'bandpass', 2400, 950, 2.5, 0.28 * power, 0.25);
   }
 
@@ -964,6 +1449,7 @@ class RockAudioEngine {
   public playArmorHit(heavy = false): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastBigExplosionAt < 0.28) return;
     if (now - this.lastArmorHitAt < 0.12) return;
     this.lastArmorHitAt = now;
 
@@ -994,9 +1480,17 @@ class RockAudioEngine {
 
   public playTrapDrop(): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+
+    if (this.trapDropBuffer) {
+      const rate = 0.96 + Math.random() * 0.08;
+      if (this.playSampleBuffer(this.trapDropBuffer, 0.85, rate, 0.16)) {
+        return;
+      }
+    }
+
     const now = this.ctx.currentTime;
 
-    // Mechanical hatch latch + pneumatic release + asphalt thud
+    // Fallback only if buffer hasn't decoded yet
     const thunk = this.ctx.createOscillator();
     const tg = this.ctx.createGain();
     thunk.type = 'triangle';
@@ -1051,13 +1545,37 @@ class RockAudioEngine {
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now + 0.04, 0.36, 'bandpass', 3400, 220, 2.0, 0.36, 0.45);
   }
 
+  // Massive car destruction or barrel detonation blast
+  public playBigExplosion(kind: 'car' | 'barrel' = 'car'): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBigExplosionAt < 0.16) return;
+    this.lastBigExplosionAt = now;
+    this.lastMassiveExplosionAt = now;
+
+    if (this.bigExplosionBuffer) {
+      const rate = kind === 'barrel' ? 1.03 + Math.random() * 0.06 : 0.94 + Math.random() * 0.06;
+      const level = kind === 'car' ? 1.18 : 1.08;
+      if (this.playSampleBuffer(this.bigExplosionBuffer, level, rate, 0.22)) {
+        return;
+      }
+    }
+
+    this.playExplosion(1.45);
+  }
+
   // Blockbuster Multi-Stage Explosion (Shock crack + Sub-bass wave + Fireball roar + Debris)
   public playExplosion(scale = 1.0): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
 
-    // Avoid double-triggering on top of a direct car-hit massive explosion sound
+    // Avoid double-triggering on top of a direct car-hit or big explosion sound
     if (now - this.lastMassiveExplosionAt < 0.18) {
+      return;
+    }
+
+    if (this.bigExplosionBuffer && scale >= 1.35) {
+      this.playBigExplosion('barrel');
       return;
     }
 
@@ -1123,7 +1641,16 @@ class RockAudioEngine {
   public playBoost(): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
-    // Jet ignition FOOM + turbine sweep
+    if (now - this.lastBoostAt < 0.35) return;
+    this.lastBoostAt = now;
+
+    if (this.nitroActivationBuffer) {
+      if (this.playSampleBuffer(this.nitroActivationBuffer, 0.85, 1.02, 0.16)) {
+        return;
+      }
+    }
+
+    // Fallback only if buffer hasn't decoded yet
     const bass = this.ctx.createOscillator();
     const bg = this.ctx.createGain();
     bass.type = 'sine';
@@ -1161,9 +1688,18 @@ class RockAudioEngine {
   public playLand(impactVelocity = 12): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastLandAt < 0.25) return;
+    this.lastLandAt = now;
     const power = Math.max(0.45, Math.min(1.25, impactVelocity / 16));
 
-    // Heavy 4-wheel suspension bottom-out + tire chirp
+    if (this.landingSlamBuffer) {
+      const rate = 0.94 + Math.min(0.16, power * 0.08);
+      if (this.playSampleBuffer(this.landingSlamBuffer, 0.72 * power, rate, 0.18)) {
+        return;
+      }
+    }
+
+    // Fallback only if buffer hasn't decoded yet
     const thud = this.ctx.createOscillator();
     const tg = this.ctx.createGain();
     thud.type = 'sine';
@@ -1180,7 +1716,7 @@ class RockAudioEngine {
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.08, 'bandpass', 1650, 900, 3.0, 0.18 * power, 0.2);
   }
 
-  public playPickup(kind: 'ammo' | 'repair' | 'cash' | 'lap' = 'cash', finalLap = false): void {
+  public playPickup(kind: 'ammo' | 'repair' | 'cash' | 'lap' | 'nitro' = 'cash', finalLap = false): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
 
@@ -1188,6 +1724,30 @@ class RockAudioEngine {
       // Heavy mechanical ordnance rack CHA-CHACK reload
       this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.06, 'bandpass', 2200, 1400, 2.5, 0.32, 0.2);
       this.triggerNoiseBurst(this.whiteNoiseBuffer, now + 0.075, 0.07, 'bandpass', 2800, 1800, 2.8, 0.36, 0.22);
+      return;
+    }
+
+    if (kind === 'nitro') {
+      // High-energy electric turbine charge sweep
+      [440, 659.25, 880, 1174.66].forEach((freq, idx) => {
+        if (!this.ctx || !this.sfxGain) return;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 3200;
+        const t = now + idx * 0.032;
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0.14, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(this.sfxGain);
+        if (this.reverbSend) g.connect(this.reverbSend);
+        osc.start(t);
+        osc.stop(t + 0.17);
+      });
       return;
     }
 
@@ -1363,8 +1923,23 @@ class RockAudioEngine {
     });
   }
 
-  public playChopperCannon(): void {
+  public playChopperWeapon(mode: 'laser' | 'rocket' = 'laser', friendly = true): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+
+    if (mode === 'laser' && this.laserBuffer) {
+      const rate = friendly ? 0.9 + Math.random() * 0.05 : 0.8 + Math.random() * 0.05;
+      if (this.playSampleBuffer(this.laserBuffer, 0.78, rate, 0.2)) {
+        return;
+      }
+    }
+
+    if (mode === 'rocket' && this.missileFireBuffer) {
+      const rate = friendly ? 1.06 + Math.random() * 0.05 : 0.96 + Math.random() * 0.05;
+      if (this.playSampleBuffer(this.missileFireBuffer, 0.75, rate, 0.18)) {
+        return;
+      }
+    }
+
     const now = this.ctx.currentTime;
     [0, 0.06].forEach((offset) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -1385,6 +1960,86 @@ class RockAudioEngine {
     });
   }
 
+  public playMiniTurbo(tier = 1): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+    const kick = this.ctx.createOscillator();
+    const kg = this.ctx.createGain();
+    kick.type = 'sawtooth';
+    kick.frequency.setValueAtTime(tier >= 2 ? 180 : 140, now);
+    kick.frequency.exponentialRampToValueAtTime(tier >= 2 ? 560 : 420, now + 0.22);
+    kg.gain.setValueAtTime(0.28, now);
+    kg.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2600;
+    kick.connect(lp);
+    lp.connect(kg);
+    kg.connect(this.sfxGain);
+    if (this.reverbSend) kg.connect(this.reverbSend);
+    kick.start(now);
+    kick.stop(now + 0.28);
+
+    this.triggerNoiseBurst(this.pinkNoiseBuffer, now, 0.34, 'bandpass', 700, 2600, 1.3, 0.42, 0.32, true);
+  }
+
+  public playEmpBlast(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+
+    if (this.laserBuffer) {
+      // Deep electro-wave discharge layered with sub-sonic shockwave
+      this.playSampleBuffer(this.laserBuffer, 0.78, 0.62, 0.35);
+    } else {
+      const zap = this.ctx.createOscillator();
+      const zg = this.ctx.createGain();
+      zap.type = 'sawtooth';
+      zap.frequency.setValueAtTime(980, now);
+      zap.frequency.exponentialRampToValueAtTime(68, now + 0.42);
+      zg.gain.setValueAtTime(0.42, now);
+      zg.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      zap.connect(zg);
+      zg.connect(this.sfxGain);
+      if (this.reverbSend) zg.connect(this.reverbSend);
+      zap.start(now);
+      zap.stop(now + 0.46);
+    }
+
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(140, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.32);
+    sg.gain.setValueAtTime(0.55, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    sub.connect(sg);
+    sg.connect(this.sfxGain);
+    sub.start(now);
+    sub.stop(now + 0.36);
+
+    this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.26, 'bandpass', 2400, 720, 2.6, 0.34, 0.35, true);
+  }
+
+  public announce(text: string, priority = false): void {
+    if (this.sfxMuted) return;
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const nowMs = performance.now();
+    if (!priority && nowMs - this.lastAnnounceAt < 2400) return;
+    this.lastAnnounceAt = nowMs;
+    try {
+      const synth = window.speechSynthesis;
+      if (priority) synth.cancel();
+      else if (synth.speaking) return;
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 1.18;
+      utter.pitch = 0.95;
+      utter.volume = 0.72;
+      synth.speak(utter);
+    } catch {
+      // Ignore speech synthesis errors on restricted browsers
+    }
+  }
+
   public dispose(): void {
     this.stopMusic();
     this.unbindGestureUnlock();
@@ -1402,13 +2057,17 @@ class RockAudioEngine {
     });
     this.activeAudio = null;
     try {
+      this.engineSampleSrc?.stop();
       this.engineOsc1?.stop();
       this.engineOsc2?.stop();
       this.engineSubOsc?.stop();
       this.engineTurboOsc?.stop();
       this.engineNoiseSrc?.stop();
       this.driftSrc?.stop();
+      this.driftSampleSrc?.stop();
+      this.scrapeSampleSrc?.stop();
       this.nitroSrc?.stop();
+      this.nitroSampleSrc?.stop();
       this.chopperSrc?.stop();
       this.chopperLfo?.stop();
       void this.ctx?.close();
@@ -1417,9 +2076,30 @@ class RockAudioEngine {
     }
     this.initialized = false;
     this.ctx = null;
+    this.engineSampleSrc = null;
+    this.engineSampleCarId = null;
+    this.driftSampleSrc = null;
+    this.scrapeSampleSrc = null;
+    this.nitroSampleSrc = null;
     this.sfxPreloadStarted = false;
     this.missileFireBuffer = null;
     this.carHitExplosionBuffer = null;
+    this.engineIgnitionBuffer = null;
+    this.engineRoarBuffer = null;
+    this.passByStreetBuffer = null;
+    this.passByRaceBuffer = null;
+    this.nitroActivationBuffer = null;
+    this.nitroLoopBuffer = null;
+    this.driftEntryBuffer = null;
+    this.driftSquealLoopBuffer = null;
+    this.landingSlamBuffer = null;
+    this.carCollisionBuffer = null;
+    this.wallCrashBuffer = null;
+    this.metalScrapeLoopBuffer = null;
+    this.bigExplosionBuffer = null;
+    this.trapDropBuffer = null;
+    this.laserBuffer = null;
+    this.carEngineLoopBuffers = {};
   }
 }
 

@@ -3,8 +3,10 @@ import {
   ArrowUpCircle,
   Crosshair,
   Flame,
+  Gauge,
   Music,
   Pause,
+  Radio,
   Rocket,
   Shield,
   Volume2,
@@ -26,6 +28,7 @@ interface GameHudProps {
   onFire: () => void;
   onMine: () => void;
   onJump: () => void;
+  onEmp: () => void;
   onChopper: () => void;
 }
 
@@ -47,9 +50,11 @@ export const GameHud: React.FC<GameHudProps> = ({
   onFire,
   onMine,
   onJump,
+  onEmp,
   onChopper,
 }) => {
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100)));
+  const showSpeedLines = hud.isBoosting || hud.isMiniTurbo || hud.speedKmh > 195;
 
   const calloutColors = {
     gold: 'text-amber-300 border-amber-400/60 bg-slate-950/92',
@@ -60,6 +65,42 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3.5 md:p-4">
+      {/* Peripheral Speed Lines Overlay */}
+      {showSpeedLines && (
+        <div
+          className={`fixed inset-0 pointer-events-none transition-opacity duration-150 ${
+            hud.isMiniTurbo || hud.isBoosting ? 'opacity-80' : 'opacity-40'
+          }`}
+        >
+          <svg
+            viewBox="0 0 1000 1000"
+            preserveAspectRatio="none"
+            className="w-full h-full animate-pulse"
+          >
+            <g
+              stroke={hud.isMiniTurbo ? '#fb923c' : '#38bdf8'}
+              strokeLinecap="round"
+              opacity="0.55"
+            >
+              <line x1="120" y1="80" x2="-40" y2="-40" strokeWidth="3" />
+              <line x1="260" y1="60" x2="180" y2="-50" strokeWidth="2.5" />
+              <line x1="740" y1="60" x2="820" y2="-50" strokeWidth="2.5" />
+              <line x1="880" y1="80" x2="1040" y2="-40" strokeWidth="3" />
+              <line x1="90" y1="260" x2="-60" y2="200" strokeWidth="2.5" />
+              <line x1="910" y1="260" x2="1060" y2="200" strokeWidth="2.5" />
+              <line x1="75" y1="500" x2="-80" y2="500" strokeWidth="3.5" />
+              <line x1="925" y1="500" x2="1080" y2="500" strokeWidth="3.5" />
+              <line x1="90" y1="740" x2="-60" y2="800" strokeWidth="2.5" />
+              <line x1="910" y1="740" x2="1060" y2="800" strokeWidth="2.5" />
+              <line x1="120" y1="920" x2="-40" y2="1040" strokeWidth="3" />
+              <line x1="280" y1="940" x2="200" y2="1060" strokeWidth="2.5" />
+              <line x1="720" y1="940" x2="800" y2="1060" strokeWidth="2.5" />
+              <line x1="880" y1="920" x2="1040" y2="1040" strokeWidth="3" />
+            </g>
+          </svg>
+        </div>
+      )}
+
       {/* Top Row */}
       <div className="flex items-start justify-between gap-4">
         {/* Top-Left Standing, Lap, Rival HP Strip */}
@@ -85,13 +126,34 @@ export const GameHud: React.FC<GameHudProps> = ({
           <div className="mt-2 pt-2 border-t border-white/10 space-y-1">
             {hud.standings.map((st) => (
               <div key={st.name} className="flex items-center justify-between gap-2 text-[11px]">
-                <span className={st.isPlayer ? 'font-bold text-amber-300' : 'text-slate-300'}>
-                  {st.place}. {st.name}
-                </span>
-                <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`truncate ${
+                      st.isPlayer
+                        ? 'font-bold text-amber-300'
+                        : st.isNemesis
+                        ? 'font-bold text-rose-300'
+                        : 'text-slate-300'
+                    }`}
+                  >
+                    {st.place}. {st.name}
+                  </span>
+                  {st.isNemesis && (
+                    <span className="px-1 py-0.2 rounded bg-rose-600/90 text-[9px] font-extrabold text-white tracking-wider shrink-0">
+                      NEMESIS
+                    </span>
+                  )}
+                </div>
+                <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden shrink-0">
                   <div
                     className={`h-full ${
-                      st.respawning ? 'bg-slate-600' : st.isPlayer ? 'bg-amber-400' : 'bg-rose-400'
+                      st.respawning
+                        ? 'bg-slate-600'
+                        : st.isPlayer
+                        ? 'bg-amber-400'
+                        : st.isNemesis
+                        ? 'bg-rose-500'
+                        : 'bg-rose-400'
                     }`}
                     style={{ width: `${Math.round((st.hp / Math.max(1, st.maxHp)) * 100)}%` }}
                   />
@@ -103,6 +165,12 @@ export const GameHud: React.FC<GameHudProps> = ({
 
         {/* Center Countdown & Callouts */}
         <div className="flex flex-col items-center gap-2 mt-1">
+          {hud.photoFinish && (
+            <div className="px-6 py-2 rounded-xl bg-amber-400 text-slate-950 font-display text-xl md:text-2xl font-extrabold tracking-widest shadow-2xl border border-amber-200">
+              PHOTO FINISH!
+            </div>
+          )}
+
           {hud.countdown > 0 && (
             <div className="px-7 py-3 rounded-2xl bg-slate-950/92 border border-amber-400/70 shadow-2xl">
               <div className="font-display text-5xl font-extrabold text-amber-400 tabular-nums leading-none">
@@ -250,6 +318,17 @@ export const GameHud: React.FC<GameHudProps> = ({
           >
             JUMP
           </button>
+          <button
+            type="button"
+            onTouchStart={onEmp}
+            className={`px-2.5 h-10 rounded-xl text-xs font-bold ${
+              hud.empCharge >= 100
+                ? 'bg-cyan-400 text-slate-950'
+                : 'bg-slate-800 text-slate-400'
+            }`}
+          >
+            EMP
+          </button>
           {hud.chopperReady && (
             <button
               type="button"
@@ -262,7 +341,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
 
         <div className="hidden md:block text-xs text-slate-300/85 bg-slate-950/78 border border-white/10 rounded-lg px-3 py-1.5">
-          WASD Drive · Space Drift · Shift Nitro · C Jump-Jets · E Fire · Q Trap · R Gunship
+          WASD Drive · Space Drift · Shift Nitro · C Jump · E Fire · Q Trap · F EMP · R Gunship
         </div>
 
         {/* Bottom-Right Speedometer, Gear, HP, Nitro, Jumpers, Weapons */}
@@ -308,7 +387,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 mb-2.5">
+          <div className="flex items-center gap-2 mb-1.5">
             <ArrowUpCircle className={`w-3.5 h-3.5 shrink-0 ${hud.jumpCharge >= 100 ? 'text-amber-400' : 'text-slate-500'}`} />
             <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
               <div
@@ -320,6 +399,57 @@ export const GameHud: React.FC<GameHudProps> = ({
               [C]
             </span>
           </div>
+
+          {/* EMP Electro-Wave Charge */}
+          <div className="flex items-center gap-2 mb-1.5 pointer-events-auto">
+            <Radio className={`w-3.5 h-3.5 shrink-0 ${hud.empCharge >= 100 ? 'text-cyan-400' : 'text-slate-500'}`} />
+            <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-100 ${hud.empCharge >= 100 ? 'bg-cyan-400' : 'bg-cyan-700'}`}
+                style={{ width: `${hud.empCharge}%` }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={onEmp}
+              disabled={hud.empCharge < 100}
+              className={`font-mono-tabular text-[10px] w-9 text-right cursor-pointer ${
+                hud.empCharge >= 100 ? 'text-cyan-300 font-bold hover:text-white' : 'text-slate-500'
+              }`}
+            >
+              [F]
+            </button>
+          </div>
+
+          {/* Drift Mini-Turbo Charge */}
+          {(hud.isDrifting || hud.driftCharge > 0 || hud.isMiniTurbo) && (
+            <div className="flex items-center gap-2 mb-2">
+              <Gauge
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  hud.isMiniTurbo
+                    ? 'text-orange-400'
+                    : hud.driftCharge >= 85
+                    ? 'text-rose-400'
+                    : 'text-sky-400'
+                }`}
+              />
+              <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-75 ${
+                    hud.isMiniTurbo
+                      ? 'bg-orange-400'
+                      : hud.driftCharge >= 85
+                      ? 'bg-rose-500'
+                      : 'bg-sky-400'
+                  }`}
+                  style={{ width: `${hud.isMiniTurbo ? 100 : hud.driftCharge}%` }}
+                />
+              </div>
+              <span className="font-mono-tabular text-[10px] font-bold text-orange-300 w-9 text-right">
+                {hud.isMiniTurbo ? 'TURBO' : `${hud.driftCharge}%`}
+              </span>
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular pt-2 border-t border-white/10">
             <span className="flex items-center gap-1 text-orange-300 font-semibold truncate">

@@ -168,7 +168,10 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                             <span className="text-xs font-bold text-sky-300">Inspecting</span>
                           ) : null}
                         </div>
-                        <p className="text-xs text-slate-400 mt-0.5 mb-3">{car.tagline}</p>
+                        <p className="text-xs text-slate-400 mt-0.5 mb-2">{car.tagline}</p>
+                        <div className="text-[11px] font-semibold text-sky-300 mb-2.5">
+                          Gun: {FRONT_WEAPONS.find((w) => w.id === car.defaultFrontWeapon)?.name ?? car.defaultFrontWeapon}
+                        </div>
 
                         <div className="space-y-1.5 text-[11px] text-slate-300">
                           {[
@@ -232,7 +235,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 <h3 className="font-display text-base font-bold text-white mb-2.5">
                   Front Cannon / Rocket System [E]
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {FRONT_WEAPONS.map((fw) => {
                     const owned = saveState.unlockedFrontWeapons.includes(fw.id);
                     const selected = saveState.selectedFrontWeapon === fw.id;

@@ -15,11 +15,14 @@ export interface CombatCarRig {
   hpBarGroup: THREE.Group;
   hpFillMesh: THREE.Mesh;
   hpFillMat: THREE.MeshBasicMaterial;
+  nemesisMarker: THREE.Group;
   primaryMat: THREE.MeshPhysicalMaterial;
   accentMat: THREE.MeshStandardMaterial;
   updatePaint: (paint: PaintOption) => void;
   updateHpBar: (ratio: number) => void;
   setDamageFlash: (strength: number, isRed?: boolean) => void;
+  setFlameStyle: (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo') => void;
+  setNemesis: (active: boolean) => void;
 }
 
 export interface ChopperRig {
@@ -1045,6 +1048,22 @@ export function buildCombatCar(
   const hpFillMesh = new THREE.Mesh(hpFillGeo, hpFillMat);
   hpFillMesh.position.z = 0.02;
   hpBarGroup.add(hpBg, hpFillMesh);
+
+  // Floating 3D Crimson Nemesis Reticle above HP bar
+  const nemesisMarker = new THREE.Group();
+  nemesisMarker.position.set(0, 0.72, 0);
+  const nemDiamond = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.32, 0),
+    new THREE.MeshBasicMaterial({ color: 0xff2244 }),
+  );
+  const nemRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.54, 16),
+    new THREE.MeshBasicMaterial({ color: 0xff4455, side: THREE.DoubleSide }),
+  );
+  nemesisMarker.add(nemDiamond, nemRing);
+  nemesisMarker.visible = false;
+  hpBarGroup.add(nemesisMarker);
+
   root.add(hpBarGroup);
 
   // Detailed Wheels / Hover-Skis / Tracks
@@ -1163,6 +1182,27 @@ export function buildCombatCar(
     accentMat.emissiveIntensity = strength * 0.9;
   };
 
+  const defaultFlameHex = carId === 'air_blade' ? 0x38bdf8 : 0xfb923c;
+  const setFlameStyle = (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo') => {
+    if (mode === 'drift1') {
+      flameMat.color.setHex(0x38bdf8);
+      flameMat.opacity = 0.85;
+    } else if (mode === 'drift2') {
+      flameMat.color.setHex(0xff3b30);
+      flameMat.opacity = 0.96;
+    } else if (mode === 'miniTurbo') {
+      flameMat.color.setHex(0xfef08a);
+      flameMat.opacity = 0.98;
+    } else {
+      flameMat.color.setHex(defaultFlameHex);
+      flameMat.opacity = 0.92;
+    }
+  };
+
+  const setNemesis = (active: boolean) => {
+    nemesisMarker.visible = active;
+  };
+
   return {
     root,
     bodyGroup,
@@ -1176,11 +1216,14 @@ export function buildCombatCar(
     hpBarGroup,
     hpFillMesh,
     hpFillMat,
+    nemesisMarker,
     primaryMat,
     accentMat,
     updatePaint,
     updateHpBar,
     setDamageFlash,
+    setFlameStyle,
+    setNemesis,
   };
 }
 
@@ -1193,6 +1236,21 @@ export function buildProjectileMesh(kind: FrontWeaponId): THREE.Group {
     );
     bolt.rotation.x = Math.PI / 2;
     g.add(bolt);
+    return g;
+  }
+
+  if (kind === 'laser') {
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const outer = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 2.8, 8), outerMat);
+    outer.rotation.x = Math.PI / 2;
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.65, 8), coreMat);
+    core.rotation.x = Math.PI / 2;
+    g.add(outer, core);
     return g;
   }
 
@@ -1231,6 +1289,40 @@ export function buildProjectileMesh(kind: FrontWeaponId): THREE.Group {
   glow.position.z = -0.68;
   g.add(body, cone, glow);
   return g;
+}
+
+export function buildLaserBeamMesh(colorHex = 0x22d3ee): {
+  group: THREE.Group;
+  coreMat: THREE.MeshBasicMaterial;
+  outerMat: THREE.MeshBasicMaterial;
+} {
+  const group = new THREE.Group();
+
+  const outerGeo = new THREE.CylinderGeometry(0.26, 0.26, 1, 10, 1, true);
+  outerGeo.rotateX(Math.PI / 2);
+  outerGeo.translate(0, 0, 0.5);
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.68,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const outer = new THREE.Mesh(outerGeo, outerMat);
+
+  const coreGeo = new THREE.CylinderGeometry(0.085, 0.085, 1, 8, 1, false);
+  coreGeo.rotateX(Math.PI / 2);
+  coreGeo.translate(0, 0, 0.5);
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: false,
+  });
+  const core = new THREE.Mesh(coreGeo, coreMat);
+
+  group.add(outer, core);
+  return { group, coreMat, outerMat };
 }
 
 export function buildTrapMesh(kind: RearWeaponId): THREE.Group {
@@ -1290,22 +1382,125 @@ export function buildTrapMesh(kind: RearWeaponId): THREE.Group {
   return g;
 }
 
-export function buildPickupMesh(kind: 'ammo' | 'repair' | 'cash'): THREE.Group {
+export function buildPickupMesh(kind: 'ammo' | 'repair' | 'cash' | 'nitro'): THREE.Group {
   const g = new THREE.Group();
-  const color = kind === 'ammo' ? 0xf97316 : kind === 'repair' ? 0x22c55e : 0xfacc15;
+  const color =
+    kind === 'ammo'
+      ? 0xf97316
+      : kind === 'repair'
+      ? 0x22c55e
+      : kind === 'nitro'
+      ? 0x38bdf8
+      : 0xfacc15;
+  const coreGeo =
+    kind === 'nitro'
+      ? new THREE.CylinderGeometry(0.42, 0.42, 1.35, 8)
+      : new THREE.OctahedronGeometry(0.82, 0);
   const box = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.85, 0),
+    coreGeo,
     new THREE.MeshStandardMaterial({
       color,
       emissive: color,
-      emissiveIntensity: 1.45,
-      roughness: 0.2,
-      metalness: 0.5,
+      emissiveIntensity: 1.55,
+      roughness: 0.18,
+      metalness: 0.55,
     }),
   );
   box.position.y = 1.25;
-  g.add(box);
+  if (kind === 'nitro') box.rotation.z = 0.32;
+
+  const holoRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.12, 0.06, 6, 20),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72 }),
+  );
+  holoRing.rotation.x = Math.PI / 2;
+  holoRing.position.y = 1.25;
+  g.add(box, holoRing);
   return g;
+}
+
+export function buildExplosiveBarrelCluster(): THREE.Group {
+  const g = new THREE.Group();
+  const redMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.35,
+    roughness: 0.38,
+    metalness: 0.45,
+  });
+  const bandMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.7 });
+
+  const offsets: Array<[number, number, number]> = [
+    [0, 0.78, 0],
+    [-0.68, 0.78, 0.42],
+    [0.68, 0.78, 0.42],
+  ];
+  offsets.forEach(([bx, by, bz]) => {
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1.52, 12), redMat);
+    drum.position.set(bx, by, bz);
+    drum.castShadow = true;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.24, 12), bandMat);
+    band.position.set(bx, by + 0.16, bz);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.1, 12), darkMat);
+    cap.position.set(bx, by + 0.76, bz);
+    g.add(drum, band, cap);
+  });
+
+  const beacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.22, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff5500 }),
+  );
+  beacon.position.set(0, 1.72, 0.15);
+  g.add(beacon);
+  return g;
+}
+
+export function buildThermalHazardMesh(accentHex: number): {
+  group: THREE.Group;
+  core: THREE.Mesh;
+  beam: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+  beamMat: THREE.MeshBasicMaterial;
+} {
+  const group = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.45,
+    metalness: 0.78,
+  });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.8, 0.22, 16), baseMat);
+  base.position.y = 0.11;
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.85, 2.45, 20), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.24;
+
+  const core = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.45, 1.65, 0.26, 14),
+    new THREE.MeshBasicMaterial({ color: accentHex }),
+  );
+  core.position.y = 0.16;
+
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xff4500,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.9, 9.5, 14, 1, true), beamMat);
+  beam.position.y = 4.85;
+  beam.visible = false;
+
+  group.add(base, ring, core, beam);
+  return { group, core, beam, ringMat, beamMat };
 }
 
 export function buildOverheadTrussArch(

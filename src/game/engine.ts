@@ -4,6 +4,7 @@ import { soundEngine } from './audio';
 import {
   buildAttackChopper,
   buildCombatCar,
+  buildLaserBeamMesh,
   buildProjectileMesh,
   buildTrapMesh,
   ChopperRig,
@@ -50,6 +51,17 @@ interface RacerState {
   bankRoll: number;
   bodyTilt: number;
   bodyTiltVel: number;
+  suspY: number;
+  suspVelY: number;
+  suspPitch: number;
+  suspPitchVel: number;
+  squashTimer: number;
+  airTime: number;
+  airPitchOffset: number;
+  driftCharge: number;
+  wasDrifting: boolean;
+  miniTurboTimer: number;
+  skidCooldown: number;
   steerAngle: number;
   wheelSpin: number;
   hp: number;
@@ -58,6 +70,8 @@ interface RacerState {
   isBoostingNow: boolean;
   jumpCharge: number;
   jumpJetTimer: number;
+  empCharge: number;
+  empSlowTimer: number;
   rockets: number;
   maxRockets: number;
   mines: number;
@@ -77,6 +91,8 @@ interface RacerState {
   damageFlashRed: boolean;
   wallHitCooldown: number;
   ramHitCooldown: number;
+  thermalCooldown: number;
+  passByCooldown: number;
   airborne: boolean;
   rampCooldown: number;
   boostPadCooldown: number;
@@ -101,6 +117,7 @@ interface Projectile {
   vz: number;
   damage: number;
   life: number;
+  age: number;
 }
 
 interface ActiveChopper {
@@ -150,7 +167,37 @@ interface Particle {
   b: number;
 }
 
-const MAX_PARTICLES = 440;
+interface DebrisChunk {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  life: number;
+}
+
+interface EmpWave {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+}
+
+interface LaserBeamEffect {
+  group: THREE.Group;
+  coreMat: THREE.MeshBasicMaterial;
+  outerMat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+}
+
+const MAX_PARTICLES = 480;
+const MAX_SKIDMARKS = 360;
+const MAX_DEBRIS = 96;
 
 export class RockRacingEngine {
   private container: HTMLElement;
@@ -173,10 +220,23 @@ export class RockRacingEngine {
   private particleColors = new Float32Array(MAX_PARTICLES * 3);
   private particleGeo: THREE.BufferGeometry;
 
+  private skidMesh!: THREE.InstancedMesh;
+  private skidCursor = 0;
+  private skidDummy = new THREE.Object3D();
+
+  private debrisPool: DebrisChunk[] = [];
+  private debrisCursor = 0;
+  private debrisMesh!: THREE.InstancedMesh;
+  private debrisDummy = new THREE.Object3D();
+
+  private empWaves: EmpWave[] = [];
+  private laserBeams: LaserBeamEffect[] = [];
+
   private keysHeld = new Set<string>();
   private fireQueued = false;
   private trapQueued = false;
   private jumpQueued = false;
+  private empQueued = false;
   private virtualThrottle = 0;
   private virtualSteer = 0;
   private virtualDrift = false;
@@ -189,9 +249,18 @@ export class RockRacingEngine {
   private countdownTimer = 0;
   private lastCountdownInt = 4;
   private hitstopTimer = 0;
+  private slowMoTimer = 0;
+  private slowMoScale = 1.0;
+  private finishCamTimer = 0;
   private shakeIntensity = 0;
+  private camLeadX = 0;
+  private camLeadZ = 0;
   private lastPlayerGear = 1;
   private wasPlayerBoosting = false;
+  private lastPlayerPlace = 4;
+  private firstBloodDone = false;
+  private lowArmorAnnounced = false;
+  private nemesisId: string | null = null;
   private strikePoints = 0;
   private chopperReadyNotified = false;
   private activeChopper: ActiveChopper | null = null;
@@ -320,6 +389,59 @@ export class RockRacingEngine {
     pPoints.frustumCulled = false;
     this.scene.add(pPoints);
 
+    // Instanced 3D Tire Skidmarks Pool
+    const skidGeo = new THREE.PlaneGeometry(0.46, 1.05);
+    skidGeo.rotateX(-Math.PI / 2);
+    const skidMat = new THREE.MeshBasicMaterial({
+      color: 0x090b10,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, MAX_SKIDMARKS);
+    this.skidMesh.frustumCulled = false;
+    this.skidDummy.position.set(0, -140, 0);
+    this.skidDummy.scale.set(0.001, 0.001, 0.001);
+    this.skidDummy.updateMatrix();
+    for (let i = 0; i < MAX_SKIDMARKS; i++) {
+      this.skidMesh.setMatrixAt(i, this.skidDummy.matrix);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.skidMesh);
+
+    // Instanced 3D Wreckage Debris Pool
+    const debGeo = new THREE.BoxGeometry(0.36, 0.22, 0.52);
+    const debMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      emissive: 0x9a3412,
+      emissiveIntensity: 0.45,
+      roughness: 0.4,
+      metalness: 0.75,
+    });
+    this.debrisMesh = new THREE.InstancedMesh(debGeo, debMat, MAX_DEBRIS);
+    this.debrisMesh.frustumCulled = false;
+    this.debrisDummy.position.set(0, -140, 0);
+    this.debrisDummy.updateMatrix();
+    for (let i = 0; i < MAX_DEBRIS; i++) {
+      this.debrisPool.push({
+        active: false,
+        x: 0,
+        y: -140,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        life: 0,
+      });
+      this.debrisMesh.setMatrixAt(i, this.debrisDummy.matrix);
+    }
+    this.debrisMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.debrisMesh);
+
     this.loadPlanetScene(this.planet);
 
     if (!this.isSoftwareGl) {
@@ -395,6 +517,7 @@ export class RockRacingEngine {
       if (code === 'KeyE' || code === 'KeyJ') this.fireQueued = true;
       if (code === 'KeyQ' || code === 'KeyK') this.trapQueued = true;
       if (code === 'KeyC' || code === 'KeyV') this.jumpQueued = true;
+      if (code === 'KeyF') this.empQueued = true;
       if (code === 'KeyR' || code === 'KeyH') this.triggerChopper();
     }
 
@@ -424,6 +547,11 @@ export class RockRacingEngine {
   public triggerJump(): void {
     soundEngine.unlock();
     this.jumpQueued = true;
+  }
+
+  public triggerEmp(): void {
+    soundEngine.unlock();
+    this.empQueued = true;
   }
 
   public triggerChopper(): void {
@@ -464,6 +592,18 @@ export class RockRacingEngine {
     this.projectiles = [];
     this.traps.forEach((t) => this.scene.remove(t.mesh));
     this.traps = [];
+    this.empWaves.forEach((w) => {
+      this.scene.remove(w.mesh);
+      w.mesh.geometry.dispose();
+      w.mat.dispose();
+    });
+    this.empWaves = [];
+    this.laserBeams.forEach((b) => {
+      this.scene.remove(b.group);
+      b.coreMat.dispose();
+      b.outerMat.dispose();
+    });
+    this.laserBeams = [];
     if (this.track) {
       this.scene.remove(this.track.group);
       this.track.dispose();
@@ -500,9 +640,9 @@ export class RockRacingEngine {
       fw: FrontWeaponId;
       rw: RearWeaponId;
     }> = [
-      { name: 'Rip', carId: 'marauder', paintIdx: 1, skill: 0.96, tOffset: 0.992, lat: -3.6, fw: 'plasma', rw: 'oil' },
+      { name: 'Rip', carId: 'marauder', paintIdx: 1, skill: 0.96, tOffset: 0.992, lat: -3.6, fw: 'missile', rw: 'oil' },
       { name: 'Shredder', carId: 'battle_trak', paintIdx: 3, skill: 0.93, tOffset: 0.986, lat: 3.6, fw: 'scatter', rw: 'mine' },
-      { name: 'Viper', carId: 'air_blade', paintIdx: 2, skill: 1.0, tOffset: 0.98, lat: -3.6, fw: 'missile', rw: 'repulsor' },
+      { name: 'Viper', carId: 'air_blade', paintIdx: 2, skill: 1.0, tOffset: 0.98, lat: -3.6, fw: 'laser', rw: 'repulsor' },
     ];
 
     const pT = 0.974;
@@ -536,6 +676,17 @@ export class RockRacingEngine {
       bankRoll: 0,
       bodyTilt: 0,
       bodyTiltVel: 0,
+      suspY: 0,
+      suspVelY: 0,
+      suspPitch: 0,
+      suspPitchVel: 0,
+      squashTimer: 0,
+      airTime: 0,
+      airPitchOffset: 0,
+      driftCharge: 0,
+      wasDrifting: false,
+      miniTurboTimer: 0,
+      skidCooldown: 0,
       steerAngle: 0,
       wheelSpin: 0,
       hp: pMaxHp,
@@ -544,6 +695,8 @@ export class RockRacingEngine {
       isBoostingNow: false,
       jumpCharge: 100,
       jumpJetTimer: 0,
+      empCharge: 100,
+      empSlowTimer: 0,
       rockets: pMaxRockets,
       maxRockets: pMaxRockets,
       mines: pMaxMines,
@@ -563,6 +716,8 @@ export class RockRacingEngine {
       damageFlashRed: true,
       wallHitCooldown: 0,
       ramHitCooldown: 0,
+      thermalCooldown: 0,
+      passByCooldown: 0,
       airborne: false,
       rampCooldown: 0,
       boostPadCooldown: 0,
@@ -572,6 +727,8 @@ export class RockRacingEngine {
       aiMineCooldown: 0,
       aiSkill: 1,
     });
+
+    soundEngine.setCarProfile(playerSpec.id);
 
     rivalConfigs.forEach((rc, idx) => {
       const spec = CAR_CATALOG.find((c) => c.id === rc.carId) ?? CAR_CATALOG[1];
@@ -602,6 +759,17 @@ export class RockRacingEngine {
         bankRoll: 0,
         bodyTilt: 0,
         bodyTiltVel: 0,
+        suspY: 0,
+        suspVelY: 0,
+        suspPitch: 0,
+        suspPitchVel: 0,
+        squashTimer: 0,
+        airTime: 0,
+        airPitchOffset: 0,
+        driftCharge: 0,
+        wasDrifting: false,
+        miniTurboTimer: 0,
+        skidCooldown: 0,
         steerAngle: 0,
         wheelSpin: 0,
         hp: spec.maxHp,
@@ -610,6 +778,8 @@ export class RockRacingEngine {
         isBoostingNow: false,
         jumpCharge: 100,
         jumpJetTimer: 0,
+        empCharge: 100,
+        empSlowTimer: 0,
         rockets: 5,
         maxRockets: 5,
         mines: 4,
@@ -629,6 +799,8 @@ export class RockRacingEngine {
         damageFlashRed: true,
         wallHitCooldown: 0,
         ramHitCooldown: 0,
+        thermalCooldown: 0,
+        passByCooldown: 1.5,
         airborne: false,
         rampCooldown: 0,
         boostPadCooldown: 0,
@@ -652,6 +824,10 @@ export class RockRacingEngine {
       this.loadPlanetScene(nextPlanet);
     } else if (carChanged) {
       this.spawnRacers();
+      if (this.phase === 'title' || this.phase === 'shop') {
+        soundEngine.unlock();
+        soundEngine.playCarSelectPreview(save.selectedCar);
+      }
     } else {
       const player = this.racers[0];
       const paint = PAINT_OPTIONS.find((p) => p.id === save.selectedPaint) ?? PAINT_OPTIONS[0];
@@ -675,7 +851,7 @@ export class RockRacingEngine {
   public startRace(): void {
     soundEngine.unlock();
     soundEngine.startMusic();
-    soundEngine.playEngineIgnition();
+    soundEngine.playEngineIgnition(this.saveState.selectedCar);
 
     this.clearActiveChopper();
     this.projectiles.forEach((p) => this.scene.remove(p.mesh));
@@ -686,6 +862,11 @@ export class RockRacingEngine {
       pk.respawnTimer = 0;
       pk.mesh.visible = true;
     });
+    this.track.destructibles.forEach((d) => {
+      d.respawnTimer = 0;
+      d.mesh.visible = true;
+    });
+    this.clearSkidmarksAndDebris();
     this.spawnRacers();
 
     this.raceEarnings = 0;
@@ -696,13 +877,52 @@ export class RockRacingEngine {
     this.hostileChopperSpawned = false;
     this.lastPlayerGear = 1;
     this.wasPlayerBoosting = false;
+    this.lastPlayerPlace = 4;
+    this.firstBloodDone = false;
+    this.lowArmorAnnounced = false;
+    this.nemesisId = null;
+    this.slowMoTimer = 0;
+    this.slowMoScale = 1.0;
+    this.finishCamTimer = 0;
     this.countdownTimer = 2.95;
     this.lastCountdownInt = 4;
     this.phase = 'playing';
     this.snapCameraToPlayer();
     this.triggerCallout(`${this.planet.name.toUpperCase()}`, 'Engines roaring — get ready!', 'cyan');
+    soundEngine.announce(`${this.planet.name}. Drivers, start your engines!`, true);
     this.onPhaseRequest('playing');
     this.emitHud();
+  }
+
+  private clearSkidmarksAndDebris(): void {
+    this.skidDummy.position.set(0, -140, 0);
+    this.skidDummy.scale.set(0.001, 0.001, 0.001);
+    this.skidDummy.updateMatrix();
+    for (let i = 0; i < MAX_SKIDMARKS; i++) {
+      this.skidMesh.setMatrixAt(i, this.skidDummy.matrix);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+
+    this.debrisDummy.position.set(0, -140, 0);
+    this.debrisDummy.updateMatrix();
+    for (let i = 0; i < MAX_DEBRIS; i++) {
+      this.debrisPool[i].active = false;
+      this.debrisMesh.setMatrixAt(i, this.debrisDummy.matrix);
+    }
+    this.debrisMesh.instanceMatrix.needsUpdate = true;
+
+    this.empWaves.forEach((w) => {
+      this.scene.remove(w.mesh);
+      w.mesh.geometry.dispose();
+      w.mat.dispose();
+    });
+    this.empWaves = [];
+    this.laserBeams.forEach((b) => {
+      this.scene.remove(b.group);
+      b.coreMat.dispose();
+      b.outerMat.dispose();
+    });
+    this.laserBeams = [];
   }
 
   public setPhase(phase: GamePhase): void {
@@ -727,9 +947,18 @@ export class RockRacingEngine {
     return this.takedowns;
   }
 
-  private triggerCallout(text: string, subtext: string | undefined, tone: AnnouncerCallout['tone']): void {
+  private triggerCallout(
+    text: string,
+    subtext: string | undefined,
+    tone: AnnouncerCallout['tone'],
+    voiceLine?: string,
+    priorityVoice = false,
+  ): void {
     this.callout = { id: this.calloutId++, text, subtext, tone };
     this.calloutTimer = 2.2;
+    if (voiceLine) {
+      soundEngine.announce(voiceLine, priorityVoice);
+    }
   }
 
   private spawnParticle(
@@ -760,8 +989,58 @@ export class RockRacingEngine {
     p.b = b;
   }
 
-  private spawnExplosion(x: number, y: number, z: number, count = 30, scale = 1.0): void {
-    soundEngine.playExplosion(scale);
+  private spawnDebrisBurst(x: number, y: number, z: number, count = 16): void {
+    for (let i = 0; i < count; i++) {
+      const d = this.debrisPool[this.debrisCursor];
+      this.debrisCursor = (this.debrisCursor + 1) % MAX_DEBRIS;
+      d.active = true;
+      d.x = x + (Math.random() - 0.5) * 1.4;
+      d.y = y + 0.7 + Math.random() * 0.6;
+      d.z = z + (Math.random() - 0.5) * 1.4;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 8 + Math.random() * 18;
+      d.vx = Math.cos(ang) * spd;
+      d.vy = 9 + Math.random() * 14;
+      d.vz = Math.sin(ang) * spd;
+      d.rx = Math.random() * Math.PI;
+      d.ry = Math.random() * Math.PI;
+      d.life = 1.6 + Math.random() * 0.7;
+    }
+  }
+
+  private spawnSkidmarkPair(r: RacerState, groundY: number, pitch: number, bankRoll: number): void {
+    const fx = Math.sin(r.heading);
+    const fz = Math.cos(r.heading);
+    const rx = Math.cos(r.heading);
+    const rz = -Math.sin(r.heading);
+
+    [-1.08, 1.08].forEach((side) => {
+      const idx = this.skidCursor;
+      this.skidCursor = (this.skidCursor + 1) % MAX_SKIDMARKS;
+      const sx = r.x - fx * 1.35 + rx * side;
+      const sz = r.z - fz * 1.35 + rz * side;
+      const sy = groundY + Math.sin(bankRoll) * side + 0.08;
+      this.skidDummy.position.set(sx, sy, sz);
+      this.skidDummy.rotation.order = 'YXZ';
+      this.skidDummy.rotation.set(pitch, r.heading, -bankRoll);
+      this.skidDummy.scale.set(1, 1, 1.2);
+      this.skidDummy.updateMatrix();
+      this.skidMesh.setMatrixAt(idx, this.skidDummy.matrix);
+    });
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private triggerSlowMo(duration: number, scale = 0.28): void {
+    this.slowMoTimer = Math.max(this.slowMoTimer, duration);
+    this.slowMoScale = Math.min(this.slowMoScale, scale);
+  }
+
+  private spawnExplosion(x: number, y: number, z: number, count = 30, scale = 1.0, bigKind?: 'car' | 'barrel'): void {
+    if (bigKind) {
+      soundEngine.playBigExplosion(bigKind);
+    } else {
+      soundEngine.playExplosion(scale);
+    }
     for (let i = 0; i < count; i++) {
       const isHot = i % 2 === 0;
       this.spawnParticle(
@@ -776,6 +1055,9 @@ export class RockRacingEngine {
         isHot ? 0.85 : 0.32,
         isHot ? 0.22 : 0.08,
       );
+    }
+    if (scale >= 1.1) {
+      this.spawnDebrisBurst(x, y, z, Math.round(14 * scale));
     }
   }
 
@@ -857,6 +1139,9 @@ export class RockRacingEngine {
   private update(dt: number): void {
     this.elapsed += dt;
     this.updateParticles(dt);
+    this.updateDebris(dt);
+    this.updateEmpWaves(dt);
+    this.updateLaserBeams(dt);
     this.track.updateEnvironment(dt, this.elapsed);
 
     this.track.pickups.forEach((pk) => {
@@ -866,6 +1151,13 @@ export class RockRacingEngine {
       } else {
         pk.mesh.rotation.y += dt * 2.4;
         pk.mesh.position.y = pk.y + Math.sin(this.elapsed * 3.5 + pk.x) * 0.28;
+      }
+    });
+
+    this.track.destructibles.forEach((d) => {
+      if (d.respawnTimer > 0) {
+        d.respawnTimer -= dt;
+        if (d.respawnTimer <= 0) d.mesh.visible = true;
       }
     });
 
@@ -898,7 +1190,14 @@ export class RockRacingEngine {
       }
       if (this.countdownTimer <= 0) {
         soundEngine.playCountdownBeep(true);
-        this.triggerCallout('LET THE CARNAGE BEGIN!', 'Use [E] Rockets, [Q] Traps, [C] Jump-Jets', 'gold');
+        soundEngine.playEngineRoar(this.saveState.selectedCar, 0.72);
+        this.triggerCallout(
+          'LET THE CARNAGE BEGIN!',
+          'Use [E] Rockets, [Q] Traps, [F] EMP, [C] Jump-Jets',
+          'gold',
+          'Let the carnage begin!',
+          true,
+        );
       }
       this.updateCamera(dt);
       this.hudEmitAccum += dt;
@@ -909,31 +1208,100 @@ export class RockRacingEngine {
       return;
     }
 
-    this.racers.forEach((r) => this.updateRacer(r, dt));
-    this.resolveCarToCarCollisions();
-    this.updateChopper(dt);
-    this.updateProjectiles(dt);
-    this.updateTraps(dt);
-    this.updateCamera(dt);
+    // Apply Micro Slow-Mo time dilation when active (e.g. takedowns, barrel chain-kills, photo-finish)
+    let simDt = dt;
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer -= dt;
+      simDt = dt * this.slowMoScale;
+      if (this.slowMoTimer <= 0) {
+        this.slowMoScale = 1.0;
+      }
+    }
 
-    // Billboard rival 3D HP bars toward camera
+    this.racers.forEach((r) => this.updateRacer(r, simDt));
+    this.resolveCarToCarCollisions();
+    this.updateChopper(simDt);
+    this.updateProjectiles(simDt);
+    this.updateTraps(simDt);
+
+    // Photo-finish slow-mo orbit & fireworks before showing Podium modal
+    const player = this.racers[0];
+    if (this.finishCamTimer > 0) {
+      this.finishCamTimer -= dt;
+      if (player && Math.random() < 0.35) {
+        const fx = player.x + (Math.random() - 0.5) * 26;
+        const fy = player.y + 8 + Math.random() * 10;
+        const fz = player.z + (Math.random() - 0.5) * 26;
+        for (let k = 0; k < 10; k++) {
+          this.spawnParticle(
+            fx,
+            fy,
+            fz,
+            (Math.random() - 0.5) * 16,
+            4 + Math.random() * 10,
+            (Math.random() - 0.5) * 16,
+            0.75,
+            k % 2 === 0 ? 1.0 : 0.35,
+            k % 3 === 0 ? 0.92 : 0.55,
+            k % 2 === 0 ? 0.2 : 1.0,
+          );
+        }
+      }
+      this.updateCamera(dt);
+      if (this.finishCamTimer <= 0) {
+        soundEngine.updateEngine(false, 0, false, false);
+        soundEngine.updateChopperAudio(false, 999);
+        this.setPhase('raceFinish');
+        this.onPhaseRequest('raceFinish');
+        return;
+      }
+    } else {
+      this.updateCamera(dt);
+    }
+
+    // Billboard rival 3D HP bars + spin Nemesis marker
     this.racers.forEach((r) => {
       if (!r.isPlayer && r.rig.hpBarGroup.visible) {
         r.rig.hpBarGroup.lookAt(this.camera.position);
+        if (r.rig.nemesisMarker.visible) {
+          r.rig.nemesisMarker.rotation.z += dt * 4.5;
+          const sc = 1.0 + Math.sin(this.elapsed * 9) * 0.16;
+          r.rig.nemesisMarker.scale.set(sc, sc, sc);
+        }
       }
     });
 
-    const player = this.racers[0];
-    if (player && player.finished) {
+    if (player && !player.finished && this.finishCamTimer <= 0) {
+      const curPlace = this.getRacerPlace(player);
+      if (curPlace === 1 && this.lastPlayerPlace > 1 && this.elapsed > 5) {
+        this.triggerCallout('TAKING THE LEAD!', 'Hold 1st place to the checkered flag!', 'gold', 'Taking the lead!');
+      }
+      this.lastPlayerPlace = curPlace;
+
+      if (player.hp < player.maxHp * 0.28 && !this.lowArmorAnnounced && player.respawnTimer <= 0) {
+        this.lowArmorAnnounced = true;
+        this.triggerCallout('CRITICAL ARMOR!', 'Grab green repair orb!', 'red', 'Warning! Critical armor!');
+      } else if (player.hp > player.maxHp * 0.5) {
+        this.lowArmorAnnounced = false;
+      }
+    }
+
+    if (player && player.finished && this.finishCamTimer <= 0) {
       const place = this.getRacerPlace(player);
       const prize = this.planet.prizeTable[place - 1] ?? 180;
       this.cash += prize;
       this.raceEarnings += prize;
       soundEngine.playFinishFanfare(place === 1);
-      soundEngine.updateEngine(false, 0, false, false);
-      soundEngine.updateChopperAudio(false, 999);
-      this.setPhase('raceFinish');
-      this.onPhaseRequest('raceFinish');
+      this.finishCamTimer = 2.2;
+      this.triggerSlowMo(2.2, 0.34);
+      this.triggerCallout(
+        place === 1 ? 'PHOTO FINISH — 1ST PLACE!' : `FINISHED #${place}!`,
+        `Prize +$${prize.toLocaleString()}`,
+        place === 1 ? 'gold' : 'cyan',
+        place === 1 ? 'Victory! First place champion!' : `Finished in position ${place}!`,
+        true,
+      );
+      this.emitHud();
       return;
     }
 
@@ -980,8 +1348,14 @@ export class RockRacingEngine {
     if (r.repulseTimer > 0) r.repulseTimer -= dt;
     if (r.fireCooldown > 0) r.fireCooldown -= dt;
     if (r.jumpJetTimer > 0) r.jumpJetTimer -= dt;
+    if (r.miniTurboTimer > 0) r.miniTurboTimer -= dt;
+    if (r.empSlowTimer > 0) r.empSlowTimer -= dt;
+    if (r.squashTimer > 0) r.squashTimer -= dt;
+    if (r.skidCooldown > 0) r.skidCooldown -= dt;
     if (r.wallHitCooldown > 0) r.wallHitCooldown -= dt;
     if (r.ramHitCooldown > 0) r.ramHitCooldown -= dt;
+    if (r.thermalCooldown > 0) r.thermalCooldown -= dt;
+    if (r.passByCooldown > 0) r.passByCooldown -= dt;
     if (r.damageFlashTimer > 0) r.damageFlashTimer = Math.max(0, r.damageFlashTimer - dt);
 
     let accelIn = 0;
@@ -990,19 +1364,37 @@ export class RockRacingEngine {
     let boostHeld = false;
 
     const upg = this.saveState.upgrades;
-    const maxSpeed = r.isPlayer
-      ? r.spec.maxSpeed + (upg.engine - 1) * 3.8
-      : r.spec.maxSpeed * r.aiSkill * 1.03;
-    const baseAccel = r.isPlayer
-      ? r.spec.accelForce + (upg.engine - 1) * 4.2
-      : r.spec.accelForce * r.aiSkill;
+    const player = this.racers[0];
+
+    // Rubber-banding AI pace adjustment so battles stay tight & intense
+    let rubberFactor = 1.0;
+    if (!r.isPlayer && player) {
+      const gap = r.totalProgress - player.totalProgress;
+      if (gap < -0.08) {
+        rubberFactor = Math.min(1.16, 1.0 + (-gap - 0.08) * 1.1);
+      } else if (gap > 0.1) {
+        rubberFactor = Math.max(0.92, 1.0 - (gap - 0.1) * 0.45);
+      }
+    }
+
+    const empPenalty = r.empSlowTimer > 0 ? 0.52 : 1.0;
+    const maxSpeed =
+      (r.isPlayer
+        ? r.spec.maxSpeed + (upg.engine - 1) * 3.8
+        : r.spec.maxSpeed * r.aiSkill * 1.03 * rubberFactor) * empPenalty;
+    const baseAccel =
+      (r.isPlayer
+        ? r.spec.accelForce + (upg.engine - 1) * 4.2
+        : r.spec.accelForce * r.aiSkill * rubberFactor) * empPenalty;
     const turnRate = r.isPlayer
       ? r.spec.turnRate + (upg.tires - 1) * 0.16
       : r.spec.turnRate;
 
-    // Recharge Jump-Jets
+    // Recharge Jump-Jets & EMP Electro-Wave
     const jumpRegen = r.isPlayer ? 36 + (upg.nitro - 1) * 8 : 30;
     r.jumpCharge = Math.min(100, r.jumpCharge + jumpRegen * dt);
+    const empRegen = r.isPlayer ? 9.5 + (upg.weapons - 1) * 1.5 : 5;
+    r.empCharge = Math.min(100, r.empCharge + empRegen * dt);
 
     if (r.isPlayer) {
       accelIn =
@@ -1039,7 +1431,16 @@ export class RockRacingEngine {
           r.jumpJetTimer = 0.35;
           r.vy = 14.5 + (upg.tires - 1) * 0.9;
           r.airborne = true;
+          r.suspPitchVel -= 3.8;
           soundEngine.playJump();
+        }
+      }
+
+      if (this.empQueued) {
+        this.empQueued = false;
+        if (r.empCharge >= 100 && r.respawnTimer <= 0) {
+          r.empCharge = 0;
+          this.fireEmpShockwave(r);
         }
       }
     } else {
@@ -1055,11 +1456,18 @@ export class RockRacingEngine {
       while (diff < -Math.PI) diff += Math.PI * 2;
       steerIn = THREE.MathUtils.clamp(diff * 2.4, -1, 1);
       accelIn = Math.abs(diff) > 0.85 ? 0.6 : 1.0;
-      boostHeld = r.nitro > 45 && Math.abs(diff) < 0.22 && Math.random() < 0.03;
+
+      // Aggressive Nitro usage on straights or when catching up
+      const behindPlayer = player ? r.totalProgress < player.totalProgress - 0.03 : false;
+      boostHeld =
+        r.nitro > 35 &&
+        r.empSlowTimer <= 0 &&
+        Math.abs(diff) < 0.2 &&
+        (behindPlayer ? Math.random() < 0.14 : Math.random() < 0.045);
 
       r.aiFireCooldown -= dt;
       if (r.aiFireCooldown <= 0 && r.rockets > 0) {
-        r.aiFireCooldown = 4.0 + Math.random() * 3.5;
+        r.aiFireCooldown = 3.2 + Math.random() * 2.8;
         const fx = Math.sin(r.heading);
         const fz = Math.cos(r.heading);
         const hasTarget = this.racers.some((other) => {
@@ -1067,7 +1475,7 @@ export class RockRacingEngine {
           const dx = other.x - r.x;
           const dz = other.z - r.z;
           const dist = Math.hypot(dx, dz);
-          if (dist > 45 || dist < 5) return false;
+          if (dist > 48 || dist < 5) return false;
           return (dx * fx + dz * fz) / dist > 0.84;
         });
         if (hasTarget) {
@@ -1076,11 +1484,26 @@ export class RockRacingEngine {
         }
       }
 
+      // Drop rear traps smartly when someone is tailgating behind!
       r.aiMineCooldown -= dt;
       if (r.aiMineCooldown <= 0 && r.mines > 0) {
-        r.aiMineCooldown = 7.0 + Math.random() * 5.0;
-        r.mines -= 1;
-        this.dropRearTrap(r);
+        const fx = Math.sin(r.heading);
+        const fz = Math.cos(r.heading);
+        const hasTailgater = this.racers.some((other) => {
+          if (other.id === r.id || other.respawnTimer > 0) return false;
+          const dx = other.x - r.x;
+          const dz = other.z - r.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 20 || dist < 3) return false;
+          return (dx * fx + dz * fz) / dist < -0.65;
+        });
+        if (hasTailgater) {
+          r.aiMineCooldown = 5.5 + Math.random() * 4.0;
+          r.mines -= 1;
+          this.dropRearTrap(r);
+        } else {
+          r.aiMineCooldown = 1.4;
+        }
       }
     }
 
@@ -1098,11 +1521,15 @@ export class RockRacingEngine {
     const lateralVel = r.vx * rx + r.vz * rz;
     const speed = Math.hypot(r.vx, r.vz);
 
-    const steerFactor = Math.min(1, speed / 7.5);
+    const steerFactor = Math.abs(accelIn) > 0.05 ? Math.max(0.55, Math.min(1, speed / 7.5)) : Math.min(1, speed / 7.5);
     const revSign = forwardVel < -1.5 ? -1 : 1;
-    const driftTurn = driftHeld && speed > 14 ? 1.26 : 1.0;
+    const driftTurn = driftHeld && speed > 14 ? 1.28 : 1.0;
     if (!r.airborne && r.spinTimer <= 0 && r.repulseTimer <= 0) {
       r.heading += steerIn * turnRate * driftTurn * steerFactor * revSign * dt;
+    } else if (r.airborne && r.isPlayer && r.spinTimer <= 0 && r.repulseTimer <= 0) {
+      // Air Control: slight mid-air yaw & pitch stabilization
+      r.heading += steerIn * 0.72 * dt;
+      r.airPitchOffset = THREE.MathUtils.clamp(r.airPitchOffset - accelIn * 1.45 * dt, -0.45, 0.45);
     }
 
     const nfx = Math.sin(r.heading);
@@ -1110,16 +1537,19 @@ export class RockRacingEngine {
     const nrx = Math.cos(r.heading);
     const nrz = -Math.sin(r.heading);
 
-    // Nitro boost
-    const boosting = boostHeld && r.nitro > 2 && accelIn > 0 && r.repulseTimer <= 0;
+    // Nitro boost & Drift Mini-Turbo
+    const nitroActive = boostHeld && r.nitro > 2 && accelIn > 0 && r.repulseTimer <= 0 && r.empSlowTimer <= 0;
+    const miniTurboActive = r.miniTurboTimer > 0 && r.empSlowTimer <= 0;
+    const boosting = nitroActive || miniTurboActive;
     r.isBoostingNow = boosting;
     if (r.isPlayer) {
-      if (boosting && !this.wasPlayerBoosting) {
+      if (nitroActive && !this.wasPlayerBoosting) {
         soundEngine.playBoost();
+        soundEngine.playEngineRoar(r.spec.id, 0.45);
       }
-      this.wasPlayerBoosting = boosting;
+      this.wasPlayerBoosting = nitroActive;
     }
-    if (boosting) {
+    if (nitroActive) {
       r.nitro = Math.max(0, r.nitro - (32 - (r.isPlayer ? (upg.nitro - 1) * 3 : 0)) * dt);
     } else {
       const regen = r.isPlayer ? 8 + (upg.nitro - 1) * 2.5 : 7;
@@ -1128,17 +1558,17 @@ export class RockRacingEngine {
 
     // Progressive 4-Gear Acceleration Torque Curve + Slope Gravity
     const projBefore = this.track.projectPoint(r.x, r.z);
-    const slopeGravity = -projBefore.sample.ty * 24; // uphill slows slightly, downhill speeds up!
-    const speedRatio = Math.min(1, Math.max(0, forwardVel) / maxSpeed);
+    const slopeGravity = -projBefore.sample.ty * 24;
+    const speedRatio = Math.min(1, Math.max(0, forwardVel) / Math.max(1, maxSpeed));
     const torqueCurve = speedRatio < 0.25 ? 1.18 : speedRatio < 0.6 ? 0.96 : speedRatio < 0.85 ? 0.78 : 0.58;
 
-    const capSpeed = boosting ? maxSpeed * 1.28 : maxSpeed;
+    const capSpeed = miniTurboActive ? maxSpeed * 1.34 : nitroActive ? maxSpeed * 1.28 : maxSpeed;
     let newForward = forwardVel;
     if (!r.airborne && r.repulseTimer <= 0) {
-      if (accelIn > 0) {
-        newForward += (baseAccel * torqueCurve * (boosting ? 1.65 : 1.0) + slopeGravity) * dt;
+      if (accelIn > 0 || miniTurboActive) {
+        const boostMult = miniTurboActive ? 1.85 : nitroActive ? 1.65 : 1.0;
+        newForward += (baseAccel * torqueCurve * boostMult + slopeGravity) * dt;
       } else if (accelIn < 0) {
-        // Braking first, then smooth reverse
         const brakePower = forwardVel > 1 ? baseAccel * 1.7 : baseAccel * 0.68;
         newForward -= brakePower * dt;
       } else {
@@ -1148,11 +1578,39 @@ export class RockRacingEngine {
     }
     newForward = THREE.MathUtils.clamp(newForward, -maxSpeed * 0.36, capSpeed);
 
-    // Banking & Drift Grip
+    // Banking & Drift Grip + Drift-Boost Charge & Slingshot Release
     const isDrifting = !r.airborne && driftHeld && speed > 16 && Math.abs(steerIn) > 0.1;
+    if (isDrifting) {
+      if (r.isPlayer && !r.wasDrifting) {
+        soundEngine.playDriftEntry();
+      }
+      r.driftCharge = Math.min(2.2, r.driftCharge + dt);
+      r.wasDrifting = true;
+    } else if (r.wasDrifting) {
+      if (r.driftCharge >= 0.75 && !r.airborne && r.empSlowTimer <= 0) {
+        const tier = r.driftCharge >= 1.45 ? 2 : 1;
+        r.miniTurboTimer = tier === 2 ? 1.25 : 0.8;
+        const boostSpeed = Math.max(newForward + (tier === 2 ? 18 : 12), maxSpeed * (tier === 2 ? 1.3 : 1.2));
+        newForward = boostSpeed;
+        if (r.isPlayer) {
+          soundEngine.playMiniTurbo(tier);
+          this.shakeIntensity = Math.max(this.shakeIntensity, tier === 2 ? 0.42 : 0.25);
+          this.addStrikePoints(tier === 2 ? 18 : 10);
+          if (tier === 2) {
+            this.cash += 25;
+            this.raceEarnings += 25;
+            this.triggerCallout('SUPER MINI-TURBO! +$25', 'Explosive drift slingshot!', 'cyan');
+          }
+        }
+        this.spawnSparks(r.x - nfx * 1.8, r.y + 0.35, r.z - nfz * 1.8, -nfx * 14, -nfz * 14, 12, 1.1);
+      }
+      r.driftCharge = 0;
+      r.wasDrifting = false;
+    }
+
     const planetSlip = this.planet.id === 'drakonis' ? 0.8 : 1.0;
     const grip = isDrifting
-      ? 2.3
+      ? 2.25
       : (8.6 + (r.isPlayer ? (upg.tires - 1) * 0.75 : 0)) * planetSlip;
     const newLateral = r.airborne ? lateralVel : lateralVel * Math.exp(-grip * dt);
 
@@ -1167,99 +1625,124 @@ export class RockRacingEngine {
     r.x += r.vx * dt;
     r.z += r.vz * dt;
 
-    // Project onto banked 3D track & Arcade Sliding + Bounce Barrier Collision (Zero Sticking)
+    // Project onto banked 3D track & Pro Arcade Wall-Slide + Escape Mechanics
     const proj = this.track.projectPoint(r.x, r.z);
     const maxLat = TRACK_HALF_WIDTH - 1.5;
+    let scrapeIntensity = 0;
     if (Math.abs(proj.lateral) > maxLat) {
       const sign = Math.sign(proj.lateral);
-      // 1. Always eject car hitbox cleanly outside wall collider (+0.05 clearance)
-      const clampedLat = (maxLat - 0.05) * sign;
-      r.x = proj.sample.x + proj.sample.nx * clampedLat;
-      r.z = proj.sample.z + proj.sample.nz * clampedLat;
-
-      // Inward normal pointing away from barrier toward track center
+      // Pure perpendicular penetration push (preserves continuous longitudinal track position)
+      const penetration = Math.abs(proj.lateral) - maxLat;
       const wnx = -proj.sample.nx * sign;
       const wnz = -proj.sample.nz * sign;
       const wtx = proj.sample.tx;
       const wtz = proj.sample.tz;
 
-      // 2. Decompose velocity into wall-normal & tangential components
+      r.x += wnx * penetration;
+      r.z += wnz * penetration;
+
       const vnIntoWall = -(r.vx * wnx + r.vz * wnz);
       const vTangent = r.vx * wtx + r.vz * wtz;
+      const curSpeed = Math.hypot(r.vx, r.vz);
+      const impactRatio = curSpeed > 0.5 ? Math.max(0, vnIntoWall) / curSpeed : 0;
 
-      if (vnIntoWall > 0.25) {
-        const curSpeed = Math.hypot(r.vx, r.vz) || 1;
-        const impactRatio = vnIntoWall / curSpeed; // ~0 glancing scrape, ~1 head-on slam
+      const curFx = Math.sin(r.heading);
+      const curFz = Math.cos(r.heading);
+      const curRx = Math.cos(r.heading);
+      const curRz = -Math.sin(r.heading);
 
-        if (impactRatio < 0.62) {
-          // Glancing Side Scrape -> Smooth Arcade Wall Slide (~85% speed retained)
-          const slideSpeed = vTangent * 0.85;
-          const bounceOut = Math.max(2.4, vnIntoWall * 0.28);
-          r.vx = wtx * slideSpeed + wnx * bounceOut;
-          r.vz = wtz * slideSpeed + wnz * bounceOut;
+      // Positive when driver is turning nose away from barrier toward track interior
+      const turnTowardTrack = curRx * wnx + curRz * wnz;
+      const steerAwayDot = steerIn * revSign * turnTowardTrack;
+      // Positive when car nose points into the barrier
+      const noseIntoWall = -(curFx * wnx + curFz * wnz);
 
-          // Steer car heading smoothly toward slide tangent so nose doesn't snag
-          const travelSign = vTangent >= 0 ? 1 : -1;
+      if (vnIntoWall > 14 && impactRatio >= 0.78 && r.wallHitCooldown <= 0) {
+        // Case 1: High-speed blunt/head-on slam -> single clean rebound + yaw kick + impact SFX
+        const bounceOut = Math.max(7.0, vnIntoWall * 0.42);
+        const keptTang = vTangent * 0.52;
+        r.vx = wtx * keptTang + wnx * bounceOut;
+        r.vz = wtz * keptTang + wnz * bounceOut;
+
+        const fwdTangDot = curFx * wtx + curFz * wtz;
+        const travelSign = Math.abs(vTangent) > 1.5 ? Math.sign(vTangent) : (fwdTangDot >= 0 ? 1 : -1);
+        const slideHeading = Math.atan2(wtx * travelSign, wtz * travelSign);
+        let angleDiff = slideHeading - r.heading;
+        while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+        while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+        r.heading += angleDiff * 0.55;
+        r.bodyTiltVel += -sign * 9.5;
+
+        this.spawnSparks(
+          r.x - wnx * 1.1,
+          r.y + 0.6,
+          r.z - wnz * 1.1,
+          wnx * 15 - r.vx * 0.25,
+          wnz * 15 - r.vz * 0.25,
+          14,
+          1.15,
+        );
+
+        if (r.isPlayer) {
+          soundEngine.playGuardrailHit(Math.min(1, vnIntoWall / 24));
+          this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.65, 0.22 + vnIntoWall / 50));
+        }
+
+        if (vnIntoWall > 16 && r.shieldTimer <= 0) {
+          const wallDmg = Math.min(14, Math.round((vnIntoWall - 14) * 0.35));
+          if (wallDmg > 0) {
+            r.hp = Math.max(1, r.hp - wallDmg);
+            r.rig.updateHpBar(r.hp / r.maxHp);
+            r.damageFlashTimer = 0.22;
+            r.damageFlashRed = true;
+          }
+        }
+        r.wallHitCooldown = 0.45;
+      } else {
+        // Case 2: Smooth Arcade Wall-Slide & Escape (zero ping-pong, zero camera jitter!)
+        const slideFriction = Math.exp(-1.1 * dt);
+        let slideSpeed = vTangent * slideFriction;
+
+        if (steerAwayDot > 0.05) {
+          // Driver is steering away -> assist cleanly off the barrier, never fight steering
+          r.heading += Math.sign(turnTowardTrack || 1) * 1.45 * steerAwayDot * dt;
+        } else if (noseIntoWall > 0.02) {
+          // Nose is angled into the wall -> align smoothly along barrier tangent
+          const fwdTangDot = curFx * wtx + curFz * wtz;
+          const travelSign = Math.abs(vTangent) > 1.2
+            ? Math.sign(vTangent)
+            : (Math.abs(fwdTangDot) >= 0.15 ? Math.sign(fwdTangDot) : 1);
           const slideHeading = Math.atan2(wtx * travelSign, wtz * travelSign);
           let angleDiff = slideHeading - r.heading;
           while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
           while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-          r.heading += angleDiff * 0.25;
+          r.heading += angleDiff * Math.min(1, 5.5 * dt);
+        }
 
-          r.bodyTiltVel += -sign * 4.2;
-          if (vnIntoWall > 2.2) {
+        // Prevent dead-on low-speed wedging if throttle is held straight into barrier
+        if (Math.abs(slideSpeed) < 6 && accelIn > 0.1 && noseIntoWall > 0.1) {
+          const fwdTangDot = curFx * wtx + curFz * wtz;
+          const pushSign = Math.abs(fwdTangDot) >= 0.1 ? Math.sign(fwdTangDot) : 1;
+          slideSpeed += pushSign * 8 * dt;
+        }
+
+        // Clamp inward velocity to 0 and apply tiny non-jerky separation cushion
+        const vnOut = vnIntoWall > 0 ? (noseIntoWall > 0.05 && steerAwayDot <= 0 ? 0.85 : 0.25) : Math.max(0, -vnIntoWall);
+        r.vx = wtx * slideSpeed + wnx * vnOut;
+        r.vz = wtz * slideSpeed + wnz * vnOut;
+
+        if (Math.abs(slideSpeed) > 5 && !r.airborne) {
+          scrapeIntensity = Math.min(1, Math.abs(slideSpeed) / 45);
+          if (Math.random() < 0.65) {
             this.spawnSparks(
-              r.x - wnx * 1.15,
-              r.y + 0.55,
-              r.z - wnz * 1.15,
-              -r.vx * 0.45 + wnx * 12,
-              -r.vz * 0.45 + wnz * 12,
-              6,
-              0.85,
+              r.x - wnx * 1.1,
+              r.y + 0.5,
+              r.z - wnz * 1.1,
+              -wtx * slideSpeed * 0.28 + wnx * 5,
+              -wtz * slideSpeed * 0.28 + wnz * 5,
+              2,
+              0.7,
             );
-            if (r.isPlayer && r.wallHitCooldown <= 0) {
-              soundEngine.playGuardrailHit(Math.min(0.65, vnIntoWall / 24));
-              this.shakeIntensity = Math.max(this.shakeIntensity, 0.14);
-              r.wallHitCooldown = 0.2;
-            }
-          }
-        } else {
-          // Head-On / Heavy Blunt Impact -> Elastic Rebound (~50-60% speed loss + 15-30 deg yaw kick)
-          const bounciness = 0.44;
-          const bounceOut = Math.max(7.5, vnIntoWall * bounciness);
-          const keptTang = vTangent * 0.44;
-          r.vx = wtx * keptTang + wnx * bounceOut;
-          r.vz = wtz * keptTang + wnz * bounceOut;
-
-          // Kick car yaw 15-30 degrees back toward track interior
-          const yawKick = (0.28 + Math.random() * 0.22) * (vTangent >= 0 ? -sign : sign);
-          r.heading += yawKick;
-          r.bodyTiltVel += -sign * 10.5;
-
-          this.spawnSparks(
-            r.x - wnx * 1.15,
-            r.y + 0.65,
-            r.z - wnz * 1.15,
-            wnx * 16 - r.vx * 0.3,
-            wnz * 16 - r.vz * 0.3,
-            14,
-            1.2,
-          );
-
-          if (r.isPlayer) {
-            soundEngine.playGuardrailHit(Math.min(1, vnIntoWall / 22));
-            this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.75, 0.24 + vnIntoWall / 45));
-          }
-
-          if (vnIntoWall > 15 && r.wallHitCooldown <= 0 && r.shieldTimer <= 0) {
-            const wallDmg = Math.min(16, Math.round((vnIntoWall - 13) * 0.38));
-            if (wallDmg > 0) {
-              r.hp = Math.max(1, r.hp - wallDmg);
-              r.rig.updateHpBar(r.hp / r.maxHp);
-              r.damageFlashTimer = 0.22;
-              r.damageFlashRed = true;
-              r.wallHitCooldown = 0.45;
-            }
           }
         }
       }
@@ -1276,21 +1759,43 @@ export class RockRacingEngine {
 
     if (r.y > groundY + 0.25 || r.vy > 0.5) {
       r.airborne = true;
+      r.airTime += dt;
       r.vy -= 30 * dt;
       r.y += r.vy * dt;
       if (r.y <= groundY) {
         r.y = groundY;
-        if (r.vy < -5.5 && r.isPlayer) {
-          soundEngine.playLand(-r.vy);
-          this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
+        const impactVy = -r.vy;
+        if (impactVy > 4.5) {
+          // Suspension compression + underbody sparks!
+          r.suspVelY -= Math.min(8.5, impactVy * 0.42);
+          this.spawnSparks(r.x, groundY + 0.25, r.z, -nfx * 10, -nfz * 10, 12, 0.95);
+          if (r.isPlayer) {
+            soundEngine.playLand(impactVy);
+            this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.65, 0.22 + impactVy * 0.02));
+          }
+        }
+        // Check Perfect 4-Wheel Landing bonus after meaningful jump
+        if (r.airTime > 0.55 && Math.abs(r.airPitchOffset) < 0.22 && r.isPlayer) {
+          const boostSpd = Math.max(speed + 12, maxSpeed * 1.18);
+          r.vx = nfx * boostSpd;
+          r.vz = nfz * boostSpd;
+          r.nitro = Math.min(100, r.nitro + 18);
+          this.cash += 50;
+          this.raceEarnings += 50;
+          this.addStrikePoints(14);
+          this.triggerCallout('PERFECT LANDING! +$50', '+18% Nitro & Speed Surge', 'emerald');
         }
         r.vy = 0;
         r.airborne = false;
+        r.airTime = 0;
+        r.airPitchOffset = 0;
       }
     } else {
       r.y = groundY;
       r.vy = 0;
       r.airborne = false;
+      r.airTime = 0;
+      r.airPitchOffset = THREE.MathUtils.damp(r.airPitchOffset, 0, 12, dt);
     }
 
     // Jump Ramps
@@ -1382,10 +1887,11 @@ export class RockRacingEngine {
         if (pk.kind === 'ammo') {
           r.rockets = Math.min(r.maxRockets, r.rockets + 3);
           r.mines = Math.min(r.maxMines, r.mines + 2);
+          r.empCharge = Math.min(100, r.empCharge + 40);
           if (r.isPlayer) {
             soundEngine.playPickup('ammo');
             this.addStrikePoints(14);
-            this.triggerCallout('WEAPONS RELOADED', '+3 Front · +2 Rear Traps', 'gold');
+            this.triggerCallout('WEAPONS RELOADED', '+3 Rockets · +2 Traps · +40% EMP', 'gold');
           }
         } else if (pk.kind === 'repair') {
           r.hp = Math.min(r.maxHp, r.hp + 45);
@@ -1394,6 +1900,13 @@ export class RockRacingEngine {
             soundEngine.playPickup('repair');
             this.addStrikePoints(14);
             this.triggerCallout('ARMOR RESTORED', '+45 Hull HP', 'emerald');
+          }
+        } else if (pk.kind === 'nitro') {
+          r.nitro = Math.min(100, r.nitro + 55);
+          if (r.isPlayer) {
+            soundEngine.playPickup('nitro');
+            this.addStrikePoints(14);
+            this.triggerCallout('NITRO CELL +55%', 'Afterburners supercharged!', 'cyan');
           }
         } else {
           if (r.isPlayer) {
@@ -1407,6 +1920,34 @@ export class RockRacingEngine {
       }
     }
 
+    // Destructible Explosive Barrels (Ramming)
+    for (let i = 0; i < this.track.destructibles.length; i++) {
+      const d = this.track.destructibles[i];
+      if (d.respawnTimer > 0) continue;
+      if (Math.hypot(r.x - d.x, r.z - d.z) < 2.8 && Math.abs(r.y - d.y) < 2.6) {
+        this.detonateBarrel(d, r.id);
+      }
+    }
+
+    // Timed Thermal Geyser Hazards (Living Track)
+    if (!r.airborne && r.thermalCooldown <= 0 && r.shieldTimer <= 0) {
+      for (let i = 0; i < this.track.timedHazards.length; i++) {
+        const th = this.track.timedHazards[i];
+        if (!th.active) continue;
+        if (Math.hypot(r.x - th.x, r.z - th.z) < 2.75 && Math.abs(r.y - th.y) < 3.0) {
+          r.thermalCooldown = 1.2;
+          r.vy = 8.8;
+          r.airborne = true;
+          this.spawnSparks(r.x, r.y + 0.5, r.z, -nfx * 8, -nfz * 8, 14, 1.1);
+          this.applyDamage(r, 20, 'track_hazard', 0, 0, false);
+          if (r.isPlayer) {
+            this.triggerCallout('THERMAL GEYSER HIT!', 'Time your boost past eruptions!', 'red');
+          }
+          break;
+        }
+      }
+    }
+
     // Lap Progress
     const prevT = r.lastT;
     const currT = proj.t;
@@ -1415,12 +1956,15 @@ export class RockRacingEngine {
       deltaT += 1;
       r.lap += 1;
       if (r.isPlayer && r.lap <= this.planet.laps) {
-        soundEngine.playPickup('lap', r.lap === this.planet.laps);
+        const isFinal = r.lap === this.planet.laps;
+        soundEngine.playPickup('lap', isFinal);
         this.addStrikePoints(22);
         this.triggerCallout(
-          r.lap === this.planet.laps ? 'FINAL LAP!' : `LAP ${r.lap} / ${this.planet.laps}`,
-          undefined,
+          isFinal ? 'FINAL LAP! ALL OUT!' : `LAP ${r.lap} / ${this.planet.laps}`,
+          isFinal ? 'Full throttle to the finish!' : undefined,
           'gold',
+          isFinal ? 'Final lap! Go all out!' : `Lap ${r.lap}!`,
+          isFinal,
         );
       }
       if (r.lap > this.planet.laps) {
@@ -1432,6 +1976,22 @@ export class RockRacingEngine {
     }
     r.lastT = currT;
     r.totalProgress += deltaT;
+
+    // Visual Chassis Suspension (Spring Squat on Accel/Nitro, Nose-Dive on Braking, Compression on Landing)
+    const targetSuspPitch = r.airborne
+      ? r.airPitchOffset
+      : accelIn > 0 || boosting
+      ? boosting
+        ? -0.095
+        : -0.055
+      : accelIn < 0 && forwardVel > 2
+      ? 0.085
+      : 0;
+    r.suspPitchVel += ((targetSuspPitch - r.suspPitch) * 110 - r.suspPitchVel * 13) * dt;
+    r.suspPitch = THREE.MathUtils.clamp(r.suspPitch + r.suspPitchVel * dt, -0.45, 0.45);
+
+    r.suspVelY += (-r.suspY * 145 - r.suspVelY * 12) * dt;
+    r.suspY = THREE.MathUtils.clamp(r.suspY + r.suspVelY * dt, -0.34, 0.24);
 
     // Visual Pitch, Bank Roll, Wheels, Thrusters
     const targetPitch = r.airborne
@@ -1451,8 +2011,11 @@ export class RockRacingEngine {
     r.bodyTiltVel += (-r.bodyTilt * 115 - r.bodyTiltVel * 11) * dt;
     r.bodyTilt = THREE.MathUtils.clamp(r.bodyTilt + r.bodyTiltVel * dt, -0.34, 0.34);
 
-    r.rig.bodyGroup.rotation.x = r.pitch;
+    r.rig.bodyGroup.position.y = r.suspY;
+    r.rig.bodyGroup.rotation.x = r.pitch + r.suspPitch;
     r.rig.bodyGroup.rotation.z = -r.bankRoll + turnLean + r.bodyTilt;
+    const squashScaleY = r.squashTimer > 0 ? 0.56 + (1 - r.squashTimer / 0.45) * 0.44 : 1.0;
+    r.rig.bodyGroup.scale.set(1, squashScaleY, 1);
     r.rig.setDamageFlash(r.damageFlashTimer / 0.22, r.damageFlashRed);
 
     r.steerAngle = THREE.MathUtils.damp(r.steerAngle, steerIn * 0.45, 12, dt);
@@ -1464,9 +2027,25 @@ export class RockRacingEngine {
       w.rotation.x = r.wheelSpin;
     });
 
+    // Exhaust Flame Style (Mini-Turbo -> Drift Tier 2 Red -> Drift Tier 1 Blue -> Nitro)
+    const driftTier = isDrifting && r.driftCharge >= 1.45 ? 2 : isDrifting && r.driftCharge >= 0.45 ? 1 : 0;
+    if (miniTurboActive) {
+      r.rig.setFlameStyle('miniTurbo');
+    } else if (driftTier === 2 && !boosting) {
+      r.rig.setFlameStyle('drift2');
+    } else if (driftTier === 1 && !boosting) {
+      r.rig.setFlameStyle('drift1');
+    } else {
+      r.rig.setFlameStyle('nitro');
+    }
+
+    const showFlames = boosting || driftTier > 0;
     r.rig.nitroFlames.forEach((fl) => {
-      fl.visible = boosting;
-      if (boosting) fl.scale.set(1, 1, 0.8 + Math.random() * 0.65);
+      fl.visible = showFlames;
+      if (showFlames) {
+        const len = boosting ? 0.85 + Math.random() * 0.7 : driftTier === 2 ? 0.65 + Math.random() * 0.35 : 0.42;
+        fl.scale.set(1, 1, len);
+      }
     });
     r.rig.jumpJets.forEach((jet) => {
       jet.visible = r.jumpJetTimer > 0;
@@ -1475,7 +2054,7 @@ export class RockRacingEngine {
     if (boosting && Math.random() < 0.88) {
       const hSin = Math.sin(r.heading);
       const hCos = Math.cos(r.heading);
-      const isPlasma = r.spec.id === 'air_blade';
+      const isPlasma = r.spec.id === 'air_blade' || miniTurboActive;
       const isVerticalStack = r.spec.id === 'battle_trak';
       for (let ei = 0; ei < r.rig.exhaustOffsets.length; ei++) {
         const off = r.rig.exhaustOffsets[ei];
@@ -1491,25 +2070,47 @@ export class RockRacingEngine {
           -hCos * (isVerticalStack ? 4 : 13) + (Math.random() - 0.5) * 2.5,
           0.26 + Math.random() * 0.14,
           isPlasma ? 0.25 : 1.0,
-          isPlasma ? 0.78 : 0.45 + Math.random() * 0.45,
+          isPlasma ? 0.82 : 0.45 + Math.random() * 0.45,
           isPlasma ? 1.0 : 0.12,
         );
       }
     }
 
-    if (isDrifting && Math.random() < 0.78) {
-      const c = this.planet.id === 'drakonis' ? 0.92 : this.planet.id === 'chem_vi' ? 0.85 : 0.7;
+    // Skidmarks & Thick Drift Tire Smoke
+    if (isDrifting) {
+      if (r.skidCooldown <= 0 && r.spec.hoverHeight === 0) {
+        r.skidCooldown = 0.045;
+        this.spawnSkidmarkPair(r, roadSurfaceY, targetPitch, targetBank);
+      }
+      if (Math.random() < 0.86) {
+        const c = this.planet.id === 'drakonis' ? 0.92 : this.planet.id === 'chem_vi' ? 0.85 : 0.72;
+        this.spawnParticle(
+          r.x - nfx * 1.6 + (Math.random() - 0.5) * 1.6,
+          r.y + 0.35,
+          r.z - nfz * 1.6 + (Math.random() - 0.5) * 1.6,
+          -nfx * 4 + (Math.random() - 0.5) * 3.5,
+          2.6 + Math.random() * 2.2,
+          -nfz * 4 + (Math.random() - 0.5) * 3.5,
+          0.52,
+          driftTier === 2 ? 1.0 : c,
+          driftTier === 2 ? 0.55 : c * 0.9,
+          driftTier === 2 ? 0.2 : c * 0.82,
+        );
+      }
+    }
+
+    if (r.empSlowTimer > 0 && Math.random() < 0.55) {
       this.spawnParticle(
-        r.x - nfx * 1.6 + (Math.random() - 0.5) * 1.4,
-        r.y + 0.35,
-        r.z - nfz * 1.6 + (Math.random() - 0.5) * 1.4,
-        -nfx * 4 + (Math.random() - 0.5) * 3,
-        2.5 + Math.random() * 2,
-        -nfz * 4 + (Math.random() - 0.5) * 3,
-        0.45,
-        c,
-        c * 0.88,
-        c * 0.78,
+        r.x + (Math.random() - 0.5) * 1.6,
+        r.y + 0.9,
+        r.z + (Math.random() - 0.5) * 1.6,
+        (Math.random() - 0.5) * 4,
+        3.5 + Math.random() * 3,
+        (Math.random() - 0.5) * 4,
+        0.24,
+        0.2,
+        0.85,
+        1.0,
       );
     }
 
@@ -1537,7 +2138,24 @@ export class RockRacingEngine {
         soundEngine.playGearShift();
       }
       this.lastPlayerGear = gear;
-      soundEngine.updateEngine(true, rpmRatio, boosting, r.airborne, isDrifting);
+      soundEngine.updateEngine(true, rpmRatio, boosting, r.airborne, isDrifting, scrapeIntensity);
+    } else if (player && r.passByCooldown <= 0 && r.respawnTimer <= 0 && player.respawnTimer <= 0) {
+      const dx = r.x - player.x;
+      const dz = r.z - player.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < 121 && distSq > 4) {
+        const relVx = r.vx - player.vx;
+        const relVz = r.vz - player.vz;
+        const relSpeed = Math.hypot(relVx, relVz);
+        if (relSpeed > 15 && speed > 22) {
+          const rightX = Math.cos(player.heading);
+          const rightZ = -Math.sin(player.heading);
+          const dist = Math.sqrt(distSq);
+          const pan = ((dx * rightX + dz * rightZ) / dist) * 0.85;
+          soundEngine.playCarPassBy(r.spec.id, relSpeed, pan);
+          r.passByCooldown = 3.2;
+        }
+      }
     }
   }
 
@@ -1552,13 +2170,95 @@ export class RockRacingEngine {
   private fireFrontWeapon(r: RacerState): void {
     const fwSpec = FRONT_WEAPONS.find((w) => w.id === r.frontWeapon) ?? FRONT_WEAPONS[0];
     const dmgBonus = r.isPlayer ? (this.saveState.upgrades.weapons - 1) * 5 : 0;
+    const player = this.racers[0];
 
-    const angles =
-      fwSpec.id === 'scatter'
-        ? [-0.14, 0, 0.14]
-        : fwSpec.id === 'plasma'
-        ? [-0.02, 0.02]
-        : [0];
+    let soundGain = r.isPlayer ? 1.0 : 0;
+    if (!r.isPlayer && player) {
+      const distToPlayer = Math.hypot(r.x - player.x, r.z - player.z);
+      if (distToPlayer < 48) {
+        soundGain = Math.max(0.22, 0.55 * (1 - distToPlayer / 48));
+      }
+    }
+
+    if (fwSpec.delivery === 'instant_beam') {
+      const angles = fwSpec.spreadAngles;
+      const offsets = fwSpec.lateralOffsets;
+
+      angles.forEach((angOffset, idx) => {
+        const shotHeading = r.heading + angOffset;
+        const fx = Math.sin(shotHeading);
+        const fz = Math.cos(shotHeading);
+        const rx = Math.cos(shotHeading);
+        const rz = -Math.sin(shotHeading);
+        const lat = offsets[idx] ?? 0;
+
+        const sx = r.x + fx * 2.8 + rx * lat;
+        const sy = r.y + 0.95;
+        const sz = r.z + fz * 2.8 + rz * lat;
+        const maxRange = 88;
+
+        let closestDist = maxRange;
+        let hitRacer: RacerState | null = null;
+        let hitBarrel: { x: number; y: number; z: number; mesh: THREE.Group; respawnTimer: number } | null = null;
+
+        for (const other of this.racers) {
+          if (other.id === r.id || other.respawnTimer > 0 || other.shieldTimer > 0) continue;
+          const dx = other.x - sx;
+          const dz = other.z - sz;
+          const forwardProj = dx * fx + dz * fz;
+          if (forwardProj < 0 || forwardProj > closestDist) continue;
+          const perpDist = Math.abs(dx * -fz + dz * fx);
+          if (perpDist < 2.65 && Math.abs(other.y + 0.9 - sy) < 3.2) {
+            closestDist = forwardProj;
+            hitRacer = other;
+            hitBarrel = null;
+          }
+        }
+
+        for (const d of this.track.destructibles) {
+          if (d.respawnTimer > 0) continue;
+          const dx = d.x - sx;
+          const dz = d.z - sz;
+          const forwardProj = dx * fx + dz * fz;
+          if (forwardProj < 0 || forwardProj > closestDist) continue;
+          const perpDist = Math.abs(dx * -fz + dz * fx);
+          if (perpDist < 2.35 && Math.abs(d.y + 0.5 - sy) < 3.0) {
+            closestDist = forwardProj;
+            hitBarrel = d;
+            hitRacer = null;
+          }
+        }
+
+        const ex = sx + fx * closestDist;
+        const ez = sz + fz * closestDist;
+        const ey = hitRacer ? hitRacer.y + 0.95 : hitBarrel ? hitBarrel.y + 0.65 : sy;
+
+        const beamColor = r.isPlayer ? 0x22d3ee : 0x38bdf8;
+        const { group, coreMat, outerMat } = buildLaserBeamMesh(beamColor);
+        group.position.set(sx, sy, sz);
+        group.lookAt(ex, ey, ez);
+        group.scale.set(1.15, 1.15, Math.max(2, Math.hypot(ex - sx, ey - sy, ez - sz)));
+        this.scene.add(group);
+        this.laserBeams.push({ group, coreMat, outerMat, life: 0.22, maxLife: 0.22 });
+
+        if (hitRacer) {
+          this.applyDamage(hitRacer, fwSpec.damage + dmgBonus, r.id, fx * 14, fz * 14, false);
+          this.spawnSparks(ex, ey, ez, -fx * 10, -fz * 10, 14, 1.1);
+        } else if (hitBarrel) {
+          this.detonateBarrel(hitBarrel, r.id);
+        } else {
+          this.spawnSparks(ex, ey, ez, -fx * 6, -fz * 6, 4, 0.6);
+        }
+      });
+
+      if (soundGain > 0) {
+        soundEngine.playWeaponFire(fwSpec.soundKind, soundGain);
+      }
+      return;
+    }
+
+    const angles = fwSpec.spreadAngles;
+    const offsets = fwSpec.lateralOffsets;
 
     angles.forEach((angOffset, idx) => {
       const shotHeading = r.heading + angOffset;
@@ -1567,7 +2267,7 @@ export class RockRacingEngine {
       const rx = Math.cos(shotHeading);
       const rz = -Math.sin(shotHeading);
 
-      const lateralSpread = fwSpec.id === 'plasma' ? (idx === 0 ? -0.7 : 0.7) : 0;
+      const lateralSpread = offsets[idx] ?? 0;
       const mesh = buildProjectileMesh(fwSpec.id);
       const sx = r.x + fx * 2.8 + rx * lateralSpread;
       const sy = r.y + 0.95;
@@ -1589,10 +2289,98 @@ export class RockRacingEngine {
         vz: fz * fwSpec.speed,
         damage: fwSpec.damage + dmgBonus,
         life: 1.6,
+        age: 0,
       });
     });
 
-    if (r.isPlayer) soundEngine.playWeaponFire(fwSpec.id);
+    if (soundGain > 0) {
+      soundEngine.playWeaponFire(fwSpec.soundKind, soundGain);
+    }
+  }
+
+  private fireEmpShockwave(r: RacerState): void {
+    soundEngine.playEmpBlast();
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+
+    const ringGeo = new THREE.RingGeometry(0.6, 1.35, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(ringGeo, mat);
+    mesh.position.set(r.x, r.y + 0.45, r.z);
+    this.scene.add(mesh);
+    this.empWaves.push({ mesh, mat, life: 0.48, maxLife: 0.48 });
+
+    let hits = 0;
+    const radius = 16.5;
+    for (const other of this.racers) {
+      if (other.id === r.id || other.respawnTimer > 0 || other.shieldTimer > 0) continue;
+      const dx = other.x - r.x;
+      const dz = other.z - r.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < radius && Math.abs(other.y - r.y) < 5) {
+        hits++;
+        const nx = dx / (dist || 1);
+        const nz = dz / (dist || 1);
+        other.empSlowTimer = 2.2;
+        other.vx *= 0.55;
+        other.vz *= 0.55;
+        this.applyDamage(other, 20, r.id, nx * 16, nz * 16, false);
+      }
+    }
+
+    // Also detonate nearby explosive barrels!
+    for (const d of this.track.destructibles) {
+      if (d.respawnTimer > 0) continue;
+      if (Math.hypot(d.x - r.x, d.z - r.z) < radius) {
+        this.detonateBarrel(d, r.id);
+      }
+    }
+
+    if (r.isPlayer) {
+      this.triggerCallout(
+        hits > 0 ? `EMP SHOCKWAVE! (${hits} STALLED)` : 'EMP SHOCKWAVE!',
+        hits > 0 ? 'Rivals stunned & knocked off-line!' : 'No targets in 16m blast radius',
+        'cyan',
+        hits > 0 ? 'EMP blast! Rivals stalled!' : undefined,
+      );
+    }
+  }
+
+  private detonateBarrel(d: { x: number; y: number; z: number; mesh: THREE.Group; respawnTimer: number }, attackerId: string): void {
+    d.respawnTimer = 16.0;
+    d.mesh.visible = false;
+    this.spawnExplosion(d.x, d.y + 0.5, d.z, 42, 1.45, 'barrel');
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+    this.triggerSlowMo(0.28, 0.36);
+
+    const blastRadius = 11.5;
+    let blasted = 0;
+    for (const r of this.racers) {
+      if (r.respawnTimer > 0 || r.shieldTimer > 0) continue;
+      const dx = r.x - d.x;
+      const dz = r.z - d.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < blastRadius && Math.abs(r.y - d.y) < 4.5) {
+        const nx = dx / (dist || 1);
+        const nz = dz / (dist || 1);
+        const falloff = 1 - dist / blastRadius;
+        r.vy = Math.max(r.vy, 11.5 * falloff + 4.5);
+        r.airborne = true;
+        this.applyDamage(r, Math.round(32 * (0.45 + falloff * 0.55)), attackerId, nx * 18, nz * 18, true);
+        if (!r.isPlayer) blasted++;
+      }
+    }
+    if (attackerId === 'player' && blasted > 0) {
+      this.cash += 65;
+      this.raceEarnings += 65;
+      this.triggerCallout('BARREL BLAST! +$65', `${blasted} rival${blasted > 1 ? 's' : ''} caught in explosion!`, 'gold');
+    }
   }
 
   private dropRearTrap(r: RacerState): void {
@@ -1637,6 +2425,7 @@ export class RockRacingEngine {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
+      p.age += dt;
 
       if (p.homing) {
         let bestTarget: RacerState | null = null;
@@ -1687,7 +2476,29 @@ export class RockRacingEngine {
       }
       p.mesh.position.set(p.x, p.y, p.z);
 
-      if (Math.random() < 0.72) {
+      // Spiral smoke trail for homing missiles, standard trail for others
+      if (p.kind === 'missile') {
+        const spAng = p.age * 26;
+        const pSpd = Math.hypot(p.vx, p.vz) || 1;
+        const rx = p.vz / pSpd;
+        const rz = -p.vx / pSpd;
+        const off = Math.cos(spAng) * 0.48;
+        const offY = Math.sin(spAng) * 0.48;
+        this.spawnParticle(
+          p.x + rx * off,
+          p.y + offY,
+          p.z + rz * off,
+          rx * off * 2,
+          1.2 + offY * 2,
+          rz * off * 2,
+          0.35,
+          0.95,
+          0.78,
+          0.42,
+        );
+      } else if (Math.random() < 0.72) {
+        const isHostileLaser = p.kind === 'laser' && p.ownerId === 'bounty_chopper';
+        const isEnergy = p.kind === 'plasma' || p.kind === 'laser';
         this.spawnParticle(
           p.x,
           p.y,
@@ -1696,9 +2507,9 @@ export class RockRacingEngine {
           1.4,
           0,
           0.22,
-          p.kind === 'plasma' ? 0.25 : 1.0,
-          p.kind === 'plasma' ? 0.8 : 0.7,
-          p.kind === 'plasma' ? 1.0 : 0.22,
+          isHostileLaser ? 1.0 : isEnergy ? 0.25 : 1.0,
+          isHostileLaser ? 0.25 : isEnergy ? 0.85 : 0.7,
+          isHostileLaser ? 0.38 : isEnergy ? 1.0 : 0.22,
         );
       }
 
@@ -1708,8 +2519,20 @@ export class RockRacingEngine {
         const hitRadius = p.aerial ? 3.3 : 2.8;
         if (Math.hypot(r.x - p.x, r.z - p.z) < hitRadius && Math.abs(r.y + 0.9 - p.y) < 3.0) {
           hit = true;
-          this.applyDamage(r, p.damage, p.ownerId, p.vx * 0.2, p.vz * 0.2, false);
+          this.applyDamage(r, p.damage, p.ownerId, p.vx * 0.2, p.vz * 0.2, p.kind === 'missile');
           break;
+        }
+      }
+
+      // Check collision with destructible explosive barrels
+      if (!hit) {
+        for (const d of this.track.destructibles) {
+          if (d.respawnTimer > 0) continue;
+          if (Math.hypot(d.x - p.x, d.z - p.z) < 2.6 && Math.abs(d.y + 0.9 - p.y) < 2.8) {
+            hit = true;
+            this.detonateBarrel(d, p.ownerId);
+            break;
+          }
         }
       }
 
@@ -1867,7 +2690,8 @@ export class RockRacingEngine {
           ch.shotTimer = 0.36;
           ch.muzzleTimer = 0.1;
           ch.rig.muzzleFlash.visible = true;
-          soundEngine.playChopperCannon();
+          const shotMode: 'laser' | 'rocket' = Math.random() < 0.55 ? 'laser' : 'rocket';
+          soundEngine.playChopperWeapon(shotMode, ch.friendly);
 
           // Slight predictive lead — dodgeable by sharp evasive steering/boost!
           const aimX = target.x + target.vx * 0.15;
@@ -1877,9 +2701,18 @@ export class RockRacingEngine {
           const dy = aimY - (ch.y - 0.4);
           const dz = aimZ - ch.z;
           const len = Math.hypot(dx, dy, dz) || 1;
-          const projSpeed = 76;
+          const projSpeed = shotMode === 'laser' ? 108 : 74;
 
-          const mesh = buildProjectileMesh('scatter');
+          const mesh = buildProjectileMesh(shotMode === 'laser' ? 'laser' : 'scatter');
+          if (shotMode === 'laser') {
+            mesh.scale.setScalar(1.2);
+            if (!ch.friendly && mesh.children[0] instanceof THREE.Mesh) {
+              const mat = mesh.children[0].material;
+              if (mat instanceof THREE.MeshBasicMaterial) {
+                mat.color.setHex(0xf43f5e);
+              }
+            }
+          }
           mesh.position.set(ch.x, ch.y - 0.4, ch.z);
           mesh.lookAt(aimX, aimY, aimZ);
           this.scene.add(mesh);
@@ -1887,7 +2720,7 @@ export class RockRacingEngine {
           this.projectiles.push({
             mesh,
             ownerId: ch.friendly ? 'player' : 'bounty_chopper',
-            kind: 'scatter',
+            kind: shotMode === 'laser' ? 'laser' : 'scatter',
             homing: false,
             aerial: true,
             x: ch.x,
@@ -1898,6 +2731,7 @@ export class RockRacingEngine {
             vz: (dz / len) * projSpeed,
             damage: ch.friendly ? 28 : 18,
             life: 1.5,
+            age: 0,
           });
         }
 
@@ -2020,23 +2854,69 @@ export class RockRacingEngine {
     target.rig.updateHpBar(target.hp / target.maxHp);
 
     if (target.isPlayer || attackerId === 'player') {
-      soundEngine.playArmorHit(heavyLaunch || amount >= 35);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.78);
-      this.hitstopTimer = 0.04;
+      if (target.hp > 0) {
+        soundEngine.playArmorHit(heavyLaunch || amount >= 35);
+      }
+      this.shakeIntensity = Math.max(this.shakeIntensity, target.hp <= 0 ? 0.85 : 0.78);
+      this.hitstopTimer = target.hp <= 0 ? 0.05 : 0.04;
     }
 
     if (target.hp <= 0) {
       target.respawnTimer = 3.2; // significant time penalty on track!
-      this.spawnExplosion(target.x, target.y, target.z, 40, 1.35);
+      this.spawnExplosion(target.x, target.y, target.z, 44, 1.5, 'car');
+      this.triggerSlowMo(0.38, 0.28);
 
       if (attackerId === 'player' && !target.isPlayer) {
         this.takedowns += 1;
-        this.cash += 180;
-        this.raceEarnings += 180;
-        this.addStrikePoints(42);
-        this.triggerCallout(`${target.name.toUpperCase()} WIPED OUT! +$180`, 'Rival delayed 3s', 'gold');
+        const isNemesis = this.nemesisId === target.id;
+        const bounty = isNemesis ? 540 : 180;
+        this.cash += bounty;
+        this.raceEarnings += bounty;
+        this.addStrikePoints(isNemesis ? 60 : 42);
+        if (isNemesis) {
+          this.nemesisId = null;
+          target.rig.setNemesis(false);
+          const pl = this.racers[0];
+          if (pl) pl.nitro = 100;
+          this.triggerCallout(
+            `NEMESIS SLAIN! +$${bounty}`,
+            `${target.name} crushed · 3X Bounty & Full Nitro!`,
+            'gold',
+            `Nemesis eliminated! Triple bounty!`,
+            true,
+          );
+        } else if (!this.firstBloodDone) {
+          this.firstBloodDone = true;
+          this.triggerCallout(
+            `FIRST BLOOD! +$${bounty}`,
+            `${target.name} wiped out!`,
+            'gold',
+            `First blood! ${target.name} wiped out!`,
+            true,
+          );
+        } else {
+          this.triggerCallout(
+            `${target.name.toUpperCase()} WIPED OUT! +$${bounty}`,
+            'Rival delayed 3s',
+            'gold',
+            `${target.name} wiped out!`,
+          );
+        }
       } else if (target.isPlayer) {
-        this.triggerCallout('VEHICLE DESTROYED!', 'Pit drop respawning...', 'red');
+        const attacker = this.racers.find((r) => r.id === attackerId && !r.isPlayer);
+        if (attacker) {
+          this.racers.forEach((r) => r.rig.setNemesis(r.id === attacker.id));
+          this.nemesisId = attacker.id;
+          this.triggerCallout(
+            `NEMESIS: ${attacker.name.toUpperCase()}!`,
+            'Destroy them for 3X Cash & Full Nitro!',
+            'red',
+            `Destroyed by ${attacker.name}! Revenge target marked!`,
+            true,
+          );
+        } else {
+          this.triggerCallout('VEHICLE DESTROYED!', 'Pit drop respawning...', 'red', 'Vehicle destroyed!');
+        }
       }
     } else if (attackerId === 'player' && !target.isPlayer) {
       this.cash += 40;
@@ -2054,10 +2934,39 @@ export class RockRacingEngine {
       for (let j = i + 1; j < this.racers.length; j++) {
         const b = this.racers[j];
         if (b.respawnTimer > 0) continue;
-        if (Math.abs(a.y - b.y) > 2.4) continue;
+
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dist = Math.hypot(dx, dz);
+
+        // Roof-Slam Takedown check when one car lands on top of another!
+        if (dist < 2.95) {
+          const aSlamsB = a.airborne && a.vy < -1.5 && a.y > b.y + 1.05 && a.y < b.y + 3.2;
+          const bSlamsA = b.airborne && b.vy < -1.5 && b.y > a.y + 1.05 && b.y < a.y + 3.2;
+          if (aSlamsB || bSlamsA) {
+            const slammer = aSlamsB ? a : b;
+            const victim = aSlamsB ? b : a;
+            if (victim.ramHitCooldown <= 0 && victim.shieldTimer <= 0) {
+              victim.ramHitCooldown = 0.65;
+              victim.squashTimer = 0.45;
+              victim.spinTimer = 0.45;
+              slammer.vy = 11.5;
+              slammer.vx += Math.sin(slammer.heading) * 10;
+              slammer.vz += Math.cos(slammer.heading) * 10;
+              this.spawnSparks(victim.x, victim.y + 1.2, victim.z, 0, 0, 18, 1.3);
+              this.applyDamage(victim, 30, slammer.id, 0, 0, false);
+              if (slammer.isPlayer) {
+                this.cash += 90;
+                this.raceEarnings += 90;
+                this.addStrikePoints(25);
+                this.triggerCallout('ROOF SLAM! +$90', `Crushed ${victim.name} from above!`, 'gold', 'Roof slam!', true);
+              }
+            }
+            continue;
+          }
+        }
+
+        if (Math.abs(a.y - b.y) > 2.4) continue;
         if (dist < minSep && dist > 0.001) {
           const nx = dx / dist;
           const nz = dz / dist;
@@ -2141,6 +3050,8 @@ export class RockRacingEngine {
   private snapCameraToPlayer(): void {
     const player = this.racers[0];
     if (!player) return;
+    this.camLeadX = 0;
+    this.camLeadZ = 0;
     _camLook.set(player.x, player.y + 1.4, player.z);
     this.camera.position.set(player.x + 38, player.y + 44, player.z + 38);
     const camFloor = this.track.getTerrainHeightAt(this.camera.position.x, this.camera.position.z);
@@ -2268,14 +3179,33 @@ export class RockRacingEngine {
     const player = this.racers[0];
     if (!player) return;
 
-    const speed = Math.hypot(player.vx, player.vz);
-    const leadX = player.vx * 0.26;
-    const leadZ = player.vz * 0.26;
+    // Cinematic Photo-Finish Slow-Mo Orbit Camera
+    if (this.finishCamTimer > 0) {
+      const orbitAng = (2.2 - this.finishCamTimer) * 1.45 + 0.6;
+      const camX = player.x + Math.cos(orbitAng) * 24;
+      const camZ = player.z + Math.sin(orbitAng) * 24;
+      const camY = player.y + 13;
+      _camTarget.set(camX, camY, camZ);
+      _camLook.set(player.x, player.y + 1.2, player.z);
+      this.camera.position.lerp(_camTarget, 1 - Math.exp(-5 * dt));
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 44, 5, dt);
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(_camLook);
+      this.updateOccluders(dt);
+      _sunTarget.set(player.x, player.y, player.z);
+      this.sunLight.position.set(player.x + 55, player.y + 85, player.z + 45);
+      this.sunLight.target.position.copy(_sunTarget);
+      return;
+    }
 
-    _camLook.set(player.x + leadX, player.y + 1.4, player.z + leadZ);
+    const speed = Math.hypot(player.vx, player.vz);
+    this.camLeadX = THREE.MathUtils.damp(this.camLeadX, player.vx * 0.26, 8, dt);
+    this.camLeadZ = THREE.MathUtils.damp(this.camLeadZ, player.vz * 0.26, 8, dt);
+
+    _camLook.set(player.x + this.camLeadX, player.y + 1.4, player.z + this.camLeadZ);
     const speedPull = (speed / 72) * 10;
-    const baseCamX = player.x + leadX + 38 + speedPull;
-    const baseCamZ = player.z + leadZ + 38 + speedPull;
+    const baseCamX = player.x + this.camLeadX + 38 + speedPull;
+    const baseCamZ = player.z + this.camLeadZ + 38 + speedPull;
     const baseCamY = player.y + 44 + speedPull * 0.7;
 
     // Prevent steep terrain ridges from obstructing the camera lens or sightline midpoint
@@ -2298,8 +3228,10 @@ export class RockRacingEngine {
       this.shakeIntensity = 0;
     }
 
-    const targetFov = 34 + (speed / 70) * 5.0 + (player.airborne ? 2.5 : 0);
-    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
+    // Dynamic FOV punch (+12° on Nitro/Mini-Turbo, +4° speed, +3° airborne)
+    const boostFov = player.miniTurboTimer > 0 ? 13 : player.isBoostingNow ? 11 : 0;
+    const targetFov = 34 + (speed / 70) * 4.5 + boostFov + (player.airborne ? 2.5 : 0);
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
     this.camera.updateProjectionMatrix();
     this.camera.lookAt(_camLook);
 
@@ -2308,6 +3240,79 @@ export class RockRacingEngine {
     _sunTarget.set(player.x, player.y, player.z);
     this.sunLight.position.set(player.x + 55, player.y + 85, player.z + 45);
     this.sunLight.target.position.copy(_sunTarget);
+  }
+
+  private updateDebris(dt: number): void {
+    let dirty = false;
+    for (let i = 0; i < MAX_DEBRIS; i++) {
+      const d = this.debrisPool[i];
+      if (!d.active) continue;
+      dirty = true;
+      d.life -= dt;
+      if (d.life <= 0) {
+        d.active = false;
+        this.debrisDummy.position.set(0, -140, 0);
+        this.debrisDummy.updateMatrix();
+        this.debrisMesh.setMatrixAt(i, this.debrisDummy.matrix);
+        continue;
+      }
+      d.vy -= 26 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      d.rx += 7.5 * dt;
+      d.ry += 6.2 * dt;
+      if (d.y < -10) {
+        d.vy = Math.abs(d.vy) * 0.45;
+        d.y = -10;
+      }
+      const sc = Math.min(1, d.life * 2);
+      this.debrisDummy.position.set(d.x, d.y, d.z);
+      this.debrisDummy.rotation.set(d.rx, d.ry, 0);
+      this.debrisDummy.scale.set(sc, sc, sc);
+      this.debrisDummy.updateMatrix();
+      this.debrisMesh.setMatrixAt(i, this.debrisDummy.matrix);
+    }
+    if (dirty) {
+      this.debrisMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private updateEmpWaves(dt: number): void {
+    for (let i = this.empWaves.length - 1; i >= 0; i--) {
+      const w = this.empWaves[i];
+      w.life -= dt;
+      if (w.life <= 0) {
+        this.scene.remove(w.mesh);
+        w.mesh.geometry.dispose();
+        w.mat.dispose();
+        this.empWaves.splice(i, 1);
+        continue;
+      }
+      const t = 1 - w.life / w.maxLife;
+      const s = 1 + t * 14.5;
+      w.mesh.scale.set(s, s, s);
+      w.mat.opacity = (1 - t) * 0.92;
+    }
+  }
+
+  private updateLaserBeams(dt: number): void {
+    for (let i = this.laserBeams.length - 1; i >= 0; i--) {
+      const b = this.laserBeams[i];
+      b.life -= dt;
+      if (b.life <= 0) {
+        this.scene.remove(b.group);
+        b.coreMat.dispose();
+        b.outerMat.dispose();
+        this.laserBeams.splice(i, 1);
+        continue;
+      }
+      const ratio = b.life / b.maxLife;
+      b.coreMat.opacity = ratio * 0.98;
+      b.outerMat.opacity = ratio * 0.68;
+      b.group.scale.x = 0.55 + ratio * 0.75;
+      b.group.scale.y = 0.55 + ratio * 0.75;
+    }
   }
 
   private updateParticles(dt: number): void {
@@ -2369,7 +3374,7 @@ export class RockRacingEngine {
         x: m.x,
         y: m.y,
         isPlayer: r.isPlayer,
-        color: r.isPlayer ? '#facc15' : '#ef4444',
+        color: r.isPlayer ? '#facc15' : r.id === this.nemesisId ? '#ff1e56' : '#ef4444',
       };
     });
 
@@ -2391,16 +3396,20 @@ export class RockRacingEngine {
       maxHp: player.maxHp,
       nitro: Math.round(player.nitro),
       jumpCharge: Math.round(player.jumpCharge),
+      empCharge: Math.round(player.empCharge),
+      driftCharge: Math.min(100, Math.round((player.driftCharge / 1.45) * 100)),
       rockets: player.rockets,
       maxRockets: player.maxRockets,
       mines: player.mines,
       maxMines: player.maxMines,
       frontWeaponName: fwSpec.name,
       rearWeaponName: rwSpec.name,
-      isDrifting: this.keysHeld.has('Space') && speedKmh > 45,
-      isBoosting: this.keysHeld.has('ShiftLeft') && player.nitro > 4,
+      isDrifting: player.wasDrifting && speedKmh > 45,
+      isBoosting: player.isBoostingNow,
+      isMiniTurbo: player.miniTurboTimer > 0,
       isAirborne: player.airborne,
       wrongWay: player.wrongWay,
+      photoFinish: this.finishCamTimer > 0,
       takedowns: this.takedowns,
       strikePoints: Math.round(this.strikePoints),
       chopperReady: this.strikePoints >= 100 && !this.activeChopper,
@@ -2416,6 +3425,7 @@ export class RockRacingEngine {
       standings: sorted.map((r, idx) => ({
         name: r.name,
         isPlayer: r.isPlayer,
+        isNemesis: r.id === this.nemesisId,
         place: idx + 1,
         vehicle: r.spec.name,
         hp: Math.round(r.hp),

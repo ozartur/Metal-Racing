@@ -3,7 +3,7 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'shop' | 'raceFinish';
 export type CarId = 'dirt_devil' | 'marauder' | 'battle_trak' | 'air_blade' | 'havoc_titan';
 export type PlanetId = 'chem_vi' | 'drakonis' | 'new_mojave';
 export type PaintId = 'crimson' | 'cobalt' | 'inferno' | 'toxic' | 'gold';
-export type FrontWeaponId = 'plasma' | 'missile' | 'scatter';
+export type FrontWeaponId = 'plasma' | 'missile' | 'scatter' | 'laser';
 export type RearWeaponId = 'mine' | 'oil' | 'repulsor';
 
 export interface FrontWeaponSpec {
@@ -17,6 +17,10 @@ export interface FrontWeaponSpec {
   cooldown: number;
   homing: boolean;
   pellets: number;
+  delivery: 'projectile' | 'instant_beam';
+  soundKind: 'plasma' | 'missile' | 'scatter' | 'laser';
+  spreadAngles: number[];
+  lateralOffsets: number[];
 }
 
 export const FRONT_WEAPONS: FrontWeaponSpec[] = [
@@ -31,6 +35,10 @@ export const FRONT_WEAPONS: FrontWeaponSpec[] = [
     cooldown: 0.24,
     homing: false,
     pellets: 2,
+    delivery: 'projectile',
+    soundKind: 'plasma',
+    spreadAngles: [-0.02, 0.02],
+    lateralOffsets: [-0.7, 0.7],
   },
   {
     id: 'missile',
@@ -43,6 +51,10 @@ export const FRONT_WEAPONS: FrontWeaponSpec[] = [
     cooldown: 0.45,
     homing: true,
     pellets: 1,
+    delivery: 'projectile',
+    soundKind: 'missile',
+    spreadAngles: [0],
+    lateralOffsets: [0],
   },
   {
     id: 'scatter',
@@ -55,6 +67,26 @@ export const FRONT_WEAPONS: FrontWeaponSpec[] = [
     cooldown: 0.5,
     homing: false,
     pellets: 3,
+    delivery: 'projectile',
+    soundKind: 'scatter',
+    spreadAngles: [-0.14, 0, 0.14],
+    lateralOffsets: [0, 0, 0],
+  },
+  {
+    id: 'laser',
+    name: 'X-90 Ion Laser',
+    description: 'Instantaneous piercing laser beam — zero travel delay & searing armor strike',
+    price: 1850,
+    damage: 38,
+    speed: 220,
+    baseAmmo: 7,
+    cooldown: 0.36,
+    homing: false,
+    pellets: 1,
+    delivery: 'instant_beam',
+    soundKind: 'laser',
+    spreadAngles: [0],
+    lateralOffsets: [0],
   },
 ];
 
@@ -112,13 +144,14 @@ export interface CarSpec {
   turnRate: number;
   maxHp: number;
   hoverHeight: number;
+  defaultFrontWeapon: FrontWeaponId;
 }
 
 export const CAR_CATALOG: CarSpec[] = [
   {
     id: 'dirt_devil',
     name: 'Dune Crusher',
-    tagline: 'Tubular roll-cage off-road buggy with high clearance, mud-lug tires & roof rocket pod',
+    tagline: 'Tubular roll-cage off-road buggy with high clearance, mud-lug tires & twin blasters',
     price: 0,
     baseSpeed: 6,
     baseAccel: 8,
@@ -129,11 +162,12 @@ export const CAR_CATALOG: CarSpec[] = [
     turnRate: 2.9,
     maxHp: 100,
     hoverHeight: 0,
+    defaultFrontWeapon: 'plasma',
   },
   {
     id: 'marauder',
     name: 'V8 Interceptor',
-    tagline: 'Drag-stance muscle interceptor with exposed V8 blower, front scoop & massive rear slicks',
+    tagline: 'Drag-stance muscle interceptor with exposed V8 blower, front scoop & homing missiles',
     price: 600,
     baseSpeed: 8,
     baseAccel: 7,
@@ -144,11 +178,12 @@ export const CAR_CATALOG: CarSpec[] = [
     turnRate: 2.65,
     maxHp: 135,
     hoverHeight: 0,
+    defaultFrontWeapon: 'missile',
   },
   {
     id: 'battle_trak',
     name: 'Iron Rhino',
-    tagline: '6x6 armored tank-pickup with serrated dozer ram, blast plates & twin turret cannons',
+    tagline: '6x6 armored tank-pickup with serrated dozer ram, blast plates & tri-rocket barrage',
     price: 1200,
     baseSpeed: 7,
     baseAccel: 6,
@@ -159,11 +194,12 @@ export const CAR_CATALOG: CarSpec[] = [
     turnRate: 2.5,
     maxHp: 195,
     hoverHeight: 0,
+    defaultFrontWeapon: 'scatter',
   },
   {
     id: 'air_blade',
     name: 'Hover-Viper',
-    tagline: 'Wedge grav-racer with twin front hover-turbines, rear dual tracks & dorsal plasma core',
+    tagline: 'Wedge grav-racer with twin front hover-turbines, rear dual tracks & X-90 ion laser',
     price: 1900,
     baseSpeed: 10,
     baseAccel: 9,
@@ -174,11 +210,12 @@ export const CAR_CATALOG: CarSpec[] = [
     turnRate: 2.95,
     maxHp: 125,
     hoverHeight: 0.42,
+    defaultFrontWeapon: 'laser',
   },
   {
     id: 'havoc_titan',
     name: 'Havoc Titan',
-    tagline: 'Apex twin-turret super-interceptor with active aero splitter & quad plasma exhausts',
+    tagline: 'Apex twin-turret super-interceptor with active aero splitter & tri-rocket salvo',
     price: 3000,
     baseSpeed: 10,
     baseAccel: 10,
@@ -189,6 +226,7 @@ export const CAR_CATALOG: CarSpec[] = [
     turnRate: 3.1,
     maxHp: 175,
     hoverHeight: 0,
+    defaultFrontWeapon: 'scatter',
   },
 ];
 
@@ -360,6 +398,7 @@ export interface AnnouncerCallout {
 export interface StandingRow {
   name: string;
   isPlayer: boolean;
+  isNemesis?: boolean;
   place: number;
   vehicle: string;
   hp: number;
@@ -385,6 +424,8 @@ export interface HudSnapshot {
   maxHp: number;
   nitro: number;
   jumpCharge: number; // 0..100
+  empCharge: number; // 0..100
+  driftCharge: number; // 0..100
   rockets: number;
   maxRockets: number;
   mines: number;
@@ -393,8 +434,10 @@ export interface HudSnapshot {
   rearWeaponName: string;
   isDrifting: boolean;
   isBoosting: boolean;
+  isMiniTurbo: boolean;
   isAirborne: boolean;
   wrongWay: boolean;
+  photoFinish: boolean;
   takedowns: number;
   strikePoints: number;
   chopperReady: boolean;

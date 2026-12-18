@@ -107,6 +107,10 @@ export default function App() {
     maxHp: 100,
     nitro: 100,
     jumpCharge: 100,
+    empCharge: 100,
+    driftCharge: 0,
+    isMiniTurbo: false,
+    photoFinish: false,
     rockets: 8,
     maxRockets: 8,
     mines: 4,
@@ -264,8 +268,18 @@ export default function App() {
 
     setSaveState((prev) => {
       const owned = prev.unlockedCars.includes(carId);
+      const sigWeapon = car.defaultFrontWeapon;
+      const nextFrontWeapons = prev.unlockedFrontWeapons.includes(sigWeapon)
+        ? prev.unlockedFrontWeapons
+        : [...prev.unlockedFrontWeapons, sigWeapon];
+
       if (owned) {
-        const updated: SaveState = { ...prev, selectedCar: carId };
+        const updated: SaveState = {
+          ...prev,
+          selectedCar: carId,
+          selectedFrontWeapon: sigWeapon,
+          unlockedFrontWeapons: nextFrontWeapons,
+        };
         engineRef.current?.syncSaveState(updated);
         return updated;
       }
@@ -275,6 +289,8 @@ export default function App() {
         cash: prev.cash - car.price,
         selectedCar: carId,
         unlockedCars: [...prev.unlockedCars, carId],
+        selectedFrontWeapon: sigWeapon,
+        unlockedFrontWeapons: nextFrontWeapons,
       };
       soundEngine.playPickup();
       engineRef.current?.syncSaveState(updated);
@@ -413,6 +429,7 @@ export default function App() {
           onFire={() => engineRef.current?.triggerFire()}
           onMine={() => engineRef.current?.triggerMine()}
           onJump={() => engineRef.current?.triggerJump()}
+          onEmp={() => engineRef.current?.triggerEmp()}
           onChopper={() => engineRef.current?.triggerChopper()}
         />
       )}

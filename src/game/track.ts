@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   buildCommsTower,
+  buildExplosiveBarrelCluster,
   buildFloodlightTower,
   buildFuelTankComplex,
   buildOverheadTrussArch,
@@ -8,6 +9,7 @@ import {
   buildPowerGenerator,
   buildShoulderProp,
   buildSpectatorGrandstand,
+  buildThermalHazardMesh,
   buildVentilationShaft,
 } from './models';
 import { ProceduralTextures } from './textures';
@@ -64,12 +66,33 @@ export interface OilHazard {
 }
 
 export interface TrackPickup {
-  kind: 'ammo' | 'repair' | 'cash';
+  kind: 'ammo' | 'repair' | 'cash' | 'nitro';
   x: number;
   y: number;
   z: number;
   mesh: THREE.Group;
   respawnTimer: number;
+}
+
+export interface DestructibleBarrel {
+  x: number;
+  y: number;
+  z: number;
+  mesh: THREE.Group;
+  respawnTimer: number;
+}
+
+export interface TimedHazard {
+  x: number;
+  y: number;
+  z: number;
+  cycleOffset: number;
+  active: boolean;
+  warning: boolean;
+  group: THREE.Group;
+  beam: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+  beamMat: THREE.MeshBasicMaterial;
 }
 
 export interface PlanetTrackFeatureLayout {
@@ -78,6 +101,8 @@ export interface PlanetTrackFeatureLayout {
   repulsors: Array<{ t: number; lat: number }>;
   oils: Array<{ t: number; lat: number }>;
   pickups: Array<{ t: number; lat: number; kind: TrackPickup['kind'] }>;
+  barrels: Array<{ t: number; lat: number }>;
+  timedHazards: Array<{ t: number; lat: number; offset: number }>;
   arches: number[];
 }
 
@@ -184,13 +209,29 @@ function getFeatureLayout(planetId: PlanetId): PlanetTrackFeatureLayout {
       ],
       pickups: [
         { t: 0.11, lat: 4.4, kind: 'ammo' },
+        { t: 0.17, lat: -3.8, kind: 'nitro' },
         { t: 0.22, lat: -4.4, kind: 'cash' },
         { t: 0.34, lat: 0, kind: 'repair' },
         { t: 0.45, lat: 4.2, kind: 'ammo' },
+        { t: 0.54, lat: 3.6, kind: 'nitro' },
         { t: 0.61, lat: -4.2, kind: 'cash' },
         { t: 0.74, lat: 0, kind: 'repair' },
         { t: 0.86, lat: 4.0, kind: 'ammo' },
-        { t: 0.94, lat: -4.0, kind: 'cash' },
+        { t: 0.94, lat: -4.0, kind: 'nitro' },
+      ],
+      barrels: [
+        { t: 0.13, lat: 7.4 },
+        { t: 0.27, lat: -7.2 },
+        { t: 0.41, lat: 7.2 },
+        { t: 0.55, lat: -7.4 },
+        { t: 0.69, lat: 7.2 },
+        { t: 0.82, lat: -7.2 },
+        { t: 0.92, lat: 7.4 },
+      ],
+      timedHazards: [
+        { t: 0.29, lat: -1.8, offset: 0.0 },
+        { t: 0.64, lat: 2.2, offset: 2.1 },
+        { t: 0.88, lat: -2.0, offset: 4.2 },
       ],
       arches: [0.23, 0.5, 0.78],
     };
@@ -225,13 +266,29 @@ function getFeatureLayout(planetId: PlanetId): PlanetTrackFeatureLayout {
       ],
       pickups: [
         { t: 0.09, lat: -4.4, kind: 'ammo' },
+        { t: 0.15, lat: 3.6, kind: 'nitro' },
         { t: 0.24, lat: 4.4, kind: 'cash' },
         { t: 0.36, lat: 0, kind: 'repair' },
         { t: 0.52, lat: -4.2, kind: 'ammo' },
+        { t: 0.6, lat: 3.8, kind: 'nitro' },
         { t: 0.65, lat: 4.2, kind: 'cash' },
         { t: 0.79, lat: 0, kind: 'repair' },
         { t: 0.89, lat: 4.0, kind: 'ammo' },
-        { t: 0.95, lat: -4.0, kind: 'cash' },
+        { t: 0.95, lat: -4.0, kind: 'nitro' },
+      ],
+      barrels: [
+        { t: 0.11, lat: -7.2 },
+        { t: 0.22, lat: 7.4 },
+        { t: 0.38, lat: -7.2 },
+        { t: 0.55, lat: 7.2 },
+        { t: 0.71, lat: -7.4 },
+        { t: 0.84, lat: 7.2 },
+        { t: 0.91, lat: -7.2 },
+      ],
+      timedHazards: [
+        { t: 0.26, lat: 2.0, offset: 0.5 },
+        { t: 0.54, lat: -2.2, offset: 2.6 },
+        { t: 0.74, lat: 1.8, offset: 4.5 },
       ],
       arches: [0.19, 0.46, 0.74],
     };
@@ -268,13 +325,30 @@ function getFeatureLayout(planetId: PlanetId): PlanetTrackFeatureLayout {
     ],
     pickups: [
       { t: 0.08, lat: 4.4, kind: 'ammo' },
+      { t: 0.14, lat: -3.8, kind: 'nitro' },
       { t: 0.21, lat: -4.4, kind: 'cash' },
       { t: 0.31, lat: 0, kind: 'repair' },
       { t: 0.41, lat: 4.2, kind: 'ammo' },
+      { t: 0.5, lat: -3.8, kind: 'nitro' },
       { t: 0.56, lat: -4.2, kind: 'cash' },
       { t: 0.66, lat: 0, kind: 'repair' },
       { t: 0.78, lat: 4.0, kind: 'ammo' },
-      { t: 0.92, lat: -4.0, kind: 'cash' },
+      { t: 0.92, lat: -4.0, kind: 'nitro' },
+    ],
+    barrels: [
+      { t: 0.1, lat: 7.2 },
+      { t: 0.25, lat: -7.4 },
+      { t: 0.37, lat: 7.2 },
+      { t: 0.54, lat: -7.2 },
+      { t: 0.65, lat: 7.4 },
+      { t: 0.79, lat: -7.2 },
+      { t: 0.91, lat: 7.2 },
+    ],
+    timedHazards: [
+      { t: 0.18, lat: -2.0, offset: 0.0 },
+      { t: 0.46, lat: 2.0, offset: 1.8 },
+      { t: 0.7, lat: -2.2, offset: 3.4 },
+      { t: 0.86, lat: 2.0, offset: 5.0 },
     ],
     arches: [0.18, 0.5, 0.82],
   };
@@ -339,6 +413,8 @@ export class RaceTrack {
   public repulsorStrips: RepulsorStrip[] = [];
   public hazards: OilHazard[] = [];
   public pickups: TrackPickup[] = [];
+  public destructibles: DestructibleBarrel[] = [];
+  public timedHazards: TimedHazard[] = [];
   public occluders: OccluderProp[] = [];
   public totalLength = 0;
 
@@ -453,6 +529,33 @@ export class RaceTrack {
     // 5. Gently drift high-altitude clouds
     if (this.cloudLayer) {
       this.cloudLayer.rotation.y += dt * 0.012;
+    }
+
+    // 6. Animate Timed Thermal Flame Geysers (Idle -> Warning -> Erupting)
+    const cycleLen = 6.2;
+    for (let i = 0; i < this.timedHazards.length; i++) {
+      const th = this.timedHazards[i];
+      const phase = (elapsed + th.cycleOffset) % cycleLen;
+      th.warning = phase >= 3.2 && phase < 4.6;
+      th.active = phase >= 4.6;
+
+      if (th.active) {
+        th.beam.visible = true;
+        const pulse = 0.88 + Math.sin(elapsed * 28 + i) * 0.16;
+        th.beam.scale.set(pulse, 1, pulse);
+        th.beamMat.opacity = 0.68 + Math.sin(elapsed * 22) * 0.16;
+        th.ringMat.color.setHex(0xff2200);
+        th.ringMat.opacity = 0.95;
+      } else if (th.warning) {
+        th.beam.visible = false;
+        const blink = Math.sin(elapsed * 18) > 0;
+        th.ringMat.color.setHex(blink ? 0xfacc15 : 0xff5500);
+        th.ringMat.opacity = blink ? 0.95 : 0.45;
+      } else {
+        th.beam.visible = false;
+        th.ringMat.color.setHex(0x38bdf8);
+        th.ringMat.opacity = 0.35;
+      }
     }
   }
 
@@ -1398,6 +1501,50 @@ export class RaceTrack {
       this.group.add(mesh);
       this.pickups.push({ kind: pd.kind, x: px, y: py, z: pz, mesh, respawnTimer: 0 });
     });
+
+    // 6. Destructible Explosive Barrel Clusters
+    layout.barrels.forEach((bd) => {
+      const s = this.getSampleAtT(bd.t);
+      const bankY = Math.sin(s.bankAngle) * bd.lat;
+      const bx = s.x + s.nx * bd.lat;
+      const by = s.y + bankY;
+      const bz = s.z + s.nz * bd.lat;
+      const mesh = buildExplosiveBarrelCluster();
+      mesh.position.set(bx, by, bz);
+      mesh.rotation.order = 'YXZ';
+      mesh.rotation.y = Math.atan2(s.tx, s.tz);
+      mesh.rotation.z = -s.bankAngle;
+      this.group.add(mesh);
+      this.destructibles.push({ x: bx, y: by, z: bz, mesh, respawnTimer: 0 });
+    });
+
+    // 7. Timed Thermal Geyser Hazards
+    layout.timedHazards.forEach((hd) => {
+      const s = this.getSampleAtT(hd.t);
+      const bankY = Math.sin(s.bankAngle) * hd.lat;
+      const hx = s.x + s.nx * hd.lat;
+      const hy = s.y + bankY;
+      const hz = s.z + s.nz * hd.lat;
+      const built = buildThermalHazardMesh(planet.accentHex);
+      built.group.position.set(hx, hy + 0.04, hz);
+      built.group.rotation.order = 'YXZ';
+      built.group.rotation.y = Math.atan2(s.tx, s.tz);
+      built.group.rotation.x = -Math.asin(THREE.MathUtils.clamp(s.ty, -0.5, 0.5));
+      built.group.rotation.z = -s.bankAngle;
+      this.group.add(built.group);
+      this.timedHazards.push({
+        x: hx,
+        y: hy,
+        z: hz,
+        cycleOffset: hd.offset,
+        active: false,
+        warning: false,
+        group: built.group,
+        beam: built.beam,
+        ringMat: built.ringMat,
+        beamMat: built.beamMat,
+      });
+    });
   }
 
   private buildDetailedScenery(planet: PlanetConfig, textures: ProceduralTextures): void {
@@ -1633,9 +1780,10 @@ export class RaceTrack {
     lateral: number;
     distSq: number;
   } {
+    const n = this.samples.length;
     let bestIdx = 0;
     let bestDistSq = Infinity;
-    for (let i = 0; i < this.samples.length; i++) {
+    for (let i = 0; i < n; i++) {
       const s = this.samples[i];
       const dx = x - s.x;
       const dz = z - s.z;
@@ -1645,13 +1793,62 @@ export class RaceTrack {
         bestIdx = i;
       }
     }
-    const s = this.samples[bestIdx];
-    const lateral = (x - s.x) * s.nx + (z - s.z) * s.nz;
+
+    const prevIdx = (bestIdx - 1 + n) % n;
+    const nextIdx = (bestIdx + 1) % n;
+
+    const projectOnSeg = (a: TrackSample, b: TrackSample) => {
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const abLenSq = abx * abx + abz * abz || 1;
+      const u = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / abLenSq));
+      const cx = a.x + abx * u;
+      const cz = a.z + abz * u;
+      const d2 = (x - cx) * (x - cx) + (z - cz) * (z - cz);
+      return { a, b, u, cx, cz, d2 };
+    };
+
+    const segPrev = projectOnSeg(this.samples[prevIdx], this.samples[bestIdx]);
+    const segNext = projectOnSeg(this.samples[bestIdx], this.samples[nextIdx]);
+    const chosen = segPrev.d2 <= segNext.d2 ? segPrev : segNext;
+    const { a, b, u, cx, cz, d2 } = chosen;
+
+    let tx = a.tx + (b.tx - a.tx) * u;
+    let ty = a.ty + (b.ty - a.ty) * u;
+    let tz = a.tz + (b.tz - a.tz) * u;
+    const tLen = Math.hypot(tx, ty, tz) || 1;
+    tx /= tLen;
+    ty /= tLen;
+    tz /= tLen;
+
+    let nx = a.nx + (b.nx - a.nx) * u;
+    let nz = a.nz + (b.nz - a.nz) * u;
+    const nLen = Math.hypot(nx, nz) || 1;
+    nx /= nLen;
+    nz /= nLen;
+
+    const bT = b.t < a.t ? b.t + 1 : b.t;
+    const t = (a.t + (bT - a.t) * u) % 1;
+
+    const sample: TrackSample = {
+      t,
+      x: cx,
+      y: a.y + (b.y - a.y) * u,
+      z: cz,
+      tx,
+      ty,
+      tz,
+      nx,
+      nz,
+      bankAngle: a.bankAngle + (b.bankAngle - a.bankAngle) * u,
+    };
+
+    const lateral = (x - cx) * nx + (z - cz) * nz;
     return {
-      t: s.t,
-      sample: s,
+      t,
+      sample,
       lateral,
-      distSq: bestDistSq,
+      distSq: d2,
     };
   }
 
