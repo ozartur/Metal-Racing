@@ -268,6 +268,16 @@ export interface UiLocale {
     victoryLap1Finish: string;
     victoryLap2: string;
     victoryLap3: string;
+    policeChopper: string;
+    policeChopperIntro: string;
+    artilleryIntro: string;
+    threatSiegeMissile: string;
+    threatClusterBarrage: string;
+    threatArtillery: string;
+    threatDrone: string;
+    threatRoadblock: string;
+    keepLeft: string;
+    keepRight: string;
   };
   pause: {
     levelLabel: string;
@@ -613,6 +623,16 @@ const EN_LOCALE: UiLocale = {
     victoryLap1Finish: 'RACE COMPLETE · FINISH CROSSED',
     victoryLap2: 'FULL THROTTLE · CHAMPIONS PACE',
     victoryLap3: 'LIVE TELEMETRY · PODIUM RESULTS',
+    policeChopper: 'POLICE INTERCEPTOR!',
+    policeChopperIntro: 'POLICE INTERCEPTOR CHOPPER — EVADE PURSUIT!',
+    artilleryIntro: 'MOBILE MLRS ARTILLERY DEPLOYED — BRACE FOR IMPACT!',
+    threatSiegeMissile: 'HEAVY SIEGE MISSILE',
+    threatClusterBarrage: 'CARPET CLUSTER STRIKE',
+    threatArtillery: 'MLRS SALVO INBOUND',
+    threatDrone: 'KAMIKAZE DRONE LOCK',
+    threatRoadblock: 'ROADBLOCK AHEAD',
+    keepLeft: 'KEEP LEFT',
+    keepRight: 'KEEP RIGHT',
   },
   pause: {
     levelLabel: 'Level 05 · Tactical Race Pause',
@@ -958,6 +978,16 @@ const UK_LOCALE: UiLocale = {
     victoryLap1Finish: 'ФІНІШ · ЗАЇЗД ЗАВЕРШЕНО',
     victoryLap2: 'ПОВНИЙ ГАЗ · ПЕРЕМОЖНИЙ ХІД',
     victoryLap3: 'ТЕЛЕМЕТРІЯ · ПІДСУМКИ ГОНКИ',
+    policeChopper: 'ПОЛІЦІЯ З ПОВІТРЯ!',
+    policeChopperIntro: 'ПОЛІЦЕЙСЬКИЙ ПЕРЕХОПЛЮВАЧ — ТІКАЙ ВІД ПОГОНІ!',
+    artilleryIntro: 'ГУСЕНИЧНА РСЗВ РОЗГОРТАЄТЬСЯ — ЗАЛП ПО ТРАСІ!',
+    threatSiegeMissile: 'ВАЖКА ФУГАСНА РАКЕТА',
+    threatClusterBarrage: 'КИЛИМОВИЙ РОЗСИП ПОПЕРЕДУ',
+    threatArtillery: 'АРТУДАР РСЗВ ПО ТРАСІ',
+    threatDrone: 'АТАКА ДРОНА-КАМІКАДЗЕ',
+    threatRoadblock: 'БЛОКПОСТ ПОПЕРЕДУ',
+    keepLeft: 'ТРИМАЙСЯ ЛІВОРУЧ',
+    keepRight: 'ТРИМАЙСЯ ПРАВОРУЧ',
   },
   pause: {
     levelLabel: 'Рівень 05 · Тактична пауза гонки',

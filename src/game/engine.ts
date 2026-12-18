@@ -7,12 +7,23 @@ import { getLocale } from './i18n';
 import {
   buildAttackChopper,
   buildCombatCar,
+  buildHeavySiegeMissileMesh,
   buildLaserBeamMesh,
+  buildMlrsArtilleryRig,
+  buildPoliceCruiserPropRig,
   buildProjectileMesh,
+  buildRoadblockBarrierMesh,
+  buildSpikeStripMesh,
+  buildStrikeDroneRig,
+  buildTargetZoneMesh,
   buildTrapMesh,
   ChopperRig,
   CombatCarRig,
+  MlrsRig,
+  RoadblockCarRig,
+  StrikeDroneRig,
 } from './models';
+import { ThreatAttackMode, ThreatDirector } from './threatDirector';
 import { createProceduralTextures, ProceduralTextures } from './textures';
 import { OccluderProp, RaceTrack, TRACK_HALF_WIDTH } from './track';
 import {
@@ -36,6 +47,20 @@ import {
 const _camTarget = new THREE.Vector3();
 const _camLook = new THREE.Vector3();
 const _sunTarget = new THREE.Vector3();
+
+function disposeObject3D(obj: THREE.Object3D): void {
+  obj.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      const m = child as THREE.Mesh;
+      m.geometry?.dispose();
+      if (Array.isArray(m.material)) {
+        m.material.forEach((mat) => mat.dispose());
+      } else {
+        m.material?.dispose();
+      }
+    }
+  });
+}
 
 interface RacerState {
   id: string;
@@ -77,6 +102,7 @@ interface RacerState {
   jumpJetTimer: number;
   empCharge: number;
   empSlowTimer: number;
+  spikeSlowTimer: number;
   rockets: number;
   maxRockets: number;
   mines: number;
@@ -129,6 +155,8 @@ interface Projectile {
 interface ActiveChopper {
   rig: ChopperRig;
   friendly: boolean;
+  isPolice: boolean;
+  attackMode: 'classic' | ThreatAttackMode;
   targetId: string;
   phase: 'approach' | 'orbit' | 'strafe' | 'retreat';
   phaseTimer: number;
@@ -142,6 +170,130 @@ interface ActiveChopper {
   yaw: number;
   retreatDirX: number;
   retreatDirZ: number;
+}
+
+interface TargetZoneRig {
+  group: THREE.Group;
+  outerMat: THREE.MeshBasicMaterial;
+  innerRing: THREE.Mesh;
+  innerMat: THREE.MeshBasicMaterial;
+  fillMat: THREE.MeshBasicMaterial;
+}
+
+interface SiegeMissileStrike {
+  mesh: THREE.Group;
+  targetZone: TargetZoneRig;
+  attackerId: string;
+  isClusterCarrier: boolean;
+  startX: number;
+  startY: number;
+  startZ: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  targetBankAngle: number;
+  targetTx: number;
+  targetTz: number;
+  duration: number;
+  elapsed: number;
+  radius: number;
+  damage: number;
+}
+
+interface ClusterDropHazard {
+  zone: TargetZoneRig;
+  bombMesh: THREE.Group;
+  attackerId: string;
+  x: number;
+  y: number;
+  z: number;
+  startY: number;
+  duration: number;
+  elapsed: number;
+  radius: number;
+  damage: number;
+  beeped: boolean;
+}
+
+interface ActiveArtillery {
+  rig: MlrsRig;
+  attackMode: ThreatAttackMode;
+  aimPos: { x: number; y: number; z: number; tx: number; tz: number; bankAngle: number };
+  x: number;
+  y: number;
+  z: number;
+  phase: 'deploy' | 'aim' | 'cooldown';
+  timer: number;
+  fired: boolean;
+  muzzleFlashTimer: number;
+}
+
+interface ActiveStrikeDrone {
+  rig: StrikeDroneRig;
+  targetId: string;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  phase: 'approach' | 'lock' | 'dive';
+  timer: number;
+  lockX: number;
+  lockY: number;
+  lockZ: number;
+}
+
+interface RoadblockCruiser {
+  rig: RoadblockCarRig;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  angVelY: number;
+  angVelX: number;
+  rotX: number;
+  knocked: boolean;
+}
+
+interface RoadblockBarrier {
+  mesh: THREE.Group;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  knocked: boolean;
+}
+
+interface RoadblockMine {
+  mesh: THREE.Group;
+  x: number;
+  y: number;
+  z: number;
+  triggered: boolean;
+}
+
+interface ActiveRoadblock {
+  cruisers: RoadblockCruiser[];
+  barriers: RoadblockBarrier[];
+  mines: RoadblockMine[];
+  spikeMesh: THREE.Group;
+  spikeX: number;
+  spikeY: number;
+  spikeZ: number;
+  spikeNx: number;
+  spikeNz: number;
+  spikeHalfWidth: number;
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  laneHint: 'left' | 'right';
+  life: number;
 }
 
 interface PlacedTrap {
@@ -221,6 +373,7 @@ export class RockRacingEngine {
   private traps: PlacedTrap[] = [];
   private clusterBombs!: ClusterBombSystem;
   private cinematic!: CinematicDirector;
+  private threatDirector!: ThreatDirector;
 
   private particlePool: Particle[] = [];
   private particleCursor = 0;
@@ -239,6 +392,12 @@ export class RockRacingEngine {
 
   private empWaves: EmpWave[] = [];
   private laserBeams: LaserBeamEffect[] = [];
+
+  private siegeMissiles: SiegeMissileStrike[] = [];
+  private clusterDrops: ClusterDropHazard[] = [];
+  private activeArtillery: ActiveArtillery | null = null;
+  private activeDrone: ActiveStrikeDrone | null = null;
+  private roadblocks: ActiveRoadblock[] = [];
 
   private keysHeld = new Set<string>();
   private fireQueued = false;
@@ -512,6 +671,14 @@ export class RockRacingEngine {
       },
     );
 
+    this.threatDirector = new ThreatDirector(this.cinematic, {
+      spawnCombatHeli: (mode) => this.triggerThreatCombatHeli(mode),
+      spawnPoliceHeli: (mode) => this.triggerThreatPoliceHeli(mode),
+      spawnArtilleryLauncher: (mode) => this.triggerThreatArtillery(mode),
+      spawnDrone: () => this.triggerThreatDrone(),
+      spawnRoadblock: () => this.triggerThreatRoadblock(),
+    });
+
     this.loadPlanetScene(this.planet);
 
     if (!this.isSoftwareGl) {
@@ -663,13 +830,64 @@ export class RockRacingEngine {
   private clearActiveChopper(): void {
     if (this.activeChopper) {
       this.scene.remove(this.activeChopper.rig.root);
+      disposeObject3D(this.activeChopper.rig.root);
       this.activeChopper = null;
     }
     soundEngine.updateChopperAudio(false, 999);
   }
 
+  private clearStage2Threats(): void {
+    this.siegeMissiles.forEach((m) => {
+      this.scene.remove(m.mesh);
+      disposeObject3D(m.mesh);
+      this.scene.remove(m.targetZone.group);
+      disposeObject3D(m.targetZone.group);
+    });
+    this.siegeMissiles = [];
+
+    this.clusterDrops.forEach((c) => {
+      this.scene.remove(c.zone.group);
+      disposeObject3D(c.zone.group);
+      this.scene.remove(c.bombMesh);
+      disposeObject3D(c.bombMesh);
+    });
+    this.clusterDrops = [];
+
+    if (this.activeArtillery) {
+      this.scene.remove(this.activeArtillery.rig.root);
+      disposeObject3D(this.activeArtillery.rig.root);
+      this.activeArtillery = null;
+    }
+
+    if (this.activeDrone) {
+      this.scene.remove(this.activeDrone.rig.root);
+      disposeObject3D(this.activeDrone.rig.root);
+      this.activeDrone = null;
+    }
+
+    this.roadblocks.forEach((rb) => {
+      rb.cruisers.forEach((c) => {
+        this.scene.remove(c.rig.root);
+        disposeObject3D(c.rig.root);
+      });
+      rb.barriers.forEach((b) => {
+        this.scene.remove(b.mesh);
+        disposeObject3D(b.mesh);
+      });
+      rb.mines.forEach((m) => {
+        this.scene.remove(m.mesh);
+        disposeObject3D(m.mesh);
+      });
+      this.scene.remove(rb.spikeMesh);
+      disposeObject3D(rb.spikeMesh);
+    });
+    this.roadblocks = [];
+    this.threatDirector?.reset();
+  }
+
   private clearTrackEntities(): void {
     this.clearActiveChopper();
+    this.clearStage2Threats();
     this.racers.forEach((r) => this.scene.remove(r.rig.root));
     this.racers = [];
     this.projectiles.forEach((p) => this.scene.remove(p.mesh));
@@ -785,6 +1003,7 @@ export class RockRacingEngine {
       jumpJetTimer: 0,
       empCharge: 100,
       empSlowTimer: 0,
+      spikeSlowTimer: 0,
       rockets: pMaxRockets,
       maxRockets: pMaxRockets,
       mines: pMaxMines,
@@ -870,6 +1089,7 @@ export class RockRacingEngine {
         jumpJetTimer: 0,
         empCharge: 100,
         empSlowTimer: 0,
+        spikeSlowTimer: 0,
         rockets: 5,
         maxRockets: 5,
         mines: 4,
@@ -945,6 +1165,7 @@ export class RockRacingEngine {
 
     this.cinematic?.cancel();
     this.clearActiveChopper();
+    this.clearStage2Threats();
     this.projectiles.forEach((p) => this.scene.remove(p.mesh));
     this.projectiles = [];
     this.traps.forEach((t) => this.scene.remove(t.mesh));
@@ -1042,6 +1263,7 @@ export class RockRacingEngine {
       soundEngine.startMenuMusic();
       this.cinematic?.cancel();
       this.clearActiveChopper();
+      this.clearStage2Threats();
       this.resetAllOccluders();
     }
     this.emitHud();
@@ -1353,8 +1575,31 @@ export class RockRacingEngine {
     this.updateTraps(simDt);
     this.clusterBombs.update(simDt, this.racers);
 
-    // Photo-finish slow-mo orbit & fireworks before showing Podium modal
     const player = this.racers[0];
+    const hasOngoingThreat =
+      !!this.activeChopper ||
+      !!this.activeArtillery ||
+      !!this.activeDrone ||
+      this.siegeMissiles.length > 0 ||
+      this.clusterDrops.length > 0 ||
+      this.roadblocks.length > 0;
+    const canTriggerThreat =
+      !!player &&
+      !player.finished &&
+      player.respawnTimer <= 0 &&
+      this.finishCamTimer <= 0 &&
+      !hasOngoingThreat;
+    this.threatDirector.update(simDt, canTriggerThreat);
+    if (!hasOngoingThreat && this.threatDirector.activeThreatType) {
+      this.threatDirector.activeThreatType = null;
+    }
+    this.updateSiegeMissiles(simDt);
+    this.updateClusterDrops(simDt);
+    this.updateArtillery(simDt);
+    this.updateDrone(simDt);
+    this.updateRoadblocks(simDt);
+
+    // Photo-finish slow-mo orbit & fireworks before showing Podium modal
     if (player && !player.finished && this.finishCamTimer <= 0) {
       this.raceElapsedSec += simDt;
     }
@@ -1539,6 +1784,12 @@ export class RockRacingEngine {
     if (r.jumpJetTimer > 0) r.jumpJetTimer -= dt;
     if (r.miniTurboTimer > 0) r.miniTurboTimer -= dt;
     if (r.empSlowTimer > 0) r.empSlowTimer -= dt;
+    if (r.spikeSlowTimer > 0) {
+      r.spikeSlowTimer = Math.max(0, r.spikeSlowTimer - dt);
+      if (!r.airborne && Math.hypot(r.vx, r.vz) > 10 && Math.random() < 0.45) {
+        this.spawnSparks(r.x, r.y + 0.25, r.z, -r.vx * 0.35, -r.vz * 0.35, 3, 0.7);
+      }
+    }
     if (r.squashTimer > 0) r.squashTimer -= dt;
     if (r.skidCooldown > 0) r.skidCooldown -= dt;
     if (r.wallHitCooldown > 0) r.wallHitCooldown -= dt;
@@ -1567,14 +1818,19 @@ export class RockRacingEngine {
     }
 
     const empPenalty = r.empSlowTimer > 0 ? 0.52 : 1.0;
+    const spikeSpeedMult = r.spikeSlowTimer > 0 ? 0.62 : 1.0;
     const maxSpeed =
       (r.isPlayer
         ? r.spec.maxSpeed + (upg.engine - 1) * 3.8
-        : r.spec.maxSpeed * r.aiSkill * 1.03 * rubberFactor) * empPenalty;
+        : r.spec.maxSpeed * r.aiSkill * 1.03 * rubberFactor) *
+      empPenalty *
+      spikeSpeedMult;
     const baseAccel =
       (r.isPlayer
         ? r.spec.accelForce + (upg.engine - 1) * 4.2
-        : r.spec.accelForce * r.aiSkill * rubberFactor) * empPenalty;
+        : r.spec.accelForce * r.aiSkill * rubberFactor) *
+      empPenalty *
+      spikeSpeedMult;
     const turnRate = r.isPlayer
       ? r.spec.turnRate + (upg.tires - 1) * 0.16
       : r.spec.turnRate;
@@ -1820,9 +2076,11 @@ export class RockRacingEngine {
     }
 
     const planetSlip = this.planet.id === 'drakonis' ? 0.8 : 1.0;
-    const grip = isDrifting
-      ? 2.25
-      : (8.6 + (r.isPlayer ? (upg.tires - 1) * 0.75 : 0)) * planetSlip;
+    const spikeGripMult = r.spikeSlowTimer > 0 ? 0.45 : 1.0;
+    const grip =
+      (isDrifting
+        ? 2.25
+        : (8.6 + (r.isPlayer ? (upg.tires - 1) * 0.75 : 0)) * planetSlip) * spikeGripMult;
     const newLateral = r.airborne ? lateralVel : lateralVel * Math.exp(-grip * dt);
 
     if (r.repulseTimer <= 0) {
@@ -2858,9 +3116,69 @@ export class RockRacingEngine {
     }
   }
 
-  private spawnChopper(friendly: boolean, target: RacerState): void {
+  private pickRandomThreatTarget(preferPlayerChance = 0.75): RacerState | null {
+    const player = this.racers[0];
+    if (!player || player.finished) return null;
+    if (Math.random() < preferPlayerChance && player.respawnTimer <= 0) {
+      return player;
+    }
+    const sorted = this.getSortedRacers().filter((r) => !r.isPlayer && r.respawnTimer <= 0);
+    return sorted[0] ?? (player.respawnTimer <= 0 ? player : null);
+  }
+
+  private triggerThreatCombatHeli(attackMode: ThreatAttackMode): void {
+    const target = this.pickRandomThreatTarget(0.8);
+    if (!target || this.activeChopper) return;
+    this.spawnChopper(false, target, false, attackMode);
+    soundEngine.playChopperLock(false);
+    const tHud = getLocale(this.saveState.language).hud;
+    const uk = this.saveState.language === 'uk';
+    this.triggerCallout(
+      attackMode === 'cluster_scatter' ? tHud.threatClusterBarrage : tHud.threatSiegeMissile,
+      uk ? 'Увага на червоні зони на асфальті!' : 'Watch the red drop zones on asphalt!',
+      'red',
+    );
+  }
+
+  private triggerThreatPoliceHeli(attackMode: ThreatAttackMode): void {
+    const target = this.pickRandomThreatTarget(0.82);
+    if (!target || this.activeChopper) return;
+    this.spawnChopper(false, target, true, attackMode);
+    soundEngine.playChopperLock(false);
+    const tHud = getLocale(this.saveState.language).hud;
+    this.triggerCallout(
+      tHud.policeChopper,
+      tHud.policeChopperIntro,
+      'red',
+    );
+  }
+
+  private triggerThreatArtillery(attackMode: ThreatAttackMode): void {
+    const player = this.racers[0];
+    if (!player || player.respawnTimer > 0 || this.activeArtillery) return;
+    this.spawnArtilleryLauncher(player, attackMode);
+  }
+
+  private triggerThreatDrone(): void {
+    const target = this.pickRandomThreatTarget(0.7);
+    if (!target || this.activeDrone) return;
+    this.spawnStrikeDrone(target);
+  }
+
+  private triggerThreatRoadblock(): void {
+    const player = this.racers[0];
+    if (!player || player.respawnTimer > 0 || this.roadblocks.length > 0) return;
+    this.spawnRoadblock(player);
+  }
+
+  private spawnChopper(
+    friendly: boolean,
+    target: RacerState,
+    isPolice = false,
+    attackMode: 'classic' | ThreatAttackMode = 'classic',
+  ): void {
     this.clearActiveChopper();
-    const rig = buildAttackChopper(friendly);
+    const rig = buildAttackChopper(friendly, isPolice);
     const entryAngle = Math.atan2(target.x, target.z) + 0.75;
     const startX = target.x + Math.cos(entryAngle) * 76;
     const startY = target.y + 36;
@@ -2872,11 +3190,13 @@ export class RockRacingEngine {
     this.activeChopper = {
       rig,
       friendly,
+      isPolice,
+      attackMode,
       targetId: target.id,
       phase: 'approach',
       phaseTimer: 1.35,
       orbitAngle: entryAngle,
-      shotsRemaining: 3,
+      shotsRemaining: attackMode === 'classic' ? 3 : 2,
       shotTimer: 0,
       muzzleTimer: 0,
       x: startX,
@@ -2889,7 +3209,11 @@ export class RockRacingEngine {
 
     if (this.phase === 'playing' && this.finishCamTimer <= 0) {
       const tHud = getLocale(this.saveState.language).hud;
-      const caption = friendly ? tHud.alliedChopperIntro : tHud.hostileChopperIntro;
+      const caption = isPolice
+        ? tHud.policeChopperIntro
+        : friendly
+        ? tHud.alliedChopperIntro
+        : tHud.hostileChopperIntro;
       const tone = friendly ? 'amber' : 'red';
       this.chopperCutsceneToggle = !this.chopperCutsceneToggle;
       if (this.chopperCutsceneToggle) {
@@ -2910,7 +3234,7 @@ export class RockRacingEngine {
         this.hostileChopperTimer += dt;
         if (this.hostileChopperTimer >= 8.5) {
           this.hostileChopperSpawned = true;
-          this.spawnChopper(false, player);
+          this.spawnChopper(false, player, false, 'classic');
           soundEngine.playChopperLock(false);
           const uk = this.saveState.language === 'uk';
           this.triggerCallout(
@@ -3010,53 +3334,86 @@ export class RockRacingEngine {
 
         ch.shotTimer -= dt;
         if (ch.shotTimer <= 0 && ch.shotsRemaining > 0) {
+          const isPrimaryStrike =
+            ch.attackMode !== 'classic' && !ch.friendly && ch.shotsRemaining === 2;
           ch.shotsRemaining -= 1;
-          ch.shotTimer = 0.36;
-          ch.muzzleTimer = 0.1;
+          ch.shotTimer = isPrimaryStrike ? 0.52 : 0.36;
+          ch.muzzleTimer = 0.12;
           ch.rig.muzzleFlash.visible = true;
-          const shotMode: 'laser' | 'rocket' = Math.random() < 0.55 ? 'laser' : 'rocket';
-          soundEngine.playChopperWeapon(shotMode, ch.friendly);
 
-          // Slight predictive lead — dodgeable by sharp evasive steering/boost!
-          const aimX = target.x + target.vx * 0.15;
-          const aimY = target.y + 0.7;
-          const aimZ = target.z + target.vz * 0.15;
-          const dx = aimX - ch.x;
-          const dy = aimY - (ch.y - 0.4);
-          const dz = aimZ - ch.z;
-          const len = Math.hypot(dx, dy, dz) || 1;
-          const projSpeed = shotMode === 'laser' ? 108 : 74;
+          if (isPrimaryStrike) {
+            const proj = this.track.projectPoint(target.x, target.z);
+            const leadMeters = ch.attackMode === 'cluster_scatter' ? 34 : 38;
+            const aimT = (proj.t + leadMeters / Math.max(100, this.track.totalLength)) % 1;
+            const aimSample = this.track.getSampleAtT(aimT);
+            const aimLat = THREE.MathUtils.clamp(proj.lateral * 0.55, -TRACK_HALF_WIDTH + 3.2, TRACK_HALF_WIDTH - 3.2);
+            const attackerId = ch.isPolice ? 'police_chopper' : 'bounty_chopper';
 
-          const mesh = buildProjectileMesh(shotMode === 'laser' ? 'laser' : 'scatter');
-          if (shotMode === 'laser') {
-            mesh.scale.setScalar(1.2);
-            if (!ch.friendly && mesh.children[0] instanceof THREE.Mesh) {
-              const mat = mesh.children[0].material;
-              if (mat instanceof THREE.MeshBasicMaterial) {
-                mat.color.setHex(0xf43f5e);
+            soundEngine.playChopperWeapon('rocket', false);
+            if (ch.attackMode === 'cluster_scatter') {
+              this.spawnClusterCarpet(
+                ch.x,
+                ch.y - 0.6,
+                ch.z,
+                aimSample,
+                aimLat,
+                attackerId,
+              );
+            } else {
+              this.spawnSiegeMissile(
+                ch.x,
+                ch.y - 0.6,
+                ch.z,
+                aimSample,
+                aimLat,
+                attackerId,
+              );
+            }
+          } else {
+            const shotMode: 'laser' | 'rocket' = Math.random() < 0.55 ? 'laser' : 'rocket';
+            soundEngine.playChopperWeapon(shotMode, ch.friendly);
+
+            // Slight predictive lead — dodgeable by sharp evasive steering/boost!
+            const aimX = target.x + target.vx * 0.15;
+            const aimY = target.y + 0.7;
+            const aimZ = target.z + target.vz * 0.15;
+            const dx = aimX - ch.x;
+            const dy = aimY - (ch.y - 0.4);
+            const dz = aimZ - ch.z;
+            const len = Math.hypot(dx, dy, dz) || 1;
+            const projSpeed = shotMode === 'laser' ? 108 : 74;
+
+            const mesh = buildProjectileMesh(shotMode === 'laser' ? 'laser' : 'scatter');
+            if (shotMode === 'laser') {
+              mesh.scale.setScalar(1.2);
+              if (!ch.friendly && mesh.children[0] instanceof THREE.Mesh) {
+                const mat = mesh.children[0].material;
+                if (mat instanceof THREE.MeshBasicMaterial) {
+                  mat.color.setHex(ch.isPolice ? 0x3b82f6 : 0xf43f5e);
+                }
               }
             }
-          }
-          mesh.position.set(ch.x, ch.y - 0.4, ch.z);
-          mesh.lookAt(aimX, aimY, aimZ);
-          this.scene.add(mesh);
+            mesh.position.set(ch.x, ch.y - 0.4, ch.z);
+            mesh.lookAt(aimX, aimY, aimZ);
+            this.scene.add(mesh);
 
-          this.projectiles.push({
-            mesh,
-            ownerId: ch.friendly ? 'player' : 'bounty_chopper',
-            kind: shotMode === 'laser' ? 'laser' : 'scatter',
-            homing: false,
-            aerial: true,
-            x: ch.x,
-            y: ch.y - 0.4,
-            z: ch.z,
-            vx: (dx / len) * projSpeed,
-            vy: (dy / len) * projSpeed,
-            vz: (dz / len) * projSpeed,
-            damage: ch.friendly ? 28 : 18,
-            life: 1.5,
-            age: 0,
-          });
+            this.projectiles.push({
+              mesh,
+              ownerId: ch.friendly ? 'player' : ch.isPolice ? 'police_chopper' : 'bounty_chopper',
+              kind: shotMode === 'laser' ? 'laser' : 'scatter',
+              homing: false,
+              aerial: true,
+              x: ch.x,
+              y: ch.y - 0.4,
+              z: ch.z,
+              vx: (dx / len) * projSpeed,
+              vy: (dy / len) * projSpeed,
+              vz: (dz / len) * projSpeed,
+              damage: ch.friendly ? 28 : 16,
+              life: 1.5,
+              age: 0,
+            });
+          }
         }
 
         if (ch.phaseTimer <= 0) {
@@ -3091,8 +3448,889 @@ export class RockRacingEngine {
       ch.rig.laserBeam.scale.set(1, 1, Math.max(2, distToTarget - 2.2));
       ch.rig.laserBeam.lookAt(target.x, target.y + 0.8, target.z);
     }
+
+    if (ch.rig.isPolice) {
+      const strobeRed = Math.sin(this.elapsed * 22) > 0;
+      if (ch.rig.redBeaconMat) {
+        ch.rig.redBeaconMat.color.setHex(strobeRed ? 0xff1e3a : 0x3b0a14);
+      }
+      if (ch.rig.blueBeaconMat) {
+        ch.rig.blueBeaconMat.color.setHex(strobeRed ? 0x0b1f4d : 0x3b82f6);
+      }
+      if (ch.rig.policeLight) {
+        ch.rig.policeLight.color.setHex(strobeRed ? 0xff2244 : 0x3b82f6);
+        ch.rig.policeLight.intensity = ch.phase === 'retreat' ? 4 : 14;
+      }
+      if (ch.rig.searchCone) {
+        ch.rig.searchCone.visible = ch.phase !== 'retreat' && !!target;
+        if (target && ch.rig.searchCone.visible) {
+          const beamDist = Math.hypot(target.x - ch.x, target.y - ch.y, target.z - ch.z);
+          ch.rig.searchCone.scale.set(1, 1, Math.max(3, beamDist));
+          ch.rig.searchCone.lookAt(target.x, target.y + 0.4, target.z);
+        }
+      }
+    }
+
     const distFromPlayer = Math.hypot(ch.x - player.x, ch.z - player.z);
     soundEngine.updateChopperAudio(true, distFromPlayer);
+  }
+
+  private spawnSiegeMissile(
+    startX: number,
+    startY: number,
+    startZ: number,
+    targetSample: { t: number; x: number; y: number; z: number; tx: number; tz: number; nx: number; nz: number; bankAngle: number },
+    lat: number,
+    attackerId: string,
+  ): void {
+    const tx = targetSample.x + targetSample.nx * lat;
+    const ty = targetSample.y + Math.sin(targetSample.bankAngle) * lat;
+    const tz = targetSample.z + targetSample.nz * lat;
+
+    const mesh = buildHeavySiegeMissileMesh(false);
+    mesh.position.set(startX, startY, startZ);
+    this.scene.add(mesh);
+
+    const targetZone = buildTargetZoneMesh(7.2, 0xff2233);
+    targetZone.group.position.set(tx, ty + 0.06, tz);
+    targetZone.group.rotation.y = Math.atan2(targetSample.tx, targetSample.tz);
+    targetZone.group.rotation.z = -targetSample.bankAngle;
+    this.scene.add(targetZone.group);
+
+    soundEngine.playLockOnWarning('missile');
+    this.siegeMissiles.push({
+      mesh,
+      targetZone,
+      attackerId,
+      isClusterCarrier: false,
+      startX,
+      startY,
+      startZ,
+      targetX: tx,
+      targetY: ty,
+      targetZ: tz,
+      targetBankAngle: targetSample.bankAngle,
+      targetTx: targetSample.tx,
+      targetTz: targetSample.tz,
+      duration: 1.48,
+      elapsed: 0,
+      radius: 7.6,
+      damage: 42,
+    });
+  }
+
+  private spawnClusterCarpet(
+    startX: number,
+    startY: number,
+    startZ: number,
+    centerSample: { t: number; x: number; y: number; z: number; tx: number; tz: number; nx: number; nz: number; bankAngle: number },
+    lat: number,
+    attackerId: string,
+  ): void {
+    const cx = centerSample.x + centerSample.nx * lat;
+    const cy = centerSample.y + Math.sin(centerSample.bankAngle) * lat;
+    const cz = centerSample.z + centerSample.nz * lat;
+
+    const mesh = buildHeavySiegeMissileMesh(true);
+    mesh.position.set(startX, startY, startZ);
+    this.scene.add(mesh);
+
+    const targetZone = buildTargetZoneMesh(4.6, 0xf59e0b);
+    targetZone.group.position.set(cx, cy + 0.05, cz);
+    targetZone.group.rotation.y = Math.atan2(centerSample.tx, centerSample.tz);
+    targetZone.group.rotation.z = -centerSample.bankAngle;
+    this.scene.add(targetZone.group);
+
+    soundEngine.playLockOnWarning('missile');
+    this.siegeMissiles.push({
+      mesh,
+      targetZone,
+      attackerId,
+      isClusterCarrier: true,
+      startX,
+      startY,
+      startZ,
+      targetX: cx,
+      targetY: cy + 16.5,
+      targetZ: cz,
+      targetBankAngle: centerSample.bankAngle,
+      targetTx: centerSample.tx,
+      targetTz: centerSample.tz,
+      duration: 0.88,
+      elapsed: 0,
+      radius: 4.6,
+      damage: 26,
+    });
+  }
+
+  private spawnClusterScatterDrops(
+    burstX: number,
+    burstY: number,
+    burstZ: number,
+    attackerId: string,
+  ): void {
+    const baseProj = this.track.projectPoint(burstX, burstZ);
+    const totalLen = Math.max(100, this.track.totalLength);
+    // 7 staggered checkerboard drop points spread along 22..34m ahead
+    const offsets: Array<{ dist: number; lat: number }> = [
+      { dist: -6, lat: -5.4 },
+      { dist: -1, lat: 4.6 },
+      { dist: 4, lat: -1.4 },
+      { dist: 10, lat: 6.2 },
+      { dist: 15, lat: -6.0 },
+      { dist: 21, lat: 1.8 },
+      { dist: 26, lat: -3.2 },
+    ];
+
+    offsets.forEach((slot, idx) => {
+      const sampleT = (((baseProj.t + slot.dist / totalLen) % 1) + 1) % 1;
+      const sample = this.track.getSampleAtT(sampleT);
+      const lat = THREE.MathUtils.clamp(slot.lat, -TRACK_HALF_WIDTH + 2.4, TRACK_HALF_WIDTH - 2.4);
+      const gx = sample.x + sample.nx * lat;
+      const gy = sample.y + Math.sin(sample.bankAngle) * lat;
+      const gz = sample.z + sample.nz * lat;
+
+      const zone = buildTargetZoneMesh(4.2, 0xff2233);
+      zone.group.position.set(gx, gy + 0.06, gz);
+      zone.group.rotation.y = Math.atan2(sample.tx, sample.tz);
+      zone.group.rotation.z = -sample.bankAngle;
+      this.scene.add(zone.group);
+
+      const bombMesh = buildProjectileMesh('scatter');
+      bombMesh.scale.setScalar(1.35);
+      bombMesh.position.set(burstX, burstY, burstZ);
+      this.scene.add(bombMesh);
+
+      this.clusterDrops.push({
+        zone,
+        bombMesh,
+        attackerId,
+        x: gx,
+        y: gy,
+        z: gz,
+        startY: burstY,
+        duration: 1.24 + idx * 0.11, // Guaranteed >= 1.2s danger ring visibility before detonation
+        elapsed: 0,
+        radius: 4.5,
+        damage: 26,
+        beeped: false,
+      });
+    });
+
+    const player = this.racers[0];
+    const dist = player ? Math.hypot(burstX - player.x, burstZ - player.z) : 0;
+    soundEngine.playExplosion(0.85);
+    if (dist < 140) {
+      soundEngine.playBombCountdown(dist);
+    }
+  }
+
+  private updateSiegeMissiles(dt: number): void {
+    const player = this.racers[0];
+    for (let i = this.siegeMissiles.length - 1; i >= 0; i--) {
+      const m = this.siegeMissiles[i];
+      m.elapsed += dt;
+      const p = Math.min(1, m.elapsed / Math.max(0.01, m.duration));
+      const prevP = Math.max(0, (m.elapsed - dt) / Math.max(0.01, m.duration));
+
+      const arcH = m.isClusterCarrier ? 12 : 16;
+      const posAt = (u: number) => ({
+        x: THREE.MathUtils.lerp(m.startX, m.targetX, u),
+        y: THREE.MathUtils.lerp(m.startY, m.targetY, u) + Math.sin(u * Math.PI) * arcH,
+        z: THREE.MathUtils.lerp(m.startZ, m.targetZ, u),
+      });
+
+      const cur = posAt(p);
+      const next = posAt(Math.min(1, p + 0.04));
+      m.mesh.position.set(cur.x, cur.y, cur.z);
+      m.mesh.lookAt(next.x, next.y, next.z);
+
+      // Thick rocket exhaust smoke + ember trail
+      if (Math.random() < 0.85) {
+        const prev = posAt(prevP);
+        this.spawnParticle(
+          cur.x + (Math.random() - 0.5) * 0.4,
+          cur.y + (Math.random() - 0.5) * 0.4,
+          cur.z + (Math.random() - 0.5) * 0.4,
+          (cur.x - prev.x) * -2,
+          1.2 + Math.random() * 2.2,
+          (cur.z - prev.z) * -2,
+          0.55,
+          1.0,
+          m.isClusterCarrier ? 0.72 : 0.48,
+          0.16,
+        );
+      }
+
+      // Pulse & shrink danger ring
+      const shrink = Math.max(0.18, 1 - p * 0.78);
+      m.targetZone.innerRing.scale.setScalar(shrink);
+      const pulse = 0.65 + Math.sin(this.elapsed * 20) * 0.35;
+      m.targetZone.outerMat.opacity = 0.55 + pulse * 0.35;
+      m.targetZone.fillMat.opacity = 0.14 + (1 - shrink) * 0.28;
+
+      if (p >= 1) {
+        if (m.isClusterCarrier) {
+          this.spawnExplosion(cur.x, cur.y, cur.z, 26, 0.95);
+          this.spawnClusterScatterDrops(cur.x, cur.y, cur.z, m.attackerId);
+        } else {
+          this.spawnExplosion(m.targetX, m.targetY + 0.5, m.targetZ, 52, 1.8, 'barrel');
+          const pDist = player ? Math.hypot(m.targetX - player.x, m.targetZ - player.z) : 999;
+          if (pDist < 55) {
+            this.shakeIntensity = Math.max(this.shakeIntensity, pDist < 16 ? 1.1 : 0.65);
+          }
+          if (pDist < 14) {
+            this.triggerSlowMo(0.24, 0.4);
+          }
+
+          for (const r of this.racers) {
+            if (r.respawnTimer > 0 || r.shieldTimer > 0) continue;
+            const dx = r.x - m.targetX;
+            const dz = r.z - m.targetZ;
+            const dist = Math.hypot(dx, dz);
+            if (dist < m.radius && Math.abs(r.y - m.targetY) < 6) {
+              const falloff = 1 - dist / m.radius;
+              const nx = dx / (dist || 1);
+              const nz = dz / (dist || 1);
+              r.vy = Math.max(r.vy, 11.5 * falloff + 4.5);
+              r.airborne = true;
+              this.applyDamage(
+                r,
+                Math.round(m.damage * (0.45 + falloff * 0.55)),
+                m.attackerId,
+                nx * 20 * (0.5 + falloff),
+                nz * 20 * (0.5 + falloff),
+                true,
+              );
+            }
+          }
+        }
+
+        this.scene.remove(m.mesh);
+        disposeObject3D(m.mesh);
+        this.scene.remove(m.targetZone.group);
+        disposeObject3D(m.targetZone.group);
+        this.siegeMissiles.splice(i, 1);
+      }
+    }
+  }
+
+  private updateClusterDrops(dt: number): void {
+    const player = this.racers[0];
+    for (let i = this.clusterDrops.length - 1; i >= 0; i--) {
+      const c = this.clusterDrops[i];
+      c.elapsed += dt;
+      const p = Math.min(1, c.elapsed / Math.max(0.01, c.duration));
+
+      // First half lingers high/spreads out horizontally, second half drops sharply onto asphalt
+      const fallEase = p * p;
+      const curY = THREE.MathUtils.lerp(c.startY, c.y + 0.4, fallEase);
+      const horizLerp = Math.min(1, p * 1.65);
+      const curX = THREE.MathUtils.lerp(c.x + (i % 2 === 0 ? -2.2 : 2.2), c.x, horizLerp);
+      const curZ = THREE.MathUtils.lerp(c.z - 4, c.z, horizLerp);
+
+      c.bombMesh.position.set(curX, curY, curZ);
+      c.bombMesh.rotation.x += dt * 7.5;
+      c.bombMesh.rotation.z += dt * 4.2;
+
+      const shrink = Math.max(0.15, 1 - p * 0.82);
+      c.zone.innerRing.scale.setScalar(shrink);
+      c.zone.outerMat.opacity = 0.6 + Math.sin(this.elapsed * 26 + i) * 0.3;
+      c.zone.fillMat.opacity = 0.16 + p * 0.28;
+
+      if (p >= 1) {
+        this.spawnExplosion(c.x, c.y + 0.4, c.z, 26, 1.15);
+        const pDist = player ? Math.hypot(c.x - player.x, c.z - player.z) : 999;
+        if (pDist < 110) {
+          soundEngine.playClusterSubExplosion(pDist);
+        }
+        if (pDist < 40) {
+          this.shakeIntensity = Math.max(this.shakeIntensity, pDist < 12 ? 0.68 : 0.35);
+        }
+
+        for (const r of this.racers) {
+          if (r.respawnTimer > 0 || r.shieldTimer > 0) continue;
+          const dx = r.x - c.x;
+          const dz = r.z - c.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < c.radius && Math.abs(r.y - c.y) < 5) {
+            const falloff = 1 - dist / c.radius;
+            const nx = dx / (dist || 1);
+            const nz = dz / (dist || 1);
+            r.vy = Math.max(r.vy, 7.5 * falloff + 3.0);
+            r.airborne = true;
+            this.applyDamage(
+              r,
+              Math.round(c.damage * (0.5 + falloff * 0.5)),
+              c.attackerId,
+              nx * 14,
+              nz * 14,
+              true,
+            );
+          }
+        }
+
+        this.scene.remove(c.zone.group);
+        disposeObject3D(c.zone.group);
+        this.scene.remove(c.bombMesh);
+        disposeObject3D(c.bombMesh);
+        this.clusterDrops.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnArtilleryLauncher(player: RacerState, attackMode: ThreatAttackMode): void {
+    const proj = this.track.projectPoint(player.x, player.z);
+    const totalLen = Math.max(100, this.track.totalLength);
+    const artT = (proj.t + 96 / totalLen) % 1;
+    const artSample = this.track.getSampleAtT(artT);
+    const side = Math.random() > 0.5 ? 1 : -1;
+    const lat = side * (TRACK_HALF_WIDTH + 4.8);
+    const ax = artSample.x + artSample.nx * lat;
+    const az = artSample.z + artSample.nz * lat;
+    const ay = Math.max(artSample.y - 0.35, this.track.getTerrainHeightAt(ax, az));
+
+    const aimT = (artT + 46 / totalLen) % 1;
+    const aimSample = this.track.getSampleAtT(aimT);
+
+    const rig = buildMlrsArtilleryRig();
+    rig.root.position.set(ax, ay, az);
+    rig.root.rotation.y = Math.atan2(aimSample.x - ax, aimSample.z - az) * 0.35 + Math.atan2(artSample.tx, artSample.tz) * 0.65;
+    this.scene.add(rig.root);
+
+    this.activeArtillery = {
+      rig,
+      attackMode,
+      aimPos: {
+        x: aimSample.x,
+        y: aimSample.y,
+        z: aimSample.z,
+        tx: aimSample.tx,
+        tz: aimSample.tz,
+        bankAngle: aimSample.bankAngle,
+      },
+      x: ax,
+      y: ay,
+      z: az,
+      phase: 'deploy',
+      timer: 1.65,
+      fired: false,
+      muzzleFlashTimer: 0,
+    };
+
+    const tHud = getLocale(this.saveState.language).hud;
+    this.triggerCallout(
+      tHud.threatArtillery,
+      tHud.artilleryIntro,
+      'red',
+    );
+    soundEngine.playLockOnWarning('missile');
+    if (this.phase === 'playing' && this.finishCamTimer <= 0) {
+      this.cinematic.playArtilleryDeploy(
+        rig.root,
+        new THREE.Vector3(aimSample.x, aimSample.y, aimSample.z),
+        tHud.artilleryIntro,
+      );
+    }
+  }
+
+  private updateArtillery(dt: number): void {
+    const art = this.activeArtillery;
+    if (!art) return;
+
+    if (art.muzzleFlashTimer > 0) {
+      art.muzzleFlashTimer -= dt;
+      if (art.muzzleFlashTimer <= 0) {
+        art.rig.muzzleGlow.visible = false;
+      }
+    }
+
+    const desiredYawWorld = Math.atan2(art.aimPos.x - art.x, art.aimPos.z - art.z);
+    const desiredLocalYaw = desiredYawWorld - art.rig.root.rotation.y;
+    art.rig.turretYaw.rotation.y = THREE.MathUtils.lerp(art.rig.turretYaw.rotation.y, desiredLocalYaw, 1 - Math.exp(-6 * dt));
+    art.rig.podPitch.rotation.x = THREE.MathUtils.lerp(art.rig.podPitch.rotation.x, -0.52, 1 - Math.exp(-4.5 * dt));
+
+    art.timer -= dt;
+    if (art.phase === 'deploy' && art.timer <= 0) {
+      art.phase = 'aim';
+      art.timer = 0.4;
+    } else if (art.phase === 'aim' && art.timer <= 0 && !art.fired) {
+      art.fired = true;
+      art.phase = 'cooldown';
+      art.timer = 3.2;
+      art.muzzleFlashTimer = 0.28;
+      art.rig.muzzleGlow.visible = true;
+
+      const muzzlePos = new THREE.Vector3();
+      art.rig.muzzleGlow.getWorldPosition(muzzlePos);
+      soundEngine.playWeaponFire('missile', 1.0);
+      this.spawnSparks(muzzlePos.x, muzzlePos.y, muzzlePos.z, -art.aimPos.tx * 8, -art.aimPos.tz * 8, 16, 1.1);
+
+      const player = this.racers[0];
+      const aimT = player
+        ? (this.track.projectPoint(player.x, player.z).t + 54 / Math.max(100, this.track.totalLength)) % 1
+        : 0;
+      const sample = player ? this.track.getSampleAtT(aimT) : { ...art.aimPos, t: 0, nx: 1, nz: 0 };
+      const lat = (Math.random() - 0.5) * 8.0;
+
+      if (art.attackMode === 'cluster_scatter') {
+        this.spawnClusterCarpet(muzzlePos.x, muzzlePos.y, muzzlePos.z, sample, lat, 'mlrs_artillery');
+      } else {
+        this.spawnSiegeMissile(muzzlePos.x, muzzlePos.y, muzzlePos.z, sample, lat, 'mlrs_artillery');
+      }
+    } else if (art.phase === 'cooldown' && art.timer <= 0) {
+      this.scene.remove(art.rig.root);
+      disposeObject3D(art.rig.root);
+      this.activeArtillery = null;
+    }
+  }
+
+  private spawnStrikeDrone(target: RacerState): void {
+    const proj = this.track.projectPoint(target.x, target.z);
+    const totalLen = Math.max(100, this.track.totalLength);
+    const spawnT = (proj.t + 52 / totalLen) % 1;
+    const s = this.track.getSampleAtT(spawnT);
+    const lat = THREE.MathUtils.clamp((Math.random() - 0.5) * 10, -8, 8);
+    const sx = s.x + s.nx * lat;
+    const sy = s.y + 18.5;
+    const sz = s.z + s.nz * lat;
+
+    const rig = buildStrikeDroneRig();
+    rig.root.position.set(sx, sy, sz);
+    this.scene.add(rig.root);
+
+    this.activeDrone = {
+      rig,
+      targetId: target.id,
+      x: sx,
+      y: sy,
+      z: sz,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      phase: 'approach',
+      timer: 0.9,
+      lockX: target.x,
+      lockY: target.y + 0.8,
+      lockZ: target.z,
+    };
+
+    soundEngine.playLockOnWarning('chopper');
+    const tHud = getLocale(this.saveState.language).hud;
+    const uk = this.saveState.language === 'uk';
+    this.triggerCallout(
+      tHud.threatDrone,
+      uk ? `Наведення на ${target.name} — ухиляйся вбік або тисни Нітро!` : `Locked on ${target.name} — swerve or boost to dodge!`,
+      'red',
+    );
+  }
+
+  private updateDrone(dt: number): void {
+    const drone = this.activeDrone;
+    if (!drone) return;
+
+    drone.rig.rotors.forEach((rot, idx) => {
+      rot.rotation.y += dt * (idx % 2 === 0 ? 44 : -44);
+    });
+    const ledBlink = Math.sin(this.elapsed * 28) > 0;
+    drone.rig.statusLedMat.color.setHex(ledBlink ? 0xff1e3a : 0xfacc15);
+
+    const target = this.racers.find((r) => r.id === drone.targetId && r.respawnTimer <= 0);
+    drone.timer -= dt;
+
+    if (drone.phase === 'approach') {
+      if (!target) {
+        drone.phase = 'dive';
+        drone.timer = 1.1;
+      } else {
+        const hoverX = target.x + Math.sin(target.heading) * 20;
+        const hoverY = target.y + 11.5;
+        const hoverZ = target.z + Math.cos(target.heading) * 20;
+        const k = 1 - Math.exp(-5.0 * dt);
+        drone.x = THREE.MathUtils.lerp(drone.x, hoverX, k);
+        drone.y = THREE.MathUtils.lerp(drone.y, hoverY, k);
+        drone.z = THREE.MathUtils.lerp(drone.z, hoverZ, k);
+        drone.lockX = target.x;
+        drone.lockY = target.y + 0.8;
+        drone.lockZ = target.z;
+        if (drone.timer <= 0) {
+          drone.phase = 'lock';
+          drone.timer = 0.65;
+          soundEngine.playLockOnWarning('missile');
+        }
+      }
+    } else if (drone.phase === 'lock') {
+      if (target) {
+        // Predictive lock point tracks smoothly until final dive commit
+        drone.lockX = THREE.MathUtils.lerp(drone.lockX, target.x + target.vx * 0.22, 1 - Math.exp(-6.5 * dt));
+        drone.lockY = THREE.MathUtils.lerp(drone.lockY, target.y + 0.7, 1 - Math.exp(-6.5 * dt));
+        drone.lockZ = THREE.MathUtils.lerp(drone.lockZ, target.z + target.vz * 0.22, 1 - Math.exp(-6.5 * dt));
+      }
+      if (drone.timer <= 0) {
+        drone.phase = 'dive';
+        drone.timer = 2.0;
+        const dx = drone.lockX - drone.x;
+        const dy = drone.lockY - drone.y;
+        const dz = drone.lockZ - drone.z;
+        const len = Math.hypot(dx, dy, dz) || 1;
+        const diveSpeed = 76;
+        drone.vx = (dx / len) * diveSpeed;
+        drone.vy = (dy / len) * diveSpeed;
+        drone.vz = (dz / len) * diveSpeed;
+      }
+    } else {
+      // Final dive: weak damped steering at > 16m, commits to ballistic line inside 16m so Nitro / sharp turn dodges!
+      if (target) {
+        const distToTarget = Math.hypot(target.x - drone.x, target.y - drone.y, target.z - drone.z);
+        if (distToTarget > 16 && !target.isBoostingNow) {
+          const dx = target.x - drone.x;
+          const dy = target.y + 0.7 - drone.y;
+          const dz = target.z - drone.z;
+          const len = Math.hypot(dx, dy, dz) || 1;
+          const spd = Math.hypot(drone.vx, drone.vy, drone.vz) || 76;
+          const k = 1 - Math.exp(-2.8 * dt);
+          drone.vx = THREE.MathUtils.lerp(drone.vx, (dx / len) * spd, k);
+          drone.vy = THREE.MathUtils.lerp(drone.vy, (dy / len) * spd, k);
+          drone.vz = THREE.MathUtils.lerp(drone.vz, (dz / len) * spd, k);
+        }
+      }
+      drone.x += drone.vx * dt;
+      drone.y += drone.vy * dt;
+      drone.z += drone.vz * dt;
+      drone.rig.bodyGroup.rotation.x = 0.45;
+    }
+
+    drone.rig.root.position.set(drone.x, drone.y, drone.z);
+    if (drone.phase !== 'dive') {
+      drone.rig.root.lookAt(drone.lockX, drone.lockY, drone.lockZ);
+    } else {
+      drone.rig.root.lookAt(drone.x + drone.vx, drone.y + drone.vy, drone.z + drone.vz);
+    }
+    drone.rig.laserBeam.visible = drone.phase !== 'dive' || ledBlink;
+    if (drone.rig.laserBeam.visible) {
+      const lx = target && drone.phase !== 'dive' ? target.x : drone.lockX;
+      const ly = target && drone.phase !== 'dive' ? target.y + 0.7 : drone.lockY;
+      const lz = target && drone.phase !== 'dive' ? target.z : drone.lockZ;
+      const beamLen = Math.hypot(lx - drone.x, ly - drone.y, lz - drone.z);
+      drone.rig.laserBeam.scale.set(1, 1, Math.max(1.5, beamLen));
+      drone.rig.laserBeam.lookAt(lx, ly, lz);
+    }
+
+    const groundProj = this.track.projectPoint(drone.x, drone.z);
+    const groundY = groundProj.sample.y + Math.sin(groundProj.sample.bankAngle) * THREE.MathUtils.clamp(groundProj.lateral, -TRACK_HALF_WIDTH, TRACK_HALF_WIDTH);
+    let hitCar: RacerState | null = null;
+    for (const r of this.racers) {
+      if (r.respawnTimer > 0) continue;
+      if (Math.hypot(r.x - drone.x, r.z - drone.z) < 2.9 && Math.abs(r.y + 0.8 - drone.y) < 2.4) {
+        hitCar = r;
+        break;
+      }
+    }
+
+    if (hitCar || drone.y <= groundY + 0.45 || drone.timer <= -0.5) {
+      this.spawnExplosion(drone.x, Math.max(groundY + 0.3, drone.y), drone.z, 38, 1.35, 'car');
+      const player = this.racers[0];
+      const pDist = player ? Math.hypot(drone.x - player.x, drone.z - player.z) : 999;
+      if (pDist < 42) {
+        this.shakeIntensity = Math.max(this.shakeIntensity, pDist < 12 ? 0.85 : 0.42);
+      }
+      for (const r of this.racers) {
+        if (r.respawnTimer > 0 || r.shieldTimer > 0) continue;
+        const dx = r.x - drone.x;
+        const dz = r.z - drone.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 5.5 && Math.abs(r.y - drone.y) < 4.0) {
+          const nx = dx / (d || 1);
+          const nz = dz / (d || 1);
+          this.applyDamage(r, Math.round(34 * (1 - (d / 5.5) * 0.45)), 'kamikaze_drone', nx * 16, nz * 16, true);
+        }
+      }
+      this.scene.remove(drone.rig.root);
+      disposeObject3D(drone.rig.root);
+      this.activeDrone = null;
+    }
+  }
+
+  private spawnRoadblock(player: RacerState): void {
+    const proj = this.track.projectPoint(player.x, player.z);
+    const totalLen = Math.max(100, this.track.totalLength);
+    const rbT = (proj.t + 108 / totalLen) % 1;
+    const sample = this.track.getSampleAtT(rbT);
+    const trackYaw = Math.atan2(sample.tx, sample.tz);
+
+    // Block at most 1.5 lanes (-10.2 .. +1.8 on left, OR -1.8 .. +10.2 on right), leaving >= 9m clear lane!
+    const blockSide = Math.random() > 0.5 ? -1 : 1;
+    const laneHint: 'left' | 'right' = blockSide === -1 ? 'right' : 'left';
+
+    const cruisers: RoadblockCruiser[] = [];
+    const cruiserSpecs = [
+      { lat: blockSide * 7.2, distOff: 0, yawOff: blockSide * -0.55 },
+      { lat: blockSide * 2.5, distOff: 4.5, yawOff: blockSide * -0.78 },
+    ];
+    cruiserSpecs.forEach((cs) => {
+      const cx = sample.x + sample.nx * cs.lat + sample.tx * cs.distOff;
+      const cz = sample.z + sample.nz * cs.lat + sample.tz * cs.distOff;
+      const cy = sample.y + Math.sin(sample.bankAngle) * cs.lat;
+      const rig = buildPoliceCruiserPropRig();
+      const yaw = trackYaw + Math.PI * 0.5 + cs.yawOff;
+      rig.root.position.set(cx, cy, cz);
+      rig.root.rotation.y = yaw;
+      rig.root.rotation.z = -sample.bankAngle * 0.5;
+      this.scene.add(rig.root);
+      cruisers.push({
+        rig,
+        x: cx,
+        y: cy,
+        z: cz,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        yaw,
+        angVelY: 0,
+        angVelX: 0,
+        rotX: 0,
+        knocked: false,
+      });
+    });
+
+    const barriers: RoadblockBarrier[] = [];
+    const barrierLats = [blockSide * 9.5, blockSide * 5.0];
+    barrierLats.forEach((bl, idx) => {
+      const bx = sample.x + sample.nx * bl - sample.tx * (3.2 + idx * 0.6);
+      const bz = sample.z + sample.nz * bl - sample.tz * (3.2 + idx * 0.6);
+      const by = sample.y + Math.sin(sample.bankAngle) * bl;
+      const mesh = buildRoadblockBarrierMesh(this.textures);
+      mesh.position.set(bx, by, bz);
+      mesh.rotation.y = trackYaw;
+      mesh.rotation.z = -sample.bankAngle;
+      this.scene.add(mesh);
+      barriers.push({ mesh, x: bx, y: by, z: bz, vx: 0, vy: 0, vz: 0, knocked: false });
+    });
+
+    const mines: RoadblockMine[] = [];
+    [blockSide * 6.4, blockSide * 1.6].forEach((ml, idx) => {
+      const mx = sample.x + sample.nx * ml + sample.tx * (7.2 + idx * 2.0);
+      const mz = sample.z + sample.nz * ml + sample.tz * (7.2 + idx * 2.0);
+      const my = sample.y + Math.sin(sample.bankAngle) * ml;
+      const mesh = buildTrapMesh('mine');
+      mesh.position.set(mx, my + 0.08, mz);
+      this.scene.add(mesh);
+      mines.push({ mesh, x: mx, y: my, z: mz, triggered: false });
+    });
+
+    // Spike strip placed near the edge of the roadblock leaving outer corridor free
+    const spikeLat = blockSide * 0.3;
+    const spikeHalfWidth = 2.8;
+    const spikeX = sample.x + sample.nx * spikeLat - sample.tx * 2.4;
+    const spikeZ = sample.z + sample.nz * spikeLat - sample.tz * 2.4;
+    const spikeY = sample.y + Math.sin(sample.bankAngle) * spikeLat;
+    const spikeMesh = buildSpikeStripMesh(spikeHalfWidth * 2);
+    spikeMesh.position.set(spikeX, spikeY + 0.05, spikeZ);
+    spikeMesh.rotation.y = trackYaw;
+    spikeMesh.rotation.z = -sample.bankAngle;
+    this.scene.add(spikeMesh);
+
+    this.roadblocks.push({
+      cruisers,
+      barriers,
+      mines,
+      spikeMesh,
+      spikeX,
+      spikeY,
+      spikeZ,
+      spikeNx: sample.nx,
+      spikeNz: sample.nz,
+      spikeHalfWidth,
+      centerX: sample.x,
+      centerY: sample.y,
+      centerZ: sample.z,
+      laneHint,
+      life: 24.0,
+    });
+
+    const tHud = getLocale(this.saveState.language).hud;
+    const hintText = laneHint === 'left' ? tHud.keepLeft : tHud.keepRight;
+    this.triggerCallout(
+      tHud.threatRoadblock,
+      hintText,
+      'red',
+    );
+    soundEngine.playLockOnWarning('chopper');
+  }
+
+  private updateRoadblocks(dt: number): void {
+    const strobeRed = Math.sin(this.elapsed * 20) > 0;
+    const player = this.racers[0];
+
+    for (let i = this.roadblocks.length - 1; i >= 0; i--) {
+      const rb = this.roadblocks[i];
+      rb.life -= dt;
+
+      // Update cruisers: lightbar strobes + knockback physics + collisions
+      for (const c of rb.cruisers) {
+        c.rig.redMat.color.setHex(strobeRed ? 0xff1e3a : 0x3b0a14);
+        c.rig.blueMat.color.setHex(strobeRed ? 0x0b1f4d : 0x3b82f6);
+
+        if (c.knocked) {
+          c.vy -= 30 * dt;
+          c.x += c.vx * dt;
+          c.y += c.vy * dt;
+          c.z += c.vz * dt;
+          c.yaw += c.angVelY * dt;
+          c.rotX += c.angVelX * dt;
+          const floorY = this.track.getTerrainHeightAt(c.x, c.z);
+          if (c.y < floorY) {
+            c.y = floorY;
+            c.vy = Math.abs(c.vy) * 0.28;
+            c.vx *= 0.65;
+            c.vz *= 0.65;
+          }
+          c.rig.root.position.set(c.x, c.y, c.z);
+          c.rig.root.rotation.set(c.rotX, c.yaw, 0);
+          continue;
+        }
+
+        for (const r of this.racers) {
+          if (r.respawnTimer > 0 || r.airborne) continue;
+          const dx = c.x - r.x;
+          const dz = c.z - r.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 3.45 && Math.abs(r.y - c.y) < 2.6) {
+            c.knocked = true;
+            const speed = Math.max(22, Math.hypot(r.vx, r.vz));
+            const nx = dx / (dist || 1);
+            const nz = dz / (dist || 1);
+            c.vx = r.vx * 1.15 + nx * 16;
+            c.vy = 7.5 + Math.min(8, speed * 0.14);
+            c.vz = r.vz * 1.15 + nz * 16;
+            c.angVelY = (Math.random() > 0.5 ? 1 : -1) * 5.8;
+            c.angVelX = 2.4;
+
+            soundEngine.playCarCollision(0.95);
+            this.spawnSparks(c.x, c.y + 0.9, c.z, -r.vx * 0.4, -r.vz * 0.4, 22, 1.35);
+
+            const isHeavyRam = r.isBoostingNow || r.spec.id === 'battle_trak';
+            r.vx *= isHeavyRam ? 0.84 : 0.64;
+            r.vz *= isHeavyRam ? 0.84 : 0.64;
+            if (r.shieldTimer <= 0) {
+              this.applyDamage(r, isHeavyRam ? 6 : 14, 'police_roadblock', -nx * 8, -nz * 8, false);
+            }
+            if (r.isPlayer) {
+              this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+              this.cash += 75;
+              this.raceEarnings += 75;
+              const uk = this.saveState.language === 'uk';
+              this.triggerCallout(
+                uk ? 'ТАРАН БЛОКПОСТА! +$75' : 'ROADBLOCK SMASH! +$75',
+                uk ? 'Патруль знесено з траси!' : 'Patrol cruiser sent flying!',
+                'gold',
+              );
+            }
+            break;
+          }
+        }
+      }
+
+      // Barriers
+      for (const b of rb.barriers) {
+        if (b.knocked) {
+          b.vy -= 32 * dt;
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          b.z += b.vz * dt;
+          b.mesh.position.set(b.x, b.y, b.z);
+          b.mesh.rotation.x += dt * 4.5;
+          continue;
+        }
+        for (const r of this.racers) {
+          if (r.respawnTimer > 0 || r.airborne) continue;
+          const dx = b.x - r.x;
+          const dz = b.z - r.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 2.65 && Math.abs(r.y - b.y) < 2.2) {
+            b.knocked = true;
+            b.vx = r.vx * 1.1;
+            b.vy = 8.0;
+            b.vz = r.vz * 1.1;
+            soundEngine.playCarCollision(0.75);
+            this.spawnSparks(b.x, b.y + 0.6, b.z, 0, 0, 14, 1.1);
+            r.vx *= 0.72;
+            r.vz *= 0.72;
+            if (r.shieldTimer <= 0) {
+              this.applyDamage(r, 12, 'roadblock_barrier', 0, 0, false);
+            }
+            break;
+          }
+        }
+      }
+
+      // Roadblock mines
+      for (const m of rb.mines) {
+        if (m.triggered) continue;
+        for (const r of this.racers) {
+          if (r.respawnTimer > 0 || r.airborne || r.shieldTimer > 0) continue;
+          if (Math.hypot(r.x - m.x, r.z - m.z) < 2.55 && Math.abs(r.y - m.y) < 2.4) {
+            m.triggered = true;
+            m.mesh.visible = false;
+            this.spawnExplosion(m.x, m.y + 0.4, m.z, 26, 1.1);
+            r.vy = 10.5;
+            r.airborne = true;
+            this.applyDamage(r, 28, 'roadblock_mine', 0, 0, true);
+            break;
+          }
+        }
+      }
+
+      // Spike strip
+      for (const r of this.racers) {
+        if (r.respawnTimer > 0 || r.airborne || r.spikeSlowTimer > 2.2) continue;
+        const dx = r.x - rb.spikeX;
+        const dz = r.z - rb.spikeZ;
+        const alongStrip = Math.abs(dx * rb.spikeNx + dz * rb.spikeNz);
+        const acrossStrip = Math.abs(dx * -rb.spikeNz + dz * rb.spikeNx);
+        if (alongStrip < rb.spikeHalfWidth + 0.6 && acrossStrip < 1.35 && Math.abs(r.y - rb.spikeY) < 2.0) {
+          r.spikeSlowTimer = 2.6;
+          soundEngine.playTrapDrop();
+          this.spawnSparks(r.x, r.y + 0.2, r.z, -r.vx * 0.4, -r.vz * 0.4, 16, 1.1);
+          if (r.isPlayer) {
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
+            const uk = this.saveState.language === 'uk';
+            this.triggerCallout(
+              uk ? 'ШИПИ НА ТРАСІ!' : 'SPIKE STRIP HIT!',
+              uk ? 'Швидкість і зчеплення тимчасово знижено' : 'Speed & grip temporarily reduced',
+              'red',
+            );
+          }
+        }
+      }
+
+      // Despawn when expired or player has cleanly cleared the roadblock by >120m
+      const distSqFromPlayer = player
+        ? (rb.centerX - player.x) ** 2 + (rb.centerZ - player.z) ** 2
+        : 0;
+      const behindPlayer =
+        player &&
+        distSqFromPlayer > 110 * 110 &&
+        rb.life < 20.0;
+
+      if (rb.life <= 0 || behindPlayer) {
+        rb.cruisers.forEach((c) => {
+          this.scene.remove(c.rig.root);
+          disposeObject3D(c.rig.root);
+        });
+        rb.barriers.forEach((b) => {
+          this.scene.remove(b.mesh);
+          disposeObject3D(b.mesh);
+        });
+        rb.mines.forEach((m) => {
+          this.scene.remove(m.mesh);
+          disposeObject3D(m.mesh);
+        });
+        this.scene.remove(rb.spikeMesh);
+        disposeObject3D(rb.spikeMesh);
+        this.roadblocks.splice(i, 1);
+      }
+    }
   }
 
   private updateTraps(dt: number): void {
@@ -3748,6 +4986,52 @@ export class RockRacingEngine {
       };
     }
 
+    let threatAlert: HudSnapshot['threatAlert'] = null;
+    if (player.respawnTimer <= 0) {
+      if (this.activeDrone) {
+        threatAlert = {
+          kind: 'drone',
+          dist: Math.round(Math.hypot(this.activeDrone.x - player.x, this.activeDrone.z - player.z)),
+        };
+      } else if (this.clusterDrops.length > 0) {
+        let bestDist = Infinity;
+        for (const c of this.clusterDrops) {
+          const d = Math.hypot(c.x - player.x, c.z - player.z);
+          if (d < bestDist) bestDist = d;
+        }
+        threatAlert = { kind: 'cluster_barrage', dist: Math.round(bestDist) };
+      } else if (this.siegeMissiles.length > 0) {
+        let bestDist = Infinity;
+        for (const m of this.siegeMissiles) {
+          const d = Math.hypot(m.targetX - player.x, m.targetZ - player.z);
+          if (d < bestDist) bestDist = d;
+        }
+        threatAlert = { kind: 'siege_missile', dist: Math.round(bestDist) };
+      } else if (this.activeArtillery && this.activeArtillery.phase !== 'cooldown') {
+        threatAlert = {
+          kind: 'artillery',
+          dist: Math.round(Math.hypot(this.activeArtillery.x - player.x, this.activeArtillery.z - player.z)),
+        };
+      } else if (this.roadblocks.length > 0) {
+        let nearestRb: ActiveRoadblock | null = null;
+        let bestDist = 165;
+        for (const rb of this.roadblocks) {
+          const d = Math.hypot(rb.centerX - player.x, rb.centerZ - player.z);
+          if (d < bestDist) {
+            bestDist = d;
+            nearestRb = rb;
+          }
+        }
+        if (nearestRb) {
+          threatAlert = {
+            kind: 'roadblock',
+            dist: Math.round(bestDist),
+            laneHint: nearestRb.laneHint,
+          };
+        }
+      }
+    }
+
     this.onHudUpdate({
       phase: this.phase,
       planetId: this.planet.id,
@@ -3787,7 +5071,9 @@ export class RockRacingEngine {
       strikePoints: Math.round(this.strikePoints),
       chopperReady: this.strikePoints >= 100 && !this.activeChopper,
       chopperActive: this.activeChopper
-        ? this.activeChopper.friendly
+        ? this.activeChopper.isPolice
+          ? 'police'
+          : this.activeChopper.friendly
           ? 'allied'
           : 'hostile'
         : 'none',
@@ -3796,6 +5082,7 @@ export class RockRacingEngine {
       minimapDots: dots,
       callout: this.callout,
       bombAlert,
+      threatAlert,
       cinematic: {
         active: this.cinematic.showLetterbox,
         mode: this.cinematic.mode,

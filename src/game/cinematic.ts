@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type CinematicMode = 'threat_intro' | 'threat_chase' | 'wrecked' | 'victory';
+export type CinematicMode = 'threat_intro' | 'threat_chase' | 'wrecked' | 'victory' | 'artillery_deploy';
 export type CinematicTone = 'amber' | 'red' | 'cyan';
 
 export interface CinematicTargetCar {
@@ -34,6 +34,7 @@ export class CinematicDirector {
   private getThreatAimTarget: (() => CinematicTargetCar | null) | null = null;
   private wreckPos = new THREE.Vector3();
   private wreckOrbitStart = 0;
+  private artilleryRoadDir = new THREE.Vector3(0, 0, 1);
   private victoryCaptions: [string, string, string] = ['', '', ''];
   private victoryCutIdx = -1;
   private onComplete: (() => void) | null = null;
@@ -134,6 +135,33 @@ export class CinematicDirector {
     this.onStateChange?.();
   }
 
+  public playArtilleryDeploy(
+    artilleryMesh: THREE.Object3D,
+    roadAimPos: THREE.Vector3,
+    caption: string,
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = true;
+    this.mode = 'artillery_deploy';
+    this.threatObject = artilleryMesh;
+    this.getThreatAimTarget = null;
+    artilleryMesh.getWorldPosition(_threatPos);
+    this.artilleryRoadDir.subVectors(roadAimPos, _threatPos);
+    if (this.artilleryRoadDir.lengthSq() < 0.01) {
+      this.artilleryRoadDir.set(0, 0, 1);
+    }
+    this.artilleryRoadDir.y = 0;
+    this.artilleryRoadDir.normalize();
+    this.caption = caption;
+    this.tone = 'amber';
+    this.timer = 1.65;
+    this.duration = 1.65;
+    this.timeScale = 0.42;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
   public cancel(): void {
     if (!this.isActive) return;
     this.isActive = false;
@@ -212,6 +240,24 @@ export class CinematicDirector {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 45, 7, rawDt);
       this.camera.updateProjectionMatrix();
       this.camera.lookAt(this.wreckPos.x, this.wreckPos.y + 0.9, this.wreckPos.z);
+    } else if (this.mode === 'artillery_deploy' && this.threatObject) {
+      this.threatObject.getWorldPosition(_threatPos);
+      _sideVec.set(-this.artilleryRoadDir.z, 0, this.artilleryRoadDir.x).normalize();
+      const sweep = (progress - 0.5) * 4.5;
+      _desiredCam
+        .copy(_threatPos)
+        .addScaledVector(this.artilleryRoadDir, -8.5)
+        .addScaledVector(_sideVec, 6.8 + sweep)
+        .add(new THREE.Vector3(0, 3.8 + progress * 1.4, 0));
+      const floorY = this.getTerrainHeight(_desiredCam.x, _desiredCam.z);
+      if (_desiredCam.y < floorY + 2.0) _desiredCam.y = floorY + 2.0;
+
+      _desiredLook.set(_threatPos.x, _threatPos.y + 2.0, _threatPos.z);
+      const damp = 1 - Math.exp(-10 * rawDt);
+      this.camera.position.lerp(_desiredCam, damp);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 40, 8, rawDt);
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(_desiredLook);
     } else if (this.mode === 'victory') {
       const player = this.getPlayer();
       if (player) {

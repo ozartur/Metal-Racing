@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertTriangle,
   ArrowUpCircle,
   Crosshair,
   Flame,
@@ -297,6 +298,35 @@ export const GameHud: React.FC<GameHudProps> = ({
               </svg>
               <span className="font-display text-xs md:text-sm font-bold tracking-wide uppercase">
                 {t.clusterBomb} · {hud.bombAlert.timer.toFixed(1)}s ({hud.bombAlert.dist}m)
+              </span>
+            </div>
+          )}
+
+          {hud.threatAlert && (
+            <div
+              className={`flex items-center gap-2.5 px-4 py-1.5 cyber-chamfer-sm border shadow-2xl ${
+                hud.threatAlert.kind === 'roadblock'
+                  ? 'bg-slate-950/95 border-amber-400 text-amber-200 animate-pulse'
+                  : 'bg-rose-950/95 border-rose-400 text-rose-100 animate-pulse'
+              }`}
+            >
+              <AlertTriangle
+                className={`w-4 h-4 shrink-0 ${
+                  hud.threatAlert.kind === 'roadblock' ? 'text-amber-400' : 'text-rose-400'
+                }`}
+              />
+              <span className="font-display text-xs md:text-sm font-bold tracking-wide uppercase">
+                {hud.threatAlert.kind === 'siege_missile'
+                  ? `${t.threatSiegeMissile}${hud.threatAlert.dist > 0 ? ` · ${hud.threatAlert.dist}m` : ''}`
+                  : hud.threatAlert.kind === 'cluster_barrage'
+                  ? `${t.threatClusterBarrage}${hud.threatAlert.dist > 0 ? ` · ${hud.threatAlert.dist}m` : ''}`
+                  : hud.threatAlert.kind === 'artillery'
+                  ? t.threatArtillery
+                  : hud.threatAlert.kind === 'drone'
+                  ? `${t.threatDrone}${hud.threatAlert.dist > 0 ? ` · ${hud.threatAlert.dist}m` : ''}`
+                  : `${t.threatRoadblock} · ${hud.threatAlert.dist}m · ${
+                      hud.threatAlert.laneHint === 'left' ? t.keepLeft : t.keepRight
+                    }`}
               </span>
             </div>
           )}
@@ -649,7 +679,15 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {/* Gunship Strike Charge / Call Button */}
           <div className="mt-2 pt-2 border-t border-white/10 pointer-events-auto">
-            {hud.chopperActive === 'hostile' ? (
+            {hud.chopperActive === 'police' ? (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 cyber-chamfer-sm bg-slate-950 border border-blue-500/80 text-[11px] font-bold text-blue-200">
+                <span className="flex items-center gap-1.5">
+                  <Crosshair className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
+                  {t.policeChopper}
+                </span>
+                <span className="font-mono-tabular text-blue-300">{t.evade}</span>
+              </div>
+            ) : hud.chopperActive === 'hostile' ? (
               <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 cyber-chamfer-sm bg-rose-950 border border-rose-500/70 text-[11px] font-bold text-rose-200">
                 <span className="flex items-center gap-1.5">
                   <Crosshair className="w-3.5 h-3.5 text-rose-400" />

@@ -677,15 +677,20 @@ export interface HudSnapshot {
   takedowns: number;
   strikePoints: number;
   chopperReady: boolean;
-  chopperActive: 'none' | 'allied' | 'hostile';
+  chopperActive: 'none' | 'allied' | 'hostile' | 'police';
   musicTrackIdx: number;
   minimapPath: string;
   minimapDots: MinimapDot[];
   callout: AnnouncerCallout | null;
   bombAlert: { timer: number; dist: number; angleDeg: number } | null;
+  threatAlert: {
+    kind: 'siege_missile' | 'cluster_barrage' | 'artillery' | 'drone' | 'roadblock';
+    dist: number;
+    laneHint?: 'left' | 'right';
+  } | null;
   cinematic: {
     active: boolean;
-    mode: 'threat_intro' | 'threat_chase' | 'wrecked' | 'victory' | null;
+    mode: 'threat_intro' | 'threat_chase' | 'wrecked' | 'victory' | 'artillery_deploy' | null;
     caption: string;
     tone: 'amber' | 'red' | 'cyan';
   };
