@@ -106,8 +106,13 @@ export const GameHud: React.FC<GameHudProps> = ({
           />
           <span>{t.cinematicRec}</span>
         </div>
-        <div className="font-mono-tabular text-[10px] tracking-[0.2em] text-slate-400 uppercase">
-          {hud.planetName}
+        <div className="flex items-center gap-3 font-mono-tabular text-[10px] tracking-[0.2em] text-slate-400 uppercase">
+          {hud.cinematic.autopilot && (
+            <span className="px-2 py-0.5 bg-cyan-500/15 border border-cyan-400/50 text-cyan-300 font-bold tracking-[0.18em]">
+              {t.autopilotActive}
+            </span>
+          )}
+          <span>{hud.planetName}</span>
         </div>
       </div>
 
@@ -414,6 +419,19 @@ export const GameHud: React.FC<GameHudProps> = ({
                 strokeWidth="2.2"
                 strokeLinejoin="round"
               />
+              {(hud.shortcutMinimapPaths ?? []).map((scPath, idx) => (
+                <path
+                  key={`sc-${idx}`}
+                  d={scPath}
+                  fill="none"
+                  stroke="#22d3ee"
+                  strokeOpacity="0.88"
+                  strokeWidth="2.4"
+                  strokeDasharray="3.2 2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              ))}
               {hud.minimapDots.map((dot, idx) => (
                 <circle
                   key={idx}

@@ -93,6 +93,9 @@ export interface UiLocale {
     abort: string;
     unlockAndEnter: string;
     needCash: string;
+    mapLegendShortcuts: string;
+    mapLegendGaps: string;
+    mapLegendFragile: string;
   };
   briefing: {
     backToMap: string;
@@ -278,6 +281,17 @@ export interface UiLocale {
     threatRoadblock: string;
     keepLeft: string;
     keepRight: string;
+    alliedStrikeFiring: string;
+    alliedStrikeHit: string;
+    alliedStrikeDestroyed: string;
+    alliedStrikeMissed: string;
+    impactImminent: string;
+    autopilotActive: string;
+    abyssFallCaption: string;
+    shortcutEntered: string;
+    shortcutSub: string;
+    bridgeCracked: string;
+    bridgeCollapsed: string;
   };
   pause: {
     levelLabel: string;
@@ -426,6 +440,9 @@ const EN_LOCALE: UiLocale = {
     abort: 'Abort',
     unlockAndEnter: 'Unlock & Enter',
     needCash: 'Need',
+    mapLegendShortcuts: 'Shortcuts',
+    mapLegendGaps: 'Gaps',
+    mapLegendFragile: 'Fragile',
   },
   briefing: {
     backToMap: 'Back to Map',
@@ -633,6 +650,17 @@ const EN_LOCALE: UiLocale = {
     threatRoadblock: 'ROADBLOCK AHEAD',
     keepLeft: 'KEEP LEFT',
     keepRight: 'KEEP RIGHT',
+    alliedStrikeFiring: 'GUNSHIP ENGAGING — WEAPONS HOT!',
+    alliedStrikeHit: 'DIRECT HIT ON TARGET!',
+    alliedStrikeDestroyed: 'TARGET DESTROYED — SPLASH ONE!',
+    alliedStrikeMissed: 'TARGET EVADED — SHOTS WIDE!',
+    impactImminent: 'IMPACT IMMINENT — BRACE!',
+    autopilotActive: 'AUTOPILOT ENGAGED',
+    abyssFallCaption: 'BRIDGE GAP PLUNGE — EMERGENCY RESPAWN',
+    shortcutEntered: 'SHORTCUT ROUTE',
+    shortcutSub: 'Tight canyon bypass · High risk, faster split',
+    bridgeCracked: 'CRACKING BRIDGE DECK!',
+    bridgeCollapsed: 'DECK COLLAPSE BEHIND YOU!',
   },
   pause: {
     levelLabel: 'Level 05 · Tactical Race Pause',
@@ -781,6 +809,9 @@ const UK_LOCALE: UiLocale = {
     abort: 'Скасувати',
     unlockAndEnter: 'Відкрити і увійти',
     needCash: 'Потрібно',
+    mapLegendShortcuts: 'Зрізки',
+    mapLegendGaps: 'Обриви',
+    mapLegendFragile: 'Крихкі',
   },
   briefing: {
     backToMap: 'На Мапу',
@@ -988,6 +1019,17 @@ const UK_LOCALE: UiLocale = {
     threatRoadblock: 'БЛОКПОСТ ПОПЕРЕДУ',
     keepLeft: 'ТРИМАЙСЯ ЛІВОРУЧ',
     keepRight: 'ТРИМАЙСЯ ПРАВОРУЧ',
+    alliedStrikeFiring: 'ВЕРТОЛІТ ВІДКРИВ ВОГОНЬ ПО ЦІЛІ!',
+    alliedStrikeHit: 'ПРЯМЕ ВЛУЧАННЯ В СУПЕРНИКА!',
+    alliedStrikeDestroyed: 'ЦІЛЬ ЗНИЩЕНО — ПОВНИЙ РОЗГРОМ!',
+    alliedStrikeMissed: 'СУПЕРНИК УХИЛИВСЯ — ПРОМАХ!',
+    impactImminent: 'НЕМИНУЧИЙ ВИБУХ — ТРИМАЙСЯ!',
+    autopilotActive: 'АВТОПІЛОТ АКТИВНИЙ',
+    abyssFallCaption: 'ПАДІННЯ В ПРІРВУ — АВАРІЙНЕ ВІДНОВЛЕННЯ',
+    shortcutEntered: 'СЕКРЕТНА ЗРІЗКА!',
+    shortcutSub: 'Вузький об’їзд через каньйон · Високий ризик',
+    bridgeCracked: 'ПЛИТА МОСТУ ТРІСКАЄ!',
+    bridgeCollapsed: 'МІСТ ОБВАЛИВСЯ ПОЗАДУ!',
   },
   pause: {
     levelLabel: 'Рівень 05 · Тактична пауза гонки',

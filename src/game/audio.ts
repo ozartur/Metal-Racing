@@ -95,7 +95,15 @@ export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
   },
 ];
 
+export const VICTORY_MUSIC_TRACKS: MusicTrackInfo[] = [
+  {
+    name: 'Victory Industrial Metalcore',
+    src: '/assets/aistudio/farran_ez-industrial-metalcore-background-music-30s-506271_b088d217.mp3',
+  },
+];
+
 const MENU_TRACK_IDX = -1;
+const VICTORY_TRACK_IDX = -2;
 const MUSIC_VOLUME = 0.42;
 const SFX_VOLUME = 0.34;
 
@@ -247,6 +255,7 @@ class RockAudioEngine {
   // Music Player
   private menuAudio: HTMLAudioElement | null = null;
   private raceAudios: Array<HTMLAudioElement | null> = RACE_MUSIC_TRACKS.map(() => null);
+  private victoryAudios: Array<HTMLAudioElement | null> = VICTORY_MUSIC_TRACKS.map(() => null);
   private activeAudio: HTMLAudioElement | null = null;
 
   private initialized = false;
@@ -260,6 +269,7 @@ class RockAudioEngine {
   private currentTrack = MENU_TRACK_IDX;
   private userPickedRaceTrack = false;
   private racePlaylistCursor = 17; // Start with newly added metal tracks, then rotate through all race tracks
+  private victoryPlaylistCursor = 0;
 
   // Sample-based Realistic SFX & Engine Buffers
   private missileFireBuffer: AudioBuffer | null = null;
@@ -361,6 +371,20 @@ class RockAudioEngine {
     return this.raceAudios[norm];
   }
 
+  private getOrCreateVictoryAudio(subIdx: number): HTMLAudioElement | null {
+    if (typeof Audio === 'undefined' || VICTORY_MUSIC_TRACKS.length === 0) return null;
+    const norm = ((subIdx % VICTORY_MUSIC_TRACKS.length) + VICTORY_MUSIC_TRACKS.length) % VICTORY_MUSIC_TRACKS.length;
+    if (!this.victoryAudios[norm]) {
+      const audio = new Audio(VICTORY_MUSIC_TRACKS[norm].src);
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
+      audio.muted = this.musicMuted;
+      this.victoryAudios[norm] = audio;
+    }
+    return this.victoryAudios[norm];
+  }
+
   private tryPlayActiveAudio(): void {
     const audio = this.activeAudio;
     if (!audio || !this.musicActive) return;
@@ -384,18 +408,7 @@ class RockAudioEngine {
     }
   }
 
-  private playTrack(idx: number, resetTime: boolean): void {
-    const normalizedIdx =
-      idx < 0
-        ? MENU_TRACK_IDX
-        : ((idx % RACE_MUSIC_TRACKS.length) + RACE_MUSIC_TRACKS.length) % RACE_MUSIC_TRACKS.length;
-
-    const nextAudio = this.getOrCreateAudio(normalizedIdx);
-    this.currentTrack = normalizedIdx;
-    this.musicActive = true;
-
-    if (!nextAudio) return;
-
+  private switchToAudioElement(nextAudio: HTMLAudioElement, resetTime: boolean): void {
     if (this.activeAudio === nextAudio) {
       if (resetTime) {
         try {
@@ -433,6 +446,20 @@ class RockAudioEngine {
     } else {
       this.pendingPlay = false;
     }
+  }
+
+  private playTrack(idx: number, resetTime: boolean): void {
+    const normalizedIdx =
+      idx < 0
+        ? MENU_TRACK_IDX
+        : ((idx % RACE_MUSIC_TRACKS.length) + RACE_MUSIC_TRACKS.length) % RACE_MUSIC_TRACKS.length;
+
+    const nextAudio = this.getOrCreateAudio(normalizedIdx);
+    this.currentTrack = normalizedIdx;
+    this.musicActive = true;
+
+    if (!nextAudio) return;
+    this.switchToAudioElement(nextAudio, resetTime);
   }
 
   private makeDistortionCurve(amount: number): Float32Array<ArrayBuffer> {
@@ -997,6 +1024,9 @@ class RockAudioEngine {
     this.raceAudios.forEach((a) => {
       if (a) a.volume = vol;
     });
+    this.victoryAudios.forEach((a) => {
+      if (a) a.volume = vol;
+    });
     if (this.activeAudio) this.activeAudio.volume = vol;
   }
 
@@ -1020,6 +1050,9 @@ class RockAudioEngine {
     }
     if (this.menuAudio) this.menuAudio.muted = next;
     this.raceAudios.forEach((a) => {
+      if (a) a.muted = next;
+    });
+    this.victoryAudios.forEach((a) => {
       if (a) a.muted = next;
     });
     if (next) {
@@ -1053,6 +1086,9 @@ class RockAudioEngine {
   }
 
   public getTrackName(idx = this.currentTrack): string {
+    if (idx === VICTORY_TRACK_IDX) {
+      return VICTORY_MUSIC_TRACKS[0]?.name ?? 'Victory Theme';
+    }
     if (idx < 0) return MENU_MUSIC_TRACK.name;
     const norm = ((idx % RACE_MUSIC_TRACKS.length) + RACE_MUSIC_TRACKS.length) % RACE_MUSIC_TRACKS.length;
     return RACE_MUSIC_TRACKS[norm].name;
@@ -1065,6 +1101,17 @@ class RockAudioEngine {
   public startMenuMusic(): void {
     const shouldReset = this.currentTrack !== MENU_TRACK_IDX;
     this.playTrack(MENU_TRACK_IDX, shouldReset);
+  }
+
+  public startVictoryMusic(): void {
+    if (VICTORY_MUSIC_TRACKS.length === 0) return;
+    const subIdx = this.victoryPlaylistCursor % VICTORY_MUSIC_TRACKS.length;
+    this.victoryPlaylistCursor = (this.victoryPlaylistCursor + 1) % VICTORY_MUSIC_TRACKS.length;
+    const nextAudio = this.getOrCreateVictoryAudio(subIdx);
+    this.currentTrack = VICTORY_TRACK_IDX;
+    this.musicActive = true;
+    if (!nextAudio) return;
+    this.switchToAudioElement(nextAudio, true);
   }
 
   public startMusic(trackIdx?: number): void {
@@ -2445,6 +2492,13 @@ class RockAudioEngine {
       this.menuAudio = null;
     }
     this.raceAudios = this.raceAudios.map((a) => {
+      if (a) {
+        a.pause();
+        a.src = '';
+      }
+      return null;
+    });
+    this.victoryAudios = this.victoryAudios.map((a) => {
       if (a) {
         a.pause();
         a.src = '';

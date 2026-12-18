@@ -138,9 +138,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   {t.championship}
                 </div>
                 <h1 className="font-display text-4xl sm:text-5xl md:text-6xl font-bold uppercase tracking-tight text-white leading-none">
-                  ROCK N&apos;{' '}
+                  METAL{' '}
                   <span className="bg-gradient-to-r from-amber-300 via-orange-400 to-rose-500 bg-clip-text text-transparent">
-                    CARNAGE
+                    RACING
                   </span>
                 </h1>
               </div>

@@ -24,6 +24,7 @@ import {
 } from '../game/i18n';
 import { getPlanetTrackPreview } from '../game/track';
 import { CONTRACT_CATALOG, ContractId, RIVAL_DOSSIERS, SaveState } from '../game/types';
+import { TrackPreviewSvg } from './TrackPreviewSvg';
 
 interface RaceBriefingScreenProps {
   saveState: SaveState;
@@ -115,25 +116,18 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
                     transform: 'perspective(520px) rotateX(34deg) rotateZ(-6deg)',
                   }}
                 >
-                  <svg viewBox="0 0 100 64" className="w-full h-full drop-shadow-[0_0_12px_rgba(0,240,255,0.45)]">
-                    <path
-                      d={preview.path}
-                      fill="none"
-                      stroke="#1e293b"
-                      strokeWidth="8"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d={preview.path}
-                      fill="none"
-                      stroke={strokeHex}
-                      strokeWidth="3"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <TrackPreviewSvg
+                    preview={preview}
+                    strokeHex={strokeHex}
+                    className="w-full h-full drop-shadow-[0_0_12px_rgba(0,240,255,0.45)]"
+                  />
                 </div>
                 <div className="absolute top-2.5 left-3 text-[10px] font-mono-tabular text-cyan-300">
                   {t.elevation} {preview.minAlt}m..+{preview.maxAlt}m
+                </div>
+                <div className="absolute top-2.5 right-3 flex items-center gap-2 text-[9px] font-mono-tabular uppercase">
+                  <span className="text-cyan-300">{preview.shortcutsCount} {getLocale(lang).careerMap.mapLegendShortcuts}</span>
+                  <span className="text-rose-400">{preview.gapsCount} {getLocale(lang).careerMap.mapLegendGaps}</span>
                 </div>
                 <div className="absolute bottom-2.5 right-3 text-[10px] font-mono-tabular text-amber-300">
                   {preview.ramps} {t.launchRamps}

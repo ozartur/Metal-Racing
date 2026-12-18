@@ -21,6 +21,8 @@ export interface ProceduralTextures {
   skyDome: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   particleSoft: THREE.CanvasTexture;
+  crackedDeck: THREE.CanvasTexture;
+  crackedDeckEmissive: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -124,11 +126,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   rCtx.fillRect(30, 0, 3, 512);
   rCtx.fillRect(512 - 33, 0, 3, 512);
 
-  // Dashed lane centerline
-  rCtx.fillStyle = 'rgba(248, 250, 252, 0.44)';
-  for (let y = 14; y < 512; y += 64) {
-    rCtx.fillRect(251, y, 10, 34);
-  }
+  // Note: lane divider dashes are rendered dynamically in 3D geometry per sector (2, 3, or 4 lanes)
 
   const trackRoad = new THREE.CanvasTexture(roadCanvas);
   trackRoad.colorSpace = THREE.SRGBColorSpace;
@@ -464,7 +462,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   sbCtx.fillStyle = '#facc15';
   sbCtx.font = 'bold 38px monospace';
   sbCtx.textAlign = 'center';
-  sbCtx.fillText("ROCK N' CARNAGE", 256, 56);
+  sbCtx.fillText('METAL RACING', 256, 56);
   sbCtx.fillStyle = '#38bdf8';
   sbCtx.font = 'bold 20px monospace';
   sbCtx.fillText('SECTOR GRAND PRIX // WEAPONS FREE', 256, 94);
@@ -530,6 +528,75 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   pCtx.fillRect(0, 0, 64, 64);
   const particleSoft = new THREE.CanvasTexture(pCanvas);
 
+  // 16. Cracked Reinforced Concrete Bridge Deck + Glowing Fault-Line Emissive Map
+  const [crCanvas, crCtx] = makeCanvas(512, 512);
+  const [ceCanvas, ceCtx] = makeCanvas(512, 512);
+  crCtx.fillStyle = '#2d3340';
+  crCtx.fillRect(0, 0, 512, 512);
+  ceCtx.fillStyle = '#000000';
+  ceCtx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 9000; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const shade = 34 + Math.floor(Math.random() * 34);
+    crCtx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 10})`;
+    crCtx.fillRect(x, y, 2, 2);
+  }
+  // Pre-stressed slab seams & hazard edge chevrons
+  crCtx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+  crCtx.lineWidth = 5;
+  crCtx.strokeRect(6, 6, 500, 500);
+  crCtx.fillStyle = 'rgba(245, 158, 11, 0.78)';
+  for (let y = 8; y < 504; y += 36) {
+    crCtx.fillRect(8, y, 14, 18);
+    crCtx.fillRect(490, y, 14, 18);
+  }
+  // Jagged fracture network across slab (albedo dark fissures + glowing orange-red emissive core)
+  const crackSeeds = [
+    [60, 40],
+    [220, 12],
+    [410, 55],
+    [130, 260],
+    [350, 230],
+    [250, 460],
+  ];
+  for (let c = 0; c < crackSeeds.length; c++) {
+    let cx = crackSeeds[c][0];
+    let cy = crackSeeds[c][1];
+    crCtx.beginPath();
+    ceCtx.beginPath();
+    crCtx.moveTo(cx, cy);
+    ceCtx.moveTo(cx, cy);
+    for (let s = 0; s < 10; s++) {
+      cx += Math.sin(c * 2.1 + s * 1.7) * 44;
+      cy += (c % 2 === 0 ? 38 : -32) + Math.cos(s * 2.3 + c) * 18;
+      cx = Math.max(18, Math.min(494, cx));
+      cy = Math.max(18, Math.min(494, cy));
+      crCtx.lineTo(cx, cy);
+      ceCtx.lineTo(cx, cy);
+    }
+    crCtx.strokeStyle = '#07090d';
+    crCtx.lineWidth = 7.5;
+    crCtx.stroke();
+    crCtx.strokeStyle = '#fb923c';
+    crCtx.lineWidth = 2.2;
+    crCtx.stroke();
+
+    ceCtx.strokeStyle = '#ff5511';
+    ceCtx.lineWidth = 7;
+    ceCtx.stroke();
+    ceCtx.strokeStyle = '#ffd166';
+    ceCtx.lineWidth = 2.2;
+    ceCtx.stroke();
+  }
+  const crackedDeck = new THREE.CanvasTexture(crCanvas);
+  crackedDeck.colorSpace = THREE.SRGBColorSpace;
+  crackedDeck.anisotropy = maxAnisotropy;
+  const crackedDeckEmissive = new THREE.CanvasTexture(ceCanvas);
+  crackedDeckEmissive.colorSpace = THREE.SRGBColorSpace;
+  crackedDeckEmissive.anisotropy = maxAnisotropy;
+
   return {
     trackRoad,
     trackRoadBump,
@@ -551,6 +618,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     skyDome,
     contactShadow,
     particleSoft,
+    crackedDeck,
+    crackedDeckEmissive,
     dispose: () => {
       trackRoad.dispose();
       trackRoadBump.dispose();
@@ -572,6 +641,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       skyDome.dispose();
       contactShadow.dispose();
       particleSoft.dispose();
+      crackedDeck.dispose();
+      crackedDeckEmissive.dispose();
     },
   };
 }

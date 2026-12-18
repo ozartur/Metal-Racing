@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 
-export type CinematicMode = 'threat_intro' | 'threat_chase' | 'wrecked' | 'victory' | 'artillery_deploy';
+export type CinematicMode =
+  | 'threat_intro'
+  | 'threat_chase'
+  | 'allied_strike'
+  | 'impact_explosion'
+  | 'abyss_fall'
+  | 'wrecked'
+  | 'victory'
+  | 'artillery_deploy';
 export type CinematicTone = 'amber' | 'red' | 'cyan';
 
 export interface CinematicTargetCar {
@@ -58,7 +66,10 @@ export class CinematicDirector {
     tone: CinematicTone = 'amber',
     getAimTarget?: (() => CinematicTargetCar | null) | null,
     onComplete?: (() => void) | null,
+    durationOverride?: number,
+    timeScaleOverride?: number,
   ): void {
+    const dur = durationOverride ?? 1.8;
     this.isActive = true;
     this.showLetterbox = true;
     this.mode = 'threat_intro';
@@ -66,9 +77,9 @@ export class CinematicDirector {
     this.getThreatAimTarget = getAimTarget ?? null;
     this.caption = caption;
     this.tone = tone;
-    this.timer = 1.8;
-    this.duration = 1.8;
-    this.timeScale = 0.35;
+    this.timer = dur;
+    this.duration = dur;
+    this.timeScale = timeScaleOverride ?? 0.35;
     this.onComplete = onComplete ?? null;
     this.onStateChange?.();
   }
@@ -77,7 +88,10 @@ export class CinematicDirector {
     caption: string,
     tone: CinematicTone = 'amber',
     onComplete?: (() => void) | null,
+    durationOverride?: number,
+    timeScaleOverride?: number,
   ): void {
+    const dur = durationOverride ?? 1.8;
     this.isActive = true;
     this.showLetterbox = true;
     this.mode = 'threat_chase';
@@ -85,9 +99,88 @@ export class CinematicDirector {
     this.getThreatAimTarget = null;
     this.caption = caption;
     this.tone = tone;
-    this.timer = 1.8;
-    this.duration = 1.8;
-    this.timeScale = 0.38;
+    this.timer = dur;
+    this.duration = dur;
+    this.timeScale = timeScaleOverride ?? 0.38;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
+  public playAlliedStrike(
+    chopperMesh: THREE.Object3D,
+    getTargetCar: () => CinematicTargetCar | null,
+    caption: string,
+    tone: CinematicTone = 'amber',
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = true;
+    this.mode = 'allied_strike';
+    this.threatObject = chopperMesh;
+    this.getThreatAimTarget = getTargetCar;
+    this.caption = caption;
+    this.tone = tone;
+    this.timer = 2.35;
+    this.duration = 2.35;
+    this.timeScale = 0.78;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
+  public updateAlliedStrikeCaption(
+    caption: string,
+    tone: CinematicTone,
+    timeScaleOverride?: number,
+  ): void {
+    if (!this.isActive || this.mode !== 'allied_strike') return;
+    this.caption = caption;
+    this.tone = tone;
+    if (timeScaleOverride !== undefined) {
+      this.timeScale = timeScaleOverride;
+    }
+    this.onStateChange?.();
+  }
+
+  public playImpactExplosion(
+    impactPosition: THREE.Vector3,
+    caption: string,
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = true;
+    this.mode = 'impact_explosion';
+    this.threatObject = null;
+    this.getThreatAimTarget = null;
+    this.wreckPos.copy(impactPosition);
+    const player = this.getPlayer();
+    this.wreckOrbitStart = player ? player.heading + 0.72 : Math.random() * Math.PI * 2;
+    this.caption = caption;
+    this.tone = 'red';
+    this.timer = 1.15;
+    this.duration = 1.15;
+    this.timeScale = 0.28;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
+  public playAbyssFallSequence(
+    fallPosition: THREE.Vector3,
+    caption: string,
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = true;
+    this.mode = 'abyss_fall';
+    this.threatObject = null;
+    this.getThreatAimTarget = null;
+    this.wreckPos.copy(fallPosition);
+    const player = this.getPlayer();
+    this.wreckOrbitStart = player ? player.heading + 0.45 : 0.45;
+    this.caption = caption;
+    this.tone = 'red';
+    this.timer = 1.65;
+    this.duration = 1.65;
+    this.timeScale = 0.35;
     this.onComplete = onComplete ?? null;
     this.onStateChange?.();
   }
@@ -225,6 +318,84 @@ export class CinematicDirector {
         this.camera.updateProjectionMatrix();
         this.camera.lookAt(_desiredLook);
       }
+    } else if (this.mode === 'allied_strike') {
+      const targetCar = this.getThreatAimTarget?.() ?? null;
+      if (targetCar) {
+        const fwdX = Math.sin(targetCar.heading);
+        const fwdZ = Math.cos(targetCar.heading);
+        const rightX = Math.cos(targetCar.heading);
+        const rightZ = -Math.sin(targetCar.heading);
+
+        if (this.threatObject) {
+          this.threatObject.getWorldPosition(_threatPos);
+        } else {
+          _threatPos.set(targetCar.x + rightX * 12, targetCar.y + 11, targetCar.z + rightZ * 12);
+        }
+
+        // Frame from forward-diagonal / opposite side of the chopper so both incoming fire AND target car impact/dodge fill the shot!
+        const heliSideDot = (_threatPos.x - targetCar.x) * rightX + (_threatPos.z - targetCar.z) * rightZ;
+        const camSide = heliSideDot >= 0 ? -1 : 1;
+        const leadDist = THREE.MathUtils.lerp(13.5, 9.5, progress);
+        const sideDist = camSide * THREE.MathUtils.lerp(8.2, 6.2, progress);
+        const heightOffset = THREE.MathUtils.lerp(5.2, 3.4, progress);
+
+        _desiredCam.set(
+          targetCar.x + fwdX * leadDist + rightX * sideDist,
+          targetCar.y + heightOffset,
+          targetCar.z + fwdZ * leadDist + rightZ * sideDist,
+        );
+        const floorY = this.getTerrainHeight(_desiredCam.x, _desiredCam.z);
+        if (_desiredCam.y < floorY + 2.2) _desiredCam.y = floorY + 2.2;
+
+        // First half looks slightly up to keep chopper salvo in frame, second half locks tightly onto target car for hit/miss payoff
+        const aimHeightBlend = progress < 0.42 ? 0.22 : 0.06;
+        _desiredLook.set(
+          THREE.MathUtils.lerp(targetCar.x, _threatPos.x, aimHeightBlend),
+          THREE.MathUtils.lerp(targetCar.y + 1.1, _threatPos.y, aimHeightBlend),
+          THREE.MathUtils.lerp(targetCar.z, _threatPos.z, aimHeightBlend),
+        );
+
+        const damp = 1 - Math.exp(-9.5 * rawDt);
+        this.camera.position.lerp(_desiredCam, damp);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 44, 7, rawDt);
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(_desiredLook);
+      }
+    } else if (this.mode === 'impact_explosion') {
+      const player = this.getPlayer();
+      const focusX = player ? THREE.MathUtils.lerp(this.wreckPos.x, player.x, 0.45) : this.wreckPos.x;
+      const focusY = player ? THREE.MathUtils.lerp(this.wreckPos.y, player.y, 0.45) : this.wreckPos.y;
+      const focusZ = player ? THREE.MathUtils.lerp(this.wreckPos.z, player.z, 0.45) : this.wreckPos.z;
+      const angle = this.wreckOrbitStart + progress * Math.PI * 0.55;
+      const radius = 9.5 + progress * 2.5;
+      const targetX = focusX + Math.cos(angle) * radius;
+      const targetZ = focusZ + Math.sin(angle) * radius;
+      const groundAtCam = this.getTerrainHeight(targetX, targetZ);
+      const targetY = Math.max(groundAtCam + 1.8, focusY + 2.8 + progress * 1.4);
+
+      _desiredCam.set(targetX, targetY, targetZ);
+      const damp = 1 - Math.exp(-12 * rawDt);
+      this.camera.position.lerp(_desiredCam, damp);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 46, 8, rawDt);
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(focusX, focusY + 0.9, focusZ);
+    } else if (this.mode === 'abyss_fall') {
+      const player = this.getPlayer();
+      const targetX = player ? player.x : this.wreckPos.x;
+      const targetY = player ? player.y : this.wreckPos.y - progress * 8;
+      const targetZ = player ? player.z : this.wreckPos.z;
+      const camAng = this.wreckOrbitStart + progress * 0.65;
+      const radius = 11.0 + progress * 4.5;
+      const camX = this.wreckPos.x + Math.cos(camAng) * radius;
+      const camZ = this.wreckPos.z + Math.sin(camAng) * radius;
+      const camY = this.wreckPos.y + 5.8 - progress * 1.4;
+
+      _desiredCam.set(camX, camY, camZ);
+      const damp = 1 - Math.exp(-10 * rawDt);
+      this.camera.position.lerp(_desiredCam, damp);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 48, 7, rawDt);
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(targetX, targetY + 0.6, targetZ);
     } else if (this.mode === 'wrecked') {
       // Low dramatic sweeping orbit around the burning vehicle wreckage
       const angle = this.wreckOrbitStart + progress * Math.PI * 0.85;

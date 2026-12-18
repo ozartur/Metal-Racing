@@ -24,6 +24,7 @@ import {
   getUpgradeInfo,
 } from '../game/i18n';
 import { getPlanetTrackPreview } from '../game/track';
+import { TrackPreviewSvg } from './TrackPreviewSvg';
 import {
   CAR_CATALOG,
   CarId,
@@ -719,10 +720,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     >
                       <div className="flex items-center gap-3">
                         <div className="w-16 h-12 shrink-0 bg-slate-950/90 border border-white/10 p-1">
-                          <svg viewBox="0 0 100 64" className="w-full h-full">
-                            <path d={preview.path} fill="none" stroke="#334155" strokeWidth="7" strokeLinejoin="round" />
-                            <path d={preview.path} fill="none" stroke={strokeHex} strokeWidth="2.6" strokeLinejoin="round" />
-                          </svg>
+                          <TrackPreviewSvg preview={preview} strokeHex={strokeHex} unlocked={unlocked} compact />
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">

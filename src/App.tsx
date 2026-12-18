@@ -831,6 +831,7 @@ export default function App() {
           onOpenCareerMap={() => {
             syncCashFromEngine();
             engineRef.current?.setPhase('title');
+            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
             replaceStack(['title', 'galaxy_map', 'career_map']);
           }}
           onQuitToTitle={handleQuitToTitle}
