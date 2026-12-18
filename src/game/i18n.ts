@@ -1,4 +1,5 @@
 import {
+  CameraMode,
   CAR_CATALOG,
   CAREER_WORLDS,
   CareerWorldId,
@@ -246,6 +247,9 @@ export interface UiLocale {
     wrongWay: string;
     clusterBomb: string;
     garage: string;
+    switchCameraHint: string;
+    cameraModes: Record<CameraMode, string>;
+    touchCam: string;
     switchMusicHint: string;
     mute: string;
     unmute: string;
@@ -303,6 +307,15 @@ export interface UiLocale {
     tacticalTakedownFuel: string;
     tacticalTakedownCrane: string;
     debrisSmashed: string;
+    cautionObstacle: string;
+    trafficTruck: string;
+    trafficTruckSub: string;
+    trafficExcavator: string;
+    trafficExcavatorSub: string;
+    trafficPolicePursuit: string;
+    trafficPoliceSub: string;
+    copWrecked: string;
+    copWreckedSub: string;
   };
   pause: {
     levelLabel: string;
@@ -422,14 +435,14 @@ const EN_LOCALE: UiLocale = {
     threatLevel: 'THREAT RATING',
     sectorsCleared: 'SECTORS CONQUERED',
     enterPlanetSectors: 'Enter Planet Sectors',
-    lockedNotice: 'Flight path restricted — Terra Prime sectors are currently live. This world unlocks in the next galactic phase.',
+    lockedNotice: 'Flight path restricted — Terra Prime, Luna-IX & Ares IV are live. Kronos-V unlocks in the next galactic phase.',
     returnToTerra: 'Focus Terra Prime',
     dragToSpin: 'DRAG TO ROTATE 3D PLANET',
     footerHint: 'SELECT AN ACTIVE PLANET TO DEPLOY TO ITS TRACK SECTORS',
   },
   careerMap: {
     back: 'Back',
-    levelLabel: 'Level 03 · Terra Prime Sectors',
+    levelLabel: 'Level 03 · Planetary Combat Sectors',
     heading: 'Select Track & Division',
     sectorsWon: 'SECTORS WON',
     garage: 'Garage',
@@ -511,7 +524,8 @@ const EN_LOCALE: UiLocale = {
       ['WASD / ARROWS', 'Drive'],
       ['SPACE', 'Drift'],
       ['SHIFT', 'Nitro Boost'],
-      ['C / V', 'Jump-Jets'],
+      ['C', 'Jump-Jets'],
+      ['V', 'Switch Camera (3rd / Hood / Cockpit)'],
       ['E / J', 'Fire Primary'],
       ['Q / K', 'Drop Rear Trap'],
       ['F', 'EMP Shockwave'],
@@ -626,6 +640,13 @@ const EN_LOCALE: UiLocale = {
     wrongWay: 'WRONG WAY · TURN AROUND',
     clusterBomb: 'CLUSTER BOMB',
     garage: 'Garage',
+    switchCameraHint: 'Cycle Camera View (V): Chase / Hood / Cockpit',
+    cameraModes: {
+      third: 'CHASE',
+      hood: 'HOOD',
+      cockpit: 'COCKPIT',
+    },
+    touchCam: 'CAM',
     switchMusicHint: 'Switch Music Track (M)',
     mute: 'Mute',
     unmute: 'Unmute',
@@ -635,7 +656,7 @@ const EN_LOCALE: UiLocale = {
     touchJump: 'JUMP',
     touchEmp: 'EMP',
     touchChopper: 'CHOPPER',
-    controlsBar: 'WASD Drive · Space Drift · Shift Nitro · C Jump · E Fire · Q Trap · F EMP · R Gunship · M Music',
+    controlsBar: 'WASD Drive · Space Drift · Shift Nitro · C Jump · V Camera · E Fire · Q Trap · F EMP · R Gunship · M Music',
     gear: 'GEAR',
     ko: 'K.O.',
     hull: 'HULL',
@@ -683,6 +704,15 @@ const EN_LOCALE: UiLocale = {
     tacticalTakedownFuel: 'FUEL STATION OBLITERATED! +$95',
     tacticalTakedownCrane: 'STRUCTURE TOPPLED ON RIVALS! +$95',
     debrisSmashed: 'WRECKAGE SHATTERED! +$75',
+    cautionObstacle: 'CAUTION // OBSTACLE AHEAD',
+    trafficTruck: 'REVERSING SEMI-TRUCK',
+    trafficTruckSub: 'Semi-trailer backing onto lane — dodge into open corridor!',
+    trafficExcavator: 'ROADWORK & EXCAVATOR',
+    trafficExcavatorSub: 'Active road repair & excavator ahead — follow detour arrows!',
+    trafficPolicePursuit: 'INTERCEPTORS IN PURSUIT',
+    trafficPoliceSub: 'Police cruisers closing from behind — ram, mine or outrun!',
+    copWrecked: 'COP WRECKED +$400',
+    copWreckedSub: 'Interceptor destroyed · Pursuit bounty awarded!',
   },
   pause: {
     levelLabel: 'Level 05 · Tactical Race Pause',
@@ -802,14 +832,14 @@ const UK_LOCALE: UiLocale = {
     threatLevel: 'РІВЕНЬ ЗАГРОЗИ',
     sectorsCleared: 'ПРОЙДЕНО СЕКТОРІВ',
     enterPlanetSectors: 'До Секторів Планети',
-    lockedNotice: 'Маршрут заблоковано — зараз відкриті траси на Terra Prime. Ця планета стане доступною у наступному етапі кар’єри.',
+    lockedNotice: 'Маршрут заблоковано — зараз відкриті Terra Prime, Luna-IX і Ares IV. Kronos-V стане доступною у наступному етапі.',
     returnToTerra: 'Перейти до Terra Prime',
     dragToSpin: 'ТЯГНИ, ЩОБ ОБЕРТАТИ 3D-ПЛАНЕТУ',
     footerHint: 'ОБЕРИ ВІДКРИТУ ПЛАНЕТУ ДЛЯ ВИСАДКИ НА ЇЇ БОЙОВІ ТРАСИ',
   },
   careerMap: {
     back: 'Назад',
-    levelLabel: 'Рівень 03 · Сектори планети Terra Prime',
+    levelLabel: 'Рівень 03 · Сектори планетарних біомів',
     heading: 'Обери Трасу і Дивізіон',
     sectorsWon: 'СЕКТОРІВ ПРОЙДЕНО',
     garage: 'Гараж',
@@ -891,7 +921,8 @@ const UK_LOCALE: UiLocale = {
       ['WASD / СТРІЛКИ', 'Їзда'],
       ['SPACE', 'Дрифт'],
       ['SHIFT', 'Нітро'],
-      ['C / V', 'Стрибок'],
+      ['C', 'Стрибок (Jump-Jets)'],
+      ['V', 'Зміна камери (3-тя / Капот / Кабіна)'],
       ['E / J', 'Основна зброя'],
       ['Q / K', 'Тилова пастка'],
       ['F', 'Електрошок (EMP)'],
@@ -1006,6 +1037,13 @@ const UK_LOCALE: UiLocale = {
     wrongWay: 'ЗУСТРІЧНА · РОЗВЕРНИСЬ',
     clusterBomb: 'КАСЕТНА БОМБА',
     garage: 'Гараж',
+    switchCameraHint: 'Перемкнути камеру (V): Зовнішня / Капот / Кабіна',
+    cameraModes: {
+      third: 'ЗОВНІ',
+      hood: 'КАПОТ',
+      cockpit: 'КАБІНА',
+    },
+    touchCam: 'ВИД',
     switchMusicHint: 'Перемкнути трек (M)',
     mute: 'Вимкнути звук',
     unmute: 'Увімкнути звук',
@@ -1015,7 +1053,7 @@ const UK_LOCALE: UiLocale = {
     touchJump: 'СТРИБОК',
     touchEmp: 'EMP',
     touchChopper: 'ГЕЛІКОП.',
-    controlsBar: 'WASD Їзда · Space Дрифт · Shift Нітро · C Стрибок · E Вогонь · Q Пастка · F EMP · R Вертоліт · M Музика',
+    controlsBar: 'WASD Їзда · Space Дрифт · Shift Нітро · C Стрибок · V Камера · E Вогонь · Q Пастка · F EMP · R Вертоліт · M Музика',
     gear: 'ПЕРЕД.',
     ko: 'ЗНИЩ.',
     hull: 'БРОНЯ',
@@ -1063,6 +1101,15 @@ const UK_LOCALE: UiLocale = {
     tacticalTakedownFuel: 'ПАЛИВНУ СТАНЦІЮ ЗНЕСЕНО! +$95',
     tacticalTakedownCrane: 'ОПОРУ ЗВАЛЕНО НА СУПЕРНИКІВ! +$95',
     debrisSmashed: 'УЛАМКИ ПРОТАРАНЕНО! +$75',
+    cautionObstacle: 'УВАГА // ПЕРЕШКОДА ПОПЕРЕДУ',
+    trafficTruck: 'ФУРА ЗДАЄ НАЗАД',
+    trafficTruckSub: 'Вантажівка перекриває смугу — об’їжджай по вільній!',
+    trafficExcavator: 'РЕМОНТ ДОРОГИ · ЕКСКАВАТОР',
+    trafficExcavatorSub: 'Техніка на смузі попереду — тримайся жовтих стрілок!',
+    trafficPolicePursuit: 'ПОЛІЦЕЙСЬКА ПОГОНЯ',
+    trafficPoliceSub: 'Перехоплювачі йдуть на таран — підривай мінами або тисни нітро!',
+    copWrecked: 'COP WRECKED +$400',
+    copWreckedSub: 'Перехоплювач знищено · Нараховано бойову премію!',
   },
   pause: {
     levelLabel: 'Рівень 05 · Тактична пауза гонки',
@@ -1191,6 +1238,10 @@ const PLANET_UK: Record<PlanetId, { name: string; subtitle: string }> = {
     name: 'Drakonis',
     subtitle: 'Крижаний Альпійський Перевал · Льодові мости та стрімкі спуски',
   },
+  luna_crater: {
+    name: 'Luna Crater Base',
+    subtitle: 'Місячна База Кратерів · Низька гравітація 0.60G, реголіт і десантні шатли',
+  },
   new_mojave: {
     name: 'New Mojave',
     subtitle: 'Кільце Вулканічної Кальдери · Лавові ущелини, віражі та мегатрампліни',
@@ -1227,6 +1278,11 @@ const DIVISION_UK: Record<
   drakonis: {
     division: 'Дивізіон A',
     hazardNote: 'Підняті льодові мости, круті обриви та прямі для засідок',
+    unlockHint: 'Відкрита траса',
+  },
+  luna_crater: {
+    division: 'Місячний Дивізіон',
+    hazardNote: 'Низька гравітація 0.60G, кратери реголіту, бурові ровери й десантні шатли',
     unlockHint: 'Відкрита траса',
   },
   new_mojave: {

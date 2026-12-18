@@ -207,6 +207,22 @@ function getControlPoints(planetId: PlanetId): THREE.Vector3[] {
     ];
   }
 
+  if (planetId === 'luna_crater') {
+    return [
+      new THREE.Vector3(0, 4, -182),
+      new THREE.Vector3(160, 10, -168),
+      new THREE.Vector3(224, 34, -68),
+      new THREE.Vector3(144, 20, 16),
+      new THREE.Vector3(198, 8, 128),
+      new THREE.Vector3(84, -8, 186),
+      new THREE.Vector3(-34, 14, 122),
+      new THREE.Vector3(-138, 28, 168),
+      new THREE.Vector3(-220, 22, 46),
+      new THREE.Vector3(-156, 8, -56),
+      new THREE.Vector3(-196, 14, -148),
+    ];
+  }
+
   if (planetId === 'new_mojave') {
     return [
       new THREE.Vector3(0, 4, -176),
@@ -381,6 +397,62 @@ function getFeatureLayout(planetId: PlanetId): PlanetTrackFeatureLayout {
         { t: 0.75, lat: 1.8, offset: 4.5 },
       ],
       arches: [0.18, 0.47, 0.76],
+    };
+  }
+
+  if (planetId === 'luna_crater') {
+    return {
+      ramps: [
+        { t: 0.1, lat: 0 },
+        { t: 0.27, lat: 0 },
+        { t: 0.45, lat: 0 },
+        { t: 0.65, lat: 0 },
+        { t: 0.85, lat: 0 },
+      ],
+      boosts: [
+        { t: 0.05, lat: -4.0 },
+        { t: 0.19, lat: 4.0 },
+        { t: 0.38, lat: -4.0 },
+        { t: 0.57, lat: 4.2 },
+        { t: 0.76, lat: -4.0 },
+        { t: 0.93, lat: 3.8 },
+      ],
+      repulsors: [
+        { t: 0.31, lat: 4.2 },
+        { t: 0.7, lat: -4.2 },
+      ],
+      oils: [
+        { t: 0.21, lat: -3.6 },
+        { t: 0.52, lat: 0 },
+        { t: 0.81, lat: 3.8 },
+      ],
+      pickups: [
+        { t: 0.08, lat: 4.2, kind: 'ammo' },
+        { t: 0.14, lat: -3.6, kind: 'nitro' },
+        { t: 0.23, lat: 4.0, kind: 'cash' },
+        { t: 0.33, lat: 0, kind: 'repair' },
+        { t: 0.49, lat: 4.2, kind: 'ammo' },
+        { t: 0.59, lat: -3.6, kind: 'nitro' },
+        { t: 0.67, lat: -4.0, kind: 'cash' },
+        { t: 0.74, lat: 0, kind: 'repair' },
+        { t: 0.88, lat: 4.0, kind: 'ammo' },
+        { t: 0.95, lat: -3.8, kind: 'nitro' },
+      ],
+      barrels: [
+        { t: 0.12, lat: 7.0 },
+        { t: 0.29, lat: -6.2 },
+        { t: 0.42, lat: 7.0 },
+        { t: 0.56, lat: -7.0 },
+        { t: 0.68, lat: 7.0 },
+        { t: 0.83, lat: -6.4 },
+        { t: 0.92, lat: 7.0 },
+      ],
+      timedHazards: [
+        { t: 0.24, lat: -2.0, offset: 0.2 },
+        { t: 0.54, lat: 2.0, offset: 2.4 },
+        { t: 0.78, lat: -1.8, offset: 4.4 },
+      ],
+      arches: [0.16, 0.48, 0.77],
     };
   }
 
@@ -633,6 +705,15 @@ function getWidthSectors(planetId: PlanetId): WidthSectorSpec[] {
   if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'new_mojave') {
     return [{ tStart: 0.0, tEnd: 1.0, lanes: 3, halfWidth: TRACK_HALF_WIDTH }];
   }
+  if (planetId === 'luna_crater') {
+    return [
+      { tStart: 0.0, tEnd: 0.16, lanes: 4, halfWidth: 13.0 },
+      { tStart: 0.16, tEnd: 0.36, lanes: 3, halfWidth: 11.4 },
+      { tStart: 0.36, tEnd: 0.58, lanes: 4, halfWidth: 13.4 },
+      { tStart: 0.58, tEnd: 0.78, lanes: 3, halfWidth: 11.4 },
+      { tStart: 0.78, tEnd: 1.0, lanes: 4, halfWidth: 13.0 },
+    ];
+  }
   // Maps 4-6: Dynamic variable 2-4 lane width sectors
   if (planetId === 'rust_gorge') {
     return [
@@ -701,6 +782,11 @@ function getRoadGapDefs(planetId: PlanetId): Array<{
   if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'new_mojave') {
     return [];
   }
+  if (planetId === 'luna_crater') {
+    return [
+      { id: 'luna_gap_1', tStart: 0.41, tEnd: 0.432, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
   if (planetId === 'rust_gorge') {
     return [
       { id: 'rust_gap_1', tStart: 0.32, tEnd: 0.34, kind: 'left' },
@@ -722,6 +808,11 @@ function getRoadGapDefs(planetId: PlanetId): Array<{
 function getCollapsingDefs(planetId: PlanetId): Array<{ id: string; tStart: number; tEnd: number }> {
   if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'new_mojave') {
     return [];
+  }
+  if (planetId === 'luna_crater') {
+    return [
+      { id: 'luna_col_1', tStart: 0.62, tEnd: 0.638 },
+    ];
   }
   if (planetId === 'rust_gorge') {
     return [
@@ -751,6 +842,11 @@ function getShortcutDefs(planetId: PlanetId): Array<{
 }> {
   if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'new_mojave') {
     return [];
+  }
+  if (planetId === 'luna_crater') {
+    return [
+      { id: 'luna_sc_1', tEntry: 0.16, tExit: 0.26, side: 1 },
+    ];
   }
   if (planetId === 'rust_gorge') {
     return [
@@ -787,6 +883,12 @@ function getRouteChangerDefs(planetId: PlanetId): Array<{
     return [
       { id: 'drak_rc_hangar', kind: 'hangar', tEntry: 0.18, tExit: 0.27, side: 1 },
       { id: 'drak_rc_overpass', kind: 'overpass', tEntry: 0.6, tExit: 0.69, side: -1 },
+    ];
+  }
+  if (planetId === 'luna_crater') {
+    return [
+      { id: 'luna_rc_hangar', kind: 'hangar', tEntry: 0.32, tExit: 0.398, side: 1 },
+      { id: 'luna_rc_overpass', kind: 'overpass', tEntry: 0.7, tExit: 0.79, side: -1 },
     ];
   }
   if (planetId === 'new_mojave') {
@@ -1439,12 +1541,13 @@ export class RaceTrack {
 
   private buildSkyAndHorizon(planet: PlanetConfig, textures: ProceduralTextures): void {
     const isFrost = planet.id === 'drakonis' || planet.id === 'cryo_spire';
-    const isVolcano = planet.id === 'new_mojave' || planet.id === 'obsidian_core';
+    const isLuna = planet.biomeTheme === 'luna';
+    const isVolcano = planet.biomeTheme === 'mars';
 
     // 1. 3D Skybox Dome (textured nebula/starfield atmospheric sphere)
     const skyMat = new THREE.MeshBasicMaterial({
       map: textures.skyDome,
-      color: isFrost ? 0xbae6fd : isVolcano ? 0xfecdd3 : 0xfed7aa,
+      color: isLuna ? 0x94a3b8 : isFrost ? 0xbae6fd : isVolcano ? 0xfecdd3 : 0xfed7aa,
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
@@ -1452,63 +1555,121 @@ export class RaceTrack {
     const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 32, 20), skyMat);
     this.group.add(skyDome);
 
-    // 2. Giant Distant Planet + Planetary Ring in Upper Sky
-    const planetGroup = new THREE.Group();
-    const orbColor = isFrost ? 0x7dd3fc : isVolcano ? 0xfb7185 : 0xf59e0b;
-    const orb = new THREE.Mesh(
-      new THREE.SphereGeometry(48, 24, 18),
-      new THREE.MeshStandardMaterial({
-        color: orbColor,
-        emissive: orbColor,
-        emissiveIntensity: 0.25,
-        roughness: 0.85,
-        fog: false,
-      }),
-    );
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(64, 92, 48),
-      new THREE.MeshBasicMaterial({
-        color: planet.accentHex,
+    if (isLuna) {
+      // Crisp deep-space starfield particles & Earth rising over lunar horizon
+      const starVerts: number[] = [];
+      for (let s = 0; s < 320; s++) {
+        const theta = (s * 2.39996) % (Math.PI * 2);
+        const phi = Math.acos(THREE.MathUtils.clamp(0.08 + ((s * 0.61803) % 0.92), 0.05, 0.99));
+        const r = 470;
+        starVerts.push(
+          r * Math.sin(phi) * Math.cos(theta),
+          r * Math.cos(phi),
+          r * Math.sin(phi) * Math.sin(theta),
+        );
+      }
+      const starGeo = new THREE.BufferGeometry();
+      starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
+      const stars = new THREE.Points(
+        starGeo,
+        new THREE.PointsMaterial({ color: 0xe2e8f0, size: 2.2, fog: false }),
+      );
+      this.group.add(stars);
+
+      const earthGroup = new THREE.Group();
+      const earthSphere = new THREE.Mesh(
+        new THREE.SphereGeometry(42, 26, 20),
+        new THREE.MeshStandardMaterial({
+          color: 0x0284c7,
+          emissive: 0x0369a1,
+          emissiveIntensity: 0.42,
+          roughness: 0.65,
+          fog: false,
+        }),
+      );
+      const earthCloudRing = new THREE.Mesh(
+        new THREE.SphereGeometry(43.2, 20, 14),
+        new THREE.MeshBasicMaterial({
+          color: 0xe0f2fe,
+          transparent: true,
+          opacity: 0.28,
+          wireframe: true,
+          fog: false,
+        }),
+      );
+      const earthHalo = new THREE.Mesh(
+        new THREE.RingGeometry(43.5, 49, 40),
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.22,
+          side: THREE.DoubleSide,
+          fog: false,
+        }),
+      );
+      earthHalo.lookAt(0, -1, 1);
+      earthGroup.add(earthSphere, earthCloudRing, earthHalo);
+      earthGroup.position.set(-240, 185, -350);
+      this.group.add(earthGroup);
+    } else {
+      // 2. Giant Distant Planet + Planetary Ring in Upper Sky
+      const planetGroup = new THREE.Group();
+      const orbColor = isFrost ? 0x7dd3fc : isVolcano ? 0xfb7185 : 0xf59e0b;
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(48, 24, 18),
+        new THREE.MeshStandardMaterial({
+          color: orbColor,
+          emissive: orbColor,
+          emissiveIntensity: 0.25,
+          roughness: 0.85,
+          fog: false,
+        }),
+      );
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(64, 92, 48),
+        new THREE.MeshBasicMaterial({
+          color: planet.accentHex,
+          transparent: true,
+          opacity: 0.32,
+          side: THREE.DoubleSide,
+          fog: false,
+        }),
+      );
+      ring.rotation.x = Math.PI * 0.38;
+      ring.rotation.y = 0.32;
+      planetGroup.add(orb, ring);
+      planetGroup.position.set(-280, 195, -340);
+      this.group.add(planetGroup);
+
+      // Companion Moon
+      const moon = new THREE.Mesh(
+        new THREE.SphereGeometry(16, 16, 12),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9, fog: false }),
+      );
+      moon.position.set(270, 165, -320);
+      this.group.add(moon);
+
+      // 3. Drifting Volumetric Cloud Ring Band (only in atmospheres, omitted in lunar vacuum)
+      const cloudGroup = new THREE.Group();
+      const cloudMat = new THREE.MeshBasicMaterial({
+        color: isFrost ? 0xe0f2fe : isVolcano ? 0xfca5a5 : 0xfdba74,
         transparent: true,
-        opacity: 0.32,
-        side: THREE.DoubleSide,
+        opacity: 0.16,
+        depthWrite: false,
         fog: false,
-      }),
-    );
-    ring.rotation.x = Math.PI * 0.38;
-    ring.rotation.y = 0.32;
-    planetGroup.add(orb, ring);
-    planetGroup.position.set(-280, 195, -340);
-    this.group.add(planetGroup);
-
-    // Companion Moon
-    const moon = new THREE.Mesh(
-      new THREE.SphereGeometry(16, 16, 12),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9, fog: false }),
-    );
-    moon.position.set(270, 165, -320);
-    this.group.add(moon);
-
-    // 3. Drifting Volumetric Cloud Ring Band
-    const cloudGroup = new THREE.Group();
-    const cloudMat = new THREE.MeshBasicMaterial({
-      color: isFrost ? 0xe0f2fe : isVolcano ? 0xfca5a5 : 0xfdba74,
-      transparent: true,
-      opacity: 0.16,
-      depthWrite: false,
-      fog: false,
-    });
-    for (let c = 0; c < 18; c++) {
-      const a = (c / 18) * Math.PI * 2;
-      const dist = 340 + (c % 3) * 28;
-      const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(22 + (c % 4) * 7, 1), cloudMat);
-      puff.scale.set(2.4, 0.38, 1.3);
-      puff.position.set(Math.cos(a) * dist, 95 + (c % 5) * 14, Math.sin(a) * dist);
-      puff.rotation.y = -a;
-      cloudGroup.add(puff);
+      });
+      for (let c = 0; c < 18; c++) {
+        const a = (c / 18) * Math.PI * 2;
+        const dist = 340 + (c % 3) * 28;
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(22 + (c % 4) * 7, 1), cloudMat);
+        puff.scale.set(2.4, 0.38, 1.3);
+        puff.position.set(Math.cos(a) * dist, 95 + (c % 5) * 14, Math.sin(a) * dist);
+        puff.rotation.y = -a;
+        cloudGroup.add(puff);
+      }
+      this.cloudLayer = cloudGroup;
+      this.group.add(cloudGroup);
     }
-    this.cloudLayer = cloudGroup;
-    this.group.add(cloudGroup);
 
     // 4. 360° Distant Industrial Skyline & Jagged Mountain Silhouettes on Horizon
     const silhouetteMat = new THREE.MeshStandardMaterial({
@@ -1525,7 +1686,7 @@ export class RaceTrack {
       const sz = Math.sin(a) * r;
 
       if (i % 3 === 0) {
-        // Distant industrial refinery megastructure silhouette
+        // Distant industrial refinery / lunar radar array megastructure silhouette
         const mega = new THREE.Group();
         const towerH = 48 + (i % 4) * 18;
         const body = new THREE.Mesh(new THREE.CylinderGeometry(8, 12, towerH, 8), silhouetteMat);
@@ -1539,8 +1700,8 @@ export class RaceTrack {
         mega.lookAt(0, 0, 0);
         this.group.add(mega);
       } else {
-        // Sculpted distant mountain crag
-        const peakH = 52 + (i % 5) * 16;
+        // Sculpted distant mountain crag / lunar crater rim
+        const peakH = (isLuna ? 38 : 52) + (i % 5) * 16;
         const peak = new THREE.Mesh(new THREE.ConeGeometry(28 + (i % 3) * 8, peakH, 6), silhouetteMat);
         peak.position.set(sx, peakH * 0.5 - 14, sz);
         peak.rotation.y = i * 0.7;
@@ -1568,8 +1729,8 @@ export class RaceTrack {
       color: planet.groundHex,
       map: textures.terrainGrit,
       bumpMap: textures.terrainBump,
-      bumpScale: 0.45,
-      roughness: 0.92,
+      bumpScale: planet.biomeTheme === 'luna' ? 0.62 : 0.45,
+      roughness: 0.94,
       metalness: 0.06,
       flatShading: true,
     });
@@ -1577,8 +1738,52 @@ export class RaceTrack {
     terrain.receiveShadow = true;
     this.group.add(terrain);
 
-    // Lower caldera / glacial lake / industrial coolant basin with sculpted rock rim
-    if (planet.id === 'new_mojave' || planet.id === 'obsidian_core') {
+    // Lower caldera / glacial lake / regolith dust basin with sculpted crater rings
+    if (planet.biomeTheme === 'luna') {
+      const regolithSea = new THREE.Mesh(
+        new THREE.CircleGeometry(330, 32),
+        new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          roughness: 0.95,
+          metalness: 0.08,
+        }),
+      );
+      regolithSea.rotation.x = -Math.PI / 2;
+      regolithSea.position.y = -12.2;
+      this.group.add(regolithSea);
+
+      // Sculpted lunar impact craters across the surface outside the roadbed
+      const rimMat = new THREE.MeshStandardMaterial({
+        color: 0x94a3b8,
+        map: textures.terrainGrit,
+        roughness: 0.92,
+        flatShading: true,
+      });
+      const pitMat = new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        roughness: 0.96,
+      });
+      for (let c = 0; c < 26; c++) {
+        const a = (c * 2.39996) % (Math.PI * 2);
+        const dist = 54 + ((c * 37) % 225);
+        const cx = Math.cos(a) * dist;
+        const cz = Math.sin(a) * dist;
+        const rad = 7 + (c % 5) * 3.4;
+        const proj = this.projectDrivingSurface(cx, cz);
+        if (proj.distSq < (proj.sample.halfWidth + rad + 12) ** 2) continue;
+        const baseY = this.getTerrainFloorAt(cx, cz, proj) + 0.12;
+        const crater = new THREE.Group();
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(rad, rad * 0.22, 6, 16), rimMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.scale.set(1, 1, 0.55);
+        const pit = new THREE.Mesh(new THREE.CircleGeometry(rad * 0.85, 14), pitMat);
+        pit.rotation.x = -Math.PI / 2;
+        pit.position.y = -0.25;
+        crater.add(rim, pit);
+        crater.position.set(cx, baseY, cz);
+        this.group.add(crater);
+      }
+    } else if (planet.biomeTheme === 'mars') {
       const lava = new THREE.Mesh(
         new THREE.CircleGeometry(330, 32),
         new THREE.MeshBasicMaterial({ color: planet.id === 'obsidian_core' ? 0xdb2777 : 0xea580c }),
@@ -2921,12 +3126,13 @@ export class RaceTrack {
       }
     }
 
-    // 3. Sculpted Multi-Part Natural & Planetary Landmarks (Rock Cascades, Ice Monoliths, Pines, Volcanic Chimneys)
+    // 3. Sculpted Multi-Part Natural & Planetary Landmarks (Rock Cascades, Ice Monoliths, Lunar Monoliths/Refinery Towers, Volcanic Chimneys)
     const isFrost = planet.id === 'drakonis' || planet.id === 'cryo_spire';
-    const isVolcano = planet.id === 'new_mojave' || planet.id === 'obsidian_core';
+    const isLuna = planet.biomeTheme === 'luna';
+    const isVolcano = planet.biomeTheme === 'mars';
 
     const rockMat = new THREE.MeshStandardMaterial({
-      color: isFrost ? 0x476488 : isVolcano ? 0x201928 : 0x7c3323,
+      color: isLuna ? 0x475569 : isFrost ? 0x476488 : isVolcano ? 0x3b1718 : 0x7c3323,
       map: textures.terrainGrit,
       bumpMap: textures.terrainBump,
       bumpScale: 0.35,
@@ -2934,9 +3140,9 @@ export class RaceTrack {
       flatShading: true,
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: isFrost ? 0xe0f2fe : isVolcano ? 0xf97316 : 0xb45309,
-      emissive: isVolcano ? 0xea580c : isFrost ? 0x0284c7 : 0x000000,
-      emissiveIntensity: isVolcano ? 1.35 : isFrost ? 0.35 : 0,
+      color: isLuna ? 0x38bdf8 : isFrost ? 0xe0f2fe : isVolcano ? 0xf97316 : 0xb45309,
+      emissive: isLuna ? 0x0284c7 : isVolcano ? 0xea580c : isFrost ? 0x0284c7 : 0x000000,
+      emissiveIntensity: isLuna ? 0.65 : isVolcano ? 1.35 : isFrost ? 0.35 : 0,
       roughness: isFrost ? 0.22 : 0.7,
       flatShading: true,
     });
@@ -2967,7 +3173,30 @@ export class RaceTrack {
       const baseY = this.getTerrainFloorAt(px, pz, proj) - 0.6;
       const prop = new THREE.Group();
 
-      if (isFrost) {
+      if (isLuna) {
+        if (placed % 4 === 0) {
+          // Lunar Helium-3 Pressurized Geodesic Biodome & Solar Mast
+          const dome = new THREE.Mesh(
+            new THREE.SphereGeometry(propRadius * 0.95, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+            trimMat,
+          );
+          dome.position.y = 0.2;
+          const collar = new THREE.Mesh(new THREE.CylinderGeometry(propRadius * 1.02, propRadius * 1.08, 1.2, 10), rockMat);
+          collar.position.y = 0.4;
+          const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, propHeight * 0.65, 6), rockMat);
+          antenna.position.set(propRadius * 0.4, propHeight * 0.32, 0);
+          prop.add(collar, dome, antenna);
+        } else {
+          // Sharp jagged lunar basalt rock cluster
+          const baseRock = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.9, 0), rockMat);
+          baseRock.scale.set(1.3, 0.55, 1.2);
+          baseRock.position.y = 1.6;
+          const shard = new THREE.Mesh(new THREE.ConeGeometry(propRadius * 0.48, propHeight * 0.7, 5), rockMat);
+          shard.position.set(0.4, propHeight * 0.34, 0);
+          shard.rotation.z = 0.16;
+          prop.add(baseRock, shard);
+        }
+      } else if (isFrost) {
         if (placed % 3 === 0) {
           const plinth = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.72, 0), rockMat);
           plinth.scale.set(1.2, 0.5, 1.2);

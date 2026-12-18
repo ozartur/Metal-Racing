@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CarId, FrontWeaponId, PaintOption, PlanetId, RearWeaponId } from './types';
+import { CameraMode, CarId, FrontWeaponId, PaintOption, PlanetBiomeTheme, PlanetId, RearWeaponId } from './types';
 import { ProceduralTextures } from './textures';
 
 export interface CombatCarRig {
@@ -18,6 +18,17 @@ export interface CombatCarRig {
   nemesisMarker: THREE.Group;
   primaryMat: THREE.MeshPhysicalMaterial;
   accentMat: THREE.MeshStandardMaterial;
+  cockpitGroup: THREE.Group;
+  cockpitEyeOffset: THREE.Vector3;
+  cockpitLookOffset: THREE.Vector3;
+  hoodCamOffset: THREE.Vector3;
+  setCameraView: (mode: CameraMode) => void;
+  updateCockpitTelemetry: (
+    speedRatio: number,
+    rpmRatio: number,
+    nitroRatio: number,
+    steerAngle: number,
+  ) => void;
   updatePaint: (paint: PaintOption) => void;
   updateHpBar: (ratio: number) => void;
   setDamageFlash: (strength: number, isRed?: boolean) => void;
@@ -350,7 +361,12 @@ function buildRearTrackPod(
   return { pivot, spinners };
 }
 
-function buildDuneCrusher(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
+interface CarHullBuildResult {
+  exhaustOffsets: THREE.Vector3[];
+  cockpitHiddenMeshes: THREE.Object3D[];
+}
+
+function buildDuneCrusher(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarHullBuildResult {
   // 1. Багатошарове днище + ребристий передній захист картера (Skid Plate)
   const bellyPan = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.16, 3.5), mats.armorMat);
   bellyPan.position.set(0, 0.68, 0);
@@ -474,6 +490,7 @@ function buildDuneCrusher(bodyGroup: THREE.Group, mats: CarMaterialPalette): THR
   visorGuard.position.set(0, 1.72, 0.34);
   visorGuard.rotation.x = -0.54;
   bodyGroup.add(visor, visorGuard);
+  const cockpitHiddenMeshes: THREE.Object3D[] = [visor, visorGuard];
 
   // 7. Деталізований V6 Twin-Turbo двигун ззаду
   const crankCase = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.38, 0.85), mats.steelMat);
@@ -583,10 +600,10 @@ function buildDuneCrusher(bodyGroup: THREE.Group, mats: CarMaterialPalette): THR
     });
   });
 
-  return exhaustOffsets;
+  return { exhaustOffsets, cockpitHiddenMeshes };
 }
 
-function buildV8Interceptor(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
+function buildV8Interceptor(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarHullBuildResult {
   // 1. Клиноподібне силове днище (драг-посадка: занижений ніс, піднята корма)
   const undertray = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.2, 4.35), mats.armorMat);
   undertray.position.set(0, 0.46, 0.02);
@@ -676,6 +693,7 @@ function buildV8Interceptor(bodyGroup: THREE.Group, mats: CarMaterialPalette): T
   sunVisor.position.set(0, 1.54, 0.32);
   sunVisor.rotation.x = -0.54;
   bodyGroup.add(sunVisor);
+  const cockpitHiddenMeshes: THREE.Object3D[] = [ws, sunVisor];
 
   for (let i = 0; i < 4; i++) {
     const rearLouver = new THREE.Mesh(new THREE.BoxGeometry(1.38 - i * 0.04, 0.05, 0.22), mats.armorMat);
@@ -804,10 +822,10 @@ function buildV8Interceptor(bodyGroup: THREE.Group, mats: CarMaterialPalette): T
     bodyGroup.add(barrel, muzzle);
   });
 
-  return exhaustOffsets;
+  return { exhaustOffsets, cockpitHiddenMeshes };
 }
 
-function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
+function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarHullBuildResult {
   // 1. Аеродинамічний клиноподібний фюзеляж із глибокими фасками
   const wedgeShape = new THREE.Shape();
   wedgeShape.moveTo(0, 2.58);
@@ -846,11 +864,13 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): THRE
   canopy.scale.set(1.0, 1.0, 0.82);
   canopy.position.set(0, 1.16, 0.26);
   bodyGroup.add(spine, canopy);
+  const cockpitHiddenMeshes: THREE.Object3D[] = [canopy];
 
   [0.68, 0.18, -0.32].forEach((rz) => {
     const rib = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.038, 8, 16, Math.PI), mats.steelMat);
     rib.position.set(0, 1.16, rz);
     bodyGroup.add(rib);
+    cockpitHiddenMeshes.push(rib);
   });
 
   // 3. Похилі бічні повітрозабірники та передні канарди (ПГО)
@@ -929,10 +949,10 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): THRE
     bodyGroup.add(cannon, coil);
   });
 
-  return exhaustOffsets;
+  return { exhaustOffsets, cockpitHiddenMeshes };
 }
 
-function buildIronRhino(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
+function buildIronRhino(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarHullBuildResult {
   // 1. Силова лонжеронна рама 6×6
   const frame = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.28, 4.72), mats.steelMat);
   frame.position.set(0, 0.62, 0);
@@ -1019,6 +1039,7 @@ function buildIronRhino(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE
   lowerVisor.position.set(0, 1.56, 1.14);
   lowerVisor.rotation.x = -0.52;
   bodyGroup.add(wsGlass, upperVisor, lowerVisor);
+  const cockpitHiddenMeshes: THREE.Object3D[] = [wsGlass, upperVisor, lowerVisor];
 
   // Люстра тактичних прожекторів на даху кабіни
   const lightBar = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.12, 0.18), mats.steelMat);
@@ -1121,10 +1142,10 @@ function buildIronRhino(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE
     bodyGroup.add(barrel, jacket, brake, drum);
   });
 
-  return exhaustOffsets;
+  return { exhaustOffsets, cockpitHiddenMeshes };
 }
 
-function buildHavocTitan(bodyGroup: THREE.Group, mats: CarMaterialPalette): THREE.Vector3[] {
+function buildHavocTitan(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarHullBuildResult {
   // 1. Низьке карбонове днище + задній 5-канальний дифузор
   const undertray = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.16, 4.56), mats.armorMat);
   undertray.position.set(0, 0.44, 0.04);
@@ -1213,6 +1234,7 @@ function buildHavocTitan(bodyGroup: THREE.Group, mats: CarMaterialPalette): THRE
   canopy.scale.set(1.18, 0.75, 0.68);
   canopy.position.set(0, 1.38, -0.14);
   bodyGroup.add(canopy);
+  const cockpitHiddenMeshes: THREE.Object3D[] = [canopy];
 
   // Силові бронедуги навколо скла
   [0.24, -0.45].forEach((rz) => {
@@ -1220,6 +1242,7 @@ function buildHavocTitan(bodyGroup: THREE.Group, mats: CarMaterialPalette): THRE
     rib.scale.set(1.1, 0.72, 1);
     rib.position.set(0, 1.36, rz);
     bodyGroup.add(rib);
+    cockpitHiddenMeshes.push(rib);
   });
 
   // Подвійні скульптурні турбозабірники на капоті з плазмовим підсвічуванням
@@ -1312,7 +1335,166 @@ function buildHavocTitan(bodyGroup: THREE.Group, mats: CarMaterialPalette): THRE
     bodyGroup.add(mount, breech, plasmaCore);
   });
 
-  return exhaustOffsets;
+  return { exhaustOffsets, cockpitHiddenMeshes };
+}
+
+function buildCockpitInterior(
+  carId: CarId,
+  mats: CarMaterialPalette,
+): {
+  cockpitGroup: THREE.Group;
+  cockpitEyeOffset: THREE.Vector3;
+  cockpitLookOffset: THREE.Vector3;
+  hoodCamOffset: THREE.Vector3;
+  steeringWheel: THREE.Group;
+  speedLedMats: THREE.MeshBasicMaterial[];
+  nitroBarMesh: THREE.Mesh;
+  nitroBarMat: THREE.MeshBasicMaterial;
+} {
+  const cockpitGroup = new THREE.Group();
+  cockpitGroup.visible = false;
+
+  // Per-car calibrated camera eye, forward look target, hood camera, and cockpit console anchor
+  let cockpitEyeOffset = new THREE.Vector3(0, 1.56, 0.04);
+  let cockpitLookOffset = new THREE.Vector3(0, 1.42, 16);
+  let hoodCamOffset = new THREE.Vector3(0, 1.48, 1.35);
+  let dashPos = new THREE.Vector3(0, 1.24, 0.50);
+
+  if (carId === 'marauder') {
+    cockpitEyeOffset = new THREE.Vector3(0, 1.70, 0.54);
+    cockpitLookOffset = new THREE.Vector3(0, 1.52, 16);
+    hoodCamOffset = new THREE.Vector3(0, 1.76, 1.56);
+    dashPos = new THREE.Vector3(0, 1.39, 0.96);
+  } else if (carId === 'battle_trak') {
+    cockpitEyeOffset = new THREE.Vector3(0, 1.74, 0.92);
+    cockpitLookOffset = new THREE.Vector3(0, 1.56, 16);
+    hoodCamOffset = new THREE.Vector3(0, 1.66, 1.85);
+    dashPos = new THREE.Vector3(0, 1.44, 1.36);
+  } else if (carId === 'air_blade') {
+    cockpitEyeOffset = new THREE.Vector3(0, 1.34, 0.24);
+    cockpitLookOffset = new THREE.Vector3(0, 1.20, 16);
+    hoodCamOffset = new THREE.Vector3(0, 1.22, 1.35);
+    dashPos = new THREE.Vector3(0, 1.04, 0.68);
+  } else if (carId === 'havoc_titan') {
+    cockpitEyeOffset = new THREE.Vector3(0, 1.48, 0.12);
+    cockpitLookOffset = new THREE.Vector3(0, 1.34, 16);
+    hoodCamOffset = new THREE.Vector3(0, 1.32, 1.50);
+    dashPos = new THREE.Vector3(0, 1.18, 0.56);
+  }
+
+  cockpitGroup.position.copy(dashPos);
+
+  const carbonMat = new THREE.MeshStandardMaterial({
+    color: 0x0b101b,
+    roughness: 0.72,
+    metalness: 0.28,
+  });
+  const bezelMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.42,
+    metalness: 0.75,
+  });
+
+  // 1. Matte carbon dashboard cowl & recessed instrument binnacle
+  const dashDeck = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.12, 0.26), carbonMat);
+  dashDeck.position.set(0, 0.0, 0.04);
+  const binnacle = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.13, 0.18), bezelMat);
+  binnacle.position.set(0, 0.08, 0.02);
+  binnacle.rotation.x = -0.35;
+  cockpitGroup.add(dashDeck, binnacle);
+
+  // 2. Peripheral A-pillar rollcage framing (keeps center sightline completely unobstructed)
+  [-0.58, 0.58].forEach((px) => {
+    const sign = Math.sign(px);
+    addTubeSegment(cockpitGroup, px, 0.0, 0.14, px * 0.88, 0.46, -0.26, 0.024, mats.armorMat, 8);
+    const doorRail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.48), mats.accentMat);
+    doorRail.position.set(px + sign * 0.02, -0.04, -0.14);
+    cockpitGroup.add(doorRail);
+  });
+
+  // 3. Animated Steering Wheel / Combat Yoke
+  const steeringWheel = new THREE.Group();
+  steeringWheel.position.set(0, 0.06, -0.10);
+  steeringWheel.rotation.x = -0.46;
+
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85, metalness: 0.15 });
+  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.021, 10, 24), rimMat);
+  const topStripe = new THREE.Mesh(
+    new THREE.BoxGeometry(0.032, 0.046, 0.048),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
+  );
+  topStripe.position.set(0, 0.145, 0);
+  const centerHub = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.04, 14), bezelMat);
+  centerHub.rotation.x = Math.PI / 2;
+  const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.026, 0.022), mats.chromeMat);
+  const spokeV = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.14, 0.022), mats.chromeMat);
+  spokeV.position.y = -0.07;
+  steeringWheel.add(wheelRim, topStripe, centerHub, spokeH, spokeV);
+  cockpitGroup.add(steeringWheel);
+
+  // 4. Live Digital Gauge Cluster (8-segment LED RPM/Speed bar + Nitro Charge Bar)
+  const screenBg = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.46, 0.095),
+    new THREE.MeshBasicMaterial({ color: 0x020617 }),
+  );
+  screenBg.position.set(0, 0.112, -0.065);
+  screenBg.rotation.x = Math.PI - 0.36;
+  cockpitGroup.add(screenBg);
+
+  const speedLedMats: THREE.MeshBasicMaterial[] = [];
+  for (let i = 0; i < 8; i++) {
+    const ledColor = i < 4 ? 0x22c55e : i < 6 ? 0xf59e0b : 0xef4444;
+    const mat = new THREE.MeshBasicMaterial({ color: ledColor, transparent: true, opacity: 0.2 });
+    speedLedMats.push(mat);
+    const seg = new THREE.Mesh(new THREE.PlaneGeometry(0.042, 0.024), mat);
+    seg.position.set(-0.175 + i * 0.05, 0.132, -0.074);
+    seg.rotation.x = Math.PI - 0.36;
+    cockpitGroup.add(seg);
+  }
+
+  const nitroTrack = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.38, 0.016),
+    new THREE.MeshBasicMaterial({ color: 0x0f172a }),
+  );
+  nitroTrack.position.set(0, 0.092, -0.060);
+  nitroTrack.rotation.x = Math.PI - 0.36;
+  cockpitGroup.add(nitroTrack);
+
+  const nitroBarMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+  const nitroBarMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.37, 0.013), nitroBarMat);
+  nitroBarMesh.position.set(0, 0.092, -0.062);
+  nitroBarMesh.rotation.x = Math.PI - 0.36;
+  cockpitGroup.add(nitroBarMesh);
+
+  // 5. Crisp Translucent Windshield Targeting Reticle (upper glass plane)
+  const reticleMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.42,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const reticleGroup = new THREE.Group();
+  reticleGroup.position.set(0, 0.27, 0.08);
+  const retRing = new THREE.Mesh(new THREE.RingGeometry(0.046, 0.052, 20), reticleMat);
+  const retDot = new THREE.Mesh(new THREE.CircleGeometry(0.007, 10), reticleMat);
+  const tickL = new THREE.Mesh(new THREE.PlaneGeometry(0.025, 0.004), reticleMat);
+  tickL.position.x = -0.07;
+  const tickR = tickL.clone();
+  tickR.position.x = 0.07;
+  reticleGroup.add(retRing, retDot, tickL, tickR);
+  cockpitGroup.add(reticleGroup);
+
+  return {
+    cockpitGroup,
+    cockpitEyeOffset,
+    cockpitLookOffset,
+    hoodCamOffset,
+    steeringWheel,
+    speedLedMats,
+    nitroBarMesh,
+    nitroBarMat,
+  };
 }
 
 export function buildCombatCar(
@@ -1397,18 +1579,22 @@ export function buildCombatCar(
     }),
   };
 
-  let exhaustOffsets: THREE.Vector3[];
+  let hullRes: CarHullBuildResult;
   if (carId === 'dirt_devil') {
-    exhaustOffsets = buildDuneCrusher(bodyGroup, mats);
+    hullRes = buildDuneCrusher(bodyGroup, mats);
   } else if (carId === 'marauder') {
-    exhaustOffsets = buildV8Interceptor(bodyGroup, mats);
+    hullRes = buildV8Interceptor(bodyGroup, mats);
   } else if (carId === 'air_blade') {
-    exhaustOffsets = buildHoverViper(bodyGroup, mats);
+    hullRes = buildHoverViper(bodyGroup, mats);
   } else if (carId === 'battle_trak') {
-    exhaustOffsets = buildIronRhino(bodyGroup, mats);
+    hullRes = buildIronRhino(bodyGroup, mats);
   } else {
-    exhaustOffsets = buildHavocTitan(bodyGroup, mats);
+    hullRes = buildHavocTitan(bodyGroup, mats);
   }
+  const { exhaustOffsets, cockpitHiddenMeshes } = hullRes;
+
+  const cockpitData = buildCockpitInterior(carId, mats);
+  bodyGroup.add(cockpitData.cockpitGroup);
 
   // Headlights, Taillights & Real PointLight Beams
   const hlY = carId === 'battle_trak' ? 1.12 : carId === 'dirt_devil' ? 1.05 : 0.84;
@@ -1650,6 +1836,35 @@ export function buildCombatCar(
     nemesisMarker.visible = active;
   };
 
+  let lastCamView: CameraMode = 'third';
+  const setCameraView = (mode: CameraMode) => {
+    if (mode === lastCamView) return;
+    lastCamView = mode;
+    const isCockpit = mode === 'cockpit';
+    cockpitData.cockpitGroup.visible = isCockpit;
+    for (let i = 0; i < cockpitHiddenMeshes.length; i++) {
+      cockpitHiddenMeshes[i].visible = !isCockpit;
+    }
+  };
+
+  const updateCockpitTelemetry = (
+    speedRatio: number,
+    rpmRatio: number,
+    nitroRatio: number,
+    steerAngle: number,
+  ) => {
+    cockpitData.steeringWheel.rotation.z = -steerAngle * 2.1;
+    const level = Math.max(speedRatio * 0.45, rpmRatio);
+    const activeCount = Math.round(THREE.MathUtils.clamp(level, 0, 1) * 8);
+    for (let i = 0; i < cockpitData.speedLedMats.length; i++) {
+      cockpitData.speedLedMats[i].opacity = i < activeCount ? 0.96 : 0.14;
+    }
+    const nClamp = THREE.MathUtils.clamp(nitroRatio, 0.01, 1);
+    cockpitData.nitroBarMesh.scale.x = nClamp;
+    cockpitData.nitroBarMesh.position.x = -(1 - nClamp) * 0.185;
+    cockpitData.nitroBarMat.color.setHex(nClamp > 0.25 ? 0x22d3ee : 0xf97316);
+  };
+
   return {
     root,
     bodyGroup,
@@ -1666,6 +1881,12 @@ export function buildCombatCar(
     nemesisMarker,
     primaryMat,
     accentMat,
+    cockpitGroup: cockpitData.cockpitGroup,
+    cockpitEyeOffset: cockpitData.cockpitEyeOffset,
+    cockpitLookOffset: cockpitData.cockpitLookOffset,
+    hoodCamOffset: cockpitData.hoodCamOffset,
+    setCameraView,
+    updateCockpitTelemetry,
     updatePaint,
     updateHpBar,
     setDamageFlash,
@@ -1969,9 +2190,10 @@ export function buildOverheadTrussArch(
 ): THREE.Group {
   const g = new THREE.Group();
   const isFrost = planetId === 'drakonis' || planetId === 'cryo_spire';
+  const isLuna = planetId === 'luna_crater';
   const isVolcano = planetId === 'new_mojave' || planetId === 'obsidian_core';
   const steelMat = new THREE.MeshStandardMaterial({
-    color: isFrost ? 0x3b4d68 : isVolcano ? 0x241d29 : 0x333c4a,
+    color: isLuna ? 0x475569 : isFrost ? 0x3b4d68 : isVolcano ? 0x241d29 : 0x333c4a,
     map: textures?.metalPanel ?? null,
     bumpMap: textures?.metalBump ?? null,
     bumpScale: 0.04,
@@ -2905,6 +3127,211 @@ export function buildAttackChopper(friendly: boolean, isPolice = false): Chopper
   };
 }
 
+function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const hullColor = isPolice ? 0x0f172a : friendly ? 0xe2e8f0 : 0x94a3b8;
+  const trimColor = isPolice ? 0xf8fafc : friendly ? 0x38bdf8 : 0xef4444;
+  const ionColor = isPolice ? 0x3b82f6 : friendly ? 0x22d3ee : 0xf97316;
+  const laserColor = isPolice ? 0x3b82f6 : friendly ? 0x38bdf8 : 0xff2222;
+
+  const hullMat = new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.28, metalness: 0.72 });
+  const darkTileMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.65 });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: trimColor,
+    emissive: isPolice ? 0x1e3a8a : trimColor,
+    emissiveIntensity: 0.35,
+    roughness: 0.32,
+  });
+  const goldCanopyMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.28,
+    roughness: 0.14,
+    metalness: 0.88,
+  });
+  const ionMat = new THREE.MeshBasicMaterial({ color: ionColor });
+
+  // Orbital Dropship faceted shuttle fuselage (+Z forward)
+  const mainHull = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.35, 5.4), hullMat);
+  mainHull.position.set(0, 0.35, -0.1);
+  mainHull.castShadow = true;
+
+  const heatShield = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.28, 5.6), darkTileMat);
+  heatShield.position.set(0, -0.36, -0.05);
+
+  const shuttleNose = new THREE.Mesh(new THREE.ConeGeometry(1.15, 2.5, 6), hullMat);
+  shuttleNose.rotation.x = Math.PI / 2;
+  shuttleNose.scale.set(1.0, 0.72, 1.0);
+  shuttleNose.position.set(0, 0.2, 3.6);
+
+  const cockpitDome = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.75, 2.2), goldCanopyMat);
+  cockpitDome.position.set(0, 1.05, 1.55);
+  cockpitDome.rotation.x = 0.24;
+
+  // Swept delta wings & canted vertical stabilizers
+  [-1, 1].forEach((side) => {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.18, 2.9), hullMat);
+    wing.position.set(side * 2.1, 0.1, -0.8);
+    wing.rotation.y = -side * 0.42;
+    wing.castShadow = true;
+
+    const wingEdge = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.2, 0.35), trimMat);
+    wingEdge.position.set(side * 2.1, 0.1, 0.52);
+    wingEdge.rotation.y = -side * 0.42;
+
+    const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.65, 1.45), trimMat);
+    tailFin.position.set(side * 1.45, 1.15, -2.25);
+    tailFin.rotation.z = -side * 0.28;
+    tailFin.rotation.x = -0.22;
+
+    const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.4, 6), darkTileMat);
+    skid.rotation.x = Math.PI / 2;
+    skid.position.set(side * 1.05, -0.82, 0.2);
+
+    bodyGroup.add(wing, wingEdge, tailFin, skid);
+  });
+
+  // Twin rear/wing ion thruster nacelles (rotating ion cores mapped to mainRotor / tailRotor)
+  const mainRotor = new THREE.Group();
+  mainRotor.position.set(0, 0.28, -2.85);
+  const tailRotor = new THREE.Group();
+  tailRotor.position.set(0, 0.28, -2.85);
+
+  [-1.35, 1.35].forEach((nx) => {
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 2.3, 12), darkTileMat);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(nx, 0.28, -2.0);
+    const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 0.35, 12), ionMat);
+    glow.rotation.x = Math.PI / 2;
+    glow.position.set(nx, 0.28, -3.15);
+    bodyGroup.add(pod, glow);
+
+    const ionRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.06, 6, 12), ionMat);
+    ionRing.position.set(nx, 0, -0.28);
+    mainRotor.add(ionRing);
+  });
+
+  // Top pulse beacon ring so rotor animations look sleek on shuttle
+  const haloRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.95, 1.15, 16),
+    new THREE.MeshBasicMaterial({ color: ionColor, transparent: true, opacity: 0.22, side: THREE.DoubleSide }),
+  );
+  haloRing.rotation.x = -Math.PI / 2;
+  haloRing.position.set(0, 1.6, 2.2);
+  mainRotor.add(haloRing);
+
+  const beamGeo = new THREE.CylinderGeometry(0.05, 0.34, 1, 8, 1, true);
+  beamGeo.rotateX(Math.PI / 2);
+  beamGeo.translate(0, 0, 0.5);
+  const laserBeam = new THREE.Mesh(
+    beamGeo,
+    new THREE.MeshBasicMaterial({
+      color: laserColor,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  laserBeam.position.set(0, -0.45, 3.6);
+  laserBeam.visible = false;
+
+  const muzzleFlash = new THREE.Mesh(
+    new THREE.SphereGeometry(0.6, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+  );
+  muzzleFlash.position.set(0, -0.4, 4.2);
+  muzzleFlash.visible = false;
+
+  bodyGroup.add(mainHull, heatShield, shuttleNose, cockpitDome, mainRotor, tailRotor, laserBeam, muzzleFlash);
+
+  let redBeaconMat: THREE.MeshBasicMaterial | undefined;
+  let blueBeaconMat: THREE.MeshBasicMaterial | undefined;
+  let policeLight: THREE.PointLight | undefined;
+  let searchCone: THREE.Mesh | undefined;
+
+  if (isPolice) {
+    redBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff1e3a });
+    blueBeaconMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
+    const barRack = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.16, 0.34), darkTileMat);
+    barRack.position.set(0, 1.35, -0.4);
+    const redPod = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.22, 0.36), redBeaconMat);
+    redPod.position.set(-0.44, 1.44, -0.4);
+    const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.22, 0.36), blueBeaconMat);
+    bluePod.position.set(0.44, 1.44, -0.4);
+
+    const coneGeo = new THREE.CylinderGeometry(0.24, 4.0, 1, 14, 1, true);
+    coneGeo.rotateX(Math.PI / 2);
+    coneGeo.translate(0, 0, 0.5);
+    searchCone = new THREE.Mesh(
+      coneGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xdbeafe,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    searchCone.position.set(0, -0.65, 3.0);
+    policeLight = new THREE.PointLight(0x3b82f6, 12, 65, 1.4);
+    policeLight.position.set(0, -1.2, 2.0);
+    bodyGroup.add(barRack, redPod, bluePod, searchCone, policeLight);
+  }
+
+  return {
+    root,
+    bodyGroup,
+    mainRotor,
+    tailRotor,
+    laserBeam,
+    muzzleFlash,
+    isPolice,
+    redBeaconMat,
+    blueBeaconMat,
+    policeLight,
+    searchCone,
+  };
+}
+
+function buildMarsTiltJet(friendly: boolean, isPolice = false): ChopperRig {
+  const rig = buildAttackChopper(friendly, isPolice);
+  // Tint body hull and add twin heavy armored tilt-nacelle pods on wingtips
+  const nacelleMat = new THREE.MeshStandardMaterial({
+    color: isPolice ? 0x1e293b : 0x7f1d1d,
+    roughness: 0.42,
+    metalness: 0.65,
+  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: isPolice ? 0x3b82f6 : 0xf97316 });
+  [-2.35, 2.35].forEach((nx) => {
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.62, 1.35, 12), nacelleMat);
+    shroud.position.set(nx, 0.55, 0.35);
+    shroud.rotation.x = 0.25;
+    const intake = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.16, 12), glowMat);
+    intake.position.set(nx, 1.18, 0.52);
+    intake.rotation.x = 0.25;
+    rig.bodyGroup.add(shroud, intake);
+  });
+  return rig;
+}
+
+export function buildPlanetAirUnit(
+  biome: PlanetBiomeTheme,
+  friendly: boolean,
+  isPolice = false,
+): ChopperRig {
+  if (biome === 'luna') {
+    return buildLunarDropship(friendly, isPolice);
+  }
+  if (biome === 'mars') {
+    return buildMarsTiltJet(friendly, isPolice);
+  }
+  return buildAttackChopper(friendly, isPolice);
+}
+
 export function buildHeavySiegeMissileMesh(isClusterCarrier = false): THREE.Group {
   const g = new THREE.Group();
   const bodyColor = isClusterCarrier ? 0xf59e0b : 0xe2e8f0;
@@ -3005,13 +3432,18 @@ export function buildTargetZoneMesh(
   return { group, outerMat, innerRing, innerMat, fillMat };
 }
 
-export function buildMlrsArtilleryRig(): MlrsRig {
+export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRig {
   const root = new THREE.Group();
 
-  const armorMat = new THREE.MeshStandardMaterial({ color: 0x364134, roughness: 0.52, metalness: 0.48 });
+  const hullColor = biome === 'luna' ? 0xcbd5e1 : biome === 'mars' ? 0x7c2d12 : 0x364134;
+  const armorMat = new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.48, metalness: 0.52 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.68, metalness: 0.55 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.34, metalness: 0.82 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.65 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: biome === 'luna' ? 0xfbbf24 : 0x0ea5e9,
+    emissive: biome === 'luna' ? 0xb45309 : 0x0284c7,
+    emissiveIntensity: 0.65,
+  });
 
   // Lower crawler tracks + 6 road wheels per side (bottom flush at y=0)
   [-1.38, 1.38].forEach((sx) => {
@@ -3044,7 +3476,7 @@ export function buildMlrsArtilleryRig(): MlrsRig {
   visor.position.set(0, 2.25, 2.86);
   const cabBeacon = new THREE.Mesh(
     new THREE.CylinderGeometry(0.18, 0.22, 0.22, 10),
-    new THREE.MeshBasicMaterial({ color: 0xf59e0b }),
+    new THREE.MeshBasicMaterial({ color: biome === 'luna' ? 0x38bdf8 : 0xf59e0b }),
   );
   cabBeacon.position.set(0, 2.74, 2.2);
   root.add(cab, visor, cabBeacon);
@@ -3067,7 +3499,11 @@ export function buildMlrsArtilleryRig(): MlrsRig {
   podPitch.add(podCage);
 
   const tubeMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.3 });
-  const warheadMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.5 });
+  const warheadMat = new THREE.MeshStandardMaterial({
+    color: biome === 'luna' ? 0x38bdf8 : 0xef4444,
+    emissive: biome === 'luna' ? 0x0284c7 : 0x991b1b,
+    emissiveIntensity: 0.5,
+  });
   for (let row = 0; row < 3; row++) {
     for (let col = 0; col < 4; col++) {
       const tx = -0.68 + col * 0.45;
@@ -3093,14 +3529,22 @@ export function buildMlrsArtilleryRig(): MlrsRig {
   return { root, turretYaw, podPitch, muzzleGlow };
 }
 
-export function buildStrikeDroneRig(): StrikeDroneRig {
+export function buildStrikeDroneRig(biome: PlanetBiomeTheme = 'terra'): StrikeDroneRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const carbonMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.32, metalness: 0.78 });
-  const armorMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.7 });
-  const statusLedMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
+  const carbonMat = new THREE.MeshStandardMaterial({
+    color: biome === 'luna' ? 0xe2e8f0 : biome === 'mars' ? 0x450a0a : 0x111827,
+    roughness: 0.32,
+    metalness: 0.78,
+  });
+  const armorMat = new THREE.MeshStandardMaterial({
+    color: biome === 'luna' ? 0x475569 : biome === 'mars' ? 0x7f1d1d : 0x334155,
+    roughness: 0.38,
+    metalness: 0.7,
+  });
+  const statusLedMat = new THREE.MeshBasicMaterial({ color: biome === 'luna' ? 0x38bdf8 : 0xff2233 });
   const bladeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.65 });
 
   // Central stealth diamond hull
@@ -3712,5 +4156,747 @@ export function buildTacticalCraneOrTower(
   root.add(toppleGroup);
   return { root, toppleGroup };
 }
+
+export interface SemiTruckRig {
+  root: THREE.Group;
+  hazardMats: THREE.MeshBasicMaterial[];
+  reverseMats: THREE.MeshBasicMaterial[];
+  beaconMat: THREE.MeshBasicMaterial;
+  wheels: THREE.Group[];
+}
+
+export function buildSemiTruckRig(textures: ProceduralTextures): SemiTruckRig {
+  const root = new THREE.Group();
+
+  const cabPaintMat = new THREE.MeshStandardMaterial({
+    color: 0xb91c1c,
+    map: textures.metalPanel,
+    roughness: 0.36,
+    metalness: 0.58,
+  });
+  const trailerMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    map: textures.metalPanel,
+    bumpMap: textures.metalBump,
+    bumpScale: 0.04,
+    roughness: 0.45,
+    metalness: 0.32,
+  });
+  const chassisMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65, metalness: 0.72 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.16, metalness: 0.94 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.92, metalness: 0.06 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x09111e, roughness: 0.12, metalness: 0.75 });
+  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.45 });
+
+  // Heavy lower steel frame spanning cab & trailer
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.42, 11.4), chassisMat);
+  frame.position.set(0, 0.72, -0.1);
+  frame.castShadow = true;
+  root.add(frame);
+
+  // Freight Cab at +Z (+2.95 to +5.65)
+  const cabBody = new THREE.Mesh(new THREE.BoxGeometry(2.48, 1.95, 2.55), cabPaintMat);
+  cabBody.position.set(0, 1.85, 3.95);
+  cabBody.castShadow = true;
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.25, 1.42), cabPaintMat);
+  hood.position.set(0, 1.48, 5.18);
+  hood.castShadow = true;
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.76, 0.16), glassMat);
+  windshield.position.set(0, 2.32, 4.72);
+  windshield.rotation.x = -0.18;
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.96, 0.14), chromeMat);
+  grille.position.set(0, 1.45, 5.9);
+  const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.44, 0.34), chromeMat);
+  bumper.position.set(0, 0.74, 5.92);
+  const sleeper = new THREE.Mesh(new THREE.BoxGeometry(2.44, 2.25, 1.05), cabPaintMat);
+  sleeper.position.set(0, 2.02, 2.95);
+  sleeper.castShadow = true;
+  root.add(cabBody, hood, windshield, grille, bumper, sleeper);
+
+  // Dual vertical chrome exhaust stacks behind sleeper
+  [-1.12, 1.12].forEach((ex) => {
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 2.55, 8), chromeMat);
+    stack.position.set(ex, 2.75, 2.52);
+    root.add(stack);
+  });
+
+  // Headlights & amber roof beacon
+  const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  [-0.86, 0.86].forEach((hx) => {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.1), hlMat);
+    hl.position.set(hx, 1.16, 5.91);
+    root.add(hl);
+  });
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.28, 10), beaconMat);
+  beacon.position.set(0, 3.24, 3.7);
+  root.add(beacon);
+
+  // Long box semi-trailer (-5.95 to +2.45)
+  const trailer = new THREE.Mesh(new THREE.BoxGeometry(2.68, 2.78, 8.4), trailerMat);
+  trailer.position.set(0, 2.38, -1.75);
+  trailer.castShadow = true;
+  trailer.receiveShadow = true;
+
+  // Side accent stripe & hazard under-ride rear bumper
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.34, 8.35), cabPaintMat);
+  stripe.position.set(0, 2.28, -1.75);
+  const rearUnderride = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.38, 0.32), hazMat);
+  rearUnderride.position.set(0, 0.72, -5.98);
+  const sideSkirtL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 4.6), hazMat);
+  sideSkirtL.position.set(-1.32, 0.85, -1.3);
+  const sideSkirtR = sideSkirtL.clone();
+  sideSkirtR.position.x = 1.32;
+  root.add(trailer, stripe, rearUnderride, sideSkirtL, sideSkirtR);
+
+  // Blinking amber hazard lamps & bright white reverse lights on rear/sides
+  const hazardMats: THREE.MeshBasicMaterial[] = [];
+  const reverseMats: THREE.MeshBasicMaterial[] = [];
+  const hazPositions: [number, number, number][] = [
+    [-1.12, 1.32, -5.99],
+    [1.12, 1.32, -5.99],
+    [-1.36, 1.25, -4.6],
+    [1.36, 1.25, -4.6],
+    [-1.36, 1.25, 0.6],
+    [1.36, 1.25, 0.6],
+  ];
+  hazPositions.forEach(([hx, hy, hz]) => {
+    const hm = new THREE.MeshBasicMaterial({ color: 0xffa800 });
+    hazardMats.push(hm);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.16), hm);
+    lamp.position.set(hx, hy, hz);
+    root.add(lamp);
+  });
+
+  [-0.65, 0.65].forEach((rx) => {
+    const rm = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    reverseMats.push(rm);
+    const revLamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.1), rm);
+    revLamp.position.set(rx, 1.15, -5.98);
+    root.add(revLamp);
+  });
+
+  // Heavy truck wheels (front steer + 2 drive axles + 2 trailer axles)
+  const wheels: THREE.Group[] = [];
+  const axleZs = [4.9, 2.75, 1.55, -3.7, -4.95];
+  axleZs.forEach((wz) => {
+    [-1.22, 1.22].forEach((wx) => {
+      const wg = new THREE.Group();
+      wg.position.set(wx, 0.54, wz);
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 0.44, 14), tireMat);
+      tire.rotation.z = Math.PI / 2;
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.46, 10), chromeMat);
+      rim.rotation.z = Math.PI / 2;
+      wg.add(tire, rim);
+      root.add(wg);
+      wheels.push(wg);
+    });
+  });
+
+  return { root, hazardMats, reverseMats, beaconMat, wheels };
+}
+
+function buildLunarCargoRover(textures: ProceduralTextures): SemiTruckRig {
+  const root = new THREE.Group();
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    map: textures.metalPanel,
+    bumpMap: textures.metalBump,
+    bumpScale: 0.04,
+    roughness: 0.36,
+    metalness: 0.42,
+  });
+  const titaniumMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.42, metalness: 0.78 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65, metalness: 0.65 });
+  const goldVisorMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.32,
+    roughness: 0.14,
+    metalness: 0.9,
+  });
+  const solarMat = new THREE.MeshStandardMaterial({
+    color: 0x1d4ed8,
+    emissive: 0x0f172a,
+    roughness: 0.2,
+    metalness: 0.85,
+  });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.72, metalness: 0.55 });
+  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.45 });
+
+  // Heavy articulated Lunar Rover chassis frame (-5.95 to +5.95 Z)
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.42, 11.4), darkMat);
+  chassis.position.set(0, 0.78, -0.05);
+  chassis.castShadow = true;
+  root.add(chassis);
+
+  // Pressurized forward crew capsule (+Z) + golden dome bubble cockpit
+  const crewPod = new THREE.Mesh(new THREE.BoxGeometry(2.45, 1.55, 2.85), whiteMat);
+  crewPod.position.set(0, 1.65, 4.15);
+  crewPod.castShadow = true;
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1.08, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), goldVisorMat);
+  dome.scale.set(1.08, 0.85, 1.15);
+  dome.position.set(0, 1.98, 4.78);
+  dome.rotation.x = 0.22;
+  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.48, 0.42), hazMat);
+  frontBumper.position.set(0, 0.82, 5.78);
+  root.add(crewPod, dome, frontBumper);
+
+  // Dual pressurized cylindrical Helium-3 / cargo tanks + cargo bridge
+  const cargoModule = new THREE.Mesh(new THREE.BoxGeometry(2.58, 1.78, 7.6), titaniumMat);
+  cargoModule.position.set(0, 1.85, -1.65);
+  cargoModule.castShadow = true;
+  root.add(cargoModule);
+
+  [-0.72, 0.72].forEach((tx) => {
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 7.4, 14), whiteMat);
+    tank.rotation.x = Math.PI / 2;
+    tank.position.set(tx, 2.65, -1.65);
+    tank.castShadow = true;
+    root.add(tank);
+  });
+
+  // Angled blue solar panel wings atop rear cargo bay
+  [-1.12, 1.12].forEach((sx) => {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.08, 4.8), solarMat);
+    panel.position.set(sx, 3.22, -1.6);
+    panel.rotation.z = Math.sign(sx) * 0.22;
+    root.add(panel);
+  });
+
+  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.44, 0.36), hazMat);
+  rearBumper.position.set(0, 0.82, -5.88);
+  root.add(rearBumper);
+
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.3, 10), beaconMat);
+  beacon.position.set(0, 2.95, 3.6);
+  root.add(beacon);
+
+  const hazardMats: THREE.MeshBasicMaterial[] = [];
+  const reverseMats: THREE.MeshBasicMaterial[] = [];
+  const hazCoords: [number, number, number][] = [
+    [-1.12, 1.38, -5.92],
+    [1.12, 1.38, -5.92],
+    [-1.34, 1.45, -4.2],
+    [1.34, 1.45, -4.2],
+    [-1.34, 1.45, 0.8],
+    [1.34, 1.45, 0.8],
+  ];
+  hazCoords.forEach(([hx, hy, hz]) => {
+    const hm = new THREE.MeshBasicMaterial({ color: 0xffa800 });
+    hazardMats.push(hm);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.16), hm);
+    lamp.position.set(hx, hy, hz);
+    root.add(lamp);
+  });
+
+  [-0.65, 0.65].forEach((rx) => {
+    const rm = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    reverseMats.push(rm);
+    const revLamp = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.12), rm);
+    revLamp.position.set(rx, 1.18, -5.92);
+    root.add(revLamp);
+  });
+
+  // 8 chunky lunar wire-mesh wheels (4 axles × 2 = 8 wheels!)
+  const wheels: THREE.Group[] = [];
+  const axleZs = [4.55, 1.65, -1.65, -4.55];
+  axleZs.forEach((wz) => {
+    [-1.32, 1.32].forEach((wx) => {
+      const wg = new THREE.Group();
+      wg.position.set(wx, 0.62, wz);
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.56, 16), wheelMat);
+      tire.rotation.z = Math.PI / 2;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.6, 10), titaniumMat);
+      hub.rotation.z = Math.PI / 2;
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.26, 0.12), darkMat);
+      wg.add(tire, hub, rib);
+      root.add(wg);
+      wheels.push(wg);
+    });
+  });
+
+  return { root, hazardMats, reverseMats, beaconMat, wheels };
+}
+
+function buildMarsOreHauler(textures: ProceduralTextures): SemiTruckRig {
+  const rig = buildSemiTruckRig(textures);
+  const armorRed = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.48, metalness: 0.62 });
+  const prow = new THREE.Mesh(new THREE.ConeGeometry(1.42, 1.45, 4), armorRed);
+  prow.rotation.x = Math.PI / 2;
+  prow.rotation.z = Math.PI / 4;
+  prow.position.set(0, 1.0, 6.25);
+  rig.root.add(prow);
+  return rig;
+}
+
+export function buildPlanetCargoUnit(
+  biome: PlanetBiomeTheme,
+  textures: ProceduralTextures,
+): SemiTruckRig {
+  if (biome === 'luna') {
+    return buildLunarCargoRover(textures);
+  }
+  if (biome === 'mars') {
+    return buildMarsOreHauler(textures);
+  }
+  return buildSemiTruckRig(textures);
+}
+
+export interface ExcavatorRig {
+  root: THREE.Group;
+  turretGroup: THREE.Group;
+  boomGroup: THREE.Group;
+  stickGroup: THREE.Group;
+  bucketGroup: THREE.Group;
+  beaconMat: THREE.MeshBasicMaterial;
+  drillBit?: THREE.Object3D;
+}
+
+export function buildExcavatorRig(textures: ProceduralTextures): ExcavatorRig {
+  const root = new THREE.Group();
+
+  const yellowMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    map: textures.metalPanel,
+    roughness: 0.4,
+    metalness: 0.48,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.58, metalness: 0.72 });
+  const trackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.88, metalness: 0.24 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.34, metalness: 0.85 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x09111e, roughness: 0.14, metalness: 0.78 });
+  const gravelMat = new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.96, metalness: 0.04 });
+  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.48 });
+
+  // Dug-up road work gravel patch underneath/beside excavator
+  const pitPatch = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.14, 7.6), gravelMat);
+  pitPatch.position.set(0, 0.06, -0.6);
+  pitPatch.receiveShadow = true;
+  const pitTrim = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.08, 7.9), hazMat);
+  pitTrim.position.set(0, 0.02, -0.6);
+  root.add(pitTrim, pitPatch);
+
+  // Heavy tracked undercarriage
+  [-1.18, 1.18].forEach((tx) => {
+    const trackBelt = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.78, 4.15), trackMat);
+    trackBelt.position.set(tx, 0.42, 0);
+    trackBelt.castShadow = true;
+    const rollerFrame = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.36, 3.55), darkMat);
+    rollerFrame.position.set(tx, 0.42, 0);
+    root.add(trackBelt, rollerFrame);
+  });
+  const chassisCross = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.38, 1.85), darkMat);
+  chassisCross.position.set(0, 0.56, 0);
+  const slewRing = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.0, 0.32, 16), steelMat);
+  slewRing.position.set(0, 0.88, 0);
+  root.add(chassisCross, slewRing);
+
+  // Rotating excavator upper turret
+  const turretGroup = new THREE.Group();
+  turretGroup.position.set(0, 1.04, 0);
+
+  const engineHull = new THREE.Mesh(new THREE.BoxGeometry(2.45, 1.25, 2.9), yellowMat);
+  engineHull.position.set(0, 0.65, -0.28);
+  engineHull.castShadow = true;
+  const counterweight = new THREE.Mesh(new THREE.BoxGeometry(2.48, 1.15, 0.82), darkMat);
+  counterweight.position.set(0, 0.72, -1.65);
+  counterweight.castShadow = true;
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.06, 1.65, 1.58), darkMat);
+  cab.position.set(-0.64, 1.05, 0.42);
+  cab.castShadow = true;
+  const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.18, 1.66), yellowMat);
+  cabRoof.position.set(-0.64, 1.92, 0.42);
+  const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.95, 1.25), glassMat);
+  cabGlass.position.set(-0.64, 1.22, 0.48);
+
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffa800 });
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.28, 10), beaconMat);
+  beacon.position.set(-0.64, 2.12, 0.15);
+
+  turretGroup.add(engineHull, counterweight, cab, cabRoof, cabGlass, beacon);
+
+  // Articulated Boom -> Stick -> Bucket arm
+  const boomGroup = new THREE.Group();
+  boomGroup.position.set(0.38, 0.85, 0.72);
+  const boomLower = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 3.35), yellowMat);
+  boomLower.position.set(0, 0.85, 1.35);
+  boomLower.rotation.x = -0.58;
+  boomLower.castShadow = true;
+  const hydroPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 2.1, 8), steelMat);
+  hydroPiston.position.set(0, 0.42, 1.05);
+  hydroPiston.rotation.x = 1.08;
+  boomGroup.add(boomLower, hydroPiston);
+
+  const stickGroup = new THREE.Group();
+  stickGroup.position.set(0, 1.72, 2.68);
+  const stickArm = new THREE.Mesh(new THREE.BoxGeometry(0.38, 2.45, 0.42), yellowMat);
+  stickArm.position.set(0, -1.05, 0.36);
+  stickArm.rotation.x = 0.34;
+  stickArm.castShadow = true;
+  stickGroup.add(stickArm);
+
+  const bucketGroup = new THREE.Group();
+  bucketGroup.position.set(0, -2.18, 0.74);
+  const bucketScoop = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.82, 0.96), steelMat);
+  bucketScoop.position.set(0, -0.22, 0.2);
+  bucketScoop.castShadow = true;
+  bucketGroup.add(bucketScoop);
+  // Bucket teeth
+  for (let i = -2; i <= 2; i++) {
+    const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.34, 4), steelMat);
+    tooth.rotation.x = Math.PI * 0.65;
+    tooth.position.set(i * 0.22, -0.58, 0.62);
+    bucketGroup.add(tooth);
+  }
+
+  stickGroup.add(bucketGroup);
+  boomGroup.add(stickGroup);
+  turretGroup.add(boomGroup);
+  root.add(turretGroup);
+
+  return { root, turretGroup, boomGroup, stickGroup, bucketGroup, beaconMat };
+}
+
+function buildLunarMiningHarvester(textures: ProceduralTextures): ExcavatorRig {
+  const root = new THREE.Group();
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    map: textures.metalPanel,
+    roughness: 0.38,
+    metalness: 0.48,
+  });
+  const titaniumMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.44, metalness: 0.78 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.68, metalness: 0.65 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.3,
+    roughness: 0.14,
+    metalness: 0.9,
+  });
+  const cyanMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+  const regolithMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.95 });
+  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.48 });
+
+  // Excavated lunar regolith crater trench under harvester
+  const pitPatch = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.14, 7.6), regolithMat);
+  pitPatch.position.set(0, 0.06, -0.6);
+  const pitTrim = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.08, 7.9), hazMat);
+  pitTrim.position.set(0, 0.02, -0.6);
+  root.add(pitTrim, pitPatch);
+
+  // Dual wide moon-crawler pods
+  [-1.24, 1.24].forEach((tx) => {
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.84, 4.35), darkMat);
+    pod.position.set(tx, 0.44, 0);
+    pod.castShadow = true;
+    const shield = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.24, 4.2), whiteMat);
+    shield.position.set(tx, 0.84, 0);
+    root.add(pod, shield);
+  });
+  const slewRing = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.05, 0.36, 16), titaniumMat);
+  slewRing.position.set(0, 0.9, 0);
+  root.add(slewRing);
+
+  const turretGroup = new THREE.Group();
+  turretGroup.position.set(0, 1.08, 0);
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.55, 1.28, 3.0), whiteMat);
+  body.position.set(0, 0.65, -0.25);
+  body.castShadow = true;
+  const batteryPack = new THREE.Mesh(new THREE.BoxGeometry(2.45, 1.15, 0.9), titaniumMat);
+  batteryPack.position.set(0, 0.72, -1.7);
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.12, 1.52, 1.55), titaniumMat);
+  cab.position.set(-0.64, 1.0, 0.45);
+  const goldVisor = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.78, 1.18), goldMat);
+  goldVisor.position.set(-0.64, 1.15, 0.56);
+
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.28, 10), beaconMat);
+  beacon.position.set(-0.64, 1.92, 0.2);
+
+  turretGroup.add(body, batteryPack, cab, goldVisor, beacon);
+
+  // Mining gantry boom & stick ending in a spinning conical laser/auger drill head!
+  const boomGroup = new THREE.Group();
+  boomGroup.position.set(0.42, 0.85, 0.72);
+  const boomBeam = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.58, 3.35), whiteMat);
+  boomBeam.position.set(0, 0.85, 1.35);
+  boomBeam.rotation.x = -0.56;
+  boomBeam.castShadow = true;
+  boomGroup.add(boomBeam);
+
+  const stickGroup = new THREE.Group();
+  stickGroup.position.set(0, 1.72, 2.68);
+  const stickArm = new THREE.Mesh(new THREE.BoxGeometry(0.44, 2.25, 0.46), titaniumMat);
+  stickArm.position.set(0, -0.95, 0.34);
+  stickArm.rotation.x = 0.32;
+  stickGroup.add(stickArm);
+
+  const bucketGroup = new THREE.Group();
+  bucketGroup.position.set(0, -2.02, 0.72);
+  const drillHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.85, 12), darkMat);
+  drillHousing.rotation.x = Math.PI * 0.35;
+  drillHousing.position.set(0, -0.1, 0.15);
+  bucketGroup.add(drillHousing);
+
+  // Spinning conical mining auger + glowing cyan plasma drill core
+  const drillBit = new THREE.Group();
+  drillBit.position.set(0, -0.34, 0.46);
+  drillBit.rotation.x = Math.PI * 0.35;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.44, 1.35, 8), titaniumMat);
+  cone.position.y = -0.65;
+  cone.rotation.x = Math.PI;
+  const spiralRing1 = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 6, 12), cyanMat);
+  spiralRing1.rotation.x = Math.PI / 2;
+  spiralRing1.position.y = -0.32;
+  const spiralRing2 = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.05, 6, 12), cyanMat);
+  spiralRing2.rotation.x = Math.PI / 2;
+  spiralRing2.position.y = -0.78;
+  const bladeFin1 = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.68, 0.08), whiteMat);
+  bladeFin1.position.y = -0.35;
+  const bladeFin2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.92), whiteMat);
+  bladeFin2.position.y = -0.35;
+  drillBit.add(cone, spiralRing1, spiralRing2, bladeFin1, bladeFin2);
+  bucketGroup.add(drillBit);
+
+  stickGroup.add(bucketGroup);
+  boomGroup.add(stickGroup);
+  turretGroup.add(boomGroup);
+  root.add(turretGroup);
+
+  return { root, turretGroup, boomGroup, stickGroup, bucketGroup, beaconMat, drillBit };
+}
+
+function buildMarsTrenchCutter(textures: ProceduralTextures): ExcavatorRig {
+  const rig = buildExcavatorRig(textures);
+  const sawMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.3, metalness: 0.8 });
+  const drillBit = new THREE.Group();
+  drillBit.position.set(0, -0.45, 0.45);
+  const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.24, 14), sawMat);
+  wheel.rotation.z = Math.PI / 2;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.07, 6, 14), new THREE.MeshBasicMaterial({ color: 0xfb7185 }));
+  rim.rotation.y = Math.PI / 2;
+  drillBit.add(wheel, rim);
+  rig.bucketGroup.add(drillBit);
+  rig.drillBit = drillBit;
+  return rig;
+}
+
+export function buildPlanetRoadworkRig(
+  biome: PlanetBiomeTheme,
+  textures: ProceduralTextures,
+): ExcavatorRig {
+  if (biome === 'luna') {
+    return buildLunarMiningHarvester(textures);
+  }
+  if (biome === 'mars') {
+    return buildMarsTrenchCutter(textures);
+  }
+  return buildExcavatorRig(textures);
+}
+
+export function buildRoadworkConeMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8 });
+  const orangeMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0xea580c,
+    emissiveIntensity: 0.35,
+    roughness: 0.45,
+  });
+  const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.1, 0.68), baseMat);
+  base.position.y = 0.05;
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.92, 10), orangeMat);
+  cone.position.y = 0.52;
+  cone.castShadow = true;
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.22, 10), stripeMat);
+  collar.position.y = 0.56;
+  g.add(base, cone, collar);
+  return g;
+}
+
+export interface DetourSignRig {
+  root: THREE.Group;
+  chevronMats: THREE.MeshBasicMaterial[];
+}
+
+export function buildDetourArrowSignRig(safeDir: -1 | 1): DetourSignRig {
+  const root = new THREE.Group();
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.75 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
+
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.22, 0.95), darkMat);
+  stand.position.y = 0.11;
+  const postL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 0.14), darkMat);
+  postL.position.set(-0.7, 0.85, 0);
+  const postR = postL.clone();
+  postR.position.x = 0.7;
+
+  const board = new THREE.Mesh(new THREE.BoxGeometry(2.55, 1.25, 0.18), darkMat);
+  board.position.set(0, 1.95, 0);
+  board.castShadow = true;
+  const border = new THREE.Mesh(new THREE.BoxGeometry(2.68, 1.38, 0.12), frameMat);
+  border.position.set(0, 1.95, 0);
+
+  root.add(stand, postL, postR, border, board);
+
+  // 3 illuminated chevron arrows pointing toward safeDir (-1 = left, +1 = right in local X)
+  const chevronMats: THREE.MeshBasicMaterial[] = [];
+  [-0.7, 0, 0.7].forEach((cx) => {
+    const cm = new THREE.MeshBasicMaterial({ color: 0xffb703 });
+    chevronMats.push(cm);
+    const arrowGroup = new THREE.Group();
+    arrowGroup.position.set(cx, 1.95, 0);
+    const dirSign = safeDir;
+    const armTop = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.24), cm);
+    armTop.position.set(0, 0.14, 0);
+    armTop.rotation.z = -dirSign * 0.65;
+    const armBot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.24), cm);
+    armBot.position.set(0, -0.14, 0);
+    armBot.rotation.z = dirSign * 0.65;
+    arrowGroup.add(armTop, armBot);
+    root.add(arrowGroup);
+  });
+
+  return { root, chevronMats };
+}
+
+export interface PursuitInterceptorRig {
+  root: THREE.Group;
+  bodyGroup: THREE.Group;
+  redMat: THREE.MeshBasicMaterial;
+  blueMat: THREE.MeshBasicMaterial;
+  strobeLight: THREE.PointLight | null;
+  wheels: THREE.Group[];
+  hpBarGroup: THREE.Group;
+  hpFillMesh: THREE.Mesh;
+  hpFillMat: THREE.MeshBasicMaterial;
+  updateHpBar: (ratio: number) => void;
+}
+
+export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterceptorRig {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const blackMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.26, metalness: 0.72 });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.38 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.36, metalness: 0.88 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.92, metalness: 0.05 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x060b14, roughness: 0.08, metalness: 0.82 });
+
+  // Sleek low-slung police muscle interceptor hull
+  const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.68, 4.72), blackMat);
+  lowerHull.position.set(0, 0.66, 0);
+  lowerHull.castShadow = true;
+
+  const patrolDoors = new THREE.Mesh(new THREE.BoxGeometry(2.19, 0.62, 1.85), whiteMat);
+  patrolDoors.position.set(0, 0.68, 0.02);
+
+  const roofCabin = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.56, 2.2), whiteMat);
+  roofCabin.position.set(0, 1.24, -0.22);
+  roofCabin.castShadow = true;
+
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.4, 1.95), glassMat);
+  glass.position.set(0, 1.22, -0.22);
+
+  // Heavy front steel push-bar & rear interceptor wing
+  const pushBar = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.52, 0.36), steelMat);
+  pushBar.position.set(0, 0.62, 2.48);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.14, 0.42), blackMat);
+  wing.position.set(0, 1.2, -2.14);
+  const hoodScoop = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.22, 1.15), steelMat);
+  hoodScoop.position.set(0, 1.04, 1.25);
+
+  bodyGroup.add(lowerHull, patrolDoors, roofCabin, glass, pushBar, wing, hoodScoop);
+
+  // Headlights & Taillights
+  const hlMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+  const tlMat = new THREE.MeshBasicMaterial({ color: 0xff1e3a });
+  [-0.74, 0.74].forEach((lx) => {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.08), hlMat);
+    hl.position.set(lx, 0.7, 2.38);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.15, 0.08), tlMat);
+    tl.position.set(lx, 0.72, -2.37);
+    bodyGroup.add(hl, tl);
+  });
+
+  // Flashing Red / Blue Roof Lightbar
+  const redMat = new THREE.MeshBasicMaterial({ color: 0xff1e3a });
+  const blueMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
+  const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.09, 0.34), steelMat);
+  barBase.position.set(0, 1.56, -0.18);
+  const redDome = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 0.36), redMat);
+  redDome.position.set(-0.4, 1.65, -0.18);
+  const blueDome = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 0.36), blueMat);
+  blueDome.position.set(0.4, 1.65, -0.18);
+  bodyGroup.add(barBase, redDome, blueDome);
+
+  let strobeLight: THREE.PointLight | null = null;
+  if (withPointLight) {
+    strobeLight = new THREE.PointLight(0xff1e3a, 2.8, 18, 1.8);
+    strobeLight.position.set(0, 2.2, -0.18);
+    bodyGroup.add(strobeLight);
+  }
+
+  // Spinning wheels
+  const wheels: THREE.Group[] = [];
+  [
+    [-1.08, 1.44],
+    [1.08, 1.44],
+    [-1.08, -1.44],
+    [1.08, -1.44],
+  ].forEach(([wx, wz]) => {
+    const wg = new THREE.Group();
+    wg.position.set(wx, 0.44, wz);
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.38, 14), tireMat);
+    tire.rotation.z = Math.PI / 2;
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.4, 10), steelMat);
+    rim.rotation.z = Math.PI / 2;
+    wg.add(tire, rim);
+    root.add(wg);
+    wheels.push(wg);
+  });
+
+  // Compact overhead HP bar for combat feedback
+  const hpBarGroup = new THREE.Group();
+  hpBarGroup.position.set(0, 2.42, 0);
+  const hpBg = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.0, 0.2),
+    new THREE.MeshBasicMaterial({ color: 0x090d16, transparent: true, opacity: 0.78, side: THREE.DoubleSide }),
+  );
+  const hpFillMat = new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide });
+  const hpFillMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.12), hpFillMat);
+  hpFillMesh.position.z = 0.01;
+  hpBarGroup.add(hpBg, hpFillMesh);
+  root.add(hpBarGroup);
+
+  const updateHpBar = (ratio: number) => {
+    const r = THREE.MathUtils.clamp(ratio, 0, 1);
+    hpFillMesh.scale.x = Math.max(0.001, r);
+    hpFillMesh.position.x = -(1 - r) * 0.95;
+  };
+
+  return {
+    root,
+    bodyGroup,
+    redMat,
+    blueMat,
+    strobeLight,
+    wheels,
+    hpBarGroup,
+    hpFillMesh,
+    hpFillMat,
+    updateHpBar,
+  };
+}
+
 
 

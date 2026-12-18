@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { getCarInfo, getDivisionInfo, getLocale, getPlanetInfo } from '../game/i18n';
+import { getPlanetTheme } from '../game/planetTheme';
 import { getPlanetTrackPreview } from '../game/track';
 import { PLANETS, PlanetConfig, PlanetId, SaveState } from '../game/types';
 import { TrackPreviewSvg } from './TrackPreviewSvg';
@@ -102,6 +103,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
           {PLANETS.map((planet, idx) => {
             const pInfo = getPlanetInfo(planet.id, lang);
             const divInfo = getDivisionInfo(planet.id, lang);
+            const theme = getPlanetTheme(planet.biomeTheme);
             const unlocked = saveState.unlockedPlanets.includes(planet.id);
             const selected = saveState.selectedPlanet === planet.id;
             const prog = saveState.planetProgress[planet.id] ?? {
@@ -146,7 +148,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                       <span className="text-slate-400">0{idx + 1} / 0{PLANETS.length}</span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
                       <h2 className="font-display text-2xl font-bold text-white uppercase">
                         {pInfo.name}
                       </h2>
@@ -158,6 +160,23 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                           {goldTarget}/3 {t.gold}
                         </span>
                       ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 mb-2 text-[9px] font-mono-tabular uppercase tracking-wider">
+                      <span
+                        className={`px-1.5 py-0.5 border ${
+                          planet.biomeTheme === 'luna'
+                            ? 'bg-sky-500/15 border-sky-400/45 text-sky-300'
+                            : planet.biomeTheme === 'mars'
+                            ? 'bg-rose-500/15 border-rose-400/45 text-rose-300'
+                            : 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                        }`}
+                      >
+                        {lang === 'uk' ? theme.badgeUk : theme.badgeEn}
+                      </span>
+                      <span className="px-1.5 py-0.5 bg-slate-900 border border-white/15 text-slate-300">
+                        {theme.gravityTag}
+                      </span>
                     </div>
 
                     <p className="text-xs text-slate-300 leading-relaxed mb-4">

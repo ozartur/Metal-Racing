@@ -131,6 +131,7 @@ const RACE_START_BEEPS_SFX_SRC = '/assets/aistudio/transcendedlifting-race-start
 const FINISH_VICTORY_SFX_SRC = '/assets/aistudio/floraphonic-level-up-bonus-sequence-1-186890_c60e13fd.mp3';
 const CASH_UPGRADE_SFX_SRC = '/assets/aistudio/freesound_community-cash-register-fake-88639_f67007f3.mp3';
 const CASH_MAJOR_SFX_SRC = '/assets/aistudio/vadim_makes_sound-retro-cash-register-ka-ching-with-coin-drawer-1-546555_9cfdecb0.mp3';
+const POLICE_SIREN_SFX_SRC = '/assets/aistudio/soundreality-police-operation-siren-144229_bf9ed035.mp3';
 
 interface CarEngineSampleSpec {
   url: string;
@@ -296,9 +297,11 @@ class RockAudioEngine {
   private finishVictoryBuffer: AudioBuffer | null = null;
   private cashUpgradeBuffer: AudioBuffer | null = null;
   private cashMajorBuffer: AudioBuffer | null = null;
+  private policeSirenBuffer: AudioBuffer | null = null;
   private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
   private activeBombCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private activeCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
+  private activePoliceSirenSrc: AudioBufferSourceNode | null = null;
   private sfxPreloadStarted = false;
 
   // Cooldowns to prevent overlapping impact spam
@@ -837,6 +840,7 @@ class RockAudioEngine {
       finishVictoryBuf,
       cashUpgradeBuf,
       cashMajorBuf,
+      policeSirenBuf,
       ...carRawBufs
     ] = await Promise.all([
       this.loadAudioBuffer(ctx, MISSILE_FIRE_SFX_SRC),
@@ -860,6 +864,7 @@ class RockAudioEngine {
       this.loadAudioBuffer(ctx, FINISH_VICTORY_SFX_SRC),
       this.loadAudioBuffer(ctx, CASH_UPGRADE_SFX_SRC),
       this.loadAudioBuffer(ctx, CASH_MAJOR_SFX_SRC),
+      this.loadAudioBuffer(ctx, POLICE_SIREN_SFX_SRC),
       this.loadAudioBuffer(ctx, METAL_SCRAPE_SFX_SRC),
       ...carIds.map((id) => this.loadAudioBuffer(ctx, CAR_ENGINE_SPECS[id].url)),
     ]);
@@ -883,6 +888,7 @@ class RockAudioEngine {
     this.finishVictoryBuffer = finishVictoryBuf;
     this.cashUpgradeBuffer = cashUpgradeBuf;
     this.cashMajorBuffer = cashMajorBuf;
+    this.policeSirenBuffer = policeSirenBuf;
     const scrapeBuf = carRawBufs.shift() ?? null;
     if (scrapeBuf) {
       this.metalScrapeLoopBuffer = this.makeSeamlessLoopBuffer(ctx, scrapeBuf, 0.22, 3.15, 0.09);
@@ -2489,6 +2495,101 @@ class RockAudioEngine {
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.26, 'bandpass', 2400, 720, 2.6, 0.34, 0.35, true);
   }
 
+  public playTruckHorn(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+
+    // Dual-chord diesel pneumatic air horn (D3 + F#3 gritty brass chord)
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1150, now);
+    filter.Q.setValueAtTime(1.4, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.05);
+    g.gain.setValueAtTime(0.26, now + 0.52);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.82);
+
+    filter.connect(g);
+    g.connect(this.sfxGain);
+    if (this.reverbSend) g.connect(this.reverbSend);
+
+    [146.8, 185.0, 220.0].forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = idx === 2 ? 'triangle' : 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.linearRampToValueAtTime(freq * 0.97, now + 0.8);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.84);
+    });
+
+    // Reverse warning backup beeps (2 crisp 1050 Hz pulses)
+    [0.08, 0.52].forEach((offset) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const beep = this.ctx.createOscillator();
+      const bg = this.ctx.createGain();
+      beep.type = 'square';
+      beep.frequency.setValueAtTime(1040, now + offset);
+      bg.gain.setValueAtTime(0.001, now + offset);
+      bg.gain.linearRampToValueAtTime(0.08, now + offset + 0.015);
+      bg.gain.setValueAtTime(0.08, now + offset + 0.14);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.18);
+      beep.connect(bg);
+      bg.connect(this.sfxGain);
+      beep.start(now + offset);
+      beep.stop(now + offset + 0.2);
+    });
+  }
+
+  public playPoliceSiren(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.policeSirenBuffer) return;
+
+    this.stopPoliceSiren();
+
+    const now = this.ctx.currentTime;
+    const buf = this.policeSirenBuffer;
+    const dur = Math.min(4.6, Math.max(1.2, buf.duration));
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.46, now + 0.14);
+    g.gain.setValueAtTime(0.42, now + Math.max(0.3, dur - 0.55));
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(g);
+    g.connect(this.sfxGain);
+    if (this.reverbSend) {
+      const rs = this.ctx.createGain();
+      rs.gain.value = 0.2;
+      g.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+
+    this.activePoliceSirenSrc = src;
+    src.onended = () => {
+      if (this.activePoliceSirenSrc === src) {
+        this.activePoliceSirenSrc = null;
+      }
+    };
+    src.start(now, 0, dur);
+  }
+
+  public stopPoliceSiren(): void {
+    if (!this.activePoliceSirenSrc) return;
+    try {
+      this.activePoliceSirenSrc.stop();
+      this.activePoliceSirenSrc.disconnect();
+    } catch {
+      // ignore
+    }
+    this.activePoliceSirenSrc = null;
+  }
+
   public announce(text: string, priority = false, lang: 'en' | 'uk' = 'en'): void {
     if (this.sfxMuted) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -2578,6 +2679,7 @@ class RockAudioEngine {
     this.laserBuffer = null;
     this.stopBombCountdowns();
     this.stopCountdownBeeps();
+    this.stopPoliceSiren();
     this.powerUpBuffer = null;
     this.bombCountdownBuffer = null;
     this.lockOnWarningBuffer = null;
@@ -2585,6 +2687,7 @@ class RockAudioEngine {
     this.finishVictoryBuffer = null;
     this.cashUpgradeBuffer = null;
     this.cashMajorBuffer = null;
+    this.policeSirenBuffer = null;
     this.carEngineLoopBuffers = {};
   }
 }

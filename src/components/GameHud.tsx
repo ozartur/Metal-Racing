@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   Crosshair,
+  Eye,
   Flame,
   Gauge,
   Music,
@@ -28,6 +29,7 @@ interface GameHudProps {
   onPause: () => void;
   onToggleMute: () => void;
   onCycleMusic: () => void;
+  onCycleCamera: () => void;
   onVirtualInput: (throttle: number, steer: number, drift: boolean) => void;
   onFire: () => void;
   onMine: () => void;
@@ -46,6 +48,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onPause,
   onToggleMute,
   onCycleMusic,
+  onCycleCamera,
   onVirtualInput,
   onFire,
   onMine,
@@ -338,6 +341,38 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           )}
 
+          {hud.trafficAlert && (
+            <div
+              className={`flex items-center gap-2.5 px-4 py-1.5 cyber-chamfer-sm border shadow-2xl ${
+                hud.trafficAlert.kind === 'police_pursuit'
+                  ? 'bg-slate-950/95 border-rose-500 text-rose-100'
+                  : 'bg-amber-950/95 border-amber-400 text-amber-100 animate-pulse'
+              }`}
+            >
+              {hud.trafficAlert.kind === 'police_pursuit' ? (
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+                  <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
+                </div>
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-300" />
+              )}
+              <span className="font-display text-xs md:text-sm font-bold tracking-wide uppercase">
+                {hud.trafficAlert.kind === 'police_pursuit'
+                  ? `${t.trafficPolicePursuit}${
+                      hud.trafficAlert.activeCops && hud.trafficAlert.activeCops > 1
+                        ? ` ×${hud.trafficAlert.activeCops}`
+                        : ''
+                    } · ${hud.trafficAlert.dist}m`
+                  : `${t.cautionObstacle} · ${
+                      hud.trafficAlert.kind === 'reversing_truck' ? t.trafficTruck : t.trafficExcavator
+                    } · ${hud.trafficAlert.dist}m · ${
+                      hud.trafficAlert.laneHint === 'left' ? t.keepLeft : t.keepRight
+                    }`}
+              </span>
+            </div>
+          )}
+
           {hud.callout && (
             <div
               className={`px-6 py-2.5 cyber-chamfer-md border shadow-2xl text-center animate-submodal-in ${calloutColors[hud.callout.tone]}`}
@@ -357,6 +392,27 @@ export const GameHud: React.FC<GameHudProps> = ({
         {/* Top-Right Minimap & Audio/Utility Controls */}
         <div className="flex flex-col items-end gap-2">
           <div className="flex items-center gap-1.5 pointer-events-auto">
+            <button
+              type="button"
+              onClick={onCycleCamera}
+              title={t.switchCameraHint}
+              className={`flex items-center gap-1.5 px-3 py-2 cyber-btn-slant border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                hud.cameraMode === 'cockpit'
+                  ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                  : hud.cameraMode === 'hood'
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                  : 'bg-slate-950/90 hover:bg-slate-800 border-white/15 hover:border-cyan-400 text-slate-100'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span className="hidden sm:inline font-display font-bold uppercase">
+                {t.cameraModes[hud.cameraMode]}
+              </span>
+              <kbd className="px-1.5 py-0.5 bg-slate-800 border border-white/10 text-cyan-300 font-mono-tabular text-[10px] font-bold">
+                V
+              </kbd>
+            </button>
+
             <button
               type="button"
               onClick={onCycleMusic}
@@ -539,6 +595,13 @@ export const GameHud: React.FC<GameHudProps> = ({
               {t.touchChopper}
             </button>
           )}
+          <button
+            type="button"
+            onTouchStart={onCycleCamera}
+            className="px-2.5 h-10 cyber-chamfer-sm bg-slate-800 border border-cyan-400/50 text-cyan-200 text-xs font-bold"
+          >
+            {t.touchCam}
+          </button>
         </div>
 
         <div className="hidden md:block text-xs font-mono-tabular text-slate-300/90 bg-slate-950/85 border border-amber-500/25 cyber-chamfer-sm px-3.5 py-1.5">

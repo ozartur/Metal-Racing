@@ -4,10 +4,13 @@ export type CarId = 'dirt_devil' | 'marauder' | 'battle_trak' | 'air_blade' | 'h
 export type PlanetId =
   | 'chem_vi'
   | 'drakonis'
+  | 'luna_crater'
   | 'new_mojave'
   | 'rust_gorge'
   | 'cryo_spire'
   | 'obsidian_core';
+export type PlanetBiomeTheme = 'terra' | 'luna' | 'mars';
+export type CameraMode = 'third' | 'hood' | 'cockpit';
 export type PaintId = 'crimson' | 'cobalt' | 'inferno' | 'toxic' | 'gold';
 export type FrontWeaponId = 'plasma' | 'missile' | 'scatter' | 'laser';
 export type RearWeaponId = 'mine' | 'oil' | 'repulsor' | 'cluster';
@@ -249,6 +252,8 @@ export interface PlanetConfig {
   id: PlanetId;
   name: string;
   subtitle: string;
+  biomeTheme: PlanetBiomeTheme;
+  gravityScale: number;
   laps: number;
   skyHex: number;
   fogDensity: number;
@@ -265,7 +270,9 @@ export const PLANETS: PlanetConfig[] = [
   {
     id: 'chem_vi',
     name: 'Chem VI',
-    subtitle: 'Red Canyon Ridge · High Jumps, Switchbacks & Refinery Arches',
+    subtitle: 'Terra Industrial · Red Canyon Ridge, High Jumps & Refinery Arches',
+    biomeTheme: 'terra',
+    gravityScale: 1.0,
     laps: 3,
     skyHex: 0x261513,
     fogDensity: 0.0018,
@@ -280,7 +287,9 @@ export const PLANETS: PlanetConfig[] = [
   {
     id: 'drakonis',
     name: 'Drakonis',
-    subtitle: 'Frostpeak Alpine Pass · Elevated Ice Bridges & Steep Plunges',
+    subtitle: 'Terra Alpine · Frostpeak Pass, Elevated Ice Bridges & Steep Plunges',
+    biomeTheme: 'terra',
+    gravityScale: 1.0,
     laps: 3,
     skyHex: 0x0f1d36,
     fogDensity: 0.0018,
@@ -293,24 +302,45 @@ export const PLANETS: PlanetConfig[] = [
     trackTrackIdx: 1,
   },
   {
+    id: 'luna_crater',
+    name: 'Luna Crater Base',
+    subtitle: 'Low-G Lunar Outpost · Regolith Craters, Mega Jumps & Orbital Dropships',
+    biomeTheme: 'luna',
+    gravityScale: 0.6,
+    laps: 3,
+    skyHex: 0x040712,
+    fogDensity: 0.0011,
+    groundHex: 0x64748b,
+    cliffHex: 0x334155,
+    roadTintHex: 0x1e293b,
+    accentHex: 0x38bdf8,
+    prizeTable: [2000, 1200, 680, 310],
+    unlockPrice: 0,
+    trackTrackIdx: 2,
+  },
+  {
     id: 'new_mojave',
     name: 'New Mojave',
-    subtitle: 'Volcanic Caldera Circuit · Lava Chasms, Banking & Mega Ramps',
+    subtitle: 'Mars Forge Caldera · Red Canyon Lava Chasms, Banking & Mega Ramps',
+    biomeTheme: 'mars',
+    gravityScale: 0.82,
     laps: 3,
-    skyHex: 0x1d0b18,
+    skyHex: 0x220c14,
     fogDensity: 0.0019,
-    groundHex: 0x261720,
-    cliffHex: 0x18111b,
-    roadTintHex: 0x24212c,
+    groundHex: 0x4f211c,
+    cliffHex: 0x2b1214,
+    roadTintHex: 0x2a1f24,
     accentHex: 0xf43f5e,
     prizeTable: [2400, 1450, 820, 380],
     unlockPrice: 1200,
-    trackTrackIdx: 2,
+    trackTrackIdx: 3,
   },
   {
     id: 'rust_gorge',
     name: 'Rust Gorge',
-    subtitle: 'Shattered Foundry Span · Variable Lanes, Broken Bridges & Shortcuts',
+    subtitle: 'Terra Foundry Span · Variable Lanes, Broken Bridges & Shortcuts',
+    biomeTheme: 'terra',
+    gravityScale: 1.0,
     laps: 3,
     skyHex: 0x1b1711,
     fogDensity: 0.0018,
@@ -320,12 +350,14 @@ export const PLANETS: PlanetConfig[] = [
     accentHex: 0xf97316,
     prizeTable: [2900, 1750, 980, 460],
     unlockPrice: 1800,
-    trackTrackIdx: 3,
+    trackTrackIdx: 4,
   },
   {
     id: 'cryo_spire',
     name: 'Cryo Spire',
-    subtitle: 'Fractured Glacier Pass · Collapsing Ice Decks, Abyss Gaps & Bypasses',
+    subtitle: 'Terra Glacier Pass · Collapsing Ice Decks, Abyss Gaps & Bypasses',
+    biomeTheme: 'terra',
+    gravityScale: 0.96,
     laps: 3,
     skyHex: 0x09192b,
     fogDensity: 0.0018,
@@ -335,22 +367,24 @@ export const PLANETS: PlanetConfig[] = [
     accentHex: 0x22d3ee,
     prizeTable: [3500, 2100, 1180, 560],
     unlockPrice: 2500,
-    trackTrackIdx: 4,
+    trackTrackIdx: 5,
   },
   {
     id: 'obsidian_core',
     name: 'Obsidian Core',
-    subtitle: 'Magma Reactor Ring · Fragile Overpasses, Chasm Jumps & Canyon Cuts',
+    subtitle: 'Mars Reactor Ring · Fragile Overpasses, Chasm Jumps & Canyon Cuts',
+    biomeTheme: 'mars',
+    gravityScale: 0.82,
     laps: 3,
-    skyHex: 0x160714,
+    skyHex: 0x1a0814,
     fogDensity: 0.0019,
-    groundHex: 0x1e1324,
-    cliffHex: 0x130b19,
-    roadTintHex: 0x221d2b,
+    groundHex: 0x2b1523,
+    cliffHex: 0x170b15,
+    roadTintHex: 0x251b28,
     accentHex: 0xec4899,
     prizeTable: [4500, 2700, 1500, 720],
     unlockPrice: 3400,
-    trackTrackIdx: 5,
+    trackTrackIdx: 6,
   },
 ];
 
@@ -531,17 +565,25 @@ export const PLANET_DIVISIONS: Record<PlanetId, PlanetDivisionInfo> = {
     hazardNote: 'Elevated ice bridges, steep drops & ambush straights',
     unlockHint: 'Open Circuit',
   },
-  new_mojave: {
-    division: 'Apex League',
-    sectorCode: 'SECTOR 03 · NEW MOJAVE',
+  luna_crater: {
+    division: 'Lunar Division',
+    sectorCode: 'SECTOR 03 · LUNA CRATER BASE',
     threatLevel: 4,
     bossName: 'Viper',
-    hazardNote: 'Volcanic caldera chasms, banked turns & mega ramps',
+    hazardNote: '0.60G low-gravity mega jumps, 8x8 cargo rovers, mining harvesters & dropships',
+    unlockHint: 'Open Lunar Sector',
+  },
+  new_mojave: {
+    division: 'Mars Forge League',
+    sectorCode: 'SECTOR 04 · NEW MOJAVE',
+    threatLevel: 4,
+    bossName: 'Viper',
+    hazardNote: '0.82G red caldera chasms, tilt-jet gunships & mega ramps',
     unlockHint: 'Requires $1,200 License Fee',
   },
   rust_gorge: {
     division: 'Heavy Division',
-    sectorCode: 'SECTOR 04 · RUST GORGE',
+    sectorCode: 'SECTOR 05 · RUST GORGE',
     threatLevel: 4,
     bossName: 'Rip',
     hazardNote: '2–4 lane bottlenecks, sheared bridge gaps, fragile plates & canyon shortcuts',
@@ -549,7 +591,7 @@ export const PLANET_DIVISIONS: Record<PlanetId, PlanetDivisionInfo> = {
   },
   cryo_spire: {
     division: 'Sub-Zero Elite',
-    sectorCode: 'SECTOR 05 · CRYO SPIRE',
+    sectorCode: 'SECTOR 06 · CRYO SPIRE',
     threatLevel: 5,
     bossName: 'Shredder',
     hazardNote: 'Collapsing ice bridges, center chasm gaps & cliffside bypasses',
@@ -557,10 +599,10 @@ export const PLANET_DIVISIONS: Record<PlanetId, PlanetDivisionInfo> = {
   },
   obsidian_core: {
     division: 'Omega Championship',
-    sectorCode: 'SECTOR 06 · OBSIDIAN CORE',
+    sectorCode: 'SECTOR 07 · OBSIDIAN CORE',
     threatLevel: 5,
     bossName: 'Viper',
-    hazardNote: 'Full-width abyss launch ramps, unstable decks & high-speed reactor cuts',
+    hazardNote: '0.82G magma abyss launch ramps, unstable decks & high-speed reactor cuts',
     unlockHint: 'Requires $3,400 License Fee',
   },
 };
@@ -589,13 +631,13 @@ export const CAREER_WORLDS: CareerWorldSpec[] = [
     id: 'terra_prime',
     code: 'SYS-01',
     name: 'Terra Prime',
-    designation: 'Homeworld Championship Orbit',
+    designation: 'Terra Industrial Orbit',
     description:
-      'Blue-crust industrial frontier housing 6 combat circuits: classic Chem VI, Drakonis & New Mojave plus dynamic Rust Gorge, Cryo Spire & Obsidian Core.',
+      'Industrial Earth-class frontier featuring Chem VI, Drakonis, Rust Gorge & Cryo Spire with combat choppers, semi-trucks & excavators.',
     gravity: '1.00 G',
     atmosphere: 'N₂ / O₂ Dense',
     temperature: '+18°C',
-    sectorsCount: 6,
+    sectorsCount: 4,
     threatLevel: 4,
     unlocked: true,
     accentHex: '#00f0ff',
@@ -605,30 +647,30 @@ export const CAREER_WORLDS: CareerWorldSpec[] = [
     id: 'luna_ix',
     code: 'SYS-02',
     name: 'Luna-IX',
-    designation: 'Crater Basin Outpost',
+    designation: 'Luna Crater Base',
     description:
-      'Low-gravity regolith wasteland with helium-3 refinery tunnels, zero-air mega jumps & dark-side craters.',
-    gravity: '0.17 G',
+      '0.60G low-gravity regolith circuit patrolled by orbital dropships, 8x8 lunar cargo rovers & laser mining harvesters.',
+    gravity: '0.60 G',
     atmosphere: 'Vacuum · Sealed',
     temperature: '-130°C',
-    sectorsCount: 3,
+    sectorsCount: 1,
     threatLevel: 4,
-    unlocked: false,
-    accentHex: '#cbd5e1',
+    unlocked: true,
+    accentHex: '#38bdf8',
   },
   {
     id: 'ares_iv',
     code: 'SYS-03',
     name: 'Ares IV',
-    designation: 'Red Forge Expanse',
+    designation: 'Mars Forge Expanse',
     description:
-      'Crimson iron-oxide canyons, Olympus volcanic cliffs & razor-wind dust storms across terraforming domes.',
-    gravity: '0.38 G',
+      '0.82G crimson forge canyons (New Mojave & Obsidian Core) guarded by tilt-jet gunships, armored ore haulers & trench cutters.',
+    gravity: '0.82 G',
     atmosphere: 'CO₂ Thin',
     temperature: '-45°C',
-    sectorsCount: 3,
+    sectorsCount: 2,
     threatLevel: 5,
-    unlocked: false,
+    unlocked: true,
     accentHex: '#f97316',
     hasMoon: true,
   },
@@ -753,6 +795,7 @@ export interface HudSnapshot {
   strikePoints: number;
   chopperReady: boolean;
   chopperActive: 'none' | 'allied' | 'hostile' | 'police';
+  cameraMode: CameraMode;
   musicTrackIdx: number;
   minimapPath: string;
   shortcutMinimapPaths?: string[];
@@ -763,6 +806,12 @@ export interface HudSnapshot {
     kind: 'siege_missile' | 'cluster_barrage' | 'artillery' | 'drone' | 'roadblock';
     dist: number;
     laneHint?: 'left' | 'right';
+  } | null;
+  trafficAlert?: {
+    kind: 'reversing_truck' | 'excavator_work' | 'police_pursuit';
+    dist: number;
+    laneHint?: 'left' | 'right';
+    activeCops?: number;
   } | null;
   routeChangerPrompt?: {
     kind: 'hangar' | 'overpass';

@@ -20,14 +20,14 @@ interface GalaxyPlanetsScreenProps {
   saveState: SaveState;
   onBack: () => void;
   onOpenGarage: () => void;
-  onEnterTerraSectors: () => void;
+  onEnterWorldSectors: (worldId: CareerWorldId) => void;
 }
 
 export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
   saveState,
   onBack,
   onOpenGarage,
-  onEnterTerraSectors,
+  onEnterWorldSectors,
 }) => {
   const [selectedWorldId, setSelectedWorldId] = useState<CareerWorldId>('terra_prime');
 
@@ -35,10 +35,15 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
   const t = getLocale(lang).galaxyMap;
 
   const activeWorld = getCareerWorldInfo(selectedWorldId, lang);
-  const terraGoldCount = Object.values(saveState.planetProgress).reduce(
+  const totalGoldCount = Object.values(saveState.planetProgress).reduce(
     (sum, p) => sum + (p.wins > 0 ? 1 : 0),
     0,
   );
+  const worldGoldCount = PLANETS.filter((pl) => {
+    if (selectedWorldId === 'luna_ix') return pl.biomeTheme === 'luna';
+    if (selectedWorldId === 'ares_iv') return pl.biomeTheme === 'mars';
+    return pl.biomeTheme === 'terra';
+  }).reduce((sum, pl) => sum + ((saveState.planetProgress[pl.id]?.wins ?? 0) > 0 ? 1 : 0), 0);
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-slate-950 tactical-scanlines animate-layer-in">
@@ -86,7 +91,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
           <div className="hidden sm:flex items-center gap-3 text-xs font-mono-tabular">
             <span className="text-amber-300 font-bold flex items-center gap-1.5">
               <Trophy className="w-3.5 h-3.5" />
-              {terraGoldCount}/{PLANETS.length}
+              {totalGoldCount}/{PLANETS.length}
             </span>
             <span className="text-slate-600">/</span>
             <span className="text-emerald-400 font-extrabold text-sm">
@@ -119,7 +124,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
               {t.orbitalRoute}
             </span>
             <span className="font-mono-tabular text-[10px] text-cyan-300">
-              1 / {CAREER_WORLDS.length}
+              {CAREER_WORLDS.filter((w) => w.unlocked).length} / {CAREER_WORLDS.length}
             </span>
           </div>
 
@@ -245,7 +250,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                 </div>
                 <div className="text-emerald-400 font-bold mt-0.5">
                   {activeWorld.unlocked
-                    ? `${terraGoldCount} / ${PLANETS.length}`
+                    ? `${worldGoldCount} / ${activeWorld.sectorsCount}`
                     : `${activeWorld.sectorsCount}`}
                 </div>
               </div>
@@ -275,7 +280,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                 onClick={() => {
                   soundEngine.unlock();
                   soundEngine.playUiClick();
-                  onEnterTerraSectors();
+                  onEnterWorldSectors(activeWorld.id);
                 }}
                 className="btn-launch w-full py-3.5 px-5 flex items-center justify-center gap-2 text-sm md:text-base cursor-pointer shadow-[0_0_24px_rgba(255,157,0,0.45)]"
               >

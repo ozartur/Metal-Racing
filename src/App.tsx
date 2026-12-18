@@ -61,7 +61,7 @@ const DEFAULT_SAVE: SaveState = {
   selectedCar: 'dirt_devil',
   unlockedCars: ['dirt_devil'],
   selectedPlanet: 'chem_vi',
-  unlockedPlanets: ['chem_vi', 'drakonis'],
+  unlockedPlanets: ['chem_vi', 'drakonis', 'luna_crater'],
   selectedPaint: 'crimson',
   unlockedPaints: ['crimson'],
   selectedFrontWeapon: 'plasma',
@@ -81,6 +81,7 @@ const DEFAULT_SAVE: SaveState = {
   planetProgress: {
     chem_vi: { wins: 0, bestPlace: null, races: 0 },
     drakonis: { wins: 0, bestPlace: null, races: 0 },
+    luna_crater: { wins: 0, bestPlace: null, races: 0 },
     new_mojave: { wins: 0, bestPlace: null, races: 0 },
     rust_gorge: { wins: 0, bestPlace: null, races: 0 },
     cryo_spire: { wins: 0, bestPlace: null, races: 0 },
@@ -94,6 +95,13 @@ function loadSaveState(): SaveState {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return DEFAULT_SAVE;
     const parsed = JSON.parse(raw) as Partial<SaveState>;
+    const rawUnlockedPlanets: PlanetId[] =
+      Array.isArray(parsed.unlockedPlanets) && parsed.unlockedPlanets.length > 0
+        ? parsed.unlockedPlanets
+        : ['chem_vi', 'drakonis', 'luna_crater'];
+    const mergedUnlockedPlanets = Array.from(
+      new Set<PlanetId>([...rawUnlockedPlanets, 'luna_crater']),
+    );
     return {
       ...DEFAULT_SAVE,
       ...parsed,
@@ -109,10 +117,7 @@ function loadSaveState(): SaveState {
         Array.isArray(parsed.unlockedCars) && parsed.unlockedCars.length > 0
           ? parsed.unlockedCars
           : ['dirt_devil'],
-      unlockedPlanets:
-        Array.isArray(parsed.unlockedPlanets) && parsed.unlockedPlanets.length > 0
-          ? parsed.unlockedPlanets
-          : ['chem_vi', 'drakonis'],
+      unlockedPlanets: mergedUnlockedPlanets,
       unlockedPaints:
         Array.isArray(parsed.unlockedPaints) && parsed.unlockedPaints.length > 0
           ? parsed.unlockedPaints
@@ -216,6 +221,7 @@ export default function App() {
     chopperReady: false,
     chopperActive: 'none',
     musicTrackIdx: -1,
+    cameraMode: 'third',
     minimapPath: '',
     minimapDots: [],
     callout: null,
@@ -727,7 +733,19 @@ export default function App() {
           saveState={saveState}
           onBack={handleGoBack}
           onOpenGarage={handleOpenGarage}
-          onEnterTerraSectors={() => navigateTo('career_map')}
+          onEnterWorldSectors={(worldId) => {
+            if (worldId === 'luna_ix') {
+              handleSelectOrBuyPlanet('luna_crater');
+            } else if (worldId === 'ares_iv' && saveState.unlockedPlanets.includes('new_mojave')) {
+              handleSelectOrBuyPlanet('new_mojave');
+            } else if (worldId === 'terra_prime') {
+              const cur = PLANETS.find((p) => p.id === saveState.selectedPlanet);
+              if (!cur || cur.biomeTheme !== 'terra') {
+                handleSelectOrBuyPlanet('chem_vi');
+              }
+            }
+            navigateTo('career_map');
+          }}
         />
       )}
 
@@ -797,6 +815,7 @@ export default function App() {
           onPause={handlePause}
           onToggleMute={handleToggleMute}
           onCycleMusic={handleCycleMusic}
+          onCycleCamera={() => engineRef.current?.cycleCameraMode()}
           onVirtualInput={(t, s, d) => engineRef.current?.setVirtualInput(t, s, d)}
           onFire={() => engineRef.current?.triggerFire()}
           onMine={() => engineRef.current?.triggerMine()}
