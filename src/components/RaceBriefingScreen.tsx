@@ -126,8 +126,14 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
                   {t.elevation} {preview.minAlt}m..+{preview.maxAlt}m
                 </div>
                 <div className="absolute top-2.5 right-3 flex items-center gap-2 text-[9px] font-mono-tabular uppercase">
-                  <span className="text-cyan-300">{preview.shortcutsCount} {getLocale(lang).careerMap.mapLegendShortcuts}</span>
-                  <span className="text-rose-400">{preview.gapsCount} {getLocale(lang).careerMap.mapLegendGaps}</span>
+                  {preview.shortcutsCount > 0 || preview.gapsCount > 0 ? (
+                    <>
+                      <span className="text-cyan-300">{preview.shortcutsCount} {getLocale(lang).careerMap.mapLegendShortcuts}</span>
+                      <span className="text-rose-400">{preview.gapsCount} {getLocale(lang).careerMap.mapLegendGaps}</span>
+                    </>
+                  ) : (
+                    <span className="text-slate-300">{getLocale(lang).careerMap.classicCircuit}</span>
+                  )}
                 </div>
                 <div className="absolute bottom-2.5 right-3 text-[10px] font-mono-tabular text-amber-300">
                   {preview.ramps} {t.launchRamps}

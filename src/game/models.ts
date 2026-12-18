@@ -1968,8 +1968,10 @@ export function buildOverheadTrussArch(
   isStartFinish = false,
 ): THREE.Group {
   const g = new THREE.Group();
+  const isFrost = planetId === 'drakonis' || planetId === 'cryo_spire';
+  const isVolcano = planetId === 'new_mojave' || planetId === 'obsidian_core';
   const steelMat = new THREE.MeshStandardMaterial({
-    color: planetId === 'drakonis' ? 0x3b4d68 : planetId === 'new_mojave' ? 0x241d29 : 0x333c4a,
+    color: isFrost ? 0x3b4d68 : isVolcano ? 0x241d29 : 0x333c4a,
     map: textures?.metalPanel ?? null,
     bumpMap: textures?.metalBump ?? null,
     bumpScale: 0.04,
@@ -2080,7 +2082,7 @@ export function buildOverheadTrussArch(
     });
   }
 
-  if (planetId === 'chem_vi') {
+  if (planetId === 'chem_vi' || planetId === 'rust_gorge') {
     // Twin industrial refinery overhead pipelines with flange collars
     [-0.52, 0.52].forEach((zOff) => {
       const pipe = new THREE.Mesh(
@@ -2097,7 +2099,7 @@ export function buildOverheadTrussArch(
         g.add(flange);
       });
     });
-  } else if (planetId === 'drakonis') {
+  } else if (planetId === 'drakonis' || planetId === 'cryo_spire') {
     [-half, half].forEach((x) => {
       const spire = new THREE.Mesh(
         new THREE.ConeGeometry(0.95, 3.8, 5),
@@ -2118,7 +2120,7 @@ export function buildOverheadTrussArch(
         new THREE.CylinderGeometry(0.65, 0.85, 2.2, 8),
         new THREE.MeshStandardMaterial({
           color: 0x18181b,
-          emissive: 0xea580c,
+          emissive: planetId === 'obsidian_core' ? 0xdb2777 : 0xea580c,
           emissiveIntensity: 1.25,
           roughness: 0.3,
         }),

@@ -97,8 +97,8 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
       </header>
 
       {/* Center Sector Map Nodes */}
-      <div className="my-auto py-4 overflow-y-auto tactical-scroll">
-        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+      <div className="flex-1 min-h-0 py-4 overflow-y-auto tactical-scroll">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch pb-2">
           {PLANETS.map((planet, idx) => {
             const pInfo = getPlanetInfo(planet.id, lang);
             const divInfo = getDivisionInfo(planet.id, lang);
@@ -167,20 +167,29 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                     {/* Track Hologram Box */}
                     <div className="relative h-36 w-full bg-slate-950/90 border border-white/12 p-3 pt-5 pb-6 mb-4 flex items-center justify-center">
                       <div className="absolute top-1.5 left-2.5 right-2.5 flex items-center justify-between text-[9px] font-mono-tabular uppercase tracking-wider text-slate-400">
-                        <span className="flex items-center gap-1 text-cyan-300">
-                          <span className="inline-block w-3 border-t-2 border-dashed border-cyan-400" />
-                          {preview.shortcutsCount} {t.mapLegendShortcuts}
-                        </span>
-                        <span className="flex items-center gap-2.5">
-                          <span className="flex items-center gap-1 text-rose-400">
-                            <span className="inline-block w-2 h-1.5 bg-rose-500" />
-                            {preview.gapsCount} {t.mapLegendGaps}
-                          </span>
-                          <span className="flex items-center gap-1 text-amber-400">
-                            <span className="inline-block w-2 h-1.5 bg-amber-400" />
-                            {preview.collapsingCount} {t.mapLegendFragile}
-                          </span>
-                        </span>
+                        {preview.shortcutsCount > 0 || preview.gapsCount > 0 || preview.collapsingCount > 0 ? (
+                          <>
+                            <span className="flex items-center gap-1 text-cyan-300">
+                              <span className="inline-block w-3 border-t-2 border-dashed border-cyan-400" />
+                              {preview.shortcutsCount} {t.mapLegendShortcuts}
+                            </span>
+                            <span className="flex items-center gap-2.5">
+                              <span className="flex items-center gap-1 text-rose-400">
+                                <span className="inline-block w-2 h-1.5 bg-rose-500" />
+                                {preview.gapsCount} {t.mapLegendGaps}
+                              </span>
+                              <span className="flex items-center gap-1 text-amber-400">
+                                <span className="inline-block w-2 h-1.5 bg-amber-400" />
+                                {preview.collapsingCount} {t.mapLegendFragile}
+                              </span>
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-slate-300">{t.classicCircuit}</span>
+                            <span className="text-emerald-400/90">●</span>
+                          </>
+                        )}
                       </div>
                       <TrackPreviewSvg preview={preview} strokeHex={strokeHex} unlocked={unlocked} />
                       <div className="absolute bottom-1.5 left-2.5 right-2.5 flex items-center justify-between text-[10px] font-mono-tabular text-slate-400">

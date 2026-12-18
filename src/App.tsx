@@ -82,6 +82,9 @@ const DEFAULT_SAVE: SaveState = {
     chem_vi: { wins: 0, bestPlace: null, races: 0 },
     drakonis: { wins: 0, bestPlace: null, races: 0 },
     new_mojave: { wins: 0, bestPlace: null, races: 0 },
+    rust_gorge: { wins: 0, bestPlace: null, races: 0 },
+    cryo_spire: { wins: 0, bestPlace: null, races: 0 },
+    obsidian_core: { wins: 0, bestPlace: null, races: 0 },
   },
   language: 'en',
 };

@@ -1,7 +1,13 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'shop' | 'raceFinish';
 
 export type CarId = 'dirt_devil' | 'marauder' | 'battle_trak' | 'air_blade' | 'havoc_titan';
-export type PlanetId = 'chem_vi' | 'drakonis' | 'new_mojave';
+export type PlanetId =
+  | 'chem_vi'
+  | 'drakonis'
+  | 'new_mojave'
+  | 'rust_gorge'
+  | 'cryo_spire'
+  | 'obsidian_core';
 export type PaintId = 'crimson' | 'cobalt' | 'inferno' | 'toxic' | 'gold';
 export type FrontWeaponId = 'plasma' | 'missile' | 'scatter' | 'laser';
 export type RearWeaponId = 'mine' | 'oil' | 'repulsor' | 'cluster';
@@ -301,6 +307,51 @@ export const PLANETS: PlanetConfig[] = [
     unlockPrice: 1200,
     trackTrackIdx: 2,
   },
+  {
+    id: 'rust_gorge',
+    name: 'Rust Gorge',
+    subtitle: 'Shattered Foundry Span · Variable Lanes, Broken Bridges & Shortcuts',
+    laps: 3,
+    skyHex: 0x1b1711,
+    fogDensity: 0.0018,
+    groundHex: 0x573b1d,
+    cliffHex: 0x332417,
+    roadTintHex: 0x2d2b26,
+    accentHex: 0xf97316,
+    prizeTable: [2900, 1750, 980, 460],
+    unlockPrice: 1800,
+    trackTrackIdx: 3,
+  },
+  {
+    id: 'cryo_spire',
+    name: 'Cryo Spire',
+    subtitle: 'Fractured Glacier Pass · Collapsing Ice Decks, Abyss Gaps & Bypasses',
+    laps: 3,
+    skyHex: 0x09192b,
+    fogDensity: 0.0018,
+    groundHex: 0xa5d8ff,
+    cliffHex: 0x2c4a6b,
+    roadTintHex: 0x1e2e46,
+    accentHex: 0x22d3ee,
+    prizeTable: [3500, 2100, 1180, 560],
+    unlockPrice: 2500,
+    trackTrackIdx: 4,
+  },
+  {
+    id: 'obsidian_core',
+    name: 'Obsidian Core',
+    subtitle: 'Magma Reactor Ring · Fragile Overpasses, Chasm Jumps & Canyon Cuts',
+    laps: 3,
+    skyHex: 0x160714,
+    fogDensity: 0.0019,
+    groundHex: 0x1e1324,
+    cliffHex: 0x130b19,
+    roadTintHex: 0x221d2b,
+    accentHex: 0xec4899,
+    prizeTable: [4500, 2700, 1500, 720],
+    unlockPrice: 3400,
+    trackTrackIdx: 5,
+  },
 ];
 
 export interface UpgradeLevels {
@@ -483,10 +534,34 @@ export const PLANET_DIVISIONS: Record<PlanetId, PlanetDivisionInfo> = {
   new_mojave: {
     division: 'Apex League',
     sectorCode: 'SECTOR 03 · NEW MOJAVE',
-    threatLevel: 5,
+    threatLevel: 4,
     bossName: 'Viper',
     hazardNote: 'Volcanic caldera chasms, banked turns & mega ramps',
     unlockHint: 'Requires $1,200 License Fee',
+  },
+  rust_gorge: {
+    division: 'Heavy Division',
+    sectorCode: 'SECTOR 04 · RUST GORGE',
+    threatLevel: 4,
+    bossName: 'Rip',
+    hazardNote: '2–4 lane bottlenecks, sheared bridge gaps, fragile plates & canyon shortcuts',
+    unlockHint: 'Requires $1,800 License Fee',
+  },
+  cryo_spire: {
+    division: 'Sub-Zero Elite',
+    sectorCode: 'SECTOR 05 · CRYO SPIRE',
+    threatLevel: 5,
+    bossName: 'Shredder',
+    hazardNote: 'Collapsing ice bridges, center chasm gaps & cliffside bypasses',
+    unlockHint: 'Requires $2,500 License Fee',
+  },
+  obsidian_core: {
+    division: 'Omega Championship',
+    sectorCode: 'SECTOR 06 · OBSIDIAN CORE',
+    threatLevel: 5,
+    bossName: 'Viper',
+    hazardNote: 'Full-width abyss launch ramps, unstable decks & high-speed reactor cuts',
+    unlockHint: 'Requires $3,400 License Fee',
   },
 };
 
@@ -516,12 +591,12 @@ export const CAREER_WORLDS: CareerWorldSpec[] = [
     name: 'Terra Prime',
     designation: 'Homeworld Championship Orbit',
     description:
-      'Blue-crust industrial frontier housing the Red Canyon, Frostpeak Alpine & New Mojave caldera circuits.',
+      'Blue-crust industrial frontier housing 6 combat circuits: classic Chem VI, Drakonis & New Mojave plus dynamic Rust Gorge, Cryo Spire & Obsidian Core.',
     gravity: '1.00 G',
     atmosphere: 'N₂ / O₂ Dense',
     temperature: '+18°C',
-    sectorsCount: 3,
-    threatLevel: 3,
+    sectorsCount: 6,
+    threatLevel: 4,
     unlocked: true,
     accentHex: '#00f0ff',
     hasMoon: true,

@@ -96,6 +96,8 @@ export interface UiLocale {
     mapLegendShortcuts: string;
     mapLegendGaps: string;
     mapLegendFragile: string;
+    classicCircuit: string;
+    dynamicCircuit: string;
   };
   briefing: {
     backToMap: string;
@@ -443,6 +445,8 @@ const EN_LOCALE: UiLocale = {
     mapLegendShortcuts: 'Shortcuts',
     mapLegendGaps: 'Gaps',
     mapLegendFragile: 'Fragile',
+    classicCircuit: 'Classic 3-Lane Circuit',
+    dynamicCircuit: 'Dynamic Hazard Track',
   },
   briefing: {
     backToMap: 'Back to Map',
@@ -812,6 +816,8 @@ const UK_LOCALE: UiLocale = {
     mapLegendShortcuts: 'Зрізки',
     mapLegendGaps: 'Обриви',
     mapLegendFragile: 'Крихкі',
+    classicCircuit: 'Класична · 3 смуги',
+    dynamicCircuit: 'Динамічна траса',
   },
   briefing: {
     backToMap: 'На Мапу',
@@ -1162,6 +1168,18 @@ const PLANET_UK: Record<PlanetId, { name: string; subtitle: string }> = {
     name: 'New Mojave',
     subtitle: 'Кільце Вулканічної Кальдери · Лавові ущелини, віражі та мегатрампліни',
   },
+  rust_gorge: {
+    name: 'Rust Gorge',
+    subtitle: 'Зруйнована Ущелина · Змінні смуги, обриви мостів і таємні зрізки',
+  },
+  cryo_spire: {
+    name: 'Cryo Spire',
+    subtitle: 'Розколотий Льодовик · Крихкі крижані мости, провалля й об’їзди',
+  },
+  obsidian_core: {
+    name: 'Obsidian Core',
+    subtitle: 'Обсидіанове Ядро · Крихкі естакади, стрибки над прірвою і зрізки',
+  },
 };
 
 export function getPlanetInfo(planetId: PlanetId, lang: Language) {
@@ -1188,6 +1206,21 @@ const DIVISION_UK: Record<
     division: 'Ліга Апекс',
     hazardNote: 'Провалля вулканічної кальдери, нахилені віражі й мегатрампліни',
     unlockHint: 'Потрібна ліцензія $1,200',
+  },
+  rust_gorge: {
+    division: 'Важкий Дивізіон',
+    hazardNote: 'Звуження з 4 до 2 смуг, обриви дороги, крихкі плити та зрізки через каньйон',
+    unlockHint: 'Потрібна ліцензія $1,800',
+  },
+  cryo_spire: {
+    division: 'Субнульова Еліта',
+    hazardNote: 'Крижані мости, що провалюються, центральні обриви та скельні об’їзди',
+    unlockHint: 'Потрібна ліцензія $2,500',
+  },
+  obsidian_core: {
+    division: 'Чемпіонат Омега',
+    hazardNote: 'Повні обриви з трамплінами, крихкі перекриття й швидкісні реакторні зрізки',
+    unlockHint: 'Потрібна ліцензія $3,400',
   },
 };
 
@@ -1368,7 +1401,7 @@ const WORLD_UK: Record<
     name: 'Terra Prime',
     designation: 'Стартова орбіта чемпіонату',
     description:
-      'Блакитна індустріальна планета з каньйонами Chem VI, крижаними перевалами Drakonis та вулканічною кальдерою New Mojave.',
+      'Блакитна індустріальна планета з 6 бойовими трасами: класичні Chem VI, Drakonis і New Mojave та динамічні Rust Gorge, Cryo Spire і Obsidian Core.',
     atmosphere: 'N₂ / O₂ Щільна',
   },
   luna_ix: {

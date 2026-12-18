@@ -2238,7 +2238,8 @@ export class RockRacingEngine {
       r.wasDrifting = false;
     }
 
-    const planetSlip = this.planet.id === 'drakonis' ? 0.8 : 1.0;
+    const planetSlip =
+      this.planet.id === 'drakonis' || this.planet.id === 'cryo_spire' ? 0.8 : 1.0;
     const spikeGripMult = r.spikeSlowTimer > 0 ? 0.45 : 1.0;
     const grip =
       (isDrifting
@@ -2845,7 +2846,12 @@ export class RockRacingEngine {
         this.spawnSkidmarkPair(r, roadSurfaceY, targetPitch, targetBank);
       }
       if (Math.random() < 0.86) {
-        const c = this.planet.id === 'drakonis' ? 0.92 : this.planet.id === 'chem_vi' ? 0.85 : 0.72;
+        const c =
+          this.planet.id === 'drakonis' || this.planet.id === 'cryo_spire'
+            ? 0.92
+            : this.planet.id === 'chem_vi' || this.planet.id === 'rust_gorge'
+            ? 0.85
+            : 0.72;
         this.spawnParticle(
           r.x - nfx * 1.6 + (Math.random() - 0.5) * 1.6,
           r.y + 0.35,
