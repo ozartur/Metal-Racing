@@ -281,7 +281,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 <h3 className="font-display text-base font-bold text-white mb-2.5">
                   Rear Trap / Mine Dropper [Q]
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {REAR_WEAPONS.map((rw) => {
                     const owned = saveState.unlockedRearWeapons.includes(rw.id);
                     const selected = saveState.selectedRearWeapon === rw.id;

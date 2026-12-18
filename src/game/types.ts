@@ -4,7 +4,7 @@ export type CarId = 'dirt_devil' | 'marauder' | 'battle_trak' | 'air_blade' | 'h
 export type PlanetId = 'chem_vi' | 'drakonis' | 'new_mojave';
 export type PaintId = 'crimson' | 'cobalt' | 'inferno' | 'toxic' | 'gold';
 export type FrontWeaponId = 'plasma' | 'missile' | 'scatter' | 'laser';
-export type RearWeaponId = 'mine' | 'oil' | 'repulsor';
+export type RearWeaponId = 'mine' | 'oil' | 'repulsor' | 'cluster';
 
 export interface FrontWeaponSpec {
   id: FrontWeaponId;
@@ -97,7 +97,7 @@ export interface RearWeaponSpec {
   price: number;
   damage: number;
   baseAmmo: number;
-  effect: 'explode' | 'spin' | 'knockback';
+  effect: 'explode' | 'spin' | 'knockback' | 'cluster';
 }
 
 export const REAR_WEAPONS: RearWeaponSpec[] = [
@@ -127,6 +127,15 @@ export const REAR_WEAPONS: RearWeaponSpec[] = [
     damage: 30,
     baseAmmo: 4,
     effect: 'knockback',
+  },
+  {
+    id: 'cluster',
+    name: 'Cluster Time-Bomb',
+    description: '5s armed timer with escalating pulse, critical center blast & 7 shrapnel bomblets',
+    price: 1350,
+    damage: 85,
+    baseAmmo: 3,
+    effect: 'cluster',
   },
 ];
 
@@ -446,5 +455,6 @@ export interface HudSnapshot {
   minimapPath: string;
   minimapDots: MinimapDot[];
   callout: AnnouncerCallout | null;
+  bombAlert: { timer: number; dist: number; angleDeg: number } | null;
   standings: StandingRow[];
 }

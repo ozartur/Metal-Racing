@@ -185,6 +185,25 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           )}
 
+          {hud.bombAlert && (
+            <div
+              className={`flex items-center gap-2.5 px-4 py-1.5 rounded-xl border shadow-2xl ${
+                hud.bombAlert.timer <= 1.5
+                  ? 'bg-rose-950/95 border-rose-400 text-rose-100 animate-pulse'
+                  : 'bg-slate-950/92 border-orange-500/80 text-orange-200'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0 text-rose-400">
+                <g transform={`rotate(${hud.bombAlert.angleDeg} 12 12)`}>
+                  <polygon points="12,2 20,20 12,16 4,20" fill="currentColor" />
+                </g>
+              </svg>
+              <span className="font-display text-xs md:text-sm font-extrabold tracking-wide uppercase">
+                CLUSTER BOMB · {hud.bombAlert.timer.toFixed(1)}s ({hud.bombAlert.dist}m)
+              </span>
+            </div>
+          )}
+
           {hud.callout && (
             <div className={`px-5 py-2.5 rounded-xl border shadow-2xl text-center ${calloutColors[hud.callout.tone]}`}>
               <div className="font-display text-lg md:text-xl font-extrabold tracking-tight leading-tight">

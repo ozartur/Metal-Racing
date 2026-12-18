@@ -129,6 +129,7 @@ export default function App() {
     minimapPath: '',
     minimapDots: [],
     callout: null,
+    bombAlert: null,
     standings: [],
   });
 

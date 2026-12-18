@@ -60,6 +60,9 @@ const METAL_SCRAPE_SFX_SRC = '/assets/aistudio/kai_audio-metal-scrape-478042_2e5
 const BIG_EXPLOSION_SFX_SRC = '/assets/aistudio/kave_msri-big-explosion-sfx-369789_fbb38724.mp3';
 const TRAP_DROP_SFX_SRC = '/assets/aistudio/freesound_community-clank1-91862_e8d29b11.mp3';
 const LASER_SFX_SRC = '/assets/aistudio/dragon-studio-laser-sfx-570449_8d713ea7.mp3';
+const POWER_UP_SFX_SRC = '/assets/aistudio/ribhavagrawal-power-up-type-1-230548_6d7189f5.mp3';
+const BOMB_COUNTDOWN_SFX_SRC = '/assets/aistudio/freesound_community-bomb-countdown-beeps-6868_d6cbbdae.mp3';
+const LOCK_ON_WARNING_SFX_SRC = '/assets/aistudio/freesound_community-beep-warning-6387_d545b67d.mp3';
 
 interface CarEngineSampleSpec {
   url: string;
@@ -214,7 +217,11 @@ class RockAudioEngine {
   private bigExplosionBuffer: AudioBuffer | null = null;
   private trapDropBuffer: AudioBuffer | null = null;
   private laserBuffer: AudioBuffer | null = null;
+  private powerUpBuffer: AudioBuffer | null = null;
+  private bombCountdownBuffer: AudioBuffer | null = null;
+  private lockOnWarningBuffer: AudioBuffer | null = null;
   private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
+  private activeBombCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private sfxPreloadStarted = false;
 
   // Cooldowns to prevent overlapping impact spam
@@ -224,6 +231,8 @@ class RockAudioEngine {
   private lastAnnounceAt = 0;
   private lastMassiveExplosionAt = 0;
   private lastBigExplosionAt = 0;
+  private lastClusterSubAt = 0;
+  private lastLockWarningAt = 0;
   private lastPassByAt = 0;
   private lastEngineRoarAt = 0;
   private lastBoostAt = 0;
@@ -722,6 +731,9 @@ class RockAudioEngine {
       bigExplosionBuf,
       trapDropBuf,
       laserBuf,
+      powerUpBuf,
+      bombCountdownBuf,
+      lockOnWarningBuf,
       ...carRawBufs
     ] = await Promise.all([
       this.loadAudioBuffer(ctx, MISSILE_FIRE_SFX_SRC),
@@ -739,6 +751,9 @@ class RockAudioEngine {
       this.loadAudioBuffer(ctx, BIG_EXPLOSION_SFX_SRC),
       this.loadAudioBuffer(ctx, TRAP_DROP_SFX_SRC),
       this.loadAudioBuffer(ctx, LASER_SFX_SRC),
+      this.loadAudioBuffer(ctx, POWER_UP_SFX_SRC),
+      this.loadAudioBuffer(ctx, BOMB_COUNTDOWN_SFX_SRC),
+      this.loadAudioBuffer(ctx, LOCK_ON_WARNING_SFX_SRC),
       this.loadAudioBuffer(ctx, METAL_SCRAPE_SFX_SRC),
       ...carIds.map((id) => this.loadAudioBuffer(ctx, CAR_ENGINE_SPECS[id].url)),
     ]);
@@ -756,6 +771,9 @@ class RockAudioEngine {
     this.bigExplosionBuffer = bigExplosionBuf;
     this.trapDropBuffer = trapDropBuf;
     this.laserBuffer = laserBuf;
+    this.powerUpBuffer = powerUpBuf;
+    this.bombCountdownBuffer = bombCountdownBuf;
+    this.lockOnWarningBuffer = lockOnWarningBuf;
     const scrapeBuf = carRawBufs.shift() ?? null;
     if (scrapeBuf) {
       this.metalScrapeLoopBuffer = this.makeSeamlessLoopBuffer(ctx, scrapeBuf, 0.22, 3.15, 0.09);
@@ -1183,6 +1201,7 @@ class RockAudioEngine {
     airborne: boolean,
     drifting = false,
     scrapeLevel = 0,
+    nitroPct = 100,
   ): void {
     if (!this.initialized || !this.ctx || !this.engineGain || !this.engineSampleGain) return;
     const now = this.ctx.currentTime;
@@ -1260,11 +1279,12 @@ class RockAudioEngine {
     }
 
     // Continuous nitro jet layer (real MP3 loop when loaded, brown-noise fallback otherwise)
+    const lowNitroScale = nitroPct < 10 ? 0.25 + 0.75 * Math.max(0, nitroPct / 10) : 1.0;
     if (this.nitroSampleSrc && this.nitroSampleGain) {
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.04);
-      this.nitroSampleGain.gain.setTargetAtTime(boosting ? 0.42 : 0, now, 0.06);
+      this.nitroSampleGain.gain.setTargetAtTime(boosting ? 0.42 * lowNitroScale : 0, now, 0.06);
     } else {
-      this.nitroGain?.gain.setTargetAtTime(boosting ? 0.22 : 0, now, 0.05);
+      this.nitroGain?.gain.setTargetAtTime(boosting ? 0.22 * lowNitroScale : 0, now, 0.05);
     }
   }
 
@@ -1455,7 +1475,7 @@ class RockAudioEngine {
 
     if (this.carHitExplosionBuffer) {
       this.lastMassiveExplosionAt = now;
-      const level = heavy ? 1.25 : 1.05;
+      const level = heavy ? 1.38 : 1.16;
       const rate = heavy ? 0.95 : 1.03;
       if (this.playSampleBuffer(this.carHitExplosionBuffer, level, rate, 0.18)) {
         return;
@@ -1555,13 +1575,73 @@ class RockAudioEngine {
 
     if (this.bigExplosionBuffer) {
       const rate = kind === 'barrel' ? 1.03 + Math.random() * 0.06 : 0.94 + Math.random() * 0.06;
-      const level = kind === 'car' ? 1.18 : 1.08;
+      const level = kind === 'car' ? 1.32 : 1.2;
       if (this.playSampleBuffer(this.bigExplosionBuffer, level, rate, 0.22)) {
         return;
       }
     }
 
-    this.playExplosion(1.45);
+    this.playExplosion(1.6);
+  }
+
+  public playBombCountdown(distance = 0): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    if (!this.bombCountdownBuffer) return;
+
+    const distScale = distance <= 22 ? 1.0 : Math.max(0.25, 1 - (distance - 22) / 75);
+    const gainLevel = 1.2 * distScale; // +20% louder countdown beeps
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.bombCountdownBuffer;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gainLevel, now);
+    src.connect(g);
+    g.connect(this.sfxGain);
+    if (this.reverbSend) {
+      const rs = this.ctx.createGain();
+      rs.gain.value = 0.14;
+      g.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+
+    this.activeBombCountdownSrcs.add(src);
+    src.onended = () => {
+      this.activeBombCountdownSrcs.delete(src);
+    };
+    src.start(now);
+    src.stop(now + Math.min(5.05, this.bombCountdownBuffer.duration));
+  }
+
+  public stopBombCountdowns(): void {
+    for (const src of this.activeBombCountdownSrcs) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.activeBombCountdownSrcs.clear();
+  }
+
+  public playClusterSubExplosion(distance = 0): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastClusterSubAt < 0.065) return;
+    this.lastClusterSubAt = now;
+
+    const distScale = distance <= 25 ? 1.0 : Math.max(0.35, 1 - (distance - 25) / 80);
+    if (this.carHitExplosionBuffer) {
+      const rate = 1.08 + Math.random() * 0.18;
+      if (this.playSampleBuffer(this.carHitExplosionBuffer, 0.92 * distScale, rate, 0.18)) {
+        return;
+      }
+    }
+    if (this.bigExplosionBuffer) {
+      const rate = 1.18 + Math.random() * 0.15;
+      this.playSampleBuffer(this.bigExplosionBuffer, 0.78 * distScale, rate, 0.16);
+    }
   }
 
   // Blockbuster Multi-Stage Explosion (Shock crack + Sub-bass wave + Fireball roar + Debris)
@@ -1581,7 +1661,7 @@ class RockAudioEngine {
 
     if (this.carHitExplosionBuffer && scale >= 1.15) {
       this.lastMassiveExplosionAt = now;
-      if (this.playSampleBuffer(this.carHitExplosionBuffer, 1.25, 0.94, 0.2)) {
+      if (this.playSampleBuffer(this.carHitExplosionBuffer, 1.38, 0.94, 0.2)) {
         return;
       }
     }
@@ -1638,14 +1718,17 @@ class RockAudioEngine {
     });
   }
 
-  public playBoost(): void {
+  public playBoost(nitroPct = 100): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
     if (now - this.lastBoostAt < 0.35) return;
     this.lastBoostAt = now;
 
+    // Full punch during normal boost (>= 10%), softer when tank is near-empty (< 10%)
+    const lowNitroScale = nitroPct < 10 ? 0.26 + 0.54 * Math.max(0, nitroPct / 10) : 1.0;
+
     if (this.nitroActivationBuffer) {
-      if (this.playSampleBuffer(this.nitroActivationBuffer, 0.85, 1.02, 0.16)) {
+      if (this.playSampleBuffer(this.nitroActivationBuffer, 0.85 * lowNitroScale, 1.02, 0.16)) {
         return;
       }
     }
@@ -1656,14 +1739,14 @@ class RockAudioEngine {
     bass.type = 'sine';
     bass.frequency.setValueAtTime(110, now);
     bass.frequency.exponentialRampToValueAtTime(42, now + 0.22);
-    bg.gain.setValueAtTime(0.4, now);
+    bg.gain.setValueAtTime(0.4 * lowNitroScale, now);
     bg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     bass.connect(bg);
     bg.connect(this.sfxGain);
     bass.start(now);
     bass.stop(now + 0.25);
 
-    this.triggerNoiseBurst(this.pinkNoiseBuffer, now, 0.42, 'bandpass', 420, 1950, 1.1, 0.44, 0.35, true);
+    this.triggerNoiseBurst(this.pinkNoiseBuffer, now, 0.42, 'bandpass', 420, 1950, 1.1, 0.44 * lowNitroScale, 0.35, true);
   }
 
   public playJump(): void {
@@ -1721,14 +1804,24 @@ class RockAudioEngine {
     const now = this.ctx.currentTime;
 
     if (kind === 'ammo') {
-      // Heavy mechanical ordnance rack CHA-CHACK reload
+      if (this.powerUpBuffer) {
+        if (this.playSampleBuffer(this.powerUpBuffer, 0.88, 0.92 + Math.random() * 0.04, 0.14)) {
+          return;
+        }
+      }
+      // Fallback: heavy mechanical ordnance rack CHA-CHACK reload
       this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.06, 'bandpass', 2200, 1400, 2.5, 0.32, 0.2);
       this.triggerNoiseBurst(this.whiteNoiseBuffer, now + 0.075, 0.07, 'bandpass', 2800, 1800, 2.8, 0.36, 0.22);
       return;
     }
 
     if (kind === 'nitro') {
-      // High-energy electric turbine charge sweep
+      if (this.powerUpBuffer) {
+        if (this.playSampleBuffer(this.powerUpBuffer, 0.85, 1.1 + Math.random() * 0.05, 0.16)) {
+          return;
+        }
+      }
+      // Fallback: high-energy electric turbine charge sweep
       [440, 659.25, 880, 1174.66].forEach((freq, idx) => {
         if (!this.ctx || !this.sfxGain) return;
         const osc = this.ctx.createOscillator();
@@ -1752,7 +1845,12 @@ class RockAudioEngine {
     }
 
     if (kind === 'repair') {
-      // Nano-weld shield + pneumatic restore chord
+      if (this.powerUpBuffer) {
+        if (this.playSampleBuffer(this.powerUpBuffer, 0.85, 0.99 + Math.random() * 0.04, 0.16)) {
+          return;
+        }
+      }
+      // Fallback: nano-weld shield + pneumatic restore chord
       this.triggerNoiseBurst(this.pinkNoiseBuffer, now, 0.14, 'bandpass', 1600, 2800, 2.0, 0.22, 0.25);
       [392.0, 587.33, 783.99].forEach((freq, idx) => {
         if (!this.ctx || !this.sfxGain) return;
@@ -1900,18 +1998,54 @@ class RockAudioEngine {
     this.chopperGain.gain.setTargetAtTime(level, now, 0.06);
   }
 
-  public playChopperLock(friendly: boolean): void {
+  public playLockOnWarning(kind: 'chopper' | 'missile' = 'missile'): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
-    this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.04, 'bandpass', 2400, 1600, 2.0, 0.2, 0.15);
+    if (now - this.lastLockWarningAt < 0.95) return;
+    this.lastLockWarningAt = now;
 
-    const tones = friendly ? [783.99, 1174.66] : [880, 440, 880];
-    tones.forEach((f, i) => {
+    if (this.lockOnWarningBuffer) {
+      const rate = kind === 'missile' ? 1.06 : 1.0;
+      const level = kind === 'chopper' ? 0.95 : 0.88;
+      if (this.playSampleBuffer(this.lockOnWarningBuffer, level, rate, 0.14)) {
+        return;
+      }
+    }
+
+    // Fallback synth lock-on warning beeps
+    [880, 440, 880].forEach((f, i) => {
       if (!this.ctx || !this.sfxGain) return;
       const t = now + i * 0.11;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
-      osc.type = friendly ? 'triangle' : 'sawtooth';
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.22, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      if (this.reverbSend) g.connect(this.reverbSend);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
+  }
+
+  public playChopperLock(friendly: boolean): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    if (!friendly) {
+      this.playLockOnWarning('chopper');
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.04, 'bandpass', 2400, 1600, 2.0, 0.2, 0.15);
+
+    [783.99, 1174.66].forEach((f, i) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + i * 0.11;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
       osc.frequency.setValueAtTime(f, t);
       g.gain.setValueAtTime(0.22, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
@@ -2099,6 +2233,10 @@ class RockAudioEngine {
     this.bigExplosionBuffer = null;
     this.trapDropBuffer = null;
     this.laserBuffer = null;
+    this.stopBombCountdowns();
+    this.powerUpBuffer = null;
+    this.bombCountdownBuffer = null;
+    this.lockOnWarningBuffer = null;
     this.carEngineLoopBuffers = {};
   }
 }

@@ -1367,6 +1367,16 @@ export function buildTrapMesh(kind: RearWeaponId): THREE.Group {
     return g;
   }
 
+  if (kind === 'cluster') {
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.55, 1),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.25, emissive: 0xff1a00, emissiveIntensity: 0.6 }),
+    );
+    core.position.y = 0.52;
+    g.add(core);
+    return g;
+  }
+
   // Spiked Landmine (strictly bottom-center at y=0)
   const base = new THREE.Mesh(
     new THREE.CylinderGeometry(0.7, 0.85, 0.24, 10),

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
+import { ClusterBombSystem } from './clusterBomb';
 import {
   buildAttackChopper,
   buildCombatCar,
@@ -67,6 +68,8 @@ interface RacerState {
   hp: number;
   maxHp: number;
   nitro: number;
+  nitroEngaged: boolean;
+  wasBoostHeld: boolean;
   isBoostingNow: boolean;
   jumpCharge: number;
   jumpJetTimer: number;
@@ -108,6 +111,7 @@ interface Projectile {
   ownerId: string;
   kind: FrontWeaponId;
   homing: boolean;
+  lockWarned?: boolean;
   aerial?: boolean;
   x: number;
   y: number;
@@ -213,6 +217,7 @@ export class RockRacingEngine {
   private racers: RacerState[] = [];
   private projectiles: Projectile[] = [];
   private traps: PlacedTrap[] = [];
+  private clusterBombs!: ClusterBombSystem;
 
   private particlePool: Particle[] = [];
   private particleCursor = 0;
@@ -442,6 +447,53 @@ export class RockRacingEngine {
     this.debrisMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.debrisMesh);
 
+    this.clusterBombs = new ClusterBombSystem(this.scene, {
+      sampleGround: (x, z) => {
+        const proj = this.track.projectPoint(x, z);
+        const clampedLat = THREE.MathUtils.clamp(proj.lateral, -TRACK_HALF_WIDTH + 0.6, TRACK_HALF_WIDTH - 0.6);
+        const y = proj.sample.y + Math.sin(proj.sample.bankAngle) * clampedLat;
+        return {
+          y,
+          bankAngle: proj.sample.bankAngle,
+          tx: proj.sample.tx,
+          ty: proj.sample.ty,
+          tz: proj.sample.tz,
+        };
+      },
+      onCountdownStart: (pos, ownerId) => {
+        const player = this.racers[0];
+        const dist = ownerId === 'player' || !player ? 0 : Math.hypot(pos.x - player.x, pos.z - player.z);
+        soundEngine.playBombCountdown(dist);
+      },
+      onMainExplosion: (pos) => {
+        this.spawnExplosion(pos.x, pos.y, pos.z, 40);
+        const player = this.racers[0];
+        const dist = player ? Math.hypot(pos.x - player.x, pos.z - player.z) : 0;
+        if (dist < 110) {
+          soundEngine.playBigExplosion('car');
+        }
+        if (dist < 42) {
+          this.shakeIntensity = Math.max(this.shakeIntensity, dist < 14 ? 0.98 : 0.55);
+        }
+      },
+      onSubExplosion: (pos) => {
+        this.spawnExplosion(pos.x, pos.y, pos.z, 18);
+        const player = this.racers[0];
+        const dist = player ? Math.hypot(pos.x - player.x, pos.z - player.z) : 0;
+        if (dist < 105) {
+          soundEngine.playClusterSubExplosion(dist);
+        }
+        if (dist < 32) {
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
+        }
+      },
+      applyDamage: (car, damage, impulseX, impulseZ, heavyLaunch, ownerId) => {
+        const target = this.racers.find((rc) => rc.id === car.id);
+        if (!target) return;
+        this.applyDamage(target, damage, ownerId, impulseX, impulseZ, heavyLaunch);
+      },
+    });
+
     this.loadPlanetScene(this.planet);
 
     if (!this.isSoftwareGl) {
@@ -592,6 +644,8 @@ export class RockRacingEngine {
     this.projectiles = [];
     this.traps.forEach((t) => this.scene.remove(t.mesh));
     this.traps = [];
+    this.clusterBombs?.clear();
+    soundEngine.stopBombCountdowns();
     this.empWaves.forEach((w) => {
       this.scene.remove(w.mesh);
       w.mesh.geometry.dispose();
@@ -641,7 +695,7 @@ export class RockRacingEngine {
       rw: RearWeaponId;
     }> = [
       { name: 'Rip', carId: 'marauder', paintIdx: 1, skill: 0.96, tOffset: 0.992, lat: -3.6, fw: 'missile', rw: 'oil' },
-      { name: 'Shredder', carId: 'battle_trak', paintIdx: 3, skill: 0.93, tOffset: 0.986, lat: 3.6, fw: 'scatter', rw: 'mine' },
+      { name: 'Shredder', carId: 'battle_trak', paintIdx: 3, skill: 0.93, tOffset: 0.986, lat: 3.6, fw: 'scatter', rw: 'cluster' },
       { name: 'Viper', carId: 'air_blade', paintIdx: 2, skill: 1.0, tOffset: 0.98, lat: -3.6, fw: 'laser', rw: 'repulsor' },
     ];
 
@@ -692,6 +746,8 @@ export class RockRacingEngine {
       hp: pMaxHp,
       maxHp: pMaxHp,
       nitro: 100,
+      nitroEngaged: false,
+      wasBoostHeld: false,
       isBoostingNow: false,
       jumpCharge: 100,
       jumpJetTimer: 0,
@@ -775,6 +831,8 @@ export class RockRacingEngine {
         hp: spec.maxHp,
         maxHp: spec.maxHp,
         nitro: 85,
+        nitroEngaged: false,
+        wasBoostHeld: false,
         isBoostingNow: false,
         jumpCharge: 100,
         jumpJetTimer: 0,
@@ -858,6 +916,8 @@ export class RockRacingEngine {
     this.projectiles = [];
     this.traps.forEach((t) => this.scene.remove(t.mesh));
     this.traps = [];
+    this.clusterBombs?.clear();
+    soundEngine.stopBombCountdowns();
     this.track.pickups.forEach((pk) => {
       pk.respawnTimer = 0;
       pk.mesh.visible = true;
@@ -1223,6 +1283,7 @@ export class RockRacingEngine {
     this.updateChopper(simDt);
     this.updateProjectiles(simDt);
     this.updateTraps(simDt);
+    this.clusterBombs.update(simDt, this.racers);
 
     // Photo-finish slow-mo orbit & fireworks before showing Podium modal
     const player = this.racers[0];
@@ -1326,6 +1387,8 @@ export class RockRacingEngine {
         r.vz = s.tz * 16;
         r.heading = Math.atan2(s.tx, s.tz);
         r.hp = r.maxHp;
+        r.nitroEngaged = false;
+        r.wasBoostHeld = false;
         r.rockets = r.maxRockets;
         r.mines = r.maxMines;
         r.shieldTimer = 2.4;
@@ -1498,7 +1561,7 @@ export class RockRacingEngine {
           return (dx * fx + dz * fz) / dist < -0.65;
         });
         if (hasTailgater) {
-          r.aiMineCooldown = 5.5 + Math.random() * 4.0;
+          r.aiMineCooldown = (r.rearWeapon === 'cluster' ? 8.5 : 5.5) + Math.random() * 4.0;
           r.mines -= 1;
           this.dropRearTrap(r);
         } else {
@@ -1537,15 +1600,30 @@ export class RockRacingEngine {
     const nrx = Math.cos(r.heading);
     const nrz = -Math.sin(r.heading);
 
-    // Nitro boost & Drift Mini-Turbo
-    const nitroActive = boostHeld && r.nitro > 2 && accelIn > 0 && r.repulseTimer <= 0 && r.empSlowTimer <= 0;
+    // Nitro boost & Drift Mini-Turbo with anti-sputter hysteresis when Shift is held on empty
+    const canBoostCondition = boostHeld && accelIn > 0 && r.repulseTimer <= 0 && r.empSlowTimer <= 0;
+    const freshBoostPress = boostHeld && !r.wasBoostHeld;
+    if (!canBoostCondition || r.nitro <= 1.5) {
+      r.nitroEngaged = false;
+    } else if (!r.nitroEngaged) {
+      // Fresh press allows tap-boost down to >3.5%; continuous held Shift waits until 16% to stop starter-like sputter
+      const engageThreshold = freshBoostPress ? 3.5 : 16;
+      if (r.nitro >= engageThreshold) {
+        r.nitroEngaged = true;
+      }
+    }
+    r.wasBoostHeld = boostHeld;
+
+    const nitroActive = canBoostCondition && r.nitroEngaged && r.nitro > 1.5;
     const miniTurboActive = r.miniTurboTimer > 0 && r.empSlowTimer <= 0;
     const boosting = nitroActive || miniTurboActive;
     r.isBoostingNow = boosting;
     if (r.isPlayer) {
       if (nitroActive && !this.wasPlayerBoosting) {
-        soundEngine.playBoost();
-        soundEngine.playEngineRoar(r.spec.id, 0.45);
+        soundEngine.playBoost(r.nitro);
+        if (r.nitro >= 10) {
+          soundEngine.playEngineRoar(r.spec.id, 0.45);
+        }
       }
       this.wasPlayerBoosting = nitroActive;
     }
@@ -1831,7 +1909,7 @@ export class RockRacingEngine {
           r.vz = nfz * boostedSpeed;
           r.nitro = Math.min(100, r.nitro + 24);
           if (r.isPlayer) {
-            soundEngine.playBoost();
+            soundEngine.playBoost(r.nitro);
             this.addStrikePoints(10);
             this.shakeIntensity = Math.max(this.shakeIntensity, 0.25);
           }
@@ -2138,7 +2216,8 @@ export class RockRacingEngine {
         soundEngine.playGearShift();
       }
       this.lastPlayerGear = gear;
-      soundEngine.updateEngine(true, rpmRatio, boosting, r.airborne, isDrifting, scrapeIntensity);
+      const audioNitroPct = miniTurboActive ? Math.max(r.nitro, 100) : r.nitro;
+      soundEngine.updateEngine(true, rpmRatio, boosting, r.airborne, isDrifting, scrapeIntensity, audioNitroPct);
     } else if (player && r.passByCooldown <= 0 && r.respawnTimer <= 0 && player.respawnTimer <= 0) {
       const dx = r.x - player.x;
       const dz = r.z - player.z;
@@ -2393,9 +2472,14 @@ export class RockRacingEngine {
     const proj = this.track.projectPoint(mx, mz);
     const clampedLat = THREE.MathUtils.clamp(proj.lateral, -TRACK_HALF_WIDTH + 0.6, TRACK_HALF_WIDTH - 0.6);
     const groundY = proj.sample.y + Math.sin(proj.sample.bankAngle) * clampedLat;
+    const startY = Math.max(groundY, r.y);
+
+    if (r.rearWeapon === 'cluster') {
+      this.clusterBombs.spawnClusterBomb(mx, startY, mz, r.id);
+      return;
+    }
 
     const mesh = buildTrapMesh(r.rearWeapon);
-    const startY = Math.max(groundY, r.y);
     const landed = startY <= groundY + 0.15;
 
     mesh.position.set(mx, landed ? groundY : startY, mz);
@@ -2449,6 +2533,10 @@ export class RockRacingEngine {
         }
 
         if (bestTarget) {
+          if (bestTarget.isPlayer && p.ownerId !== 'player' && !p.lockWarned) {
+            p.lockWarned = true;
+            soundEngine.playLockOnWarning('missile');
+          }
           const dx = bestTarget.x - p.x;
           const dz = bestTarget.z - p.z;
           const dist = Math.hypot(dx, dz) || 1;
@@ -3378,6 +3466,25 @@ export class RockRacingEngine {
       };
     });
 
+    const danger = player.respawnTimer <= 0 ? this.clusterBombs.getNearestDanger(player.x, player.z, 20) : null;
+    let bombAlert: HudSnapshot['bombAlert'] = null;
+    if (danger) {
+      const pScreen = new THREE.Vector3(player.x, player.y, player.z).project(this.camera);
+      const bScreen = new THREE.Vector3(danger.worldX, player.y, danger.worldZ).project(this.camera);
+      let sdx = bScreen.x - pScreen.x;
+      let sdy = -(bScreen.y - pScreen.y);
+      if (bScreen.z > 1) {
+        sdx = -sdx;
+        sdy = -sdy;
+      }
+      const angleDeg = Math.round(Math.atan2(sdx, -sdy) * (180 / Math.PI));
+      bombAlert = {
+        timer: Math.round(danger.timer * 10) / 10,
+        dist: Math.round(danger.dist),
+        angleDeg,
+      };
+    }
+
     this.onHudUpdate({
       phase: this.phase,
       planetId: this.planet.id,
@@ -3422,6 +3529,7 @@ export class RockRacingEngine {
       minimapPath: this.track.minimapPath,
       minimapDots: dots,
       callout: this.callout,
+      bombAlert,
       standings: sorted.map((r, idx) => ({
         name: r.name,
         isPlayer: r.isPlayer,
@@ -3448,6 +3556,7 @@ export class RockRacingEngine {
     soundEngine.stopMusic();
     soundEngine.updateEngine(false, 0, false, false);
     this.clearTrackEntities();
+    this.clusterBombs?.dispose();
     this.textures.dispose();
     this.particleGeo.dispose();
 
