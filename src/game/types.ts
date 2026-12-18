@@ -1,0 +1,407 @@
+export type GamePhase = 'title' | 'playing' | 'paused' | 'shop' | 'raceFinish';
+
+export type CarId = 'dirt_devil' | 'marauder' | 'battle_trak' | 'air_blade' | 'havoc_titan';
+export type PlanetId = 'chem_vi' | 'drakonis' | 'new_mojave';
+export type PaintId = 'crimson' | 'cobalt' | 'inferno' | 'toxic' | 'gold';
+export type FrontWeaponId = 'plasma' | 'missile' | 'scatter';
+export type RearWeaponId = 'mine' | 'oil' | 'repulsor';
+
+export interface FrontWeaponSpec {
+  id: FrontWeaponId;
+  name: string;
+  description: string;
+  price: number;
+  damage: number;
+  speed: number;
+  baseAmmo: number;
+  cooldown: number;
+  homing: boolean;
+  pellets: number;
+}
+
+export const FRONT_WEAPONS: FrontWeaponSpec[] = [
+  {
+    id: 'plasma',
+    name: 'BF-109 Plasma Twin',
+    description: 'High-velocity twin energy bolts with rapid reload and high ammo count',
+    price: 0,
+    damage: 24,
+    speed: 118,
+    baseAmmo: 8,
+    cooldown: 0.24,
+    homing: false,
+    pellets: 2,
+  },
+  {
+    id: 'missile',
+    name: 'KO-800 Homing Missile',
+    description: 'Lock-on warheads that track rivals around bends for heavy hull damage',
+    price: 750,
+    damage: 46,
+    speed: 96,
+    baseAmmo: 5,
+    cooldown: 0.45,
+    homing: true,
+    pellets: 1,
+  },
+  {
+    id: 'scatter',
+    name: 'Hellfire Tri-Barrage',
+    description: 'Fires a 3-rocket fan spread capable of shredding packs ahead',
+    price: 1450,
+    damage: 26,
+    speed: 102,
+    baseAmmo: 5,
+    cooldown: 0.5,
+    homing: false,
+    pellets: 3,
+  },
+];
+
+export interface RearWeaponSpec {
+  id: RearWeaponId;
+  name: string;
+  description: string;
+  price: number;
+  damage: number;
+  baseAmmo: number;
+  effect: 'explode' | 'spin' | 'knockback';
+}
+
+export const REAR_WEAPONS: RearWeaponSpec[] = [
+  {
+    id: 'mine',
+    name: 'Spiked Landmine',
+    description: 'Plants onto the asphalt and detonates for massive hull damage and launch',
+    price: 0,
+    damage: 48,
+    baseAmmo: 4,
+    effect: 'explode',
+  },
+  {
+    id: 'oil',
+    name: 'Cryo-Oil Slick',
+    description: 'Wide slippery puddle that sends pursuers into an uncontrollable spinout',
+    price: 550,
+    damage: 14,
+    baseAmmo: 5,
+    effect: 'spin',
+  },
+  {
+    id: 'repulsor',
+    name: 'Repulsor Shock-Trap',
+    description: 'Magnetic blast pad that violently knocks chasing cars several meters backward',
+    price: 1100,
+    damage: 30,
+    baseAmmo: 4,
+    effect: 'knockback',
+  },
+];
+
+export interface CarSpec {
+  id: CarId;
+  name: string;
+  tagline: string;
+  price: number;
+  baseSpeed: number;
+  baseAccel: number;
+  baseHandling: number;
+  baseArmor: number;
+  maxSpeed: number;
+  accelForce: number;
+  turnRate: number;
+  maxHp: number;
+  hoverHeight: number;
+}
+
+export const CAR_CATALOG: CarSpec[] = [
+  {
+    id: 'dirt_devil',
+    name: 'Dune Crusher',
+    tagline: 'Tubular roll-cage off-road buggy with high clearance, mud-lug tires & roof rocket pod',
+    price: 0,
+    baseSpeed: 6,
+    baseAccel: 8,
+    baseHandling: 9,
+    baseArmor: 5,
+    maxSpeed: 56,
+    accelForce: 44,
+    turnRate: 2.9,
+    maxHp: 100,
+    hoverHeight: 0,
+  },
+  {
+    id: 'marauder',
+    name: 'V8 Interceptor',
+    tagline: 'Drag-stance muscle interceptor with exposed V8 blower, front scoop & massive rear slicks',
+    price: 600,
+    baseSpeed: 8,
+    baseAccel: 7,
+    baseHandling: 7,
+    baseArmor: 7,
+    maxSpeed: 62,
+    accelForce: 47,
+    turnRate: 2.65,
+    maxHp: 135,
+    hoverHeight: 0,
+  },
+  {
+    id: 'battle_trak',
+    name: 'Iron Rhino',
+    tagline: '6x6 armored tank-pickup with serrated dozer ram, blast plates & twin turret cannons',
+    price: 1200,
+    baseSpeed: 7,
+    baseAccel: 6,
+    baseHandling: 6,
+    baseArmor: 10,
+    maxSpeed: 59,
+    accelForce: 43,
+    turnRate: 2.5,
+    maxHp: 195,
+    hoverHeight: 0,
+  },
+  {
+    id: 'air_blade',
+    name: 'Hover-Viper',
+    tagline: 'Wedge grav-racer with twin front hover-turbines, rear dual tracks & dorsal plasma core',
+    price: 1900,
+    baseSpeed: 10,
+    baseAccel: 9,
+    baseHandling: 8,
+    baseArmor: 6,
+    maxSpeed: 67,
+    accelForce: 53,
+    turnRate: 2.95,
+    maxHp: 125,
+    hoverHeight: 0.42,
+  },
+  {
+    id: 'havoc_titan',
+    name: 'Havoc Titan',
+    tagline: 'Apex twin-turret super-interceptor with active aero splitter & quad plasma exhausts',
+    price: 3000,
+    baseSpeed: 10,
+    baseAccel: 10,
+    baseHandling: 9,
+    baseArmor: 9,
+    maxSpeed: 72,
+    accelForce: 58,
+    turnRate: 3.1,
+    maxHp: 175,
+    hoverHeight: 0,
+  },
+];
+
+export interface PlanetConfig {
+  id: PlanetId;
+  name: string;
+  subtitle: string;
+  laps: number;
+  skyHex: number;
+  fogDensity: number;
+  groundHex: number;
+  cliffHex: number;
+  roadTintHex: number;
+  accentHex: number;
+  prizeTable: [number, number, number, number];
+  unlockPrice: number;
+  trackTrackIdx: number;
+}
+
+export const PLANETS: PlanetConfig[] = [
+  {
+    id: 'chem_vi',
+    name: 'Chem VI',
+    subtitle: 'Red Canyon Ridge · High Jumps, Switchbacks & Refinery Arches',
+    laps: 3,
+    skyHex: 0x261513,
+    fogDensity: 0.0018,
+    groundHex: 0x6b2f20,
+    cliffHex: 0x451c14,
+    roadTintHex: 0x352e32,
+    accentHex: 0xf59e0b,
+    prizeTable: [1100, 650, 380, 180],
+    unlockPrice: 0,
+    trackTrackIdx: 0,
+  },
+  {
+    id: 'drakonis',
+    name: 'Drakonis',
+    subtitle: 'Frostpeak Alpine Pass · Elevated Ice Bridges & Steep Plunges',
+    laps: 3,
+    skyHex: 0x0f1d36,
+    fogDensity: 0.0018,
+    groundHex: 0xcbe0fa,
+    cliffHex: 0x4a6382,
+    roadTintHex: 0x28364e,
+    accentHex: 0x38bdf8,
+    prizeTable: [1600, 950, 540, 240],
+    unlockPrice: 0,
+    trackTrackIdx: 1,
+  },
+  {
+    id: 'new_mojave',
+    name: 'New Mojave',
+    subtitle: 'Volcanic Caldera Circuit · Lava Chasms, Banking & Mega Ramps',
+    laps: 3,
+    skyHex: 0x1d0b18,
+    fogDensity: 0.0019,
+    groundHex: 0x261720,
+    cliffHex: 0x18111b,
+    roadTintHex: 0x24212c,
+    accentHex: 0xf43f5e,
+    prizeTable: [2400, 1450, 820, 380],
+    unlockPrice: 1200,
+    trackTrackIdx: 2,
+  },
+];
+
+export interface UpgradeLevels {
+  engine: number;
+  tires: number;
+  armor: number;
+  weapons: number;
+  nitro: number;
+}
+
+export interface UpgradeConfig {
+  key: keyof UpgradeLevels;
+  name: string;
+  statLabel: string;
+  costs: number[];
+  maxLevel: number;
+}
+
+export const UPGRADE_CONFIGS: UpgradeConfig[] = [
+  {
+    key: 'engine',
+    name: 'Twin-Turbo V8',
+    statLabel: 'Top Speed, Acceleration & Gear Pull',
+    costs: [0, 320, 720, 1300, 2200],
+    maxLevel: 5,
+  },
+  {
+    key: 'tires',
+    name: 'Shocks & Drift Tires',
+    statLabel: 'Corner Bite, Jump-Jets & Stability',
+    costs: [0, 280, 620, 1150, 1900],
+    maxLevel: 5,
+  },
+  {
+    key: 'armor',
+    name: 'Titanium Rollcage',
+    statLabel: 'Max Hull HP & Ram Impact Force',
+    costs: [0, 300, 660, 1200, 1950],
+    maxLevel: 5,
+  },
+  {
+    key: 'weapons',
+    name: 'Ordnance Rack',
+    statLabel: 'Extra Ammo Capacity & Blast Damage',
+    costs: [0, 360, 780, 1450, 2400],
+    maxLevel: 5,
+  },
+  {
+    key: 'nitro',
+    name: 'Afterburner & Jumpers',
+    statLabel: 'Nitro Capacity & Jump-Jet Recharge',
+    costs: [0, 310, 680, 1250, 2050],
+    maxLevel: 5,
+  },
+];
+
+export interface PaintOption {
+  id: PaintId;
+  name: string;
+  primary: string;
+  accent: string;
+  price: number;
+}
+
+export const PAINT_OPTIONS: PaintOption[] = [
+  { id: 'crimson', name: 'Hellfire Red', primary: '#dc2626', accent: '#facc15', price: 0 },
+  { id: 'cobalt', name: 'Electric Blue', primary: '#2563eb', accent: '#38bdf8', price: 320 },
+  { id: 'inferno', name: 'Molten Orange', primary: '#ea580c', accent: '#fef08a', price: 480 },
+  { id: 'toxic', name: 'Venom Green', primary: '#16a34a', accent: '#bef264', price: 650 },
+  { id: 'gold', name: 'Champion Gold', primary: '#d97706', accent: '#ffffff', price: 1200 },
+];
+
+export interface SaveState {
+  cash: number;
+  wins: number;
+  takedowns: number;
+  selectedCar: CarId;
+  unlockedCars: CarId[];
+  selectedPlanet: PlanetId;
+  unlockedPlanets: PlanetId[];
+  selectedPaint: PaintId;
+  unlockedPaints: PaintId[];
+  selectedFrontWeapon: FrontWeaponId;
+  unlockedFrontWeapons: FrontWeaponId[];
+  selectedRearWeapon: RearWeaponId;
+  unlockedRearWeapons: RearWeaponId[];
+  upgrades: UpgradeLevels;
+}
+
+export interface MinimapDot {
+  x: number;
+  y: number;
+  isPlayer: boolean;
+  color: string;
+}
+
+export interface AnnouncerCallout {
+  id: number;
+  text: string;
+  subtext?: string;
+  tone: 'gold' | 'cyan' | 'red' | 'emerald';
+}
+
+export interface StandingRow {
+  name: string;
+  isPlayer: boolean;
+  place: number;
+  vehicle: string;
+  hp: number;
+  maxHp: number;
+  respawning: boolean;
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  planetId: PlanetId;
+  planetName: string;
+  place: number;
+  totalRacers: number;
+  lap: number;
+  totalLaps: number;
+  countdown: number;
+  cash: number;
+  raceEarnings: number;
+  speedKmh: number;
+  gear: number;
+  rpmRatio: number;
+  hp: number;
+  maxHp: number;
+  nitro: number;
+  jumpCharge: number; // 0..100
+  rockets: number;
+  maxRockets: number;
+  mines: number;
+  maxMines: number;
+  frontWeaponName: string;
+  rearWeaponName: string;
+  isDrifting: boolean;
+  isBoosting: boolean;
+  isAirborne: boolean;
+  wrongWay: boolean;
+  takedowns: number;
+  strikePoints: number;
+  chopperReady: boolean;
+  chopperActive: 'none' | 'allied' | 'hostile';
+  musicTrackIdx: number;
+  minimapPath: string;
+  minimapDots: MinimapDot[];
+  callout: AnnouncerCallout | null;
+  standings: StandingRow[];
+}
