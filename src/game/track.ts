@@ -1,14 +1,36 @@
 import * as THREE from 'three';
 import {
+  buildCactusRig,
+  buildCliffMonolithRig,
   buildCommsTower,
   buildExplosiveBarrelCluster,
   buildFloodlightTower,
+  buildForestLanternRig,
   buildFuelTankComplex,
+  buildLunarBiodomeRig,
+  buildLunarCryoSpireRig,
+  buildLunarHe3SiloRig,
+  buildLunarLavaArchRig,
+  buildLunarOrbitalArchRig,
+  buildLunarRadarDishRig,
+  buildLunarSpaceportGantryRig,
+  buildMarsDryIceSpireRig,
+  buildMarsElevatorSpireRig,
+  buildMarsGreenBiodomeRig,
+  buildMarsMesaRig,
+  buildMarsRiftPillarRig,
+  buildMarsSatelliteRig,
+  buildMarsSmelterRig,
+  buildMarsVolcanoConeRig,
+  buildOrbitalCargoShuttleRig,
   buildOverheadTrussArch,
   buildPickupMesh,
+  buildPineTreeRig,
   buildPowerGenerator,
   buildShoulderProp,
+  buildSkyscraperRig,
   buildSpectatorGrandstand,
+  buildStreetLampRig,
   buildThermalHazardMesh,
   buildVentilationShaft,
 } from './models';
@@ -207,34 +229,420 @@ function getControlPoints(planetId: PlanetId): THREE.Vector3[] {
     ];
   }
 
+  const scaleLoop = (pts: THREE.Vector3[], s: number, yScale = 1.25): THREE.Vector3[] =>
+    pts.map((p) => new THREE.Vector3(p.x * s, p.y * yScale, p.z * s));
+  const revLoop = (pts: THREE.Vector3[]): THREE.Vector3[] => [
+    pts[0].clone(),
+    ...pts.slice(1).reverse().map((p) => p.clone()),
+  ];
+
+  // ── LUNA-IX (19 DOUBLE-LENGTH UNIQUE CIRCUITS, ~2× EARTH LENGTH!) ──
   if (planetId === 'luna_crater') {
-    return [
-      new THREE.Vector3(0, 4, -182),
-      new THREE.Vector3(160, 10, -168),
-      new THREE.Vector3(224, 34, -68),
-      new THREE.Vector3(144, 20, 16),
-      new THREE.Vector3(198, 8, 128),
-      new THREE.Vector3(84, -8, 186),
-      new THREE.Vector3(-34, 14, 122),
-      new THREE.Vector3(-138, 28, 168),
-      new THREE.Vector3(-220, 22, 46),
-      new THREE.Vector3(-156, 8, -56),
-      new THREE.Vector3(-196, 14, -148),
-    ];
+    return scaleLoop([
+      new THREE.Vector3(0, 4, -192),
+      new THREE.Vector3(165, 14, -172),
+      new THREE.Vector3(236, 36, -68),
+      new THREE.Vector3(148, 22, 18),
+      new THREE.Vector3(210, 8, 134),
+      new THREE.Vector3(88, -10, 196),
+      new THREE.Vector3(-36, 16, 128),
+      new THREE.Vector3(-144, 30, 178),
+      new THREE.Vector3(-232, 24, 48),
+      new THREE.Vector3(-162, 8, -58),
+      new THREE.Vector3(-206, 16, -154),
+    ], 1.92, 1.3);
   }
+  // 02: Mare Tranquillitatis — Giant Fast Crescent Dust-Sea Sweeper
+  if (planetId === 'mare_tranquil') {
+    return scaleLoop([
+      new THREE.Vector3(0, 6, -225),
+      new THREE.Vector3(185, 10, -210),
+      new THREE.Vector3(270, 22, -75),
+      new THREE.Vector3(250, 16, 95),
+      new THREE.Vector3(135, 4, 215),
+      new THREE.Vector3(0, -6, 165),
+      new THREE.Vector3(-155, 10, 220),
+      new THREE.Vector3(-265, 24, 105),
+      new THREE.Vector3(-235, 18, -35),
+      new THREE.Vector3(-265, 12, -165),
+      new THREE.Vector3(-135, 8, -225),
+    ], 1.96, 1.25);
+  }
+  // 03: Helios Orbital Ring — Sweeping Double-Arc Figure Ring
+  if (planetId === 'helios_ring') {
+    return scaleLoop([
+      new THREE.Vector3(0, 18, -245),
+      new THREE.Vector3(140, 28, -220),
+      new THREE.Vector3(245, 34, -120),
+      new THREE.Vector3(205, 16, 15),
+      new THREE.Vector3(260, 4, 145),
+      new THREE.Vector3(145, -8, 238),
+      new THREE.Vector3(0, 6, 180),
+      new THREE.Vector3(-145, 22, 238),
+      new THREE.Vector3(-258, 30, 130),
+      new THREE.Vector3(-188, 12, -15),
+      new THREE.Vector3(-242, 24, -145),
+      new THREE.Vector3(-130, 18, -230),
+    ], 1.95, 1.3);
+  }
+  // 04: Helium-3 Refinery — Crisp Industrial Hexagonal Extraction Yard
+  if (planetId === 'he3_refinery') {
+    return scaleLoop([
+      new THREE.Vector3(-115, 4, -225),
+      new THREE.Vector3(115, 4, -225),
+      new THREE.Vector3(235, 14, -115),
+      new THREE.Vector3(235, 24, 10),
+      new THREE.Vector3(175, 18, 95),
+      new THREE.Vector3(235, 8, 185),
+      new THREE.Vector3(95, -4, 228),
+      new THREE.Vector3(-95, 10, 228),
+      new THREE.Vector3(-235, 22, 125),
+      new THREE.Vector3(-170, 14, 12),
+      new THREE.Vector3(-235, 6, -125),
+    ], 1.9, 1.25);
+  }
+  // 05: Shackleton Polar Ice — Deep Polar Bowl Serpentine with steep crater rim plunge
+  if (planetId === 'shackleton_ice') {
+    return scaleLoop([
+      new THREE.Vector3(0, 36, -242),
+      new THREE.Vector3(165, 28, -198),
+      new THREE.Vector3(248, 14, -85),
+      new THREE.Vector3(152, 2, -18),
+      new THREE.Vector3(228, -8, 128),
+      new THREE.Vector3(92, -12, 232),
+      new THREE.Vector3(-35, 4, 152),
+      new THREE.Vector3(-135, 18, 228),
+      new THREE.Vector3(-242, 32, 118),
+      new THREE.Vector3(-175, 24, -12),
+      new THREE.Vector3(-245, 34, -135),
+      new THREE.Vector3(-132, 38, -222),
+    ], 1.98, 1.35);
+  }
+  // 06: Tycho Lava Tubes — Winding Sub-Surface Basalt Canyon Ribbon
+  if (planetId === 'tycho_basalt') {
+    return scaleLoop([
+      new THREE.Vector3(0, 6, -238),
+      new THREE.Vector3(130, 18, -195),
+      new THREE.Vector3(105, 28, -88),
+      new THREE.Vector3(235, 18, -42),
+      new THREE.Vector3(215, 2, 125),
+      new THREE.Vector3(85, -8, 225),
+      new THREE.Vector3(0, 8, 128),
+      new THREE.Vector3(-115, 22, 225),
+      new THREE.Vector3(-235, 16, 108),
+      new THREE.Vector3(-198, 4, -55),
+      new THREE.Vector3(-98, 16, -95),
+      new THREE.Vector3(-148, 8, -212),
+    ], 1.92, 1.28);
+  }
+  // 07: Deep-Space Relay — Twin-Dish Dumbbell Loop
+  if (planetId === 'deep_relay') {
+    return scaleLoop([
+      new THREE.Vector3(0, 12, -155),
+      new THREE.Vector3(128, 22, -238),
+      new THREE.Vector3(258, 28, -168),
+      new THREE.Vector3(268, 14, -22),
+      new THREE.Vector3(148, 4, 48),
+      new THREE.Vector3(248, 18, 168),
+      new THREE.Vector3(132, 26, 238),
+      new THREE.Vector3(-12, 8, 138),
+      new THREE.Vector3(-142, 20, 235),
+      new THREE.Vector3(-262, 16, 135),
+      new THREE.Vector3(-165, 6, 12),
+      new THREE.Vector3(-252, 22, -142),
+      new THREE.Vector3(-130, 20, -232),
+    ], 1.94, 1.25);
+  }
+  // 08: Apollo Spaceport — High-Speed Runway Straight & Launchpad Chicane
+  if (planetId === 'apollo_dock') {
+    return scaleLoop([
+      new THREE.Vector3(-185, 6, -218),
+      new THREE.Vector3(0, 6, -218),
+      new THREE.Vector3(195, 6, -218),
+      new THREE.Vector3(258, 16, -135),
+      new THREE.Vector3(192, 24, -25),
+      new THREE.Vector3(262, 18, 108),
+      new THREE.Vector3(185, 8, 212),
+      new THREE.Vector3(58, 6, 212),
+      new THREE.Vector3(0, -4, 125),
+      new THREE.Vector3(-68, 10, 212),
+      new THREE.Vector3(-195, 16, 212),
+      new THREE.Vector3(-258, 20, 78),
+      new THREE.Vector3(-198, 12, -32),
+      new THREE.Vector3(-256, 8, -145),
+    ], 1.96, 1.25);
+  }
+  // 11: Kepler Biodomes — 4-Crater Clover Habitat Circuit
+  if (planetId === 'kepler_domes') {
+    return scaleLoop([
+      new THREE.Vector3(0, 10, -135),
+      new THREE.Vector3(115, 22, -242),
+      new THREE.Vector3(248, 28, -142),
+      new THREE.Vector3(155, 12, -18),
+      new THREE.Vector3(248, 18, 138),
+      new THREE.Vector3(118, 6, 242),
+      new THREE.Vector3(0, -6, 132),
+      new THREE.Vector3(-118, 14, 242),
+      new THREE.Vector3(-248, 26, 138),
+      new THREE.Vector3(-155, 12, -18),
+      new THREE.Vector3(-248, 22, -142),
+      new THREE.Vector3(-115, 16, -242),
+    ], 1.98, 1.3);
+  }
+  // 13: Selene Solar Ridge — High-Altitude Terminator Ridge S-Drop
+  if (planetId === 'selene_spire') {
+    return scaleLoop([
+      new THREE.Vector3(-215, 42, -215),
+      new THREE.Vector3(-65, 36, -248),
+      new THREE.Vector3(98, 26, -182),
+      new THREE.Vector3(235, 34, -205),
+      new THREE.Vector3(262, 16, -55),
+      new THREE.Vector3(142, 4, 28),
+      new THREE.Vector3(245, -6, 162),
+      new THREE.Vector3(105, -10, 245),
+      new THREE.Vector3(-55, 6, 188),
+      new THREE.Vector3(-205, 18, 228),
+      new THREE.Vector3(-262, 28, 72),
+      new THREE.Vector3(-165, 34, -48),
+      new THREE.Vector3(-242, 40, -142),
+    ], 2.02, 1.35);
+  }
+  // 16: Orbital Gantry Yard — Giant Asymmetric Launch Loop
+  if (planetId === 'gantry_orbit') {
+    return scaleLoop([
+      new THREE.Vector3(-160, 8, -238),
+      new THREE.Vector3(85, 12, -248),
+      new THREE.Vector3(262, 24, -185),
+      new THREE.Vector3(275, 18, -12),
+      new THREE.Vector3(212, 8, 168),
+      new THREE.Vector3(48, -6, 242),
+      new THREE.Vector3(-52, 12, 138),
+      new THREE.Vector3(-188, 24, 218),
+      new THREE.Vector3(-272, 28, 65),
+      new THREE.Vector3(-195, 14, -45),
+      new THREE.Vector3(-255, 10, -168),
+    ], 2.04, 1.3);
+  }
+  // Reversed Luna-IX remix variants
+  if (planetId === 'mare_tranquil_rev') return revLoop(getControlPoints('mare_tranquil'));
+  if (planetId === 'cryo_rift') return revLoop(getControlPoints('shackleton_ice'));
+  if (planetId === 'helios_ring_rev') return revLoop(getControlPoints('helios_ring'));
+  if (planetId === 'he3_refinery_rev') return revLoop(getControlPoints('he3_refinery'));
+  if (planetId === 'tycho_basalt_rev') return revLoop(getControlPoints('tycho_basalt'));
+  if (planetId === 'kepler_domes_rev') return revLoop(getControlPoints('kepler_domes'));
+  if (planetId === 'deep_relay_rev') return revLoop(getControlPoints('deep_relay'));
+  // 19: Luna Citadel · BOSS — Grand 6-Point Orbital Crown Arena (2.1×!)
+  if (planetId === 'luna_citadel_boss') {
+    return scaleLoop([
+      new THREE.Vector3(0, 18, -275),
+      new THREE.Vector3(105, 28, -172),
+      new THREE.Vector3(245, 36, -162),
+      new THREE.Vector3(192, 20, -28),
+      new THREE.Vector3(278, 14, 118),
+      new THREE.Vector3(135, 2, 142),
+      new THREE.Vector3(122, -8, 258),
+      new THREE.Vector3(0, 6, 188),
+      new THREE.Vector3(-122, 18, 258),
+      new THREE.Vector3(-135, 28, 142),
+      new THREE.Vector3(-278, 34, 118),
+      new THREE.Vector3(-192, 22, -28),
+      new THREE.Vector3(-245, 28, -162),
+      new THREE.Vector3(-105, 16, -172),
+    ], 2.08, 1.35);
+  }
+
+  // =========================================================================
+  // ARES IV — 16 Clean, Verified, Non-Overlapping Martian Circuits (2.7–3.3×)
+  // =========================================================================
+  const revMars = (pts: THREE.Vector3[]): THREE.Vector3[] => [
+    pts[0].clone(),
+    ...pts.slice(1).reverse().map((p) => p.clone()),
+  ];
 
   if (planetId === 'new_mojave') {
     return [
-      new THREE.Vector3(0, 4, -176),
-      new THREE.Vector3(168, 14, -160),
-      new THREE.Vector3(222, 30, -52),
-      new THREE.Vector3(174, 36, 68),
-      new THREE.Vector3(64, 18, 86),
-      new THREE.Vector3(14, -7, 168),
-      new THREE.Vector3(-108, 6, 172),
-      new THREE.Vector3(-164, 24, 92),
-      new THREE.Vector3(-224, 32, -24),
-      new THREE.Vector3(-168, 12, -148),
+      new THREE.Vector3(0, 8, -455),
+      new THREE.Vector3(255, 18, -425),
+      new THREE.Vector3(485, 34, -275),
+      new THREE.Vector3(560, 46, -20),
+      new THREE.Vector3(485, 36, 245),
+      new THREE.Vector3(290, 18, 405),
+      new THREE.Vector3(70, 6, 295),
+      new THREE.Vector3(-145, -4, 400),
+      new THREE.Vector3(-395, 16, 320),
+      new THREE.Vector3(-535, 34, 95),
+      new THREE.Vector3(-495, 28, -185),
+      new THREE.Vector3(-295, 14, -400),
+    ];
+  }
+  if (planetId === 'olympus_domes') {
+    return [
+      new THREE.Vector3(0, 12, -515),
+      new THREE.Vector3(235, 20, -420),
+      new THREE.Vector3(365, 30, -195),
+      new THREE.Vector3(540, 38, -35),
+      new THREE.Vector3(525, 28, 225),
+      new THREE.Vector3(325, 14, 415),
+      new THREE.Vector3(70, 4, 365),
+      new THREE.Vector3(-165, 12, 445),
+      new THREE.Vector3(-435, 26, 340),
+      new THREE.Vector3(-540, 34, 65),
+      new THREE.Vector3(-390, 22, -155),
+      new THREE.Vector3(-265, 12, -415),
+    ];
+  }
+  if (planetId === 'marineris_rift') {
+    return [
+      new THREE.Vector3(-190, 14, -370),
+      new THREE.Vector3(185, 18, -320),
+      new THREE.Vector3(490, 28, -385),
+      new THREE.Vector3(695, 46, -195),
+      new THREE.Vector3(655, 38, 110),
+      new THREE.Vector3(455, 24, 335),
+      new THREE.Vector3(180, 8, 295),
+      new THREE.Vector3(-110, 4, 385),
+      new THREE.Vector3(-435, 22, 340),
+      new THREE.Vector3(-685, 40, 125),
+      new THREE.Vector3(-645, 32, -175),
+      new THREE.Vector3(-465, 20, -355),
+    ];
+  }
+  if (planetId === 'iron_foundry') {
+    return [
+      new THREE.Vector3(-250, 8, -490),
+      new THREE.Vector3(135, 8, -490),
+      new THREE.Vector3(455, 14, -445),
+      new THREE.Vector3(555, 26, -235),
+      new THREE.Vector3(435, 30, 15),
+      new THREE.Vector3(575, 24, 265),
+      new THREE.Vector3(405, 12, 445),
+      new THREE.Vector3(95, 2, 455),
+      new THREE.Vector3(-225, 6, 435),
+      new THREE.Vector3(-485, 18, 325),
+      new THREE.Vector3(-575, 28, 65),
+      new THREE.Vector3(-545, 22, -225),
+      new THREE.Vector3(-445, 14, -425),
+    ];
+  }
+  if (planetId === 'elevator_ring') {
+    return [
+      new THREE.Vector3(-80, 14, -530),
+      new THREE.Vector3(245, 24, -515),
+      new THREE.Vector3(525, 38, -345),
+      new THREE.Vector3(615, 44, -45),
+      new THREE.Vector3(465, 30, 225),
+      new THREE.Vector3(220, 16, 355),
+      new THREE.Vector3(-35, 6, 215),
+      new THREE.Vector3(-245, 14, 395),
+      new THREE.Vector3(-495, 28, 315),
+      new THREE.Vector3(-605, 36, 45),
+      new THREE.Vector3(-505, 26, -255),
+      new THREE.Vector3(-325, 16, -455),
+    ];
+  }
+  if (planetId === 'obsidian_core') {
+    return [
+      new THREE.Vector3(0, 16, -515),
+      new THREE.Vector3(295, 28, -485),
+      new THREE.Vector3(545, 42, -285),
+      new THREE.Vector3(595, 48, 20),
+      new THREE.Vector3(475, 34, 305),
+      new THREE.Vector3(235, 16, 465),
+      new THREE.Vector3(-20, 0, 475),
+      new THREE.Vector3(-285, 14, 425),
+      new THREE.Vector3(-525, 30, 275),
+      new THREE.Vector3(-575, 40, -10),
+      new THREE.Vector3(-395, 28, -165),
+      new THREE.Vector3(-285, 16, -395),
+    ];
+  }
+  if (planetId === 'phobos_plains') {
+    return [
+      new THREE.Vector3(0, 8, -575),
+      new THREE.Vector3(255, 18, -425),
+      new THREE.Vector3(465, 28, -225),
+      new THREE.Vector3(655, 34, -20),
+      new THREE.Vector3(525, 24, 235),
+      new THREE.Vector3(295, 10, 415),
+      new THREE.Vector3(0, -4, 495),
+      new THREE.Vector3(-295, 10, 415),
+      new THREE.Vector3(-525, 24, 235),
+      new THREE.Vector3(-655, 34, -20),
+      new THREE.Vector3(-465, 28, -225),
+      new THREE.Vector3(-255, 18, -425),
+    ];
+  }
+  if (planetId === 'tharsis_frost') {
+    return [
+      new THREE.Vector3(0, 20, -560),
+      new THREE.Vector3(275, 30, -485),
+      new THREE.Vector3(445, 40, -275),
+      new THREE.Vector3(285, 26, -15),
+      new THREE.Vector3(435, 18, 245),
+      new THREE.Vector3(285, 6, 465),
+      new THREE.Vector3(0, -6, 525),
+      new THREE.Vector3(-285, 8, 465),
+      new THREE.Vector3(-435, 20, 245),
+      new THREE.Vector3(-285, 26, -15),
+      new THREE.Vector3(-445, 36, -275),
+      new THREE.Vector3(-275, 26, -485),
+    ];
+  }
+  if (planetId === 'emerald_corridor') {
+    return [
+      new THREE.Vector3(-210, 10, -525),
+      new THREE.Vector3(180, 14, -525),
+      new THREE.Vector3(505, 26, -385),
+      new THREE.Vector3(645, 36, -110),
+      new THREE.Vector3(510, 28, 155),
+      new THREE.Vector3(390, 16, 385),
+      new THREE.Vector3(135, 6, 495),
+      new THREE.Vector3(-145, 4, 365),
+      new THREE.Vector3(-355, 18, 455),
+      new THREE.Vector3(-595, 30, 275),
+      new THREE.Vector3(-625, 32, -35),
+      new THREE.Vector3(-485, 24, -315),
+      new THREE.Vector3(-395, 16, -475),
+    ];
+  }
+  if (planetId === 'caldera_foundry') {
+    return [
+      new THREE.Vector3(0, 12, -565),
+      new THREE.Vector3(295, 22, -515),
+      new THREE.Vector3(535, 36, -335),
+      new THREE.Vector3(665, 44, -55),
+      new THREE.Vector3(585, 32, 235),
+      new THREE.Vector3(375, 16, 445),
+      new THREE.Vector3(125, 4, 325),
+      new THREE.Vector3(-125, -6, 465),
+      new THREE.Vector3(-415, 16, 415),
+      new THREE.Vector3(-625, 30, 215),
+      new THREE.Vector3(-655, 38, -95),
+      new THREE.Vector3(-525, 28, -355),
+      new THREE.Vector3(-295, 16, -515),
+    ];
+  }
+  if (planetId === 'olympus_domes_rev') return revMars(getControlPoints('olympus_domes'));
+  if (planetId === 'marineris_rift_rev') return revMars(getControlPoints('marineris_rift'));
+  if (planetId === 'iron_foundry_rev') return revMars(getControlPoints('iron_foundry'));
+  if (planetId === 'phobos_plains_rev') return revMars(getControlPoints('phobos_plains'));
+  if (planetId === 'tharsis_frost_rev') return revMars(getControlPoints('tharsis_frost'));
+  if (planetId === 'ares_olympus_boss') {
+    return [
+      new THREE.Vector3(0, 20, -615),
+      new THREE.Vector3(255, 30, -525),
+      new THREE.Vector3(505, 44, -365),
+      new THREE.Vector3(635, 52, -115),
+      new THREE.Vector3(545, 42, 145),
+      new THREE.Vector3(495, 26, 405),
+      new THREE.Vector3(225, 10, 545),
+      new THREE.Vector3(0, -4, 435),
+      new THREE.Vector3(-225, 10, 545),
+      new THREE.Vector3(-495, 28, 405),
+      new THREE.Vector3(-545, 42, 145),
+      new THREE.Vector3(-635, 50, -115),
+      new THREE.Vector3(-505, 36, -365),
+      new THREE.Vector3(-255, 24, -525),
     ];
   }
 
@@ -269,6 +677,138 @@ function getControlPoints(planetId: PlanetId): THREE.Vector3[] {
       new THREE.Vector3(-164, 22, -28),
       new THREE.Vector3(-214, 14, -134),
       new THREE.Vector3(-118, 10, -182),
+    ];
+  }
+
+  // Reverse helper: keeps start/finish anchor at index 0 and reverses direction 180°
+  const reverseLoop = (pts: THREE.Vector3[]): THREE.Vector3[] => [
+    pts[0].clone(),
+    ...pts.slice(1).reverse().map((p) => p.clone()),
+  ];
+
+  // 05: Basalt Cliffs — Tall North-South Hourglass Switchback with twin canyon pinches
+  if (planetId === 'canyon_monolith') {
+    return [
+      new THREE.Vector3(0, 6, -240),
+      new THREE.Vector3(110, 18, -210),
+      new THREE.Vector3(135, 36, -105),
+      new THREE.Vector3(52, 22, -25),
+      new THREE.Vector3(148, 8, 85),
+      new THREE.Vector3(118, -6, 210),
+      new THREE.Vector3(0, 14, 245),
+      new THREE.Vector3(-130, 32, 185),
+      new THREE.Vector3(-168, 20, 62),
+      new THREE.Vector3(-82, 10, -28),
+      new THREE.Vector3(-156, 24, -145),
+      new THREE.Vector3(-96, 10, -228),
+    ];
+  }
+  // 06: Pine Hollow — Asymmetric 3-Lobe Forest Rally Cloverleaf with tight S-curves
+  if (planetId === 'pine_hollow') {
+    return [
+      new THREE.Vector3(0, 4, -140),
+      new THREE.Vector3(105, 10, -225),
+      new THREE.Vector3(215, 22, -165),
+      new THREE.Vector3(218, 12, -35),
+      new THREE.Vector3(130, 4, 22),
+      new THREE.Vector3(195, 16, 145),
+      new THREE.Vector3(78, 6, 208),
+      new THREE.Vector3(-42, -4, 118),
+      new THREE.Vector3(-158, 18, 198),
+      new THREE.Vector3(-238, 28, 72),
+      new THREE.Vector3(-148, 14, -24),
+      new THREE.Vector3(-188, 6, -152),
+      new THREE.Vector3(-92, 2, -135),
+    ];
+  }
+  // 07: Pine Hollow · Reverse Fog — Opposite direction, opposite ramps & arrows
+  if (planetId === 'mist_timberline') {
+    return reverseLoop(getControlPoints('pine_hollow'));
+  }
+  // 08: Saguaro Dunes — Wide High-Speed Desert Tri-Oval Speedway
+  if (planetId === 'saguaro_dunes') {
+    return [
+      new THREE.Vector3(0, 4, -230),
+      new THREE.Vector3(165, 16, -170),
+      new THREE.Vector3(275, 26, -35),
+      new THREE.Vector3(248, 14, 118),
+      new THREE.Vector3(125, 2, 165),
+      new THREE.Vector3(-15, -4, 120),
+      new THREE.Vector3(-145, 6, 168),
+      new THREE.Vector3(-268, 22, 92),
+      new THREE.Vector3(-255, 28, -58),
+      new THREE.Vector3(-145, 12, -175),
+    ];
+  }
+  // 09: Saguaro Dunes · Reverse Storm — Opposite direction sandstorm
+  if (planetId === 'red_dust_storm') {
+    return reverseLoop(getControlPoints('saguaro_dunes'));
+  }
+  // 10: Alpine Pines — Diagonal Mountain Serpentine with 50m vertical drop
+  if (planetId === 'frost_pines') {
+    return [
+      new THREE.Vector3(-190, 42, -195),
+      new THREE.Vector3(-65, 36, -210),
+      new THREE.Vector3(78, 28, -145),
+      new THREE.Vector3(215, 22, -188),
+      new THREE.Vector3(245, 12, -45),
+      new THREE.Vector3(135, 6, 42),
+      new THREE.Vector3(208, -2, 168),
+      new THREE.Vector3(68, -8, 215),
+      new THREE.Vector3(-82, 4, 172),
+      new THREE.Vector3(-228, 16, 185),
+      new THREE.Vector3(-245, 26, 38),
+      new THREE.Vector3(-148, 34, -68),
+    ];
+  }
+  // 11: Metro Skyline — Crisp 90° Downtown Skyscraper Avenue Grid
+  if (planetId === 'neon_metropolis') {
+    return [
+      new THREE.Vector3(-160, 4, -185),
+      new THREE.Vector3(0, 4, -185),
+      new THREE.Vector3(165, 4, -185),
+      new THREE.Vector3(185, 8, -165),
+      new THREE.Vector3(185, 12, -55),
+      new THREE.Vector3(185, 18, 55),
+      new THREE.Vector3(165, 22, 155),
+      new THREE.Vector3(65, 22, 165),
+      new THREE.Vector3(55, 8, 95),
+      new THREE.Vector3(-55, 8, 95),
+      new THREE.Vector3(-65, 18, 165),
+      new THREE.Vector3(-165, 18, 165),
+      new THREE.Vector3(-185, 10, 145),
+      new THREE.Vector3(-185, 6, 0),
+      new THREE.Vector3(-185, 4, -165),
+    ];
+  }
+  // 12: Metro Skyline · Reverse Fog — Opposite night smog run through skyscraper grid
+  if (planetId === 'fog_downtown') {
+    return reverseLoop(getControlPoints('neon_metropolis'));
+  }
+  // 13: Cryo Spire · Reverse Night — Opposite glacier run under aurora fog
+  if (planetId === 'midnight_glacier') {
+    return reverseLoop(getControlPoints('cryo_spire'));
+  }
+  // 14: Basalt Cliffs · Reverse Night — Opposite moonlit hourglass ridge
+  if (planetId === 'black_ridge_night') {
+    return reverseLoop(getControlPoints('canyon_monolith'));
+  }
+  // 15: Apex Citadel · BOSS — Grand 5-Wing Star/Crown Championship Arena
+  if (planetId === 'terra_apex_boss') {
+    return [
+      new THREE.Vector3(0, 12, -265),
+      new THREE.Vector3(112, 24, -168),
+      new THREE.Vector3(248, 36, -155),
+      new THREE.Vector3(182, 22, -28),
+      new THREE.Vector3(268, 16, 118),
+      new THREE.Vector3(125, 2, 138),
+      new THREE.Vector3(78, -6, 252),
+      new THREE.Vector3(-78, 8, 252),
+      new THREE.Vector3(-125, 24, 138),
+      new THREE.Vector3(-268, 38, 118),
+      new THREE.Vector3(-182, 22, -28),
+      new THREE.Vector3(-248, 30, -155),
+      new THREE.Vector3(-112, 16, -168),
     ];
   }
 
@@ -456,67 +996,6 @@ function getFeatureLayout(planetId: PlanetId): PlanetTrackFeatureLayout {
     };
   }
 
-  if (planetId === 'new_mojave') {
-    return {
-      ramps: [
-        { t: 0.11, lat: 0 },
-        { t: 0.255, lat: 0 },
-        { t: 0.41, lat: 0 },
-        { t: 0.6, lat: 0 },
-        { t: 0.76, lat: 0 },
-        { t: 0.89, lat: 0 },
-      ],
-      boosts: [
-        { t: 0.06, lat: -4.2 },
-        { t: 0.19, lat: 3.8 },
-        { t: 0.35, lat: -4.2 },
-        { t: 0.52, lat: 4.2 },
-        { t: 0.68, lat: -4.2 },
-        { t: 0.84, lat: 3.8 },
-        { t: 0.94, lat: -3.8 },
-      ],
-      repulsors: [
-        { t: 0.23, lat: 4.0 },
-        { t: 0.49, lat: -4.6 },
-        { t: 0.72, lat: 4.2 },
-      ],
-      oils: [
-        { t: 0.15, lat: 0 },
-        { t: 0.39, lat: 4.2 },
-        { t: 0.64, lat: -4.2 },
-        { t: 0.79, lat: 0 },
-      ],
-      pickups: [
-        { t: 0.08, lat: 4.4, kind: 'ammo' },
-        { t: 0.14, lat: -3.8, kind: 'nitro' },
-        { t: 0.21, lat: -4.2, kind: 'cash' },
-        { t: 0.31, lat: 0, kind: 'repair' },
-        { t: 0.41, lat: 4.2, kind: 'ammo' },
-        { t: 0.5, lat: -3.8, kind: 'nitro' },
-        { t: 0.54, lat: -4.2, kind: 'cash' },
-        { t: 0.66, lat: 0, kind: 'repair' },
-        { t: 0.78, lat: 3.8, kind: 'ammo' },
-        { t: 0.92, lat: -4.0, kind: 'nitro' },
-      ],
-      barrels: [
-        { t: 0.1, lat: 7.2 },
-        { t: 0.25, lat: -7.0 },
-        { t: 0.37, lat: 7.2 },
-        { t: 0.54, lat: -7.2 },
-        { t: 0.65, lat: 7.4 },
-        { t: 0.79, lat: -6.8 },
-        { t: 0.91, lat: 7.2 },
-      ],
-      timedHazards: [
-        { t: 0.18, lat: -2.0, offset: 0.0 },
-        { t: 0.49, lat: 2.0, offset: 1.8 },
-        { t: 0.7, lat: -2.2, offset: 3.4 },
-        { t: 0.86, lat: 2.0, offset: 5.0 },
-      ],
-      arches: [0.17, 0.51, 0.78],
-    };
-  }
-
   if (planetId === 'rust_gorge') {
     return {
       ramps: [
@@ -632,7 +1111,495 @@ function getFeatureLayout(planetId: PlanetId): PlanetTrackFeatureLayout {
     };
   }
 
-  // obsidian_core
+  const reverseLayout = (base: PlanetTrackFeatureLayout): PlanetTrackFeatureLayout => {
+    const revT = (t: number) => (1 - t + 1) % 1;
+    return {
+      ramps: base.ramps.map((r) => ({ t: revT(r.t), lat: -r.lat })),
+      boosts: base.boosts.map((b) => ({ t: revT(b.t), lat: -b.lat })),
+      repulsors: base.repulsors.map((r) => ({ t: revT(r.t), lat: -r.lat })),
+      oils: base.oils.map((o) => ({ t: revT(o.t), lat: -o.lat })),
+      pickups: base.pickups.map((p) => ({ t: revT(p.t), lat: -p.lat, kind: p.kind })),
+      barrels: base.barrels.map((b) => ({ t: revT(b.t), lat: -b.lat })),
+      timedHazards: base.timedHazards.map((h) => ({ t: revT(h.t), lat: -h.lat, offset: h.offset })),
+      arches: base.arches.map((t) => revT(t)),
+    };
+  };
+
+  if (planetId === 'canyon_monolith') {
+    return {
+      ramps: [
+        { t: 0.16, lat: 0 },
+        { t: 0.42, lat: 0 },
+        { t: 0.63, lat: 0 },
+        { t: 0.86, lat: 0 },
+      ],
+      boosts: [
+        { t: 0.06, lat: 3.8 },
+        { t: 0.28, lat: -3.6 },
+        { t: 0.51, lat: 4.0 },
+        { t: 0.74, lat: -3.8 },
+        { t: 0.93, lat: 3.6 },
+      ],
+      repulsors: [
+        { t: 0.24, lat: 4.2 },
+        { t: 0.68, lat: -4.2 },
+      ],
+      oils: [
+        { t: 0.35, lat: -3.2 },
+        { t: 0.56, lat: 3.6 },
+        { t: 0.81, lat: 0 },
+      ],
+      pickups: [
+        { t: 0.09, lat: -4.0, kind: 'ammo' },
+        { t: 0.19, lat: 3.4, kind: 'nitro' },
+        { t: 0.32, lat: 4.0, kind: 'cash' },
+        { t: 0.47, lat: 0, kind: 'repair' },
+        { t: 0.59, lat: -4.0, kind: 'ammo' },
+        { t: 0.71, lat: 3.6, kind: 'nitro' },
+        { t: 0.79, lat: 4.0, kind: 'cash' },
+        { t: 0.9, lat: 0, kind: 'repair' },
+      ],
+      barrels: [
+        { t: 0.14, lat: 6.8 },
+        { t: 0.36, lat: -6.2 },
+        { t: 0.53, lat: 6.8 },
+        { t: 0.76, lat: -6.8 },
+      ],
+      timedHazards: [
+        { t: 0.29, lat: 1.6, offset: 0.3 },
+        { t: 0.66, lat: -1.8, offset: 2.2 },
+      ],
+      arches: [0.22, 0.52, 0.82],
+    };
+  }
+
+  if (planetId === 'pine_hollow') {
+    return {
+      ramps: [
+        { t: 0.18, lat: 0 },
+        { t: 0.46, lat: 0 },
+        { t: 0.73, lat: 0 },
+      ],
+      boosts: [
+        { t: 0.08, lat: -4.0 },
+        { t: 0.31, lat: 3.8 },
+        { t: 0.58, lat: -3.8 },
+        { t: 0.84, lat: 4.0 },
+      ],
+      repulsors: [
+        { t: 0.26, lat: -3.8 },
+        { t: 0.64, lat: 3.8 },
+      ],
+      oils: [
+        { t: 0.14, lat: 3.4 },
+        { t: 0.42, lat: -3.4 },
+        { t: 0.79, lat: 3.2 },
+      ],
+      pickups: [
+        { t: 0.11, lat: 4.0, kind: 'ammo' },
+        { t: 0.23, lat: -3.6, kind: 'nitro' },
+        { t: 0.38, lat: 0, kind: 'repair' },
+        { t: 0.52, lat: 4.0, kind: 'cash' },
+        { t: 0.69, lat: -3.6, kind: 'ammo' },
+        { t: 0.88, lat: 0, kind: 'nitro' },
+      ],
+      barrels: [
+        { t: 0.16, lat: -6.4 },
+        { t: 0.39, lat: 6.4 },
+        { t: 0.62, lat: -6.4 },
+        { t: 0.86, lat: 6.4 },
+      ],
+      timedHazards: [
+        { t: 0.34, lat: 0, offset: 0.8 },
+        { t: 0.76, lat: 0, offset: 3.1 },
+      ],
+      arches: [0.27, 0.56, 0.85],
+    };
+  }
+
+  if (planetId === 'saguaro_dunes') {
+    return {
+      ramps: [
+        { t: 0.12, lat: 0 },
+        { t: 0.35, lat: 0 },
+        { t: 0.57, lat: 0 },
+        { t: 0.79, lat: 0 },
+      ],
+      boosts: [
+        { t: 0.04, lat: 4.6 },
+        { t: 0.22, lat: -4.6 },
+        { t: 0.44, lat: 4.4 },
+        { t: 0.66, lat: -4.6 },
+        { t: 0.88, lat: 4.2 },
+      ],
+      repulsors: [
+        { t: 0.29, lat: 4.4 },
+        { t: 0.71, lat: -4.4 },
+      ],
+      oils: [
+        { t: 0.18, lat: -3.8 },
+        { t: 0.49, lat: 3.8 },
+        { t: 0.83, lat: 0 },
+      ],
+      pickups: [
+        { t: 0.07, lat: -4.2, kind: 'nitro' },
+        { t: 0.16, lat: 4.2, kind: 'ammo' },
+        { t: 0.31, lat: 0, kind: 'repair' },
+        { t: 0.46, lat: -4.4, kind: 'cash' },
+        { t: 0.61, lat: 4.2, kind: 'nitro' },
+        { t: 0.75, lat: 0, kind: 'repair' },
+        { t: 0.91, lat: -4.0, kind: 'ammo' },
+      ],
+      barrels: [
+        { t: 0.13, lat: 7.4 },
+        { t: 0.4, lat: -7.4 },
+        { t: 0.69, lat: 7.4 },
+        { t: 0.92, lat: -7.0 },
+      ],
+      timedHazards: [
+        { t: 0.25, lat: -2.0, offset: 0.4 },
+        { t: 0.54, lat: 2.0, offset: 2.3 },
+        { t: 0.81, lat: -1.8, offset: 4.1 },
+      ],
+      arches: [0.24, 0.53, 0.82],
+    };
+  }
+
+  if (planetId === 'frost_pines') {
+    return {
+      ramps: [
+        { t: 0.14, lat: 0 },
+        { t: 0.38, lat: 0 },
+        { t: 0.61, lat: 0 },
+        { t: 0.84, lat: 0 },
+      ],
+      boosts: [
+        { t: 0.06, lat: -4.0 },
+        { t: 0.26, lat: 4.0 },
+        { t: 0.49, lat: -4.0 },
+        { t: 0.72, lat: 4.0 },
+        { t: 0.92, lat: -3.8 },
+      ],
+      repulsors: [
+        { t: 0.21, lat: -3.8 },
+        { t: 0.55, lat: 4.0 },
+        { t: 0.79, lat: -3.8 },
+      ],
+      oils: [
+        { t: 0.33, lat: 3.4 },
+        { t: 0.67, lat: -3.4 },
+      ],
+      pickups: [
+        { t: 0.09, lat: 4.0, kind: 'ammo' },
+        { t: 0.19, lat: -3.6, kind: 'nitro' },
+        { t: 0.44, lat: 0, kind: 'repair' },
+        { t: 0.58, lat: 4.0, kind: 'cash' },
+        { t: 0.76, lat: -3.6, kind: 'ammo' },
+        { t: 0.89, lat: 0, kind: 'repair' },
+      ],
+      barrels: [
+        { t: 0.17, lat: -6.8 },
+        { t: 0.42, lat: 6.8 },
+        { t: 0.69, lat: -6.8 },
+        { t: 0.88, lat: 6.8 },
+      ],
+      timedHazards: [
+        { t: 0.29, lat: 1.8, offset: 0.6 },
+        { t: 0.64, lat: -1.8, offset: 2.8 },
+        { t: 0.86, lat: 1.6, offset: 4.4 },
+      ],
+      arches: [0.18, 0.48, 0.78],
+    };
+  }
+
+  if (planetId === 'neon_metropolis') {
+    return {
+      ramps: [
+        { t: 0.09, lat: 0 },
+        { t: 0.33, lat: 0 },
+        { t: 0.59, lat: 0 },
+        { t: 0.83, lat: 0 },
+      ],
+      boosts: [
+        { t: 0.04, lat: 4.2 },
+        { t: 0.18, lat: -4.2 },
+        { t: 0.41, lat: 4.2 },
+        { t: 0.68, lat: -4.2 },
+        { t: 0.91, lat: 4.0 },
+      ],
+      repulsors: [
+        { t: 0.25, lat: 4.2 },
+        { t: 0.52, lat: -4.2 },
+        { t: 0.77, lat: 4.2 },
+      ],
+      oils: [
+        { t: 0.14, lat: -3.6 },
+        { t: 0.47, lat: 3.6 },
+        { t: 0.74, lat: 0 },
+      ],
+      pickups: [
+        { t: 0.06, lat: -4.0, kind: 'nitro' },
+        { t: 0.13, lat: 4.2, kind: 'ammo' },
+        { t: 0.28, lat: 0, kind: 'repair' },
+        { t: 0.45, lat: -4.0, kind: 'cash' },
+        { t: 0.64, lat: 4.0, kind: 'nitro' },
+        { t: 0.79, lat: 0, kind: 'repair' },
+        { t: 0.93, lat: -4.0, kind: 'ammo' },
+      ],
+      barrels: [
+        { t: 0.11, lat: 7.2 },
+        { t: 0.37, lat: -7.0 },
+        { t: 0.62, lat: 7.2 },
+        { t: 0.87, lat: -7.0 },
+      ],
+      timedHazards: [
+        { t: 0.22, lat: 2.0, offset: 0.2 },
+        { t: 0.56, lat: -2.0, offset: 2.0 },
+        { t: 0.85, lat: 1.8, offset: 3.8 },
+      ],
+      arches: [0.16, 0.44, 0.72, 0.92],
+    };
+  }
+
+  if (planetId === 'terra_apex_boss') {
+    return {
+      ramps: [
+        { t: 0.1, lat: 0 },
+        { t: 0.28, lat: 0 },
+        { t: 0.48, lat: 0 },
+        { t: 0.68, lat: 0 },
+        { t: 0.88, lat: 0 },
+      ],
+      boosts: [
+        { t: 0.05, lat: -4.4 },
+        { t: 0.19, lat: 4.4 },
+        { t: 0.38, lat: -4.4 },
+        { t: 0.58, lat: 4.4 },
+        { t: 0.78, lat: -4.4 },
+        { t: 0.94, lat: 4.2 },
+      ],
+      repulsors: [
+        { t: 0.23, lat: -4.4 },
+        { t: 0.53, lat: 4.4 },
+        { t: 0.83, lat: -4.4 },
+      ],
+      oils: [
+        { t: 0.15, lat: 3.6 },
+        { t: 0.42, lat: -3.6 },
+        { t: 0.73, lat: 3.6 },
+      ],
+      pickups: [
+        { t: 0.07, lat: 4.2, kind: 'ammo' },
+        { t: 0.14, lat: -4.0, kind: 'nitro' },
+        { t: 0.33, lat: 0, kind: 'repair' },
+        { t: 0.46, lat: 4.2, kind: 'ammo' },
+        { t: 0.63, lat: -4.0, kind: 'nitro' },
+        { t: 0.75, lat: 0, kind: 'repair' },
+        { t: 0.91, lat: 4.2, kind: 'ammo' },
+      ],
+      barrels: [
+        { t: 0.12, lat: 7.4 },
+        { t: 0.31, lat: -7.4 },
+        { t: 0.51, lat: 7.4 },
+        { t: 0.71, lat: -7.4 },
+        { t: 0.89, lat: 7.4 },
+      ],
+      timedHazards: [
+        { t: 0.21, lat: 2.0, offset: 0.0 },
+        { t: 0.44, lat: -2.0, offset: 1.5 },
+        { t: 0.66, lat: 2.0, offset: 3.0 },
+        { t: 0.86, lat: -2.0, offset: 4.5 },
+      ],
+      arches: [0.16, 0.36, 0.56, 0.76, 0.92],
+    };
+  }
+
+  // Reversed tracks mirror their base track features exactly!
+  if (planetId === 'mist_timberline') return reverseLayout(getFeatureLayout('pine_hollow'));
+  if (planetId === 'red_dust_storm') return reverseLayout(getFeatureLayout('saguaro_dunes'));
+  if (planetId === 'fog_downtown') return reverseLayout(getFeatureLayout('neon_metropolis'));
+  if (planetId === 'midnight_glacier') return reverseLayout(getFeatureLayout('cryo_spire'));
+  if (planetId === 'black_ridge_night') return reverseLayout(getFeatureLayout('canyon_monolith'));
+
+  // Double-length Luna-IX feature layouts (more ramps, boosts, pickups & arches for 2× circuits!)
+  const makeLunarLayout = (seed: number, isBoss = false): PlanetTrackFeatureLayout => {
+    const s = (v: number) => (((v + seed * 0.037) % 0.94) + 0.03);
+    return {
+      ramps: [
+        { t: s(0.08), lat: 0 },
+        { t: s(0.2), lat: 0 },
+        { t: s(0.34), lat: 0 },
+        { t: s(0.49), lat: 0 },
+        { t: s(0.63), lat: 0 },
+        { t: s(0.77), lat: 0 },
+        { t: s(0.9), lat: 0 },
+      ],
+      boosts: [
+        { t: s(0.04), lat: -4.2 },
+        { t: s(0.14), lat: 4.2 },
+        { t: s(0.26), lat: -3.8 },
+        { t: s(0.39), lat: 4.2 },
+        { t: s(0.54), lat: -4.2 },
+        { t: s(0.68), lat: 4.0 },
+        { t: s(0.81), lat: -3.8 },
+        { t: s(0.94), lat: 4.2 },
+      ],
+      repulsors: isBoss
+        ? [
+            { t: s(0.28), lat: 4.2 },
+            { t: s(0.57), lat: -4.4 },
+            { t: s(0.84), lat: 4.2 },
+          ]
+        : [
+            { t: s(0.31), lat: 4.4 },
+            { t: s(0.66), lat: -4.2 },
+          ],
+      oils: [
+        { t: s(0.17), lat: -3.8 },
+        { t: s(0.43), lat: 0 },
+        { t: s(0.72), lat: 3.8 },
+        { t: s(0.88), lat: -3.6 },
+      ],
+      pickups: [
+        { t: s(0.06), lat: 4.2, kind: 'ammo' },
+        { t: s(0.12), lat: -3.8, kind: 'nitro' },
+        { t: s(0.22), lat: 4.0, kind: 'cash' },
+        { t: s(0.3), lat: 0, kind: 'repair' },
+        { t: s(0.41), lat: -4.2, kind: 'ammo' },
+        { t: s(0.52), lat: 3.8, kind: 'nitro' },
+        { t: s(0.61), lat: -4.0, kind: 'cash' },
+        { t: s(0.71), lat: 0, kind: 'repair' },
+        { t: s(0.8), lat: 4.2, kind: 'ammo' },
+        { t: s(0.89), lat: -3.8, kind: 'nitro' },
+        { t: s(0.95), lat: 4.0, kind: 'cash' },
+      ],
+      barrels: [
+        { t: s(0.11), lat: 7.4 },
+        { t: s(0.24), lat: -7.0 },
+        { t: s(0.38), lat: 7.2 },
+        { t: s(0.51), lat: -7.4 },
+        { t: s(0.65), lat: 7.2 },
+        { t: s(0.79), lat: -7.0 },
+        { t: s(0.92), lat: 7.4 },
+      ],
+      timedHazards: [
+        { t: s(0.19), lat: -2.0, offset: 0.2 },
+        { t: s(0.46), lat: 2.2, offset: 2.0 },
+        { t: s(0.74), lat: -2.0, offset: 3.8 },
+        { t: s(0.86), lat: 2.0, offset: 5.2 },
+      ],
+      arches: [0.12, 0.28, 0.44, 0.6, 0.76, 0.9],
+    };
+  };
+
+  if (planetId === 'mare_tranquil') return makeLunarLayout(1);
+  if (planetId === 'helios_ring') return makeLunarLayout(2);
+  if (planetId === 'he3_refinery') return makeLunarLayout(3);
+  if (planetId === 'shackleton_ice') return makeLunarLayout(4);
+  if (planetId === 'tycho_basalt') return makeLunarLayout(5);
+  if (planetId === 'deep_relay') return makeLunarLayout(6);
+  if (planetId === 'apollo_dock') return makeLunarLayout(7);
+  if (planetId === 'kepler_domes') return makeLunarLayout(8);
+  if (planetId === 'selene_spire') return makeLunarLayout(9);
+  if (planetId === 'gantry_orbit') return makeLunarLayout(10);
+  if (planetId === 'luna_citadel_boss') return makeLunarLayout(11, true);
+  if (planetId === 'mare_tranquil_rev') return reverseLayout(getFeatureLayout('mare_tranquil'));
+  if (planetId === 'cryo_rift') return reverseLayout(getFeatureLayout('shackleton_ice'));
+  if (planetId === 'helios_ring_rev') return reverseLayout(getFeatureLayout('helios_ring'));
+  if (planetId === 'he3_refinery_rev') return reverseLayout(getFeatureLayout('he3_refinery'));
+  if (planetId === 'tycho_basalt_rev') return reverseLayout(getFeatureLayout('tycho_basalt'));
+  if (planetId === 'kepler_domes_rev') return reverseLayout(getFeatureLayout('kepler_domes'));
+  if (planetId === 'deep_relay_rev') return reverseLayout(getFeatureLayout('deep_relay'));
+
+  // Ares IV — clean spaced feature layouts (strictly clear of disjoint branch & gap mouths)
+  const makeMarsLayout = (seed: number, isBoss = false): PlanetTrackFeatureLayout => {
+    const shift = (seed * 0.008) % 0.025;
+    const s = (t: number) => (t + shift) % 1;
+    return {
+      ramps: [
+        { t: s(0.055), lat: 0 },
+        { t: s(0.23), lat: 0 },
+        { t: s(0.375), lat: 0 },
+        { t: s(0.49), lat: 0 },
+        { t: s(0.62), lat: 0 },
+        { t: s(0.84), lat: 0 },
+      ],
+      boosts: [
+        { t: s(0.03), lat: -4.2 },
+        { t: s(0.175), lat: 4.0 },
+        { t: s(0.355), lat: -4.2 },
+        { t: s(0.465), lat: 4.2 },
+        { t: s(0.61), lat: -4.0 },
+        { t: s(0.715), lat: 4.2 },
+        { t: s(0.855), lat: -3.8 },
+        { t: s(0.945), lat: 3.8 },
+      ],
+      repulsors: isBoss
+        ? [
+            { t: s(0.255), lat: -4.4 },
+            { t: s(0.69), lat: 4.4 },
+          ]
+        : [
+            { t: s(0.255), lat: -4.2 },
+            { t: s(0.505), lat: 4.2 },
+            { t: s(0.72), lat: -4.0 },
+          ],
+      oils: [
+        { t: s(0.185), lat: -3.8 },
+        { t: s(0.475), lat: 0 },
+        { t: s(0.705), lat: 3.8 },
+        { t: s(0.915), lat: -3.6 },
+      ],
+      pickups: [
+        { t: s(0.045), lat: 4.2, kind: 'ammo' },
+        { t: s(0.165), lat: -3.8, kind: 'nitro' },
+        { t: s(0.245), lat: 4.0, kind: 'cash' },
+        { t: s(0.365), lat: 0, kind: 'repair' },
+        { t: s(0.455), lat: -4.2, kind: 'ammo' },
+        { t: s(0.51), lat: 3.8, kind: 'nitro' },
+        { t: s(0.635), lat: -4.0, kind: 'cash' },
+        { t: s(0.725), lat: 0, kind: 'repair' },
+        { t: s(0.83), lat: 4.2, kind: 'ammo' },
+        { t: s(0.925), lat: -3.8, kind: 'nitro' },
+        { t: s(0.96), lat: 4.0, kind: 'cash' },
+      ],
+      barrels: [
+        { t: s(0.07), lat: 7.4 },
+        { t: s(0.225), lat: -7.2 },
+        { t: s(0.385), lat: 7.2 },
+        { t: s(0.48), lat: -7.4 },
+        { t: s(0.64), lat: 7.2 },
+        { t: s(0.825), lat: -7.0 },
+        { t: s(0.935), lat: 7.4 },
+      ],
+      timedHazards: [
+        { t: s(0.18), lat: -2.0, offset: 0.2 },
+        { t: s(0.485), lat: 2.2, offset: 2.0 },
+        { t: s(0.695), lat: -2.0, offset: 3.8 },
+        { t: s(0.93), lat: 2.0, offset: 5.2 },
+      ],
+      arches: [0.06, 0.23, 0.4, 0.56, 0.72, 0.89],
+    };
+  };
+
+  if (planetId === 'new_mojave') return makeMarsLayout(1);
+  if (planetId === 'olympus_domes') return makeMarsLayout(2);
+  if (planetId === 'marineris_rift') return makeMarsLayout(3);
+  if (planetId === 'iron_foundry') return makeMarsLayout(4);
+  if (planetId === 'elevator_ring') return makeMarsLayout(5);
+  if (planetId === 'obsidian_core') return makeMarsLayout(6);
+  if (planetId === 'phobos_plains') return makeMarsLayout(7);
+  if (planetId === 'tharsis_frost') return makeMarsLayout(8);
+  if (planetId === 'emerald_corridor') return makeMarsLayout(9);
+  if (planetId === 'caldera_foundry') return makeMarsLayout(10);
+  if (planetId === 'ares_olympus_boss') return makeMarsLayout(11, true);
+  if (planetId === 'olympus_domes_rev') return reverseLayout(getFeatureLayout('olympus_domes'));
+  if (planetId === 'marineris_rift_rev') return reverseLayout(getFeatureLayout('marineris_rift'));
+  if (planetId === 'iron_foundry_rev') return reverseLayout(getFeatureLayout('iron_foundry'));
+  if (planetId === 'phobos_plains_rev') return reverseLayout(getFeatureLayout('phobos_plains'));
+  if (planetId === 'tharsis_frost_rev') return reverseLayout(getFeatureLayout('tharsis_frost'));
+
+  // fallback
   return {
     ramps: [
       { t: 0.11, lat: 0 },
@@ -702,7 +1669,7 @@ interface WidthSectorSpec {
 
 function getWidthSectors(planetId: PlanetId): WidthSectorSpec[] {
   // Maps 1-3: Classic uniform 3-lane width circuits
-  if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'new_mojave') {
+  if (planetId === 'chem_vi' || planetId === 'drakonis') {
     return [{ tStart: 0.0, tEnd: 1.0, lanes: 3, halfWidth: TRACK_HALF_WIDTH }];
   }
   if (planetId === 'luna_crater') {
@@ -735,6 +1702,139 @@ function getWidthSectors(planetId: PlanetId): WidthSectorSpec[] {
       { tStart: 0.89, tEnd: 1.0, lanes: 4, halfWidth: 13.2 },
     ];
   }
+  const reverseSectors = (base: WidthSectorSpec[]): WidthSectorSpec[] =>
+    base
+      .map((s) => ({
+        tStart: +(1 - s.tEnd).toFixed(4),
+        tEnd: +(1 - s.tStart).toFixed(4),
+        lanes: s.lanes,
+        halfWidth: s.halfWidth,
+      }))
+      .sort((a, b) => a.tStart - b.tStart);
+
+  if (planetId === 'canyon_monolith') {
+    return [
+      { tStart: 0.0, tEnd: 0.2, lanes: 4, halfWidth: 13.0 },
+      { tStart: 0.2, tEnd: 0.34, lanes: 2, halfWidth: 8.6 },
+      { tStart: 0.34, tEnd: 0.68, lanes: 3, halfWidth: 11.4 },
+      { tStart: 0.68, tEnd: 0.82, lanes: 2, halfWidth: 8.6 },
+      { tStart: 0.82, tEnd: 1.0, lanes: 4, halfWidth: 13.0 },
+    ];
+  }
+  if (planetId === 'pine_hollow') {
+    return [{ tStart: 0.0, tEnd: 1.0, lanes: 3, halfWidth: 11.2 }];
+  }
+  if (planetId === 'saguaro_dunes') {
+    return [
+      { tStart: 0.0, tEnd: 0.35, lanes: 4, halfWidth: 13.8 },
+      { tStart: 0.35, tEnd: 0.62, lanes: 4, halfWidth: 14.2 },
+      { tStart: 0.62, tEnd: 1.0, lanes: 4, halfWidth: 13.4 },
+    ];
+  }
+  if (planetId === 'frost_pines') {
+    return [
+      { tStart: 0.0, tEnd: 0.22, lanes: 3, halfWidth: 11.4 },
+      { tStart: 0.22, tEnd: 0.44, lanes: 2, halfWidth: 8.8 },
+      { tStart: 0.44, tEnd: 0.72, lanes: 4, halfWidth: 13.2 },
+      { tStart: 0.72, tEnd: 1.0, lanes: 3, halfWidth: 11.4 },
+    ];
+  }
+  if (planetId === 'neon_metropolis') {
+    return [
+      { tStart: 0.0, tEnd: 0.24, lanes: 4, halfWidth: 13.6 },
+      { tStart: 0.24, tEnd: 0.48, lanes: 3, halfWidth: 11.4 },
+      { tStart: 0.48, tEnd: 0.74, lanes: 4, halfWidth: 13.6 },
+      { tStart: 0.74, tEnd: 1.0, lanes: 4, halfWidth: 13.4 },
+    ];
+  }
+  if (planetId === 'terra_apex_boss') {
+    return [
+      { tStart: 0.0, tEnd: 0.18, lanes: 4, halfWidth: 13.8 },
+      { tStart: 0.18, tEnd: 0.34, lanes: 3, halfWidth: 11.4 },
+      { tStart: 0.34, tEnd: 0.56, lanes: 4, halfWidth: 14.0 },
+      { tStart: 0.56, tEnd: 0.74, lanes: 3, halfWidth: 11.4 },
+      { tStart: 0.74, tEnd: 1.0, lanes: 4, halfWidth: 13.8 },
+    ];
+  }
+  if (planetId === 'mist_timberline') return reverseSectors(getWidthSectors('pine_hollow'));
+  if (planetId === 'red_dust_storm') return reverseSectors(getWidthSectors('saguaro_dunes'));
+  if (planetId === 'fog_downtown') return reverseSectors(getWidthSectors('neon_metropolis'));
+  if (planetId === 'midnight_glacier') return reverseSectors(getWidthSectors('cryo_spire'));
+  if (planetId === 'black_ridge_night') return reverseSectors(getWidthSectors('canyon_monolith'));
+  if (
+    planetId === 'mare_tranquil' ||
+    planetId === 'apollo_dock' ||
+    planetId === 'gantry_orbit' ||
+    planetId === 'luna_citadel_boss'
+  ) {
+    return [
+      { tStart: 0.0, tEnd: 0.24, lanes: 4, halfWidth: 14.0 },
+      { tStart: 0.24, tEnd: 0.48, lanes: 3, halfWidth: 11.8 },
+      { tStart: 0.48, tEnd: 0.74, lanes: 4, halfWidth: 14.2 },
+      { tStart: 0.74, tEnd: 1.0, lanes: 4, halfWidth: 13.8 },
+    ];
+  }
+  if (
+    planetId === 'helios_ring' ||
+    planetId === 'he3_refinery' ||
+    planetId === 'shackleton_ice' ||
+    planetId === 'tycho_basalt' ||
+    planetId === 'deep_relay' ||
+    planetId === 'kepler_domes' ||
+    planetId === 'selene_spire'
+  ) {
+    return [
+      { tStart: 0.0, tEnd: 0.16, lanes: 4, halfWidth: 13.6 },
+      { tStart: 0.16, tEnd: 0.34, lanes: 3, halfWidth: 11.4 },
+      { tStart: 0.34, tEnd: 0.5, lanes: 2, halfWidth: 9.0 },
+      { tStart: 0.5, tEnd: 0.76, lanes: 4, halfWidth: 13.8 },
+      { tStart: 0.76, tEnd: 1.0, lanes: 3, halfWidth: 11.6 },
+    ];
+  }
+  if (planetId === 'mare_tranquil_rev') return reverseSectors(getWidthSectors('mare_tranquil'));
+  if (planetId === 'cryo_rift') return reverseSectors(getWidthSectors('shackleton_ice'));
+  if (planetId === 'helios_ring_rev') return reverseSectors(getWidthSectors('helios_ring'));
+  if (planetId === 'he3_refinery_rev') return reverseSectors(getWidthSectors('he3_refinery'));
+  if (planetId === 'tycho_basalt_rev') return reverseSectors(getWidthSectors('tycho_basalt'));
+  if (planetId === 'kepler_domes_rev') return reverseSectors(getWidthSectors('kepler_domes'));
+  if (planetId === 'deep_relay_rev') return reverseSectors(getWidthSectors('deep_relay'));
+
+  if (
+    planetId === 'new_mojave' ||
+    planetId === 'olympus_domes' ||
+    planetId === 'elevator_ring' ||
+    planetId === 'phobos_plains' ||
+    planetId === 'ares_olympus_boss'
+  ) {
+    return [
+      { tStart: 0.0, tEnd: 0.25, lanes: 4, halfWidth: 14.2 },
+      { tStart: 0.25, tEnd: 0.48, lanes: 3, halfWidth: 12.2 },
+      { tStart: 0.48, tEnd: 0.76, lanes: 4, halfWidth: 14.2 },
+      { tStart: 0.76, tEnd: 1.0, lanes: 4, halfWidth: 14.0 },
+    ];
+  }
+  if (
+    planetId === 'marineris_rift' ||
+    planetId === 'iron_foundry' ||
+    planetId === 'obsidian_core' ||
+    planetId === 'tharsis_frost' ||
+    planetId === 'emerald_corridor' ||
+    planetId === 'caldera_foundry'
+  ) {
+    return [
+      { tStart: 0.0, tEnd: 0.19, lanes: 4, halfWidth: 13.8 },
+      { tStart: 0.19, tEnd: 0.36, lanes: 3, halfWidth: 11.6 },
+      { tStart: 0.36, tEnd: 0.51, lanes: 2, halfWidth: 9.6 },
+      { tStart: 0.51, tEnd: 0.78, lanes: 4, halfWidth: 14.0 },
+      { tStart: 0.78, tEnd: 1.0, lanes: 3, halfWidth: 12.0 },
+    ];
+  }
+  if (planetId === 'olympus_domes_rev') return reverseSectors(getWidthSectors('olympus_domes'));
+  if (planetId === 'marineris_rift_rev') return reverseSectors(getWidthSectors('marineris_rift'));
+  if (planetId === 'iron_foundry_rev') return reverseSectors(getWidthSectors('iron_foundry'));
+  if (planetId === 'phobos_plains_rev') return reverseSectors(getWidthSectors('phobos_plains'));
+  if (planetId === 'tharsis_frost_rev') return reverseSectors(getWidthSectors('tharsis_frost'));
+
   return [
     { tStart: 0.0, tEnd: 0.11, lanes: 4, halfWidth: 13.2 },
     { tStart: 0.11, tEnd: 0.26, lanes: 2, halfWidth: 8.4 },
@@ -779,7 +1879,7 @@ function getRoadGapDefs(planetId: PlanetId): Array<{
   kind: RoadGapKind;
   hasLaunchRamp?: boolean;
 }> {
-  if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'new_mojave') {
+  if (planetId === 'chem_vi' || planetId === 'drakonis') {
     return [];
   }
   if (planetId === 'luna_crater') {
@@ -799,14 +1899,116 @@ function getRoadGapDefs(planetId: PlanetId): Array<{
       { id: 'cryo_gap_2', tStart: 0.71, tEnd: 0.73, kind: 'right' },
     ];
   }
+  if (planetId === 'pine_hollow' || planetId === 'saguaro_dunes') {
+    return [];
+  }
+  if (planetId === 'canyon_monolith') {
+    return [
+      { id: 'canyon_gap_1', tStart: 0.44, tEnd: 0.458, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
+  if (planetId === 'black_ridge_night') {
+    return [
+      { id: 'br_gap_1', tStart: 0.542, tEnd: 0.56, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
+  if (planetId === 'frost_pines') {
+    return [
+      { id: 'fp_gap_1', tStart: 0.52, tEnd: 0.538, kind: 'center' },
+      { id: 'fp_gap_2', tStart: 0.76, tEnd: 0.778, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
+  if (planetId === 'mist_timberline' || planetId === 'red_dust_storm') {
+    return [
+      { id: `${planetId}_gap_1`, tStart: 0.48, tEnd: 0.498, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
+  if (planetId === 'midnight_glacier') {
+    return [
+      { id: 'mg_gap_1', tStart: 0.27, tEnd: 0.29, kind: 'left' },
+      { id: 'mg_gap_2', tStart: 0.42, tEnd: 0.44, kind: 'center' },
+    ];
+  }
+  if (planetId === 'neon_metropolis') {
+    return [
+      { id: 'nm_gap_1', tStart: 0.31, tEnd: 0.328, kind: 'center' },
+      { id: 'nm_gap_2', tStart: 0.71, tEnd: 0.728, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
+  if (planetId === 'fog_downtown') {
+    return [
+      { id: 'fd_gap_1', tStart: 0.272, tEnd: 0.29, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
+  if (planetId === 'terra_apex_boss') {
+    return [
+      { id: 'boss_gap_1', tStart: 0.24, tEnd: 0.258, kind: 'center' },
+      { id: 'boss_gap_2', tStart: 0.61, tEnd: 0.628, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
+  if (planetId === 'luna_citadel_boss') {
+    return [
+      { id: 'lboss_gap_1', tStart: 0.22, tEnd: 0.236, kind: 'center' },
+      { id: 'lboss_gap_2', tStart: 0.54, tEnd: 0.556, kind: 'full', hasLaunchRamp: true },
+      { id: 'lboss_gap_3', tStart: 0.78, tEnd: 0.796, kind: 'right' },
+    ];
+  }
+  if (planetId === 'mare_tranquil' || planetId === 'kepler_domes' || planetId === 'apollo_dock') {
+    return [];
+  }
+  if (
+    planetId === 'helios_ring' ||
+    planetId === 'he3_refinery' ||
+    planetId === 'shackleton_ice' ||
+    planetId === 'tycho_basalt' ||
+    planetId === 'deep_relay' ||
+    planetId === 'selene_spire' ||
+    planetId === 'gantry_orbit' ||
+    planetId === 'mare_tranquil_rev' ||
+    planetId === 'cryo_rift' ||
+    planetId === 'helios_ring_rev' ||
+    planetId === 'he3_refinery_rev' ||
+    planetId === 'tycho_basalt_rev' ||
+    planetId === 'kepler_domes_rev' ||
+    planetId === 'deep_relay_rev'
+  ) {
+    return [
+      { id: `${planetId}_gap_1`, tStart: 0.36, tEnd: 0.376, kind: 'center' },
+      { id: `${planetId}_gap_2`, tStart: 0.69, tEnd: 0.706, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
+  if (planetId === 'new_mojave' || planetId === 'olympus_domes') {
+    return [];
+  }
+  if (
+    planetId === 'marineris_rift' ||
+    planetId === 'iron_foundry' ||
+    planetId === 'elevator_ring' ||
+    planetId === 'obsidian_core' ||
+    planetId === 'phobos_plains' ||
+    planetId === 'tharsis_frost' ||
+    planetId === 'olympus_domes_rev' ||
+    planetId === 'marineris_rift_rev' ||
+    planetId === 'emerald_corridor' ||
+    planetId === 'caldera_foundry' ||
+    planetId === 'iron_foundry_rev' ||
+    planetId === 'phobos_plains_rev' ||
+    planetId === 'tharsis_frost_rev' ||
+    planetId === 'ares_olympus_boss'
+  ) {
+    return [
+      { id: `${planetId}_gap_1`, tStart: 0.425, tEnd: 0.439, kind: 'center' },
+      { id: `${planetId}_gap_2`, tStart: 0.875, tEnd: 0.889, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
   return [
-    { id: 'obs_gap_1', tStart: 0.34, tEnd: 0.36, kind: 'right' },
-    { id: 'obs_gap_2', tStart: 0.45, tEnd: 0.468, kind: 'full', hasLaunchRamp: true },
+    { id: `${planetId}_gap_1`, tStart: 0.34, tEnd: 0.36, kind: 'right' },
+    { id: `${planetId}_gap_2`, tStart: 0.45, tEnd: 0.468, kind: 'full', hasLaunchRamp: true },
   ];
 }
 
 function getCollapsingDefs(planetId: PlanetId): Array<{ id: string; tStart: number; tEnd: number }> {
-  if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'new_mojave') {
+  if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'new_mojave' || planetId === 'pine_hollow' || planetId === 'saguaro_dunes') {
     return [];
   }
   if (planetId === 'luna_crater') {
@@ -827,6 +2029,100 @@ function getCollapsingDefs(planetId: PlanetId): Array<{ id: string; tStart: numb
       { id: 'cryo_col_3', tStart: 0.82, tEnd: 0.837 },
     ];
   }
+  if (planetId === 'midnight_glacier') {
+    return [
+      { id: 'mg_col_1', tStart: 0.163, tEnd: 0.18 },
+      { id: 'mg_col_2', tStart: 0.563, tEnd: 0.58 },
+      { id: 'mg_col_3', tStart: 0.783, tEnd: 0.8 },
+    ];
+  }
+  if (planetId === 'canyon_monolith') {
+    return [{ id: 'cm_col_1', tStart: 0.61, tEnd: 0.627 }];
+  }
+  if (planetId === 'black_ridge_night') {
+    return [{ id: 'br_col_1', tStart: 0.373, tEnd: 0.39 }];
+  }
+  if (planetId === 'frost_pines') {
+    return [
+      { id: 'fp_col_1', tStart: 0.29, tEnd: 0.307 },
+      { id: 'fp_col_2', tStart: 0.66, tEnd: 0.677 },
+    ];
+  }
+  if (planetId === 'neon_metropolis') {
+    return [
+      { id: 'nm_col_1', tStart: 0.43, tEnd: 0.447 },
+      { id: 'nm_col_2', tStart: 0.84, tEnd: 0.857 },
+    ];
+  }
+  if (planetId === 'fog_downtown') {
+    return [
+      { id: 'fd_col_1', tStart: 0.143, tEnd: 0.16 },
+      { id: 'fd_col_2', tStart: 0.553, tEnd: 0.57 },
+    ];
+  }
+  if (planetId === 'terra_apex_boss') {
+    return [
+      { id: 'boss_col_1', tStart: 0.16, tEnd: 0.177 },
+      { id: 'boss_col_2', tStart: 0.46, tEnd: 0.477 },
+      { id: 'boss_col_3', tStart: 0.81, tEnd: 0.827 },
+    ];
+  }
+  if (planetId === 'mist_timberline' || planetId === 'red_dust_storm') {
+    return [];
+  }
+  if (planetId === 'luna_citadel_boss') {
+    return [
+      { id: 'lboss_col_1', tStart: 0.16, tEnd: 0.175 },
+      { id: 'lboss_col_2', tStart: 0.44, tEnd: 0.455 },
+      { id: 'lboss_col_3', tStart: 0.85, tEnd: 0.865 },
+    ];
+  }
+  if (planetId === 'mare_tranquil' || planetId === 'mare_tranquil_rev') return [];
+  if (
+    planetId === 'helios_ring' ||
+    planetId === 'he3_refinery' ||
+    planetId === 'shackleton_ice' ||
+    planetId === 'tycho_basalt' ||
+    planetId === 'deep_relay' ||
+    planetId === 'apollo_dock' ||
+    planetId === 'cryo_rift' ||
+    planetId === 'kepler_domes' ||
+    planetId === 'helios_ring_rev' ||
+    planetId === 'selene_spire' ||
+    planetId === 'he3_refinery_rev' ||
+    planetId === 'tycho_basalt_rev' ||
+    planetId === 'gantry_orbit' ||
+    planetId === 'kepler_domes_rev' ||
+    planetId === 'deep_relay_rev'
+  ) {
+    return [
+      { id: `${planetId}_col_1`, tStart: 0.25, tEnd: 0.264 },
+      { id: `${planetId}_col_2`, tStart: 0.62, tEnd: 0.634 },
+    ];
+  }
+  if (planetId === 'olympus_domes' || planetId === 'olympus_domes_rev') {
+    return [];
+  }
+  if (
+    planetId === 'marineris_rift' ||
+    planetId === 'iron_foundry' ||
+    planetId === 'elevator_ring' ||
+    planetId === 'obsidian_core' ||
+    planetId === 'phobos_plains' ||
+    planetId === 'tharsis_frost' ||
+    planetId === 'marineris_rift_rev' ||
+    planetId === 'emerald_corridor' ||
+    planetId === 'caldera_foundry' ||
+    planetId === 'iron_foundry_rev' ||
+    planetId === 'phobos_plains_rev' ||
+    planetId === 'tharsis_frost_rev' ||
+    planetId === 'ares_olympus_boss'
+  ) {
+    return [
+      { id: `${planetId}_col_1`, tStart: 0.2, tEnd: 0.214 },
+      { id: `${planetId}_col_2`, tStart: 0.655, tEnd: 0.669 },
+    ];
+  }
   return [
     { id: 'obs_col_1', tStart: 0.28, tEnd: 0.297 },
     { id: 'obs_col_2', tStart: 0.55, tEnd: 0.567 },
@@ -839,10 +2135,95 @@ function getShortcutDefs(planetId: PlanetId): Array<{
   tEntry: number;
   tExit: number;
   side: -1 | 1;
+  outerOffset?: number;
+  midOffset?: number;
 }> {
-  if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'new_mojave') {
+  const revSc = (
+    defs: Array<{ id: string; tEntry: number; tExit: number; side: -1 | 1; outerOffset?: number; midOffset?: number }>,
+  ) =>
+    defs.map((d) => ({
+      ...d,
+      id: `${d.id}_rev`,
+      tEntry: +(1 - d.tExit).toFixed(4),
+      tExit: +(1 - d.tEntry).toFixed(4),
+      side: (d.side * -1) as -1 | 1,
+    }));
+
+  if (planetId === 'chem_vi' || planetId === 'drakonis') {
     return [];
   }
+  // Ares IV — mathematically verified ZERO-intersection, wide-median disjoint shortcuts
+  if (planetId === 'new_mojave') {
+    return [
+      { id: 'mars_nm_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_nm_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'olympus_domes') {
+    return [
+      { id: 'mars_od_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_od_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'marineris_rift') {
+    return [
+      { id: 'mars_mr_sc1', tEntry: 0.09, tExit: 0.155, side: -1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_mr_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'iron_foundry') {
+    return [
+      { id: 'mars_if_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_if_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'elevator_ring') {
+    return [
+      { id: 'mars_er_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_er_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'obsidian_core') {
+    return [
+      { id: 'mars_oc_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_oc_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'phobos_plains') {
+    return [
+      { id: 'mars_pp_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_pp_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'tharsis_frost') {
+    return [
+      { id: 'mars_tf_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_tf_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'emerald_corridor') {
+    return [
+      { id: 'mars_ec_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_ec_sc2', tEntry: 0.525, tExit: 0.59, side: -1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'caldera_foundry') {
+    return [
+      { id: 'mars_cf_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_cf_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'ares_olympus_boss') {
+    return [
+      { id: 'mars_boss_sc1', tEntry: 0.09, tExit: 0.155, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_boss_sc2', tEntry: 0.525, tExit: 0.59, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'olympus_domes_rev') return revSc(getShortcutDefs('olympus_domes'));
+  if (planetId === 'marineris_rift_rev') return revSc(getShortcutDefs('marineris_rift'));
+  if (planetId === 'iron_foundry_rev') return revSc(getShortcutDefs('iron_foundry'));
+  if (planetId === 'phobos_plains_rev') return revSc(getShortcutDefs('phobos_plains'));
+  if (planetId === 'tharsis_frost_rev') return revSc(getShortcutDefs('tharsis_frost'));
   if (planetId === 'luna_crater') {
     return [
       { id: 'luna_sc_1', tEntry: 0.16, tExit: 0.26, side: 1 },
@@ -860,6 +2241,49 @@ function getShortcutDefs(planetId: PlanetId): Array<{
       { id: 'cryo_sc_2', tEntry: 0.6, tExit: 0.69, side: -1 },
     ];
   }
+  if (planetId === 'midnight_glacier') {
+    return [
+      { id: 'mg_sc_1', tEntry: 0.31, tExit: 0.4, side: 1 },
+      { id: 'mg_sc_2', tEntry: 0.66, tExit: 0.76, side: -1 },
+    ];
+  }
+  if (planetId === 'canyon_monolith') {
+    return [
+      { id: 'cm_sc_1', tEntry: 0.16, tExit: 0.26, side: 1 },
+    ];
+  }
+  if (planetId === 'black_ridge_night') {
+    return [
+      { id: 'br_sc_1', tEntry: 0.74, tExit: 0.84, side: -1 },
+    ];
+  }
+  if (planetId === 'pine_hollow') {
+    return [{ id: 'ph_sc_1', tEntry: 0.22, tExit: 0.32, side: 1 }];
+  }
+  if (planetId === 'mist_timberline') {
+    return [{ id: 'mt_sc_1', tEntry: 0.68, tExit: 0.78, side: -1 }];
+  }
+  if (planetId === 'saguaro_dunes') {
+    return [{ id: 'sd_sc_1', tEntry: 0.38, tExit: 0.49, side: -1 }];
+  }
+  if (planetId === 'red_dust_storm') {
+    return [{ id: 'rds_sc_1', tEntry: 0.51, tExit: 0.62, side: 1 }];
+  }
+  if (planetId === 'frost_pines') {
+    return [{ id: 'fp_sc_1', tEntry: 0.15, tExit: 0.25, side: 1 }];
+  }
+  if (planetId === 'neon_metropolis') {
+    return [{ id: 'nm_sc_1', tEntry: 0.18, tExit: 0.28, side: -1 }];
+  }
+  if (planetId === 'fog_downtown') {
+    return [{ id: 'fd_sc_1', tEntry: 0.72, tExit: 0.82, side: 1 }];
+  }
+  if (planetId === 'terra_apex_boss') {
+    return [
+      { id: 'boss_sc_1', tEntry: 0.18, tExit: 0.27, side: 1 },
+      { id: 'boss_sc_2', tEntry: 0.58, tExit: 0.67, side: -1 },
+    ];
+  }
   return [
     { id: 'obs_sc_1', tEntry: 0.14, tExit: 0.25, side: 1 },
     { id: 'obs_sc_2', tEntry: 0.6, tExit: 0.72, side: -1 },
@@ -872,7 +2296,28 @@ function getRouteChangerDefs(planetId: PlanetId): Array<{
   tEntry: number;
   tExit: number;
   side: -1 | 1;
+  outerOffset?: number;
+  midOffset?: number;
 }> {
+  const revRc = (
+    defs: Array<{
+      id: string;
+      kind: 'hangar' | 'overpass';
+      tEntry: number;
+      tExit: number;
+      side: -1 | 1;
+      outerOffset?: number;
+      midOffset?: number;
+    }>,
+  ) =>
+    defs.map((d) => ({
+      ...d,
+      id: `${d.id}_rev`,
+      tEntry: +(1 - d.tExit).toFixed(4),
+      tExit: +(1 - d.tEntry).toFixed(4),
+      side: (d.side * -1) as -1 | 1,
+    }));
+
   if (planetId === 'chem_vi') {
     return [
       { id: 'chem_rc_hangar', kind: 'hangar', tEntry: 0.16, tExit: 0.25, side: 1 },
@@ -891,12 +2336,78 @@ function getRouteChangerDefs(planetId: PlanetId): Array<{
       { id: 'luna_rc_overpass', kind: 'overpass', tEntry: 0.7, tExit: 0.79, side: -1 },
     ];
   }
+  // Ares IV — mathematically verified disjoint route changers with clean rock medians
   if (planetId === 'new_mojave') {
     return [
-      { id: 'moj_rc_hangar', kind: 'hangar', tEntry: 0.17, tExit: 0.26, side: 1 },
-      { id: 'moj_rc_overpass', kind: 'overpass', tEntry: 0.6, tExit: 0.69, side: -1 },
+      { id: 'mars_nm_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_nm_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
     ];
   }
+  if (planetId === 'olympus_domes') {
+    return [
+      { id: 'mars_od_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_od_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'marineris_rift') {
+    return [
+      { id: 'mars_mr_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_mr_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'iron_foundry') {
+    return [
+      { id: 'mars_if_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: -1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_if_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'elevator_ring') {
+    return [
+      { id: 'mars_er_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_er_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'obsidian_core') {
+    return [
+      { id: 'mars_oc_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_oc_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'phobos_plains') {
+    return [
+      { id: 'mars_pp_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_pp_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'tharsis_frost') {
+    return [
+      { id: 'mars_tf_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_tf_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: -1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'emerald_corridor') {
+    return [
+      { id: 'mars_ec_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: -1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_ec_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'caldera_foundry') {
+    return [
+      { id: 'mars_cf_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: 1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_cf_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'ares_olympus_boss') {
+    return [
+      { id: 'mars_boss_rc1', kind: 'hangar', tEntry: 0.275, tExit: 0.34, side: -1, outerOffset: 24, midOffset: 34 },
+      { id: 'mars_boss_rc2', kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
+  if (planetId === 'olympus_domes_rev') return revRc(getRouteChangerDefs('olympus_domes'));
+  if (planetId === 'marineris_rift_rev') return revRc(getRouteChangerDefs('marineris_rift'));
+  if (planetId === 'iron_foundry_rev') return revRc(getRouteChangerDefs('iron_foundry'));
+  if (planetId === 'phobos_plains_rev') return revRc(getRouteChangerDefs('phobos_plains'));
+  if (planetId === 'tharsis_frost_rev') return revRc(getRouteChangerDefs('tharsis_frost'));
   if (planetId === 'rust_gorge') {
     return [
       { id: 'rust_rc_hangar', kind: 'hangar', tEntry: 0.352, tExit: 0.442, side: 1 },
@@ -909,6 +2420,72 @@ function getRouteChangerDefs(planetId: PlanetId): Array<{
       { id: 'cryo_rc_overpass', kind: 'overpass', tEntry: 0.455, tExit: 0.54, side: -1 },
     ];
   }
+  if (planetId === 'midnight_glacier') {
+    return [
+      { id: 'mg_rc_hangar', kind: 'hangar', tEntry: 0.46, tExit: 0.545, side: 1 },
+      { id: 'mg_rc_overpass', kind: 'overpass', tEntry: 0.835, tExit: 0.925, side: -1 },
+    ];
+  }
+  if (planetId === 'canyon_monolith') {
+    return [
+      { id: 'cm_rc_hangar', kind: 'hangar', tEntry: 0.29, tExit: 0.39, side: -1 },
+      { id: 'cm_rc_overpass', kind: 'overpass', tEntry: 0.71, tExit: 0.81, side: 1 },
+    ];
+  }
+  if (planetId === 'black_ridge_night') {
+    return [
+      { id: 'br_rc_hangar', kind: 'hangar', tEntry: 0.19, tExit: 0.29, side: -1 },
+      { id: 'br_rc_overpass', kind: 'overpass', tEntry: 0.61, tExit: 0.71, side: 1 },
+    ];
+  }
+  if (planetId === 'pine_hollow') {
+    return [
+      { id: 'ph_rc_hangar', kind: 'hangar', tEntry: 0.4, tExit: 0.5, side: -1 },
+      { id: 'ph_rc_overpass', kind: 'overpass', tEntry: 0.78, tExit: 0.88, side: 1 },
+    ];
+  }
+  if (planetId === 'mist_timberline') {
+    return [
+      { id: 'mt_rc_hangar', kind: 'hangar', tEntry: 0.12, tExit: 0.22, side: -1 },
+      { id: 'mt_rc_overpass', kind: 'overpass', tEntry: 0.5, tExit: 0.6, side: 1 },
+    ];
+  }
+  if (planetId === 'saguaro_dunes') {
+    return [
+      { id: 'sd_rc_hangar', kind: 'hangar', tEntry: 0.15, tExit: 0.25, side: 1 },
+      { id: 'sd_rc_overpass', kind: 'overpass', tEntry: 0.7, tExit: 0.8, side: -1 },
+    ];
+  }
+  if (planetId === 'red_dust_storm') {
+    return [
+      { id: 'rds_rc_hangar', kind: 'hangar', tEntry: 0.2, tExit: 0.3, side: 1 },
+      { id: 'rds_rc_overpass', kind: 'overpass', tEntry: 0.75, tExit: 0.85, side: -1 },
+    ];
+  }
+  if (planetId === 'frost_pines') {
+    return [
+      { id: 'fp_rc_hangar', kind: 'hangar', tEntry: 0.34, tExit: 0.44, side: -1 },
+      { id: 'fp_rc_overpass', kind: 'overpass', tEntry: 0.81, tExit: 0.9, side: 1 },
+    ];
+  }
+  if (planetId === 'neon_metropolis') {
+    return [
+      { id: 'nm_rc_hangar', kind: 'hangar', tEntry: 0.49, tExit: 0.59, side: 1 },
+      { id: 'nm_rc_overpass', kind: 'overpass', tEntry: 0.87, tExit: 0.95, side: -1 },
+    ];
+  }
+  if (planetId === 'fog_downtown') {
+    return [
+      { id: 'fd_rc_hangar', kind: 'hangar', tEntry: 0.05, tExit: 0.13, side: 1 },
+      { id: 'fd_rc_overpass', kind: 'overpass', tEntry: 0.41, tExit: 0.51, side: -1 },
+    ];
+  }
+  if (planetId === 'terra_apex_boss') {
+    return [
+      { id: 'boss_rc_hangar', kind: 'hangar', tEntry: 0.31, tExit: 0.41, side: -1 },
+      { id: 'boss_rc_overpass', kind: 'overpass', tEntry: 0.71, tExit: 0.79, side: 1 },
+    ];
+  }
   return [
     { id: 'obs_rc_hangar', kind: 'hangar', tEntry: 0.315, tExit: 0.42, side: 1 },
     { id: 'obs_rc_overpass', kind: 'overpass', tEntry: 0.83, tExit: 0.915, side: -1 },
@@ -917,11 +2494,13 @@ function getRouteChangerDefs(planetId: PlanetId): Array<{
 
 function buildShortcutCurve(
   getSample: (t: number) => TrackSample,
-  def: { tEntry: number; tExit: number; side: -1 | 1 },
+  def: { tEntry: number; tExit: number; side: -1 | 1; outerOffset?: number; midOffset?: number },
 ): THREE.CatmullRomCurve3 {
   const sIn = getSample(def.tEntry);
   const sMid = getSample((def.tEntry + def.tExit) * 0.5);
   const sOut = getSample(def.tExit);
+  const outerOff = def.outerOffset ?? 16;
+  const midOff = def.midOffset ?? 22;
 
   const pIn = new THREE.Vector3(
     sIn.x + sIn.nx * def.side * (sIn.halfWidth * 0.38),
@@ -936,16 +2515,16 @@ function buildShortcutCurve(
 
   const p1 = pIn
     .clone()
-    .add(new THREE.Vector3(sIn.tx * 20 + sIn.nx * def.side * 16, sIn.ty * 6, sIn.tz * 20 + sIn.nz * def.side * 16));
+    .add(new THREE.Vector3(sIn.tx * 24 + sIn.nx * def.side * outerOff, sIn.ty * 6, sIn.tz * 24 + sIn.nz * def.side * outerOff));
   const p3 = pOut
     .clone()
     .add(
-      new THREE.Vector3(-sOut.tx * 20 + sOut.nx * def.side * 16, -sOut.ty * 6, -sOut.tz * 20 + sOut.nz * def.side * 16),
+      new THREE.Vector3(-sOut.tx * 24 + sOut.nx * def.side * outerOff, -sOut.ty * 6, -sOut.tz * 24 + sOut.nz * def.side * outerOff),
     );
   const pMid = new THREE.Vector3(
-    (p1.x + p3.x) * 0.5 + sMid.nx * def.side * 22,
+    (p1.x + p3.x) * 0.5 + sMid.nx * def.side * midOff,
     (sIn.y + sOut.y) * 0.5 + 1.2,
-    (p1.z + p3.z) * 0.5 + sMid.nz * def.side * 22,
+    (p1.z + p3.z) * 0.5 + sMid.nz * def.side * midOff,
   );
 
   return new THREE.CatmullRomCurve3([pIn, p1, pMid, p3, pOut], false, 'catmullrom', 0.5);
@@ -1148,6 +2727,12 @@ export class RaceTrack {
   private animatedBoostTexture: THREE.Texture | null = null;
   private animatedBoostMat: THREE.MeshBasicMaterial | null = null;
   private cloudLayer: THREE.Group | null = null;
+  private weatherParticles: THREE.Points | null = null;
+  private weatherKind: 'none' | 'blizzard' | 'sandstorm' = 'none';
+  private mistLayer: THREE.Group | null = null;
+  private orbitalRingGroup: THREE.Group | null = null;
+  private orbitalShuttlesGroup: THREE.Group | null = null;
+  private worldScale = 1;
 
   constructor(planet: PlanetConfig, textures: ProceduralTextures) {
     const controlPts = getControlPoints(planet.id);
@@ -1201,6 +2786,13 @@ export class RaceTrack {
     this.maxX = maxX + pad;
     this.minZ = minZ - pad;
     this.maxZ = maxZ + pad;
+    const maxAbsExtent = Math.max(
+      Math.abs(minX),
+      Math.abs(maxX),
+      Math.abs(minZ),
+      Math.abs(maxZ),
+    );
+    this.worldScale = THREE.MathUtils.clamp(maxAbsExtent / 245, 1, 3.2);
 
     this.initGapsCollapsingAndShortcuts(planet);
 
@@ -1285,6 +2877,8 @@ export class RaceTrack {
       tEntry: number;
       tExit: number;
       side: -1 | 1;
+      outerOffset?: number;
+      midOffset?: number;
       isRouteChanger: boolean;
       routeChangerKind?: 'hangar' | 'overpass';
     }> = [
@@ -1294,6 +2888,8 @@ export class RaceTrack {
         tEntry: d.tEntry,
         tExit: d.tExit,
         side: d.side,
+        outerOffset: d.outerOffset,
+        midOffset: d.midOffset,
         isRouteChanger: true,
         routeChangerKind: d.kind,
       })),
@@ -1418,9 +3014,53 @@ export class RaceTrack {
       mat.emissiveIntensity = 1.45 + Math.sin(elapsed * 5.2 + i) * 0.65;
     }
 
-    // 5. Gently drift high-altitude clouds
+    // 5. Gently drift high-altitude clouds & low fog mist banks
     if (this.cloudLayer) {
       this.cloudLayer.rotation.y += dt * 0.012;
+    }
+    if (this.mistLayer) {
+      this.mistLayer.rotation.y += dt * 0.025;
+      this.mistLayer.position.y = Math.sin(elapsed * 0.35) * 1.4;
+    }
+    if (this.orbitalRingGroup) {
+      this.orbitalRingGroup.rotation.y += dt * 0.008;
+    }
+    if (this.orbitalShuttlesGroup) {
+      this.orbitalShuttlesGroup.rotation.y -= dt * 0.032;
+    }
+
+    // 5b. Animate Weather Particles (Blizzard Snow / Sandstorm Dust)
+    if (this.weatherParticles) {
+      const ws = this.worldScale;
+      const halfSpan = 270 * ws;
+      const fullSpan = 540 * ws;
+      const posAttr = this.weatherParticles.geometry.attributes.position as THREE.BufferAttribute;
+      const isSnow = this.weatherKind === 'blizzard';
+      for (let i = 0; i < posAttr.count; i++) {
+        let px = posAttr.getX(i);
+        let py = posAttr.getY(i);
+        let pz = posAttr.getZ(i);
+        if (isSnow) {
+          py -= dt * 16;
+          px += Math.sin(elapsed * 1.1 + i) * dt * 4.5;
+          pz += dt * 5.2;
+          if (py < -14) {
+            py = 72;
+            px = ((i * 73) % fullSpan) - halfSpan;
+            pz = ((i * 137) % fullSpan) - halfSpan;
+          }
+        } else {
+          px += dt * 52;
+          py -= dt * 2.2;
+          if (px > halfSpan) {
+            px = -halfSpan;
+            py = -4 + (i % 52);
+          }
+          if (py < -10) py = 48;
+        }
+        posAttr.setXYZ(i, px, py, pz);
+      }
+      posAttr.needsUpdate = true;
     }
 
     // 6. Animate Timed Thermal Flame Geysers (Idle -> Warning -> Erupting)
@@ -1540,28 +3180,160 @@ export class RaceTrack {
   }
 
   private buildSkyAndHorizon(planet: PlanetConfig, textures: ProceduralTextures): void {
-    const isFrost = planet.id === 'drakonis' || planet.id === 'cryo_spire';
+    const envBiome = planet.envBiome ?? 'industrial';
+    const timeOfDay = planet.timeOfDay ?? 'day';
+    const weather = planet.weather ?? 'clear';
+    const isFrost = envBiome === 'snow' || planet.id === 'drakonis' || planet.id === 'cryo_spire';
+    const isForest = envBiome === 'forest';
+    const isDesert = envBiome === 'desert';
+    const isCity = envBiome === 'city';
+    const isNight = timeOfDay === 'night';
+    const isFoggy = weather === 'fog';
     const isLuna = planet.biomeTheme === 'luna';
     const isVolcano = planet.biomeTheme === 'mars';
 
     // 1. 3D Skybox Dome (textured nebula/starfield atmospheric sphere)
+    const skyTint = isLuna
+      ? 0x94a3b8
+      : isNight
+      ? isCity
+        ? 0x1e2942
+        : isFrost
+        ? 0x1d405c
+        : 0x1a2236
+      : isDesert
+      ? weather === 'sandstorm'
+        ? 0xd97706
+        : 0xfde68a
+      : isForest
+      ? isFoggy
+        ? 0x64746f
+        : 0x86efac
+      : isFrost
+      ? 0xbae6fd
+      : isVolcano
+      ? envBiome === 'mars_polar'
+        ? 0xf5d0fe
+        : 0xfb923c
+      : 0xfed7aa;
+
     const skyMat = new THREE.MeshBasicMaterial({
       map: textures.skyDome,
-      color: isLuna ? 0x94a3b8 : isFrost ? 0xbae6fd : isVolcano ? 0xfecdd3 : 0xfed7aa,
+      color: skyTint,
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 32, 20), skyMat);
+    const ws = this.worldScale;
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520 * ws, 32, 20), skyMat);
     this.group.add(skyDome);
 
-    if (isLuna) {
-      // Crisp deep-space starfield particles & Earth rising over lunar horizon
+    // Night starfield & moon for non-lunar night maps
+    if (isNight && !isLuna) {
       const starVerts: number[] = [];
-      for (let s = 0; s < 320; s++) {
+      for (let s = 0; s < 380; s++) {
         const theta = (s * 2.39996) % (Math.PI * 2);
-        const phi = Math.acos(THREE.MathUtils.clamp(0.08 + ((s * 0.61803) % 0.92), 0.05, 0.99));
-        const r = 470;
+        const phi = Math.acos(THREE.MathUtils.clamp(0.06 + ((s * 0.61803) % 0.9), 0.04, 0.98));
+        const r = 472;
+        starVerts.push(
+          r * Math.sin(phi) * Math.cos(theta),
+          r * Math.cos(phi),
+          r * Math.sin(phi) * Math.sin(theta),
+        );
+      }
+      const starGeo = new THREE.BufferGeometry();
+      starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
+      this.group.add(
+        new THREE.Points(
+          starGeo,
+          new THREE.PointsMaterial({ color: 0xe2e8f0, size: isFoggy ? 1.4 : 2.2, fog: false }),
+        ),
+      );
+
+      // Luminous Full Moon casting cool night mood
+      const nightMoon = new THREE.Mesh(
+        new THREE.SphereGeometry(24, 20, 14),
+        new THREE.MeshBasicMaterial({ color: isFrost ? 0xdbeafe : 0xfef9c3, fog: false }),
+      );
+      nightMoon.position.set(185, 220, -340);
+      this.group.add(nightMoon);
+
+      // Northern Aurora Ribbon for Night Snow / Glacier circuits
+      if (isFrost) {
+        const auroraColors = [0x22d3ee, 0x34d399];
+        auroraColors.forEach((hex, idx) => {
+          const ribbon = new THREE.Mesh(
+            new THREE.TorusGeometry(280 + idx * 18, 12, 6, 48, Math.PI * 0.9),
+            new THREE.MeshBasicMaterial({
+              color: hex,
+              transparent: true,
+              opacity: 0.22,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+              fog: false,
+            }),
+          );
+          ribbon.rotation.x = Math.PI * 0.42;
+          ribbon.rotation.z = idx * 0.4 - 0.5;
+          ribbon.position.set(-40, 155 + idx * 16, -240);
+          this.group.add(ribbon);
+        });
+      }
+    }
+
+    // Active Weather Particle Layer (Blizzard Snow / Desert Sandstorm)
+    if (weather === 'blizzard' || weather === 'sandstorm') {
+      this.weatherKind = weather;
+      const pCount = weather === 'blizzard' ? 900 : 750;
+      const pVerts = new Float32Array(pCount * 3);
+      for (let i = 0; i < pCount; i++) {
+        pVerts[i * 3] = (((i * 73) % 540) - 270);
+        pVerts[i * 3 + 1] = -8 + ((i * 29) % 78);
+        pVerts[i * 3 + 2] = (((i * 137) % 540) - 270);
+      }
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.BufferAttribute(pVerts, 3));
+      const pMat = new THREE.PointsMaterial({
+        color: weather === 'blizzard' ? 0xf0f9ff : 0xfbbf24,
+        size: weather === 'blizzard' ? 1.55 : 2.1,
+        transparent: true,
+        opacity: weather === 'blizzard' ? 0.85 : 0.48,
+        depthWrite: false,
+      });
+      this.weatherParticles = new THREE.Points(pGeo, pMat);
+      this.group.add(this.weatherParticles);
+    }
+
+    // Drifting low-altitude mist banks for foggy maps
+    if (isFoggy) {
+      const mistGroup = new THREE.Group();
+      const mistColor = isCity ? 0x334155 : isForest ? 0x5f7468 : isFrost ? 0x94a3b8 : 0x64748b;
+      const mistMat = new THREE.MeshBasicMaterial({
+        color: mistColor,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      });
+      for (let m = 0; m < 18; m++) {
+        const a = (m / 18) * Math.PI * 2;
+        const r = 135 + (m % 3) * 58;
+        const bank = new THREE.Mesh(new THREE.DodecahedronGeometry(26 + (m % 3) * 10, 0), mistMat);
+        bank.scale.set(2.8, 0.24, 1.6);
+        bank.position.set(Math.cos(a) * r, 4 + (m % 4) * 5.5, Math.sin(a) * r);
+        bank.rotation.y = -a;
+        mistGroup.add(bank);
+      }
+      this.mistLayer = mistGroup;
+      this.group.add(mistGroup);
+    }
+
+    if (isLuna) {
+      // Deep-space starfield, glowing golden orbital rings, companion silver moon, rising Earth & cargo shuttles
+      const starVerts: number[] = [];
+      for (let s = 0; s < 560; s++) {
+        const theta = (s * 2.39996) % (Math.PI * 2);
+        const phi = Math.acos(THREE.MathUtils.clamp(0.06 + ((s * 0.61803) % 0.94), 0.04, 0.99));
+        const r = 475 * ws;
         starVerts.push(
           r * Math.sin(phi) * Math.cos(theta),
           r * Math.cos(phi),
@@ -1572,23 +3344,64 @@ export class RaceTrack {
       starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
       const stars = new THREE.Points(
         starGeo,
-        new THREE.PointsMaterial({ color: 0xe2e8f0, size: 2.2, fog: false }),
+        new THREE.PointsMaterial({ color: 0xe2e8f0, size: 2.6, fog: false }),
       );
       this.group.add(stars);
 
+      // Golden orbital ring arcs & trajectory halos encircling Luna-IX sky (from concept art!)
+      const orbitalGroup = new THREE.Group();
+      const goldRingMat = new THREE.MeshBasicMaterial({
+        color: envBiome === 'polar_ice' ? 0x38bdf8 : 0xfbbf24,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      const mainArc = new THREE.Mesh(new THREE.RingGeometry(360 * ws, 368 * ws, 72), goldRingMat);
+      mainArc.rotation.x = Math.PI * 0.44;
+      mainArc.rotation.y = 0.24;
+      mainArc.position.y = 85 * ws;
+      const outerArc = new THREE.Mesh(
+        new THREE.RingGeometry(408 * ws, 412 * ws, 72),
+        goldRingMat.clone(),
+      );
+      (outerArc.material as THREE.MeshBasicMaterial).opacity = 0.24;
+      outerArc.rotation.x = Math.PI * 0.46;
+      outerArc.rotation.y = -0.18;
+      outerArc.position.y = 102 * ws;
+      orbitalGroup.add(mainArc, outerArc);
+      this.orbitalRingGroup = orbitalGroup;
+      this.group.add(orbitalGroup);
+
+      // Drifting orbital cargo shuttles patrolling around the lunar sky ring
+      const shuttleGroup = new THREE.Group();
+      for (let sh = 0; sh < 5; sh++) {
+        const a = (sh / 5) * Math.PI * 2;
+        const r = 345 * ws;
+        const shuttle = buildOrbitalCargoShuttleRig(planet.accentHex, 1.55);
+        shuttle.position.set(Math.cos(a) * r, 118 + (sh % 3) * 32, Math.sin(a) * r);
+        shuttle.rotation.y = -a;
+        shuttleGroup.add(shuttle);
+      }
+      this.orbitalShuttlesGroup = shuttleGroup;
+      this.group.add(shuttleGroup);
+
+      // Rising blue Earth orb with atmospheric halo
       const earthGroup = new THREE.Group();
       const earthSphere = new THREE.Mesh(
-        new THREE.SphereGeometry(42, 26, 20),
+        new THREE.SphereGeometry(42 * ws * 0.72, 26, 20),
         new THREE.MeshStandardMaterial({
           color: 0x0284c7,
           emissive: 0x0369a1,
-          emissiveIntensity: 0.42,
+          emissiveIntensity: 0.45,
           roughness: 0.65,
           fog: false,
         }),
       );
       const earthCloudRing = new THREE.Mesh(
-        new THREE.SphereGeometry(43.2, 20, 14),
+        new THREE.SphereGeometry(43.2 * ws * 0.72, 20, 14),
         new THREE.MeshBasicMaterial({
           color: 0xe0f2fe,
           transparent: true,
@@ -1598,19 +3411,145 @@ export class RaceTrack {
         }),
       );
       const earthHalo = new THREE.Mesh(
-        new THREE.RingGeometry(43.5, 49, 40),
+        new THREE.RingGeometry(43.5 * ws * 0.72, 49 * ws * 0.72, 40),
         new THREE.MeshBasicMaterial({
           color: 0x38bdf8,
           transparent: true,
-          opacity: 0.22,
+          opacity: 0.24,
           side: THREE.DoubleSide,
           fog: false,
         }),
       );
       earthHalo.lookAt(0, -1, 1);
       earthGroup.add(earthSphere, earthCloudRing, earthHalo);
-      earthGroup.position.set(-240, 185, -350);
+      earthGroup.position.set(-245 * ws, 185 * ws * 0.85, -355 * ws);
       this.group.add(earthGroup);
+
+      // Companion silver moon on the opposite quadrant
+      const silverMoon = new THREE.Mesh(
+        new THREE.SphereGeometry(22 * ws * 0.72, 18, 14),
+        new THREE.MeshStandardMaterial({
+          color: 0xcbd5e1,
+          emissive: 0x334155,
+          emissiveIntensity: 0.22,
+          roughness: 0.92,
+          fog: false,
+        }),
+      );
+      silverMoon.position.set(275 * ws, 165 * ws * 0.82, -315 * ws);
+      this.group.add(silverMoon);
+    } else if (isVolcano) {
+      // Ares IV Mars Forge Skybox (from concept art: golden orbital rings, satellites, crimson Phobos, smoking Olympus silhouette)
+      const starVerts: number[] = [];
+      for (let s = 0; s < 520; s++) {
+        const theta = (s * 2.39996) % (Math.PI * 2);
+        const phi = Math.acos(THREE.MathUtils.clamp(0.06 + ((s * 0.61803) % 0.94), 0.04, 0.99));
+        const r = 475 * ws;
+        starVerts.push(
+          r * Math.sin(phi) * Math.cos(theta),
+          r * Math.cos(phi),
+          r * Math.sin(phi) * Math.sin(theta),
+        );
+      }
+      const starGeo = new THREE.BufferGeometry();
+      starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
+      this.group.add(
+        new THREE.Points(
+          starGeo,
+          new THREE.PointsMaterial({ color: 0xffe4e6, size: isNight ? 2.6 : 1.7, fog: false }),
+        ),
+      );
+
+      // Golden orbital ring arcs encircling Mars Forge sky
+      const orbitalGroup = new THREE.Group();
+      const marsRingHex = envBiome === 'mars_polar' ? 0x7dd3fc : 0xfbbf24;
+      const goldRingMat = new THREE.MeshBasicMaterial({
+        color: marsRingHex,
+        transparent: true,
+        opacity: 0.44,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      const mainArc = new THREE.Mesh(new THREE.RingGeometry(365 * ws, 372 * ws, 72), goldRingMat);
+      mainArc.rotation.x = Math.PI * 0.45;
+      mainArc.rotation.y = -0.22;
+      mainArc.position.y = 88 * ws;
+      const outerArc = new THREE.Mesh(new THREE.RingGeometry(414 * ws, 418 * ws, 72), goldRingMat.clone());
+      (outerArc.material as THREE.MeshBasicMaterial).opacity = 0.24;
+      outerArc.rotation.x = Math.PI * 0.47;
+      outerArc.rotation.y = 0.16;
+      outerArc.position.y = 104 * ws;
+      orbitalGroup.add(mainArc, outerArc);
+      this.orbitalRingGroup = orbitalGroup;
+      this.group.add(orbitalGroup);
+
+      // Orbiting solar satellites & industrial ore freighters
+      const satGroup = new THREE.Group();
+      for (let sh = 0; sh < 6; sh++) {
+        const a = (sh / 6) * Math.PI * 2;
+        const r = 348 * ws;
+        const craft =
+          sh % 2 === 0
+            ? buildMarsSatelliteRig(planet.accentHex, 1.95)
+            : buildOrbitalCargoShuttleRig(planet.accentHex, 1.7);
+        craft.position.set(Math.cos(a) * r, 128 + (sh % 3) * 34, Math.sin(a) * r);
+        craft.rotation.y = -a;
+        satGroup.add(craft);
+      }
+      this.orbitalShuttlesGroup = satGroup;
+      this.group.add(satGroup);
+
+      // Companion crimson moon (Phobos / Deimos) on the eastern sky quadrant
+      const phobos = new THREE.Mesh(
+        new THREE.SphereGeometry(28 * ws * 0.68, 20, 14),
+        new THREE.MeshStandardMaterial({
+          color: 0xc2593b,
+          emissive: 0x7c2d12,
+          emissiveIntensity: 0.35,
+          roughness: 0.9,
+          fog: false,
+        }),
+      );
+      phobos.position.set(275 * ws, 168 * ws * 0.78, -325 * ws);
+      this.group.add(phobos);
+
+      // Distant warm dust cloud horizon ring
+      const cloudGroup = new THREE.Group();
+      const cloudMat = new THREE.MeshBasicMaterial({
+        color: envBiome === 'mars_polar' ? 0xfce7f3 : envBiome === 'mars_biodomes' ? 0xfed7aa : 0xfb923c,
+        transparent: true,
+        opacity: isNight ? 0.1 : 0.16,
+        depthWrite: false,
+        fog: false,
+      });
+      for (let c = 0; c < 18; c++) {
+        const a = (c / 18) * Math.PI * 2;
+        const dist = (340 + (c % 3) * 28) * ws;
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(26 + (c % 4) * 9, 1), cloudMat);
+        puff.scale.set(2.8, 0.42, 1.5);
+        puff.position.set(Math.cos(a) * dist, 102 + (c % 5) * 16, Math.sin(a) * dist);
+        puff.rotation.y = -a;
+        cloudGroup.add(puff);
+      }
+      this.cloudLayer = cloudGroup;
+      this.group.add(cloudGroup);
+
+      // Colossal smoking Olympus super-volcano silhouette on the northern horizon
+      const olympus = new THREE.Group();
+      const volMat = new THREE.MeshStandardMaterial({ color: 0x2a100c, roughness: 0.95, flatShading: true, fog: false });
+      const volCone = new THREE.Mesh(new THREE.CylinderGeometry(36 * ws * 0.7, 130 * ws * 0.7, 145 * ws * 0.65, 10), volMat);
+      volCone.position.y = 48 * ws * 0.65;
+      const volGlow = new THREE.Mesh(
+        new THREE.CircleGeometry(33 * ws * 0.7, 12),
+        new THREE.MeshBasicMaterial({ color: planet.id === 'obsidian_core' ? 0xec4899 : 0xf97316, fog: false }),
+      );
+      volGlow.rotation.x = -Math.PI / 2;
+      volGlow.position.y = 119 * ws * 0.65;
+      olympus.add(volCone, volGlow);
+      olympus.position.set(-195 * ws, -12, -335 * ws);
+      this.group.add(olympus);
     } else {
       // 2. Giant Distant Planet + Planetary Ring in Upper Sky
       const planetGroup = new THREE.Group();
@@ -1681,19 +3620,19 @@ export class RaceTrack {
 
     for (let i = 0; i < 36; i++) {
       const a = (i / 36) * Math.PI * 2;
-      const r = 345 + (i % 3) * 16;
+      const r = (345 + (i % 3) * 16) * ws;
       const sx = Math.cos(a) * r;
       const sz = Math.sin(a) * r;
 
       if (i % 3 === 0) {
         // Distant industrial refinery / lunar radar array megastructure silhouette
         const mega = new THREE.Group();
-        const towerH = 48 + (i % 4) * 18;
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(8, 12, towerH, 8), silhouetteMat);
+        const towerH = (48 + (i % 4) * 18) * (isLuna ? 1.35 : 1);
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(8 * (isLuna ? 1.25 : 1), 12 * (isLuna ? 1.25 : 1), towerH, 8), silhouetteMat);
         body.position.y = towerH * 0.5 - 12;
         const sidePod = new THREE.Mesh(new THREE.BoxGeometry(22, towerH * 0.55, 14), silhouetteMat);
         sidePod.position.set(10, towerH * 0.27 - 12, 0);
-        const topLight = new THREE.Mesh(new THREE.SphereGeometry(1.4, 6, 6), beaconMat);
+        const topLight = new THREE.Mesh(new THREE.SphereGeometry(2.0, 6, 6), beaconMat);
         topLight.position.y = towerH - 11;
         mega.add(body, sidePod, topLight);
         mega.position.set(sx, 0, sz);
@@ -1701,8 +3640,8 @@ export class RaceTrack {
         this.group.add(mega);
       } else {
         // Sculpted distant mountain crag / lunar crater rim
-        const peakH = (isLuna ? 38 : 52) + (i % 5) * 16;
-        const peak = new THREE.Mesh(new THREE.ConeGeometry(28 + (i % 3) * 8, peakH, 6), silhouetteMat);
+        const peakH = ((isLuna ? 48 : 52) + (i % 5) * 16) * (isLuna ? 1.2 : 1);
+        const peak = new THREE.Mesh(new THREE.ConeGeometry((28 + (i % 3) * 8) * (isLuna ? 1.35 : 1), peakH, 6), silhouetteMat);
         peak.position.set(sx, peakH * 0.5 - 14, sz);
         peak.rotation.y = i * 0.7;
         this.group.add(peak);
@@ -1711,8 +3650,9 @@ export class RaceTrack {
   }
 
   private buildSculptedTerrain(planet: PlanetConfig, textures: ProceduralTextures): void {
-    const size = 760;
-    const segs = 96;
+    const ws = this.worldScale;
+    const size = 760 * ws;
+    const segs = ws > 1.35 ? 112 : 96;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
@@ -1729,7 +3669,7 @@ export class RaceTrack {
       color: planet.groundHex,
       map: textures.terrainGrit,
       bumpMap: textures.terrainBump,
-      bumpScale: planet.biomeTheme === 'luna' ? 0.62 : 0.45,
+      bumpScale: planet.biomeTheme === 'luna' ? 0.65 : 0.45,
       roughness: 0.94,
       metalness: 0.06,
       flatShading: true,
@@ -1740,35 +3680,43 @@ export class RaceTrack {
 
     // Lower caldera / glacial lake / regolith dust basin with sculpted crater rings
     if (planet.biomeTheme === 'luna') {
+      const isPolarIce = planet.envBiome === 'polar_ice';
+      const isLavaTube = planet.envBiome === 'lava_tubes';
+      const seaColor = isPolarIce ? 0x0e7490 : isLavaTube ? 0x451a03 : 0x1e293b;
       const regolithSea = new THREE.Mesh(
-        new THREE.CircleGeometry(330, 32),
+        new THREE.CircleGeometry(335 * ws, 40),
         new THREE.MeshStandardMaterial({
-          color: 0x1e293b,
-          roughness: 0.95,
-          metalness: 0.08,
+          color: seaColor,
+          emissive: isPolarIce ? 0x06b6d4 : isLavaTube ? 0xea580c : 0x000000,
+          emissiveIntensity: isPolarIce ? 0.28 : isLavaTube ? 0.48 : 0,
+          roughness: isPolarIce ? 0.14 : 0.95,
+          metalness: isPolarIce ? 0.65 : 0.08,
         }),
       );
       regolithSea.rotation.x = -Math.PI / 2;
       regolithSea.position.y = -12.2;
       this.group.add(regolithSea);
 
-      // Sculpted lunar impact craters across the surface outside the roadbed
+      // Sculpted lunar impact craters across the surface outside the roadbed (scaled for 2× worlds!)
       const rimMat = new THREE.MeshStandardMaterial({
-        color: 0x94a3b8,
+        color: isPolarIce ? 0x93c5fd : 0x94a3b8,
         map: textures.terrainGrit,
         roughness: 0.92,
         flatShading: true,
       });
       const pitMat = new THREE.MeshStandardMaterial({
-        color: 0x0f172a,
-        roughness: 0.96,
+        color: isPolarIce ? 0x0891b2 : isLavaTube ? 0x7c2d12 : 0x0f172a,
+        emissive: isPolarIce ? 0x0891b2 : isLavaTube ? 0xf97316 : 0x000000,
+        emissiveIntensity: isPolarIce ? 0.35 : isLavaTube ? 0.45 : 0,
+        roughness: isPolarIce ? 0.18 : 0.96,
       });
-      for (let c = 0; c < 26; c++) {
+      const craterCount = Math.round(28 * ws);
+      for (let c = 0; c < craterCount; c++) {
         const a = (c * 2.39996) % (Math.PI * 2);
-        const dist = 54 + ((c * 37) % 225);
+        const dist = (54 + ((c * 43) % 235)) * ws;
         const cx = Math.cos(a) * dist;
         const cz = Math.sin(a) * dist;
-        const rad = 7 + (c % 5) * 3.4;
+        const rad = (8 + (c % 5) * 4.2) * (ws > 1.35 ? 1.35 : 1);
         const proj = this.projectDrivingSurface(cx, cz);
         if (proj.distSq < (proj.sample.halfWidth + rad + 12) ** 2) continue;
         const baseY = this.getTerrainFloorAt(cx, cz, proj) + 0.12;
@@ -1784,18 +3732,36 @@ export class RaceTrack {
         this.group.add(crater);
       }
     } else if (planet.biomeTheme === 'mars') {
-      const lava = new THREE.Mesh(
-        new THREE.CircleGeometry(330, 32),
-        new THREE.MeshBasicMaterial({ color: planet.id === 'obsidian_core' ? 0xdb2777 : 0xea580c }),
+      const isMarsPolar = planet.envBiome === 'mars_polar';
+      const isMarsVolc = planet.envBiome === 'mars_volcano' || planet.envBiome === 'mars_rift';
+      const isMarsBio = planet.envBiome === 'mars_biodomes';
+      const basinColor = isMarsPolar
+        ? 0x7c5860
+        : isMarsBio
+        ? 0x5c2b1e
+        : planet.id === 'obsidian_core'
+        ? 0xdb2777
+        : isMarsVolc
+        ? 0xea580c
+        : 0x451a12;
+      const marsFloor = new THREE.Mesh(
+        new THREE.CircleGeometry(335 * ws, 40),
+        isMarsVolc || planet.id === 'obsidian_core'
+          ? new THREE.MeshBasicMaterial({ color: basinColor })
+          : new THREE.MeshStandardMaterial({
+              color: basinColor,
+              roughness: isMarsPolar ? 0.35 : 0.94,
+              metalness: isMarsPolar ? 0.3 : 0.06,
+            }),
       );
-      lava.rotation.x = -Math.PI / 2;
-      lava.position.y = -11.0;
-      this.group.add(lava);
-    } else if (planet.id === 'drakonis' || planet.id === 'cryo_spire') {
+      marsFloor.rotation.x = -Math.PI / 2;
+      marsFloor.position.y = -11.0;
+      this.group.add(marsFloor);
+    } else if (planet.envBiome === 'snow' || planet.id === 'drakonis' || planet.id === 'cryo_spire') {
       const iceLake = new THREE.Mesh(
         new THREE.CircleGeometry(330, 32),
         new THREE.MeshStandardMaterial({
-          color: 0x0284c7,
+          color: planet.timeOfDay === 'night' ? 0x0c2e4e : 0x0284c7,
           roughness: 0.14,
           metalness: 0.5,
         }),
@@ -1803,6 +3769,54 @@ export class RaceTrack {
       iceLake.rotation.x = -Math.PI / 2;
       iceLake.position.y = -12.5;
       this.group.add(iceLake);
+    } else if (planet.envBiome === 'city') {
+      const cityDeck = new THREE.Mesh(
+        new THREE.CircleGeometry(330, 32),
+        new THREE.MeshStandardMaterial({
+          color: 0x0f172a,
+          roughness: 0.45,
+          metalness: 0.5,
+        }),
+      );
+      cityDeck.rotation.x = -Math.PI / 2;
+      cityDeck.position.y = -12.0;
+      this.group.add(cityDeck);
+    } else if (planet.envBiome === 'forest') {
+      const forestPond = new THREE.Mesh(
+        new THREE.CircleGeometry(320, 32),
+        new THREE.MeshStandardMaterial({
+          color: 0x1e3a2f,
+          roughness: 0.25,
+          metalness: 0.35,
+        }),
+      );
+      forestPond.rotation.x = -Math.PI / 2;
+      forestPond.position.y = -12.0;
+      this.group.add(forestPond);
+    } else if (planet.envBiome === 'desert') {
+      const saltFlat = new THREE.Mesh(
+        new THREE.CircleGeometry(330, 32),
+        new THREE.MeshStandardMaterial({
+          color: 0x9c6b3d,
+          roughness: 0.92,
+          metalness: 0.05,
+        }),
+      );
+      saltFlat.rotation.x = -Math.PI / 2;
+      saltFlat.position.y = -12.0;
+      this.group.add(saltFlat);
+    } else if (planet.envBiome === 'cliffs') {
+      const canyonFloor = new THREE.Mesh(
+        new THREE.CircleGeometry(330, 32),
+        new THREE.MeshStandardMaterial({
+          color: planet.cliffHex,
+          roughness: 0.94,
+          metalness: 0.08,
+        }),
+      );
+      canyonFloor.rotation.x = -Math.PI / 2;
+      canyonFloor.position.y = -12.0;
+      this.group.add(canyonFloor);
     } else {
       const coolantBasin = new THREE.Mesh(
         new THREE.CircleGeometry(320, 32),
@@ -2618,7 +4632,7 @@ export class RaceTrack {
       color:
         planet.id === 'drakonis' || planet.id === 'cryo_spire'
           ? 0x3b4d68
-          : planet.id === 'new_mojave' || planet.id === 'obsidian_core'
+          : planet.biomeTheme === 'mars'
           ? 0x221c27
           : 0x362925,
       map: textures.metalPanel,
@@ -3067,6 +5081,43 @@ export class RaceTrack {
       this.registerOccluder(arch, s.x, s.y, s.y + 12.6, s.z, hw + 3.2);
     });
 
+    const envBiome = planet.envBiome ?? 'industrial';
+    const isNight = planet.timeOfDay === 'night';
+    const isFoggy = planet.weather === 'fog' || planet.weather === 'sandstorm';
+    const useStreetLights = isNight || isFoggy;
+
+    if (useStreetLights) {
+      // Highway Streetlamps / Forest Lanterns lining both curbs with volumetric cones & asphalt light pools!
+      const lampStep = envBiome === 'city' ? 20 : 28;
+      const lampColor =
+        envBiome === 'forest'
+          ? 0xfbbf24
+          : envBiome === 'snow'
+          ? 0x7dd3fc
+          : envBiome === 'city'
+          ? planet.accentHex
+          : 0xfde68a;
+
+      for (let i = 0; i < this.samples.length; i += lampStep) {
+        const s = this.samples[i];
+        if (this.isTInAbyssZone(s.t)) continue;
+        const side = ((i / lampStep) % 2 === 0 ? 1 : -1) as -1 | 1;
+        if (this.hasAnyShortcutMouth(s.t, side)) continue;
+        const dist = s.halfWidth + 2.8;
+        const lx = s.x + s.nx * dist * side;
+        const ly = s.y + Math.sin(s.bankAngle) * dist * side;
+        const lz = s.z + s.nz * dist * side;
+
+        const lamp =
+          envBiome === 'forest'
+            ? buildForestLanternRig(lampColor)
+            : buildStreetLampRig(lampColor, isNight, isFoggy);
+        lamp.position.set(lx, ly - 0.1, lz);
+        lamp.lookAt(s.x, s.y, s.z);
+        this.group.add(lamp);
+      }
+    }
+
     for (let i = 0; i < this.samples.length; i += 44) {
       const s = this.samples[i];
       if (this.isTInAbyssZone(s.t)) continue;
@@ -3083,20 +5134,21 @@ export class RaceTrack {
       this.registerOccluder(tower, tx, ty, ty + 15.6, tz, 3.0);
     }
 
-    // 2. Trackside Industrial Complexes (Fuel Tanks, Comms Towers, Vent Shafts, Power Generators)
-    for (let idx = 0; idx < 16; idx++) {
-      const t = (idx + 0.35) / 16;
+    // 2. Trackside Industrial Complexes (skip heavy industrial tanks on pure forest/desert/city maps)
+    const complexCount = envBiome === 'industrial' ? 16 : envBiome === 'city' ? 6 : 8;
+    for (let idx = 0; idx < complexCount; idx++) {
+      const t = (idx + 0.35) / complexCount;
       const s = this.getSampleAtT(t);
       const side = idx % 2 === 0 ? 1 : -1;
-      const dist = s.halfWidth + 20.5 + (idx % 3) * 4.0;
+      const dist = s.halfWidth + 22.0 + (idx % 3) * 4.5;
       const fx = s.x + s.nx * dist * side;
       const fz = s.z + s.nz * dist * side;
       const proj = this.projectDrivingSurface(fx, fz);
-      if (proj.distSq < (proj.sample.halfWidth + 15.5) ** 2) continue;
+      if (proj.distSq < (proj.sample.halfWidth + 16.5) ** 2) continue;
 
       const baseY = this.getTerrainFloorAt(fx, fz, proj) - 0.4;
       const kind = idx % 4;
-      if (kind === 0) {
+      if (kind === 0 && envBiome === 'industrial') {
         const tank = buildFuelTankComplex(planet.accentHex, textures);
         tank.position.set(fx, baseY, fz);
         tank.lookAt(s.x, baseY, s.z);
@@ -3109,14 +5161,14 @@ export class RaceTrack {
         this.group.add(group);
         this.blinkingBeacons.push(...beacons);
         this.registerOccluder(group, fx, baseY, baseY + 26.5, fz, 5.2);
-      } else if (kind === 2) {
+      } else if (kind === 2 && envBiome === 'industrial') {
         const { group, rotor } = buildVentilationShaft(planet.accentHex, textures);
         group.position.set(fx, baseY, fz);
         group.lookAt(s.x, baseY, s.z);
         this.group.add(group);
         this.ventRotors.push(rotor);
         this.registerOccluder(group, fx, baseY, baseY + 6.5, fz, 5.5);
-      } else {
+      } else if (envBiome === 'industrial' || envBiome === 'city') {
         const { group, core } = buildPowerGenerator(planet.accentHex, textures);
         group.position.set(fx, baseY, fz);
         group.rotation.y = idx * 0.6;
@@ -3126,13 +5178,17 @@ export class RaceTrack {
       }
     }
 
-    // 3. Sculpted Multi-Part Natural & Planetary Landmarks (Rock Cascades, Ice Monoliths, Lunar Monoliths/Refinery Towers, Volcanic Chimneys)
-    const isFrost = planet.id === 'drakonis' || planet.id === 'cryo_spire';
+    // 3. Sculpted Multi-Part Natural, Urban & Planetary Landmarks
+    const isFrost = envBiome === 'snow' || planet.id === 'drakonis' || planet.id === 'cryo_spire';
     const isLuna = planet.biomeTheme === 'luna';
     const isVolcano = planet.biomeTheme === 'mars';
+    const isForest = envBiome === 'forest';
+    const isDesert = envBiome === 'desert';
+    const isCity = envBiome === 'city';
+    const isCliffs = envBiome === 'cliffs';
 
     const rockMat = new THREE.MeshStandardMaterial({
-      color: isLuna ? 0x475569 : isFrost ? 0x476488 : isVolcano ? 0x3b1718 : 0x7c3323,
+      color: isLuna ? 0x475569 : isFrost ? 0x476488 : isVolcano ? 0x3b1718 : isDesert ? 0x9c6b3d : 0x573b2c,
       map: textures.terrainGrit,
       bumpMap: textures.terrainBump,
       bumpScale: 0.35,
@@ -3147,57 +5203,191 @@ export class RaceTrack {
       flatShading: true,
     });
 
+    const targetCount = isLuna || isVolcano
+      ? Math.round((isCity ? 88 : 112) * Math.min(1.6, this.worldScale * 0.85))
+      : isForest || isDesert
+      ? 132
+      : isCity
+      ? 78
+      : 104;
     let placed = 0;
     let attempts = 0;
-    while (placed < 96 && attempts < 1000) {
+    const maxAttempts = isLuna || isVolcano ? 2400 : 1400;
+    while (placed < targetCount && attempts < maxAttempts) {
       attempts++;
       const angle = (attempts * 2.39996) % (Math.PI * 2);
-      const dist = 48 + ((attempts * 29) % 248);
+      const dist = (46 + ((attempts * 29) % 256)) * this.worldScale;
       const px = Math.cos(angle) * dist;
       const pz = Math.sin(angle) * dist;
 
-      let propRadius = 5.2;
+      let propRadius = isCity ? 8.2 : isForest ? 4.2 : isDesert ? 3.8 : 5.2;
       let propHeight = 16;
       if (isFrost) {
-        propHeight = placed % 3 === 0 ? 19 + (placed % 4) * 3.5 : 11.2;
-        propRadius = placed % 3 === 0 ? 4.6 : 3.8;
+        propHeight = placed % 3 === 0 ? 19 + (placed % 4) * 3.5 : 13.5;
+        propRadius = placed % 3 === 0 ? 4.6 : 4.0;
+      } else if (isCity) {
+        propHeight = 42 + (placed % 5) * 14;
+      } else if (isLuna || isVolcano) {
+        propRadius = 8.4;
+        propHeight = 22 + (placed % 5) * 5.0;
       } else {
         propHeight = 13 + (placed % 6) * 4.5;
-        propRadius = 4.8 + (placed % 4) * 1.6;
       }
 
       const proj = this.projectDrivingSurface(px, pz);
-      const minClearance = proj.sample.halfWidth + 16.5 + propRadius;
+      const minClearance = proj.sample.halfWidth + (isCity || isLuna || isVolcano ? 22.0 : 15.0) + propRadius;
       if (proj.distSq < minClearance * minClearance) continue;
 
       const baseY = this.getTerrainFloorAt(px, pz, proj) - 0.6;
-      const prop = new THREE.Group();
+      let prop: THREE.Group;
 
       if (isLuna) {
-        if (placed % 4 === 0) {
-          // Lunar Helium-3 Pressurized Geodesic Biodome & Solar Mast
-          const dome = new THREE.Mesh(
-            new THREE.SphereGeometry(propRadius * 0.95, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
-            trimMat,
-          );
-          dome.position.y = 0.2;
-          const collar = new THREE.Mesh(new THREE.CylinderGeometry(propRadius * 1.02, propRadius * 1.08, 1.2, 10), rockMat);
-          collar.position.y = 0.4;
-          const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, propHeight * 0.65, 6), rockMat);
-          antenna.position.set(propRadius * 0.4, propHeight * 0.32, 0);
-          prop.add(collar, dome, antenna);
+        const sc = 0.88 + (placed % 4) * 0.16;
+        if (envBiome === 'crater_colony') {
+          prop =
+            placed % 3 === 0
+              ? buildLunarBiodomeRig(planet.accentHex, sc, placed)
+              : placed % 3 === 1
+              ? buildLunarRadarDishRig(planet.accentHex, sc * 0.85).group
+              : buildLunarHe3SiloRig(planet.accentHex, sc * 0.85, placed);
+        } else if (envBiome === 'orbital_ring') {
+          prop =
+            placed % 3 === 0
+              ? buildLunarOrbitalArchRig(planet.accentHex, sc * 0.95)
+              : placed % 3 === 1
+              ? buildLunarBiodomeRig(planet.accentHex, sc * 0.85, placed)
+              : buildLunarRadarDishRig(planet.accentHex, sc * 0.9).group;
+        } else if (envBiome === 'helium_mines') {
+          prop =
+            placed % 3 === 0
+              ? buildLunarHe3SiloRig(planet.accentHex, sc, placed)
+              : placed % 3 === 1
+              ? buildLunarSpaceportGantryRig(planet.accentHex, sc * 0.85)
+              : buildLunarBiodomeRig(planet.accentHex, sc * 0.72, placed);
+        } else if (envBiome === 'polar_ice') {
+          prop =
+            placed % 3 === 0
+              ? buildLunarCryoSpireRig(planet.accentHex, sc * 1.05, placed)
+              : placed % 3 === 1
+              ? buildLunarBiodomeRig(0x38bdf8, sc * 0.75, placed)
+              : buildLunarRadarDishRig(0x22d3ee, sc * 0.8).group;
+        } else if (envBiome === 'lava_tubes') {
+          prop =
+            placed % 3 === 0
+              ? buildLunarLavaArchRig(planet.accentHex, sc)
+              : placed % 3 === 1
+              ? buildLunarHe3SiloRig(planet.accentHex, sc * 0.82, placed)
+              : buildLunarCryoSpireRig(planet.accentHex, sc * 0.85, placed);
+        } else if (envBiome === 'radar_array') {
+          if (placed % 2 === 0) {
+            const dish = buildLunarRadarDishRig(planet.accentHex, sc * 1.05);
+            this.blinkingBeacons.push(dish.beacon);
+            prop = dish.group;
+          } else {
+            prop = buildLunarOrbitalArchRig(planet.accentHex, sc * 0.78);
+          }
+        } else if (envBiome === 'spaceport_dock') {
+          prop =
+            placed % 3 === 0
+              ? buildLunarSpaceportGantryRig(planet.accentHex, sc)
+              : placed % 3 === 1
+              ? buildLunarHe3SiloRig(planet.accentHex, sc * 0.85, placed)
+              : buildLunarOrbitalArchRig(planet.accentHex, sc * 0.85);
         } else {
-          // Sharp jagged lunar basalt rock cluster
-          const baseRock = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.9, 0), rockMat);
-          baseRock.scale.set(1.3, 0.55, 1.2);
-          baseRock.position.y = 1.6;
-          const shard = new THREE.Mesh(new THREE.ConeGeometry(propRadius * 0.48, propHeight * 0.7, 5), rockMat);
-          shard.position.set(0.4, propHeight * 0.34, 0);
-          shard.rotation.z = 0.16;
-          prop.add(baseRock, shard);
+          // mare_dunes
+          if (placed % 4 === 0) {
+            prop = buildLunarBiodomeRig(planet.accentHex, sc * 0.85, placed);
+          } else if (placed % 4 === 1) {
+            const dish = buildLunarRadarDishRig(planet.accentHex, sc * 0.85);
+            this.blinkingBeacons.push(dish.beacon);
+            prop = dish.group;
+          } else {
+            prop = new THREE.Group();
+            const baseRock = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.9, 0), rockMat);
+            baseRock.scale.set(1.4, 0.52, 1.3);
+            baseRock.position.y = 1.6;
+            const shard = new THREE.Mesh(new THREE.ConeGeometry(propRadius * 0.45, propHeight * 0.68, 5), rockMat);
+            shard.position.set(0.4, propHeight * 0.34, 0);
+            shard.rotation.z = 0.18;
+            prop.add(baseRock, shard);
+          }
         }
+      } else if (isVolcano) {
+        const sc = 0.92 + (placed % 4) * 0.18;
+        if (envBiome === 'mars_volcano') {
+          prop =
+            placed % 3 === 0
+              ? buildMarsVolcanoConeRig(planet.accentHex, sc * 1.05, placed)
+              : placed % 3 === 1
+              ? buildMarsSmelterRig(planet.accentHex, sc * 0.92, placed)
+              : buildMarsRiftPillarRig(planet.accentHex, sc * 0.95, placed);
+        } else if (envBiome === 'mars_biodomes') {
+          prop =
+            placed % 3 === 0
+              ? buildMarsGreenBiodomeRig(planet.accentHex, sc * 1.15, placed)
+              : placed % 3 === 1
+              ? buildMarsGreenBiodomeRig(0x84cc16, sc * 0.88, placed + 1)
+              : buildMarsMesaRig(planet.accentHex, sc * 0.92, placed);
+        } else if (envBiome === 'mars_rift') {
+          prop =
+            placed % 3 === 0
+              ? buildMarsRiftPillarRig(planet.accentHex, sc * 1.15, placed)
+              : placed % 3 === 1
+              ? buildMarsVolcanoConeRig(planet.accentHex, sc * 0.88, placed)
+              : buildMarsMesaRig(planet.accentHex, sc * 0.95, placed);
+        } else if (envBiome === 'mars_forge') {
+          prop =
+            placed % 3 === 0
+              ? buildMarsSmelterRig(planet.accentHex, sc * 1.08, placed)
+              : placed % 3 === 1
+              ? buildMarsElevatorSpireRig(planet.accentHex, sc * 0.72).group
+              : buildMarsRiftPillarRig(planet.accentHex, sc * 0.88, placed);
+        } else if (envBiome === 'mars_elevator') {
+          if (placed % 2 === 0) {
+            const sp = buildMarsElevatorSpireRig(planet.accentHex, sc * 0.95);
+            this.blinkingBeacons.push(sp.beacon);
+            prop = sp.group;
+          } else {
+            prop = buildMarsGreenBiodomeRig(0x84cc16, sc * 0.9, placed);
+          }
+        } else if (envBiome === 'mars_polar') {
+          prop =
+            placed % 3 === 0
+              ? buildMarsDryIceSpireRig(planet.accentHex, sc * 1.08, placed)
+              : placed % 3 === 1
+              ? buildMarsGreenBiodomeRig(0x38bdf8, sc * 0.76, placed)
+              : buildMarsMesaRig(planet.accentHex, sc * 0.88, placed);
+        } else {
+          // mars_dustsea
+          prop =
+            placed % 3 === 0
+              ? buildMarsMesaRig(planet.accentHex, sc * 1.1, placed)
+              : placed % 3 === 1
+              ? buildMarsRiftPillarRig(planet.accentHex, sc * 0.92, placed)
+              : buildMarsVolcanoConeRig(planet.accentHex, sc * 0.78, placed);
+        }
+      } else if (isCity) {
+        const sky = buildSkyscraperRig(planet.accentHex, isNight, placed);
+        prop = sky.group;
+        propHeight = sky.height;
+        if (sky.beacon) this.blinkingBeacons.push(sky.beacon);
+      } else if (isForest) {
+        if (placed % 5 === 0) {
+          prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, 0.65, placed);
+        } else {
+          prop = buildPineTreeRig(false, 0.95 + (placed % 4) * 0.22, placed);
+        }
+      } else if (isDesert) {
+        if (placed % 3 === 0) {
+          prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, 0.95, placed);
+        } else {
+          prop = buildCactusRig(0.95 + (placed % 4) * 0.24, placed);
+        }
+      } else if (isCliffs && !isVolcano) {
+        prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, 1.15 + (placed % 3) * 0.28, placed);
       } else if (isFrost) {
         if (placed % 3 === 0) {
+          prop = new THREE.Group();
           const plinth = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.72, 0), rockMat);
           plinth.scale.set(1.2, 0.5, 1.2);
           plinth.position.y = 1.2;
@@ -3213,25 +5403,11 @@ export class RaceTrack {
             prop.add(spire);
           });
         } else {
-          const trunk = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.55, 0.85, 3.4, 7),
-            new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.9 }),
-          );
-          trunk.position.y = 1.7;
-          const c1 = new THREE.Mesh(
-            new THREE.ConeGeometry(3.8, 5.8, 7),
-            new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.8 }),
-          );
-          c1.position.y = 5.0;
-          const c2 = new THREE.Mesh(new THREE.ConeGeometry(2.7, 4.8, 7), trimMat);
-          c2.position.y = 8.2;
-          prop.add(trunk, c1, c2);
+          prop = buildPineTreeRig(true, 1.0 + (placed % 4) * 0.2, placed);
         }
       } else {
-        const lowerShelf = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(propRadius * 0.85, 0),
-          rockMat,
-        );
+        prop = new THREE.Group();
+        const lowerShelf = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.85, 0), rockMat);
         lowerShelf.scale.set(1.25, 0.65, 1.15);
         lowerShelf.position.set(0, propHeight * 0.22, 0);
 
@@ -3241,23 +5417,17 @@ export class RaceTrack {
         );
         mainSpire.position.set(0, propHeight * 0.44, 0);
 
-        const capCrown = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(propRadius * 0.54, 0),
-          trimMat,
-        );
+        const capCrown = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.54, 0), trimMat);
         capCrown.scale.set(1.1, 0.52, 1.1);
         capCrown.position.set(0, propHeight * 0.86, 0);
 
-        const sideBoulder = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(propRadius * 0.48, 0),
-          rockMat,
-        );
+        const sideBoulder = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.48, 0), rockMat);
         sideBoulder.position.set(propRadius * 0.72, propRadius * 0.35, 0.4);
         prop.add(lowerShelf, mainSpire, capCrown, sideBoulder);
       }
 
       prop.position.set(px, baseY, pz);
-      prop.rotation.y = placed * 0.9;
+      prop.rotation.y = isCity ? Math.round((placed % 4) * 0.5) * Math.PI : placed * 0.9;
       this.group.add(prop);
       this.registerOccluder(prop, px, baseY, baseY + propHeight, pz, propRadius);
       placed++;

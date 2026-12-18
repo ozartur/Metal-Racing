@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Award,
   ChevronLeft,
   Crosshair,
+  Download,
   Globe,
   Music,
+  Save,
   Sliders,
   Trophy,
+  Upload,
   User,
   Volume2,
   VolumeX,
@@ -23,6 +26,8 @@ interface PilotSettingsModalProps {
   onChangeLanguage: (lang: Language) => void;
   onToggleMute: () => void;
   onCycleMusic: () => void;
+  onExportSave: () => void;
+  onImportSave: (rawJson: string) => void;
   onBack: () => void;
 }
 
@@ -34,11 +39,27 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
   onChangeLanguage,
   onToggleMute,
   onCycleMusic,
+  onExportSave,
+  onImportSave,
   onBack,
 }) => {
   const [musicVol, setMusicVol] = useState<number>(() => Math.round(soundEngine.getMusicVolume() * 100));
   const [sfxVol, setSfxVol] = useState<number>(() => Math.round(soundEngine.getSfxVolume() * 100));
   const [callsign, setCallsign] = useState(saveState.pilotName);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onImportSave(reader.result);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const lang = saveState.language;
   const t = getLocale(lang).settings;
@@ -177,6 +198,54 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
               </div>
               <div className="text-[10px] font-mono-tabular text-slate-500 mt-1.5">
                 {t.sectorsUnlocked}: {saveState.unlockedPlanets.length}/{PLANETS.length}
+              </div>
+            </div>
+
+            {/* Save File (.json) Export / Import */}
+            <div className="pt-3 border-t border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-[0.16em] text-amber-300">
+                <span className="flex items-center gap-1.5">
+                  <Save className="w-3.5 h-3.5" />
+                  {lang === 'uk' ? 'Файл збереження (.json)' : 'Save File (.json)'}
+                </span>
+                <span className="text-slate-400">
+                  {(saveState.defeatedBosses ?? []).length > 0
+                    ? `${(saveState.defeatedBosses ?? []).length} BOSS`
+                    : 'BACKUP'}
+                </span>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onExportSave();
+                  }}
+                  className="py-2 px-3 cyber-btn-slant bg-slate-900 hover:bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-display text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lang === 'uk' ? 'Зберегти файл' : 'Export JSON'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    fileInputRef.current?.click();
+                  }}
+                  className="py-2 px-3 cyber-btn-slant bg-slate-900 hover:bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 font-display text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{lang === 'uk' ? 'Завантажити' : 'Import JSON'}</span>
+                </button>
               </div>
             </div>
           </section>

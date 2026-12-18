@@ -4,6 +4,7 @@ import {
   Award,
   ChevronLeft,
   Crosshair,
+  Crown,
   FileText,
   Flame,
   Play,
@@ -104,7 +105,7 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
                   {t.trackIntel}
                 </span>
                 <span className="font-mono-tabular text-[10px] text-cyan-300">
-                  {planet.laps} {t.lapsLabel} · {t.racersLabel}
+                  {planet.laps} {t.lapsLabel} · {planet.isBossDuel ? (lang === 'uk' ? 'ДУЕЛЬ 1v1' : '1v1 DUEL') : t.racersLabel}
                 </span>
               </div>
 
@@ -174,53 +175,99 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
             <div>
               <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-3">
                 <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400">
-                  {t.rivalGrid}
+                  {planet.isBossDuel ? (lang === 'uk' ? 'ДУЕЛЬ ІЗ БОСОМ' : 'BOSS DUEL') : t.rivalGrid}
                 </span>
                 <span className="font-mono-tabular text-[10px] text-rose-300">
-                  {t.opponentsCount}
+                  {planet.isBossDuel ? '1 vs 1' : t.opponentsCount}
                 </span>
               </div>
 
-              <div className="space-y-3">
-                {RIVAL_DOSSIERS.map((rawRival) => {
-                  const rival = getRivalInfo(rawRival.name, lang);
-                  const isBoss = divInfo.bossName === rival.name;
-                  return (
-                    <div
-                      key={rival.name}
-                      className={`p-3.5 cyber-chamfer-sm border ${
-                        isBoss
-                          ? 'bg-rose-950/35 border-rose-500/60'
-                          : 'bg-slate-900/80 border-white/12'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-display text-base font-bold text-white uppercase">
-                            {rival.name}
-                          </span>
-                          {isBoss && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-rose-600 text-[9px] font-mono-tabular font-extrabold text-white uppercase">
-                              <Skull className="w-3 h-3" />
-                              {t.sectorAce}
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[11px] font-mono-tabular text-amber-300 font-bold">
-                          {rival.vehicleName}
+              {planet.isBossDuel ? (
+                <div className="space-y-3">
+                  <div className="p-4 cyber-chamfer-sm border border-rose-500/75 bg-gradient-to-b from-rose-950/60 to-slate-950/90 shadow-[0_0_24px_rgba(244,63,94,0.2)] space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Skull className="w-5 h-5 text-rose-400" />
+                        <span className="font-display text-xl font-bold text-white uppercase">
+                          {planet.bossName ?? 'KRONOS REX'}
                         </span>
                       </div>
-
-                      <p className="text-[11px] text-slate-300 leading-snug mb-2">{rival.bio}</p>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tabular text-slate-400 pt-1.5 border-t border-white/10">
-                        <span className="text-cyan-300">{t.gunPrefix}: {rival.frontWeapon}</span>
-                        <span className="text-rose-300">{t.trapPrefix}: {rival.rearWeapon}</span>
-                      </div>
+                      <span className="px-2 py-0.5 bg-rose-600 text-[9px] font-mono-tabular font-extrabold text-white uppercase">
+                        {lang === 'uk' ? 'ЧЕМПІОН' : 'FINAL BOSS'}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
+
+                    <div className="flex items-center justify-between text-xs font-mono-tabular border-t border-white/10 pt-2">
+                      <span className="text-slate-400">{lang === 'uk' ? 'Машина боса' : 'Boss Machine'}</span>
+                      <span className="text-amber-300 font-bold uppercase">Havoc Titan (Gold)</span>
+                    </div>
+
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {lang === 'uk'
+                        ? 'Володар земного чемпіонату з посиленою бронею (1.45× HP), іонним лазером та кластерними мінами. Переможи 1-на-1, щоб забрати його машину та зброю в гараж.'
+                        : 'Earth championship overlord piloting an armored Havoc Titan (1.45× HP) armed with an Ion Laser and Cluster Bombs. Beat him 1v1 to claim his rig and weapon.'}
+                    </p>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tabular text-slate-400 pt-2 border-t border-white/10">
+                      <span className="text-cyan-300">{t.gunPrefix}: X-90 Ion Laser</span>
+                      <span className="text-rose-300">{t.trapPrefix}: Cluster Bomb</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 cyber-chamfer-sm border border-amber-400/55 bg-amber-500/12 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular font-extrabold uppercase text-amber-300">
+                      <Crown className="w-4 h-4" />
+                      <span>{lang === 'uk' ? 'НАГОРОДА ЗА ПЕРЕМОГУ' : 'VICTORY TROPHY'}</span>
+                    </div>
+                    <div className="text-xs font-display font-bold text-white uppercase">
+                      {lang === 'uk'
+                        ? 'Havoc Titan + Іонний лазер X-90'
+                        : 'Havoc Titan + X-90 Ion Laser'}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {RIVAL_DOSSIERS.map((rawRival) => {
+                    const rival = getRivalInfo(rawRival.name, lang);
+                    const isBoss = divInfo.bossName === rival.name;
+                    return (
+                      <div
+                        key={rival.name}
+                        className={`p-3.5 cyber-chamfer-sm border ${
+                          isBoss
+                            ? 'bg-rose-950/35 border-rose-500/60'
+                            : 'bg-slate-900/80 border-white/12'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-display text-base font-bold text-white uppercase">
+                              {rival.name}
+                            </span>
+                            {isBoss && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-rose-600 text-[9px] font-mono-tabular font-extrabold text-white uppercase">
+                                <Skull className="w-3 h-3" />
+                                {t.sectorAce}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] font-mono-tabular text-amber-300 font-bold">
+                            {rival.vehicleName}
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-slate-300 leading-snug mb-2">{rival.bio}</p>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tabular text-slate-400 pt-1.5 border-t border-white/10">
+                          <span className="text-cyan-300">{t.gunPrefix}: {rival.frontWeapon}</span>
+                          <span className="text-rose-300">{t.trapPrefix}: {rival.rearWeapon}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="mt-4 pt-3 border-t border-white/10 text-[11px] font-mono-tabular text-slate-400 flex items-center justify-between">

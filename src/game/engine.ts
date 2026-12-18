@@ -143,6 +143,9 @@ interface RacerState {
   aiSkill: number;
   aiShortcutId: string | null;
   aiShortcutTimer: number;
+  aiStuckTimer: number;
+  aiMistakeTimer: number;
+  aiRepulsorHits: number;
   onShortcut: boolean;
   abyssFallTriggered: boolean;
 }
@@ -382,6 +385,8 @@ export class RockRacingEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
   private textures: ProceduralTextures;
   private isSoftwareGl: boolean;
 
@@ -528,11 +533,12 @@ export class RockRacingEngine {
     pmrem.dispose();
 
     // Elevated wide isometric chase camera showing multi-tier track & distant horizon skybox
-    this.camera = new THREE.PerspectiveCamera(34, w / h, 0.5, 1200);
+    this.camera = new THREE.PerspectiveCamera(34, w / h, 0.5, 3400);
     this.camera.position.set(44, 48, -110);
 
     const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x262936, 0.9);
     this.scene.add(hemi);
+    this.hemiLight = hemi;
 
     const sun = new THREE.DirectionalLight(0xffe7c7, 1.92);
     sun.position.set(55, 85, 45);
@@ -555,6 +561,7 @@ export class RockRacingEngine {
     const rim = new THREE.DirectionalLight(0x60a5fa, 0.55);
     rim.position.set(-60, 32, -60);
     this.scene.add(rim);
+    this.rimLight = rim;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(maxAniso);
@@ -1097,6 +1104,36 @@ export class RockRacingEngine {
     this.planet = planet;
     this.scene.background = new THREE.Color(planet.skyHex);
     this.scene.fog = new THREE.FogExp2(planet.skyHex, planet.fogDensity);
+
+    // Dynamic lighting mood per time-of-day & weather
+    const tod = planet.timeOfDay ?? 'day';
+    const wx = planet.weather ?? 'clear';
+    if (tod === 'night') {
+      this.hemiLight.color.setHex(planet.envBiome === 'snow' ? 0x60a5fa : 0x475569);
+      this.hemiLight.groundColor.setHex(0x0b0f1a);
+      this.hemiLight.intensity = wx === 'fog' ? 0.52 : 0.44;
+      this.sunLight.color.setHex(planet.envBiome === 'snow' ? 0x93c5fd : 0xc7d2fe);
+      this.sunLight.intensity = 0.52;
+      this.rimLight.color.setHex(planet.accentHex);
+      this.rimLight.intensity = 0.72;
+    } else if (tod === 'dusk') {
+      this.hemiLight.color.setHex(wx === 'sandstorm' ? 0xf59e0b : 0xa5b4fc);
+      this.hemiLight.groundColor.setHex(0x1f1924);
+      this.hemiLight.intensity = 0.72;
+      this.sunLight.color.setHex(wx === 'sandstorm' ? 0xfb923c : 0xfed7aa);
+      this.sunLight.intensity = 1.38;
+      this.rimLight.color.setHex(0x38bdf8);
+      this.rimLight.intensity = 0.62;
+    } else {
+      this.hemiLight.color.setHex(planet.envBiome === 'snow' ? 0xe0f2fe : 0xcbd5e1);
+      this.hemiLight.groundColor.setHex(planet.envBiome === 'desert' ? 0x5c3d1f : 0x262936);
+      this.hemiLight.intensity = wx === 'blizzard' ? 0.85 : 0.92;
+      this.sunLight.color.setHex(planet.envBiome === 'desert' ? 0xfff0c2 : 0xffe7c7);
+      this.sunLight.intensity = wx === 'blizzard' ? 1.55 : 1.92;
+      this.rimLight.color.setHex(0x60a5fa);
+      this.rimLight.intensity = 0.55;
+    }
+
     this.track = new RaceTrack(planet, this.textures);
     this.scene.add(this.track.group);
     this.collapsingTrack = new CollapsingTrackManager(this.track.collapsingSpecs, this.textures);
@@ -1180,6 +1217,21 @@ export class RockRacingEngine {
     const rearSpec = REAR_WEAPONS.find((w) => w.id === this.saveState.selectedRearWeapon) ?? REAR_WEAPONS[0];
     const upg = this.saveState.upgrades;
 
+    const isLowVis =
+      this.planet.timeOfDay === 'night' ||
+      this.planet.timeOfDay === 'dusk' ||
+      this.planet.weather === 'fog' ||
+      this.planet.weather === 'sandstorm';
+
+    const worldSkillBonus =
+      this.planet.worldId === 'luna_ix'
+        ? 0.06
+        : this.planet.worldId === 'ares_iv'
+        ? 0.1
+        : 0;
+    const stageOrder = this.planet.isBossDuel ? 19 : (this.planet.order ?? 1);
+    const stageSkillBase = 0.89 + worldSkillBonus + Math.min(0.14, (stageOrder - 1) * 0.0085);
+
     const rivalConfigs: Array<{
       name: string;
       carId: CarId;
@@ -1189,16 +1241,32 @@ export class RockRacingEngine {
       lat: number;
       fw: FrontWeaponId;
       rw: RearWeaponId;
-    }> = [
-      { name: 'Rip', carId: 'marauder', paintIdx: 1, skill: 0.96, tOffset: 0.992, lat: -3.6, fw: 'missile', rw: 'oil' },
-      { name: 'Shredder', carId: 'battle_trak', paintIdx: 3, skill: 0.93, tOffset: 0.986, lat: 3.6, fw: 'scatter', rw: 'cluster' },
-      { name: 'Viper', carId: 'air_blade', paintIdx: 2, skill: 1.0, tOffset: 0.98, lat: -3.6, fw: 'laser', rw: 'repulsor' },
-    ];
+      isBoss?: boolean;
+    }> = this.planet.isBossDuel
+      ? [
+          {
+            name: this.planet.bossName ?? 'KRONOS REX',
+            carId: this.planet.bossCarId ?? 'havoc_titan',
+            paintIdx: Math.max(0, PAINT_OPTIONS.findIndex((p) => p.id === (this.planet.bossPaintId ?? 'gold'))),
+            skill: 1.1,
+            tOffset: 0.986,
+            lat: -3.4,
+            fw: 'laser',
+            rw: 'cluster',
+            isBoss: true,
+          },
+        ]
+      : [
+          { name: 'Rip', carId: 'marauder', paintIdx: 1, skill: stageSkillBase + 0.01, tOffset: 0.992, lat: -3.6, fw: 'missile', rw: 'oil' },
+          { name: 'Shredder', carId: 'battle_trak', paintIdx: 3, skill: stageSkillBase - 0.02, tOffset: 0.986, lat: 3.6, fw: 'scatter', rw: 'cluster' },
+          { name: 'Viper', carId: 'air_blade', paintIdx: 2, skill: stageSkillBase + 0.04, tOffset: 0.98, lat: -3.6, fw: 'laser', rw: 'repulsor' },
+        ];
 
     const pT = 0.974;
     const pSample = this.track.getSampleAtT(pT);
     const pLat = 3.6;
     const pRig = buildCombatCar(playerSpec.id, playerPaint, this.textures, this.isSoftwareGl, false, true);
+    pRig.setHeadlightMode?.(isLowVis);
     const pHeading = Math.atan2(pSample.tx, pSample.tz);
     const pGroundY = pSample.y + Math.sin(pSample.bankAngle) * pLat + playerSpec.hoverHeight;
     pRig.root.position.set(pSample.x + pSample.nx * pLat, pGroundY, pSample.z + pSample.nz * pLat);
@@ -1282,6 +1350,9 @@ export class RockRacingEngine {
       aiSkill: 1,
       aiShortcutId: null,
       aiShortcutTimer: 0,
+      aiStuckTimer: 0,
+      aiMistakeTimer: 0,
+      aiRepulsorHits: 0,
       onShortcut: false,
       abyssFallTriggered: false,
     });
@@ -1291,7 +1362,9 @@ export class RockRacingEngine {
     rivalConfigs.forEach((rc, idx) => {
       const spec = CAR_CATALOG.find((c) => c.id === rc.carId) ?? CAR_CATALOG[1];
       const paint = PAINT_OPTIONS[rc.paintIdx % PAINT_OPTIONS.length];
-      const rig = buildCombatCar(spec.id, paint, this.textures, this.isSoftwareGl, true);
+      const rig = buildCombatCar(spec.id, paint, this.textures, this.isSoftwareGl, true, Boolean(rc.isBoss));
+      rig.setHeadlightMode?.(isLowVis);
+      if (rc.isBoss) rig.setNemesis(true);
       const s = this.track.getSampleAtT(rc.tOffset);
       const heading = Math.atan2(s.tx, s.tz);
       const gy = s.y + Math.sin(s.bankAngle) * rc.lat + spec.hoverHeight;
@@ -1299,6 +1372,8 @@ export class RockRacingEngine {
       rig.root.rotation.y = heading;
       rig.updateHpBar(1);
       this.scene.add(rig.root);
+
+      const rivalMaxHp = rc.isBoss ? Math.round(spec.maxHp * 1.45) : spec.maxHp;
 
       this.racers.push({
         id: `rival_${idx}`,
@@ -1330,9 +1405,9 @@ export class RockRacingEngine {
         skidCooldown: 0,
         steerAngle: 0,
         wheelSpin: 0,
-        hp: spec.maxHp,
-        maxHp: spec.maxHp,
-        nitro: 85,
+        hp: rivalMaxHp,
+        maxHp: rivalMaxHp,
+        nitro: rc.isBoss ? 100 : 85,
         nitroEngaged: false,
         wasBoostHeld: false,
         isBoostingNow: false,
@@ -1373,6 +1448,9 @@ export class RockRacingEngine {
         aiSkill: rc.skill,
         aiShortcutId: null,
         aiShortcutTimer: 1.5 + idx * 0.6,
+        aiStuckTimer: 0,
+        aiMistakeTimer: 2.5 + idx * 1.4,
+        aiRepulsorHits: 0,
         onShortcut: false,
         abyssFallTriggered: false,
       });
@@ -2125,9 +2203,19 @@ export class RockRacingEngine {
         : r.spec.accelForce * r.aiSkill * rubberFactor) *
       empPenalty *
       spikeSpeedMult;
+    const rawStageOrder = this.planet.isBossDuel ? 19 : (this.planet.order ?? 1);
+    const stageOrder =
+      this.planet.worldId === 'luna_ix' || this.planet.worldId === 'ares_iv'
+        ? rawStageOrder + 7
+        : rawStageOrder;
+    const isBossRacer = Boolean(this.planet.isBossDuel && !r.isPlayer);
+    const aiCompetence = isBossRacer
+      ? 1.0
+      : THREE.MathUtils.clamp((stageOrder - 1) / 13, 0, 1);
+
     const turnRate = r.isPlayer
       ? r.spec.turnRate + (upg.tires - 1) * 0.16
-      : r.spec.turnRate;
+      : r.spec.turnRate * (isBossRacer ? 1.26 : 0.94 + aiCompetence * 0.2);
 
     // Recharge Jump-Jets & EMP Electro-Wave
     const jumpRegen = r.isPlayer ? 36 + (upg.nitro - 1) * 8 : 30;
@@ -2246,13 +2334,78 @@ export class RockRacingEngine {
             tz = scSample.z;
           }
         } else {
-          const lookAheadT = (proj.t + 0.025) % 1;
+          const trackLenScale = THREE.MathUtils.clamp(1650 / Math.max(1, this.track.totalLength), 0.42, 1.0);
+          const lookAhead =
+            (isBossRacer ? 0.022 : THREE.MathUtils.lerp(0.032, 0.023, aiCompetence)) * trackLenScale;
+          const lookAheadT = (proj.t + lookAhead) % 1;
           const targetSample = this.track.getSampleAtT(lookAheadT);
+          const wallSafeMargin = isBossRacer ? 4.4 : THREE.MathUtils.lerp(2.2, 3.6, aiCompetence);
           let targetLat = THREE.MathUtils.clamp(
             r.isPlayer ? 0 : r.laneOffset,
-            -targetSample.halfWidth + 2.4,
-            targetSample.halfWidth - 2.4,
+            -targetSample.halfWidth + wallSafeMargin,
+            targetSample.halfWidth - wallSafeMargin,
           );
+
+          // Pull sharply back toward center when drifting too close to outer walls (Boss & late AI never hug walls)
+          const edgeLimit = targetSample.halfWidth - (isBossRacer ? 4.2 : 3.4);
+          if (Math.abs(proj.lateral) > edgeLimit && (isBossRacer || aiCompetence >= 0.45)) {
+            targetLat = THREE.MathUtils.lerp(targetLat, 0, isBossRacer ? 0.85 : 0.6);
+          }
+
+          // Rookie human-like mistakes ONLY on early stages (never on Boss or late-stage rivals!)
+          if (!r.isPlayer && !isBossRacer && aiCompetence < 0.45) {
+            r.aiMistakeTimer -= dt;
+            if (r.aiMistakeTimer <= -1.2) {
+              r.aiMistakeTimer = 4.2 + Math.random() * 5.2;
+            }
+            if (r.aiMistakeTimer < 0) {
+              const wobbleDir = Math.sin(this.elapsed * 1.4 + r.laneOffset) >= 0 ? 1 : -1;
+              const wobbleAmt = (1 - aiCompetence / 0.45) * (targetSample.halfWidth * 0.58);
+              targetLat = THREE.MathUtils.clamp(
+                targetLat + wobbleDir * wobbleAmt,
+                -targetSample.halfWidth + 1.6,
+                targetSample.halfWidth - 1.6,
+              );
+            }
+          }
+
+          // Proactively steer around backward repulsor arrow strips:
+          // - Boss: always avoids them cleanly with wide margin (a priori never targets them)
+          // - Mid/late non-boss rivals after first 7 maps: avoid them, strictly after 2 hits
+          const shouldAvoidRepulsors =
+            !r.isPlayer && (isBossRacer || stageOrder > 7);
+          if (shouldAvoidRepulsors) {
+            const lookDist = isBossRacer ? 66 : r.aiRepulsorHits >= 2 ? 60 : 44;
+            let nearestAheadDist = Infinity;
+            let avoidSafeLat: number | null = null;
+            for (let ri = 0; ri < this.track.repulsorStrips.length; ri++) {
+              const rs = this.track.repulsorStrips[ri];
+              if (Math.abs(rs.y - r.y) > 5.5) continue;
+              const dx = rs.x - r.x;
+              const dz = rs.z - r.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist > lookDist || dist >= nearestAheadDist) continue;
+              const aheadDot = dx * proj.sample.tx + dz * proj.sample.tz;
+              if (aheadDot < -3.5) continue;
+
+              const rsProj = this.track.projectPoint(rs.x, rs.z);
+              const distT = (rsProj.t - proj.t + 1) % 1;
+              if (distT > 0.06 && distT < 0.994) continue;
+
+              const rsLat = rsProj.lateral;
+              const clearance = isBossRacer ? 5.8 : 4.8;
+              if (Math.abs(targetLat - rsLat) < clearance || Math.abs(proj.lateral - rsLat) < clearance) {
+                nearestAheadDist = dist;
+                const safeSign = rsLat >= 0 ? -1 : 1;
+                const maxBypass = Math.max(2.6, targetSample.halfWidth - 2.4);
+                avoidSafeLat = safeSign * Math.min(maxBypass, Math.max(clearance + 0.6, targetSample.halfWidth * 0.66));
+              }
+            }
+            if (avoidSafeLat !== null) {
+              targetLat = avoidSafeLat;
+              r.laneOffset = avoidSafeLat;
+            }
+          }
 
           // Avoid permanent road gaps & boost across full-width broken bridge jumps
           for (let gi = 0; gi < this.track.roadGaps.length; gi++) {
@@ -2297,28 +2450,64 @@ export class RockRacingEngine {
         }
       }
 
+      // Measure upcoming track curvature so smart AI & Boss brake cleanly into tight hairpins
+      const curTrackLenScale = THREE.MathUtils.clamp(1650 / Math.max(1, this.track.totalLength), 0.42, 1.0);
+      const curHeadingAtTrack = Math.atan2(proj.sample.tx, proj.sample.tz);
+      const farSample = this.track.getSampleAtT((proj.t + 0.042 * curTrackLenScale) % 1);
+      const farHeadingAtTrack = Math.atan2(farSample.tx, farSample.tz);
+      let upcomingCurvature = farHeadingAtTrack - curHeadingAtTrack;
+      while (upcomingCurvature > Math.PI) upcomingCurvature -= Math.PI * 2;
+      while (upcomingCurvature < -Math.PI) upcomingCurvature += Math.PI * 2;
+      const absCurvature = Math.abs(upcomingCurvature);
+
       const desiredHeading = Math.atan2(tx - r.x, tz - r.z);
       let diff = desiredHeading - r.heading;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      steerIn = THREE.MathUtils.clamp(diff * (isAlliedChopperAutopilot ? 2.8 : 2.4), -1, 1);
-      accelIn = isAlliedChopperAutopilot
-        ? Math.abs(diff) > 1.05
-          ? 0.84
-          : 1.0
-        : Math.abs(diff) > 0.85
-        ? 0.6
-        : 1.0;
 
-      // Aggressive Nitro usage on straights, jumps, or when catching up
+      const steerGain = isAlliedChopperAutopilot
+        ? 2.8
+        : isBossRacer
+        ? 3.35
+        : THREE.MathUtils.lerp(2.05, 2.95, aiCompetence);
+      steerIn = THREE.MathUtils.clamp(diff * steerGain, -1, 1);
+
+      const absDiff = Math.abs(diff);
+      if (isAlliedChopperAutopilot) {
+        accelIn = absDiff > 1.05 ? 0.84 : 1.0;
+      } else if (isBossRacer || aiCompetence >= 0.45) {
+        const turnSeverity = Math.max(absDiff, absCurvature * (isBossRacer ? 0.78 : 0.62));
+        const safeCornerSpeed = turnSeverity > 0.9 ? 22 : turnSeverity > 0.58 ? 33 : turnSeverity > 0.34 ? 44 : 999;
+        const speedNow = Math.hypot(r.vx, r.vz);
+        if (absDiff > 1.15) {
+          accelIn = speedNow > 16 ? -0.45 : 0.42;
+        } else if (speedNow > safeCornerSpeed + (isBossRacer ? 2 : 5)) {
+          accelIn = -0.35;
+        } else if (turnSeverity > 0.62) {
+          accelIn = 0.56;
+        } else if (turnSeverity > 0.38) {
+          accelIn = 0.82;
+        } else {
+          accelIn = 1.0;
+        }
+      } else {
+        // Early-stage rookies overshoot hairpins occasionally instead of perfect braking
+        accelIn = absDiff > 1.05 ? 0.68 : 1.0;
+      }
+
+      // Aggressive Nitro usage on straights, jumps, or when catching up (never into tight hairpins for smart AI)
       const behindPlayer = player ? r.totalProgress < player.totalProgress - 0.03 : false;
+      const straightEnoughForBoost =
+        absDiff < (isBossRacer ? 0.16 : 0.2) && (!isBossRacer || absCurvature < 0.28);
       boostHeld =
         (forceJumpBoost && r.nitro > 12 && r.empSlowTimer <= 0) ||
         (r.nitro > 35 &&
           r.empSlowTimer <= 0 &&
-          Math.abs(diff) < 0.2 &&
+          straightEnoughForBoost &&
           (r.isPlayer
             ? !isAlliedChopperAutopilot && Math.random() < 0.16
+            : isBossRacer
+            ? behindPlayer || Math.random() < 0.22
             : behindPlayer
             ? Math.random() < 0.14
             : Math.random() < 0.045));
@@ -2326,42 +2515,46 @@ export class RockRacingEngine {
       if (!r.isPlayer) {
         r.aiFireCooldown -= dt;
         if (r.aiFireCooldown <= 0 && r.rockets > 0) {
-        r.aiFireCooldown = 3.2 + Math.random() * 2.8;
-        const fx = Math.sin(r.heading);
-        const fz = Math.cos(r.heading);
-        const hasTarget = this.racers.some((other) => {
-          if (other.id === r.id || other.respawnTimer > 0) return false;
-          const dx = other.x - r.x;
-          const dz = other.z - r.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist > 48 || dist < 5) return false;
-          return (dx * fx + dz * fz) / dist > 0.84;
-        });
-        if (hasTarget) {
-          r.rockets -= 1;
-          this.fireFrontWeapon(r);
+          r.aiFireCooldown = isBossRacer
+            ? 1.85 + Math.random() * 1.2
+            : THREE.MathUtils.lerp(4.8, 2.7, aiCompetence) + Math.random() * 2.2;
+          const fx = Math.sin(r.heading);
+          const fz = Math.cos(r.heading);
+          const hasTarget = this.racers.some((other) => {
+            if (other.id === r.id || other.respawnTimer > 0) return false;
+            const dx = other.x - r.x;
+            const dz = other.z - r.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > (isBossRacer ? 62 : 48) || dist < 5) return false;
+            return (dx * fx + dz * fz) / dist > (isBossRacer ? 0.78 : 0.84);
+          });
+          if (hasTarget) {
+            r.rockets -= 1;
+            this.fireFrontWeapon(r);
+          }
         }
-      }
 
-      // Drop rear traps smartly when someone is tailgating behind!
-      r.aiMineCooldown -= dt;
-      if (r.aiMineCooldown <= 0 && r.mines > 0) {
-        const fx = Math.sin(r.heading);
-        const fz = Math.cos(r.heading);
-        const hasTailgater = this.racers.some((other) => {
-          if (other.id === r.id || other.respawnTimer > 0) return false;
-          const dx = other.x - r.x;
-          const dz = other.z - r.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist > 20 || dist < 3) return false;
-          return (dx * fx + dz * fz) / dist < -0.65;
-        });
+        // Drop rear traps smartly when someone is tailgating behind!
+        r.aiMineCooldown -= dt;
+        if (r.aiMineCooldown <= 0 && r.mines > 0) {
+          const fx = Math.sin(r.heading);
+          const fz = Math.cos(r.heading);
+          const hasTailgater = this.racers.some((other) => {
+            if (other.id === r.id || other.respawnTimer > 0) return false;
+            const dx = other.x - r.x;
+            const dz = other.z - r.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 22 || dist < 3) return false;
+            return (dx * fx + dz * fz) / dist < -0.62;
+          });
           if (hasTailgater) {
-            r.aiMineCooldown = (r.rearWeapon === 'cluster' ? 8.5 : 5.5) + Math.random() * 4.0;
+            r.aiMineCooldown = isBossRacer
+              ? 5.2 + Math.random() * 2.4
+              : (r.rearWeapon === 'cluster' ? 8.5 : 5.5) + Math.random() * 4.0;
             r.mines -= 1;
             this.dropRearTrap(r);
           } else {
-            r.aiMineCooldown = 1.4;
+            r.aiMineCooldown = isBossRacer ? 0.9 : 1.4;
           }
         }
       }
@@ -2667,6 +2860,39 @@ export class RockRacingEngine {
       } else {
         r.wrongWayTimer = Math.max(0, r.wrongWayTimer - dt * 2.0);
       }
+    } else if (!r.isPlayer && this.phase === 'playing' && this.finishCamTimer <= 0 && !r.finished && this.countdownTimer <= 0) {
+      // Stage-scaled AI wrong-way & wall-stuck recovery:
+      // Early-stage rivals recover slowly (can scrape walls or turn backwards briefly);
+      // Final Boss recovers almost instantly and never gets stuck slamming walls!
+      const aiWrongWay = flowDot < -0.25 && speed > 2.0;
+      const aiStuck = speed < 4.5 && !r.airborne;
+      const wrongWayLimit = isBossRacer ? 0.65 : aiCompetence >= 0.5 ? 1.4 : 3.8;
+      const stuckLimit = isBossRacer ? 0.85 : aiCompetence >= 0.5 ? 1.8 : 4.2;
+
+      r.wrongWayTimer = aiWrongWay ? r.wrongWayTimer + dt : Math.max(0, r.wrongWayTimer - dt * 2.5);
+      r.aiStuckTimer = aiStuck ? r.aiStuckTimer + dt : Math.max(0, r.aiStuckTimer - dt * 2.5);
+
+      if (r.wrongWayTimer >= wrongWayLimit || r.aiStuckTimer >= stuckLimit) {
+        r.wrongWayTimer = 0;
+        r.aiStuckTimer = 0;
+        r.spinTimer = 0;
+        r.repulseTimer = 0;
+        const safeSample = this.track.getSampleAtT((proj.t + 0.008) % 1);
+        const recLat = THREE.MathUtils.clamp(
+          r.laneOffset * 0.4,
+          -safeSample.halfWidth * 0.35,
+          safeSample.halfWidth * 0.35,
+        );
+        const recSpeed = isBossRacer ? 26 : 18;
+        r.x = safeSample.x + safeSample.nx * recLat;
+        r.z = safeSample.z + safeSample.nz * recLat;
+        r.y = safeSample.y + Math.sin(safeSample.bankAngle) * recLat + r.spec.hoverHeight + 0.1;
+        r.heading = Math.atan2(safeSample.tx, safeSample.tz);
+        r.vx = safeSample.tx * recSpeed;
+        r.vz = safeSample.tz * recSpeed;
+        r.vy = 0;
+        this.spawnSparks(r.x, r.y + 0.6, r.z, 0, 0, 8, 0.7);
+      }
     }
 
     // Exact banked road height beneath car + Road Gap / Collapsing Deck detection
@@ -2828,14 +3054,60 @@ export class RockRacingEngine {
     }
 
     // Repulsor Knockback Strips (knocks careless cars back several meters; bypassed during allied cutscene autopilot)
+    // Hard AI caps under the hood:
+    // - Boss: a priori avoids arrows; if somehow forced onto one, max 1 knockback per race, then escapes cleanly forever
+    // - Mid/late rivals after first 7 maps (stageOrder > 7): max 2 knockbacks per race, then escape cleanly forever
+    // - Early rivals (stageOrder <= 7): unrestricted
     if (!r.airborne && r.repulseTimer <= 0 && r.shieldTimer <= 0 && !isAlliedChopperAutopilot) {
+      const maxAllowedRepulsorHits = r.isPlayer
+        ? Infinity
+        : isBossRacer
+        ? 1
+        : stageOrder > 7
+        ? 2
+        : Infinity;
+
       for (let i = 0; i < this.track.repulsorStrips.length; i++) {
         const rs = this.track.repulsorStrips[i];
         if (Math.hypot(r.x - rs.x, r.z - rs.z) < 3.6 && Math.abs(r.y - rs.y) < 3.2) {
-          r.repulseTimer = 0.55;
-          r.vx = -rs.tx * 36;
-          r.vz = -rs.tz * 36;
-          r.vy = 6.2;
+          const rsLat = (rs.x - proj.sample.x) * proj.sample.nx + (rs.z - proj.sample.z) * proj.sample.nz;
+          const escapeSign = rsLat >= 0 ? -1 : 1;
+          const safeEscapeLat = escapeSign * Math.min(Math.max(2.6, proj.sample.halfWidth - 2.6), proj.sample.halfWidth * 0.66);
+
+          if (!r.isPlayer && r.aiRepulsorHits >= maxAllowedRepulsorHits) {
+            // Hit cap already reached — cleanly bypass & slide around the strip forward
+            r.laneOffset = safeEscapeLat;
+            r.x += proj.sample.nx * escapeSign * 0.45;
+            r.z += proj.sample.nz * escapeSign * 0.45;
+            const passSpeed = Math.max(speed, isBossRacer ? 26 : 20);
+            r.vx = proj.sample.tx * passSpeed;
+            r.vz = proj.sample.tz * passSpeed;
+            break;
+          }
+
+          if (!r.isPlayer) {
+            r.aiRepulsorHits += 1;
+            if (isBossRacer || stageOrder > 7) {
+              r.laneOffset = safeEscapeLat;
+            }
+          }
+
+          if (isBossRacer) {
+            r.repulseTimer = 0.34;
+            r.vx = -rs.tx * 20 + proj.sample.nx * escapeSign * 14;
+            r.vz = -rs.tz * 20 + proj.sample.nz * escapeSign * 14;
+            r.vy = 4.0;
+          } else if (!r.isPlayer && stageOrder > 7) {
+            r.repulseTimer = 0.42;
+            r.vx = -rs.tx * 26 + proj.sample.nx * escapeSign * 12;
+            r.vz = -rs.tz * 26 + proj.sample.nz * escapeSign * 12;
+            r.vy = 4.8;
+          } else {
+            r.repulseTimer = 0.55;
+            r.vx = -rs.tx * 36;
+            r.vz = -rs.tz * 36;
+            r.vy = 6.2;
+          }
           r.airborne = true;
           if (r.isPlayer) {
             soundEngine.playRepulsor();
@@ -6347,6 +6619,11 @@ export class RockRacingEngine {
       phase: this.phase,
       planetId: this.planet.id,
       planetName: this.planet.name,
+      isBossDuel: this.planet.isBossDuel,
+      bossName: this.planet.bossName,
+      envBiome: this.planet.envBiome,
+      timeOfDay: this.planet.timeOfDay,
+      weather: this.planet.weather,
       place,
       totalRacers: this.racers.length,
       lap: Math.min(this.planet.laps, Math.max(1, player.lap)),

@@ -343,9 +343,16 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2 text-[10px] sm:text-xs text-slate-300 mt-1.5 pt-1.5 lg:mt-2 lg:pt-2 border-t border-white/10">
-            <span className="font-display font-bold uppercase tracking-wide text-slate-200 truncate max-w-[92px] sm:max-w-[130px] lg:max-w-none">
-              {hud.planetName}
-            </span>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-display font-bold uppercase tracking-wide text-slate-200 truncate max-w-[92px] sm:max-w-[130px] lg:max-w-none">
+                {hud.planetName}
+              </span>
+              {hud.isBossDuel && (
+                <span className="px-1 py-0.5 bg-rose-600/90 text-[8px] sm:text-[9px] font-mono-tabular font-extrabold text-white shrink-0">
+                  BOSS 1v1
+                </span>
+              )}
+            </div>
             <span className="font-mono-tabular text-emerald-400 font-bold text-xs sm:text-sm shrink-0">
               ${hud.cash.toLocaleString()}
             </span>

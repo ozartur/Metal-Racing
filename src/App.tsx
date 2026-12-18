@@ -62,7 +62,7 @@ const DEFAULT_SAVE: SaveState = {
   selectedCar: 'dirt_devil',
   unlockedCars: ['dirt_devil', ...SPECIAL_CAR_IDS],
   selectedPlanet: 'chem_vi',
-  unlockedPlanets: ['chem_vi', 'drakonis', 'luna_crater'],
+  unlockedPlanets: ['chem_vi', 'drakonis', 'luna_crater', 'new_mojave'],
   selectedPaint: 'crimson',
   unlockedPaints: ['crimson'],
   selectedFrontWeapon: 'plasma',
@@ -82,12 +82,58 @@ const DEFAULT_SAVE: SaveState = {
   planetProgress: {
     chem_vi: { wins: 0, bestPlace: null, races: 0 },
     drakonis: { wins: 0, bestPlace: null, races: 0 },
-    luna_crater: { wins: 0, bestPlace: null, races: 0 },
-    new_mojave: { wins: 0, bestPlace: null, races: 0 },
     rust_gorge: { wins: 0, bestPlace: null, races: 0 },
     cryo_spire: { wins: 0, bestPlace: null, races: 0 },
+    canyon_monolith: { wins: 0, bestPlace: null, races: 0 },
+    pine_hollow: { wins: 0, bestPlace: null, races: 0 },
+    mist_timberline: { wins: 0, bestPlace: null, races: 0 },
+    saguaro_dunes: { wins: 0, bestPlace: null, races: 0 },
+    red_dust_storm: { wins: 0, bestPlace: null, races: 0 },
+    frost_pines: { wins: 0, bestPlace: null, races: 0 },
+    neon_metropolis: { wins: 0, bestPlace: null, races: 0 },
+    fog_downtown: { wins: 0, bestPlace: null, races: 0 },
+    midnight_glacier: { wins: 0, bestPlace: null, races: 0 },
+    black_ridge_night: { wins: 0, bestPlace: null, races: 0 },
+    terra_apex_boss: { wins: 0, bestPlace: null, races: 0 },
+    luna_crater: { wins: 0, bestPlace: null, races: 0 },
+    mare_tranquil: { wins: 0, bestPlace: null, races: 0 },
+    helios_ring: { wins: 0, bestPlace: null, races: 0 },
+    he3_refinery: { wins: 0, bestPlace: null, races: 0 },
+    shackleton_ice: { wins: 0, bestPlace: null, races: 0 },
+    tycho_basalt: { wins: 0, bestPlace: null, races: 0 },
+    deep_relay: { wins: 0, bestPlace: null, races: 0 },
+    apollo_dock: { wins: 0, bestPlace: null, races: 0 },
+    mare_tranquil_rev: { wins: 0, bestPlace: null, races: 0 },
+    cryo_rift: { wins: 0, bestPlace: null, races: 0 },
+    kepler_domes: { wins: 0, bestPlace: null, races: 0 },
+    helios_ring_rev: { wins: 0, bestPlace: null, races: 0 },
+    selene_spire: { wins: 0, bestPlace: null, races: 0 },
+    he3_refinery_rev: { wins: 0, bestPlace: null, races: 0 },
+    tycho_basalt_rev: { wins: 0, bestPlace: null, races: 0 },
+    gantry_orbit: { wins: 0, bestPlace: null, races: 0 },
+    kepler_domes_rev: { wins: 0, bestPlace: null, races: 0 },
+    deep_relay_rev: { wins: 0, bestPlace: null, races: 0 },
+    luna_citadel_boss: { wins: 0, bestPlace: null, races: 0 },
+    new_mojave: { wins: 0, bestPlace: null, races: 0 },
+    olympus_domes: { wins: 0, bestPlace: null, races: 0 },
+    marineris_rift: { wins: 0, bestPlace: null, races: 0 },
+    iron_foundry: { wins: 0, bestPlace: null, races: 0 },
+    elevator_ring: { wins: 0, bestPlace: null, races: 0 },
     obsidian_core: { wins: 0, bestPlace: null, races: 0 },
+    phobos_plains: { wins: 0, bestPlace: null, races: 0 },
+    tharsis_frost: { wins: 0, bestPlace: null, races: 0 },
+    olympus_domes_rev: { wins: 0, bestPlace: null, races: 0 },
+    marineris_rift_rev: { wins: 0, bestPlace: null, races: 0 },
+    emerald_corridor: { wins: 0, bestPlace: null, races: 0 },
+    caldera_foundry: { wins: 0, bestPlace: null, races: 0 },
+    iron_foundry_rev: { wins: 0, bestPlace: null, races: 0 },
+    phobos_plains_rev: { wins: 0, bestPlace: null, races: 0 },
+    tharsis_frost_rev: { wins: 0, bestPlace: null, races: 0 },
+    ares_olympus_boss: { wins: 0, bestPlace: null, races: 0 },
   },
+  defeatedBosses: [],
+  bestTimes: {},
+  claimedRewards: [],
   language: 'en',
 };
 
@@ -99,9 +145,9 @@ function loadSaveState(): SaveState {
     const rawUnlockedPlanets: PlanetId[] =
       Array.isArray(parsed.unlockedPlanets) && parsed.unlockedPlanets.length > 0
         ? parsed.unlockedPlanets
-        : ['chem_vi', 'drakonis', 'luna_crater'];
+        : ['chem_vi', 'drakonis', 'luna_crater', 'new_mojave'];
     const mergedUnlockedPlanets = Array.from(
-      new Set<PlanetId>([...rawUnlockedPlanets, 'luna_crater']),
+      new Set<PlanetId>([...rawUnlockedPlanets, 'luna_crater', 'new_mojave']),
     );
     const rawUnlockedCars: CarId[] =
       Array.isArray(parsed.unlockedCars) && parsed.unlockedCars.length > 0
@@ -121,6 +167,9 @@ function loadSaveState(): SaveState {
         ...DEFAULT_SAVE.planetProgress,
         ...(parsed.planetProgress ?? {}),
       },
+      defeatedBosses: Array.isArray(parsed.defeatedBosses) ? parsed.defeatedBosses : [],
+      bestTimes: parsed.bestTimes && typeof parsed.bestTimes === 'object' ? parsed.bestTimes : {},
+      claimedRewards: Array.isArray(parsed.claimedRewards) ? parsed.claimedRewards : [],
       unlockedCars: mergedUnlockedCars,
       unlockedPlanets: mergedUnlockedPlanets,
       unlockedPaints:
@@ -156,6 +205,7 @@ export default function App() {
 
   const [saveState, setSaveState] = useState<SaveState>(() => loadSaveState());
   const [screenStack, setScreenStack] = useState<ScreenId[]>(['title']);
+  const [activeCareerWorld, setActiveCareerWorld] = useState<'terra_prime' | 'luna_ix' | 'ares_iv'>('terra_prime');
   const [muted, setMuted] = useState(false);
   const [musicTrackIdx, setMusicTrackIdx] = useState(-1);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -163,6 +213,8 @@ export default function App() {
     contract: ContractId;
     passed: boolean;
     bonus: number;
+    unlockedNextPlanet?: PlanetId;
+    bossRewardText?: string;
   }>({ contract: 'none', passed: false, bonus: 0 });
 
   const activeScreen = screenStack[screenStack.length - 1] ?? 'title';
@@ -320,10 +372,45 @@ export default function App() {
         pushToast(toastT.contractCleared, `${cInfo.name} +$${bonus.toLocaleString()}`, 'emerald');
       }
 
+      const finishedCfg = PLANETS.find((p) => p.id === hud.planetId);
+      let unlockedNextPlanet: PlanetId | undefined;
+      let bossRewardText: string | undefined;
+
+      if (hud.place === 1 && finishedCfg) {
+        const sameWorldTracks = PLANETS.filter(
+          (p) => (p.worldId ?? 'terra_prime') === (finishedCfg.worldId ?? 'terra_prime'),
+        ).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+        const curIdx = sameWorldTracks.findIndex((p) => p.id === finishedCfg.id);
+        const nextTrack = curIdx >= 0 ? sameWorldTracks[curIdx + 1] : undefined;
+        if (nextTrack && !saveState.unlockedPlanets.includes(nextTrack.id)) {
+          unlockedNextPlanet = nextTrack.id;
+          const nextInfo = getPlanetInfo(nextTrack.id, saveState.language);
+          pushToast(
+            saveState.language === 'uk' ? 'НОВА ТРАСА ВІДКРИТА' : 'NEW TRACK UNLOCKED',
+            nextInfo.name,
+            'cyan',
+          );
+        }
+
+        if (finishedCfg.isBossDuel) {
+          bossRewardText =
+            saveState.language === 'uk'
+              ? 'Трофей Боса: Havoc Titan + Іонний лазер X-90'
+              : 'Boss Trophy: Havoc Titan + X-90 Ion Laser';
+          pushToast(
+            saveState.language === 'uk' ? 'БОСА ПЕРЕМОЖЕНО!' : 'BOSS DEFEATED!',
+            bossRewardText,
+            'amber',
+          );
+        }
+      }
+
       setLastSettlement({
         contract: contractId,
         passed,
         bonus,
+        unlockedNextPlanet,
+        bossRewardText,
       });
 
       setSaveState((prev) => {
@@ -334,11 +421,43 @@ export default function App() {
         };
         const nextBest =
           curProg.bestPlace === null ? hud.place : Math.min(curProg.bestPlace, hud.place);
+
+        const prevTime = prev.bestTimes?.[hud.planetId];
+        const nextBestTimes =
+          hud.raceElapsedSec > 5 && (prevTime === undefined || hud.raceElapsedSec < prevTime)
+            ? { ...(prev.bestTimes ?? {}), [hud.planetId]: Math.round(hud.raceElapsedSec * 10) / 10 }
+            : prev.bestTimes ?? {};
+
+        const nextUnlockedPlanets =
+          unlockedNextPlanet && !prev.unlockedPlanets.includes(unlockedNextPlanet)
+            ? [...prev.unlockedPlanets, unlockedNextPlanet]
+            : prev.unlockedPlanets;
+
+        let nextUnlockedCars = prev.unlockedCars;
+        let nextUnlockedFront = prev.unlockedFrontWeapons;
+        let nextDefeatedBosses = prev.defeatedBosses ?? [];
+        if (hud.place === 1 && finishedCfg?.isBossDuel) {
+          if (!nextDefeatedBosses.includes(finishedCfg.id)) {
+            nextDefeatedBosses = [...nextDefeatedBosses, finishedCfg.id];
+          }
+          if (finishedCfg.bossRewardCarId && !nextUnlockedCars.includes(finishedCfg.bossRewardCarId)) {
+            nextUnlockedCars = [...nextUnlockedCars, finishedCfg.bossRewardCarId];
+          }
+          if (finishedCfg.bossRewardWeaponId && !nextUnlockedFront.includes(finishedCfg.bossRewardWeaponId)) {
+            nextUnlockedFront = [...nextUnlockedFront, finishedCfg.bossRewardWeaponId];
+          }
+        }
+
         return {
           ...prev,
           cash: prev.cash + bonus,
           wins: prev.wins + (hud.place === 1 ? 1 : 0),
           contractsCompleted: prev.contractsCompleted + (passed ? 1 : 0),
+          unlockedPlanets: nextUnlockedPlanets,
+          unlockedCars: nextUnlockedCars,
+          unlockedFrontWeapons: nextUnlockedFront,
+          defeatedBosses: nextDefeatedBosses,
+          bestTimes: nextBestTimes,
           planetProgress: {
             ...prev.planetProgress,
             [hud.planetId]: {
@@ -351,7 +470,7 @@ export default function App() {
       });
     }
     prevPhaseRef.current = hud.phase;
-  }, [hud.phase, hud.place, hud.takedowns, hud.playerWrecks, hud.planetId, saveState.selectedContract, saveState.language, pushToast]);
+  }, [hud.phase, hud.place, hud.takedowns, hud.playerWrecks, hud.planetId, hud.raceElapsedSec, saveState.selectedContract, saveState.language, saveState.unlockedPlanets, pushToast]);
 
   const handleStartRace = useCallback(() => {
     soundEngine.unlock();
@@ -481,6 +600,56 @@ export default function App() {
       return updated;
     });
     pushToast(toastT.languageChanged, toastT.languageDetail, 'cyan');
+  };
+
+  const handleExportSave = () => {
+    try {
+      const blob = new Blob([JSON.stringify(saveState, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `metal-racing-save-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      pushToast(
+        saveState.language === 'uk' ? 'ФАЙЛ ЗБЕРЕЖЕНО' : 'SAVE EXPORTED',
+        saveState.language === 'uk' ? 'Резервну копію завантажено (.json)' : 'Backup file downloaded (.json)',
+        'emerald',
+      );
+    } catch {
+      // Ignore download errors
+    }
+  };
+
+  const handleImportSave = (rawJson: string) => {
+    try {
+      const parsed = JSON.parse(rawJson) as Partial<SaveState>;
+      const merged: SaveState = {
+        ...DEFAULT_SAVE,
+        ...parsed,
+        upgrades: { ...DEFAULT_SAVE.upgrades, ...(parsed.upgrades ?? {}) },
+        planetProgress: { ...DEFAULT_SAVE.planetProgress, ...(parsed.planetProgress ?? {}) },
+        defeatedBosses: Array.isArray(parsed.defeatedBosses) ? parsed.defeatedBosses : [],
+        bestTimes: parsed.bestTimes && typeof parsed.bestTimes === 'object' ? parsed.bestTimes : {},
+        unlockedCars: Array.from(new Set<CarId>([...(parsed.unlockedCars ?? ['dirt_devil']), ...SPECIAL_CAR_IDS])),
+        unlockedPlanets: Array.from(new Set<PlanetId>([...(parsed.unlockedPlanets ?? ['chem_vi', 'drakonis', 'luna_crater']), 'luna_crater'])),
+      };
+      setSaveState(merged);
+      engineRef.current?.syncSaveState(merged);
+      pushToast(
+        saveState.language === 'uk' ? 'ЗБЕРЕЖЕННЯ ВІДНОВЛЕНО' : 'SAVE RESTORED',
+        `${merged.pilotName} · $${merged.cash.toLocaleString()}`,
+        'emerald',
+      );
+    } catch {
+      pushToast(
+        saveState.language === 'uk' ? 'ПОМИЛКА ФАЙЛУ' : 'INVALID SAVE FILE',
+        saveState.language === 'uk' ? 'Невірний формат JSON' : 'Could not parse JSON backup',
+        'amber',
+      );
+    }
   };
 
   const handleSelectContract = (contractId: ContractId) => {
@@ -740,10 +909,15 @@ export default function App() {
           onOpenGarage={handleOpenGarage}
           onEnterWorldSectors={(worldId) => {
             if (worldId === 'luna_ix') {
+              setActiveCareerWorld('luna_ix');
               handleSelectOrBuyPlanet('luna_crater');
-            } else if (worldId === 'ares_iv' && saveState.unlockedPlanets.includes('new_mojave')) {
-              handleSelectOrBuyPlanet('new_mojave');
-            } else if (worldId === 'terra_prime') {
+            } else if (worldId === 'ares_iv') {
+              setActiveCareerWorld('ares_iv');
+              if (saveState.unlockedPlanets.includes('new_mojave')) {
+                handleSelectOrBuyPlanet('new_mojave');
+              }
+            } else {
+              setActiveCareerWorld('terra_prime');
               const cur = PLANETS.find((p) => p.id === saveState.selectedPlanet);
               if (!cur || cur.biomeTheme !== 'terra') {
                 handleSelectOrBuyPlanet('chem_vi');
@@ -754,10 +928,12 @@ export default function App() {
         />
       )}
 
-      {/* LEVEL 3: TERRA PRIME TRACK SECTORS & DIVISIONS */}
+      {/* LEVEL 3: TERRA PRIME (15 MAPS + BOSS), LUNA-IX & ARES IV SECTORS */}
       {activeScreen === 'career_map' && (
         <CareerMapScreen
           saveState={saveState}
+          activeWorld={activeCareerWorld}
+          onChangeWorld={(w) => setActiveCareerWorld(w)}
           onBack={handleGoBack}
           onOpenGarage={handleOpenGarage}
           onSelectPlanetForBriefing={(planetId) => {
@@ -791,6 +967,8 @@ export default function App() {
           onChangeLanguage={handleChangeLanguage}
           onToggleMute={handleToggleMute}
           onCycleMusic={handleCycleMusic}
+          onExportSave={handleExportSave}
+          onImportSave={handleImportSave}
           onBack={handleGoBack}
         />
       )}
@@ -855,6 +1033,7 @@ export default function App() {
           raceContract={lastSettlement.contract}
           contractPassed={lastSettlement.passed}
           contractBonus={lastSettlement.bonus}
+          bossRewardText={lastSettlement.bossRewardText}
           onNextRace={handleStartRace}
           onOpenGarage={handleOpenGarage}
           onOpenCareerMap={() => {

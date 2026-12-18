@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Crosshair,
+  Crown,
   Globe,
   Map,
   Play,
@@ -30,6 +31,7 @@ interface PostRaceCascadeProps {
   raceContract: ContractId;
   contractPassed: boolean;
   contractBonus: number;
+  bossRewardText?: string;
   onNextRace: () => void;
   onOpenGarage: () => void;
   onOpenCareerMap: () => void;
@@ -42,6 +44,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
   raceContract,
   contractPassed,
   contractBonus,
+  bossRewardText,
   onNextRace,
   onOpenGarage,
   onOpenCareerMap,
@@ -366,6 +369,18 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                   />
                 </div>
               </div>
+
+              {bossRewardText && (
+                <div className="p-4 cyber-chamfer-sm bg-gradient-to-r from-amber-500/20 via-rose-500/15 to-amber-500/20 border border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.28)] space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-mono-tabular font-extrabold uppercase tracking-wider text-amber-300">
+                    <Crown className="w-4 h-4 text-amber-300 shrink-0" />
+                    <span>{lang === 'uk' ? 'БОСА ПЕРЕМОЖЕНО — ТРОФЕЙ ОТРИМАНО' : 'BOSS DEFEATED — TROPHY CLAIMED'}</span>
+                  </div>
+                  <div className="text-sm font-display font-bold text-white uppercase">
+                    {bossRewardText}
+                  </div>
+                </div>
+              )}
 
               {(nextLockedCar || nextLockedPlanet) && (
                 <div className="p-4 cyber-chamfer-sm bg-cyan-500/10 border border-cyan-400/45 space-y-2">
