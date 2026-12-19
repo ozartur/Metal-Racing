@@ -6,6 +6,7 @@ import {
   Lock,
   Orbit,
   Radio,
+  Rocket,
   Thermometer,
   Trophy,
   Wind,
@@ -13,7 +14,15 @@ import {
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { getCareerWorldInfo, getLocale } from '../game/i18n';
-import { CAREER_WORLDS, CareerWorldId, PLANETS, SaveState } from '../game/types';
+import {
+  CAREER_WORLDS,
+  CareerWorldId,
+  getCareerWorldProgress,
+  getNextCareerWorld,
+  getPrevCareerWorld,
+  PLANETS,
+  SaveState,
+} from '../game/types';
 import { PlanetOrbit3D } from './PlanetOrbit3D';
 
 interface GalaxyPlanetsScreenProps {
@@ -21,6 +30,7 @@ interface GalaxyPlanetsScreenProps {
   onBack: () => void;
   onOpenGarage: () => void;
   onEnterWorldSectors: (worldId: CareerWorldId) => void;
+  onLaunchTransfer: (fromWorld: CareerWorldId, toWorld: CareerWorldId) => void;
 }
 
 export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
@@ -28,6 +38,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
   onBack,
   onOpenGarage,
   onEnterWorldSectors,
+  onLaunchTransfer,
 }) => {
   const [selectedWorldId, setSelectedWorldId] = useState<CareerWorldId>('terra_prime');
   const [mobilePanel, setMobilePanel] = useState<'route' | 'dossier'>('route');
@@ -35,16 +46,29 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
   const lang = saveState.language;
   const t = getLocale(lang).galaxyMap;
 
+  const launchedWorlds = saveState.launchedWorlds ?? ['terra_prime'];
+  const isWorldLaunched = (wId: CareerWorldId) =>
+    wId === 'terra_prime' || launchedWorlds.includes(wId);
+  const getWorldProgress = (wId: CareerWorldId) => getCareerWorldProgress(wId, saveState);
+
   const activeWorld = getCareerWorldInfo(selectedWorldId, lang);
+  const activeLaunched = isWorldLaunched(selectedWorldId);
+  const activeProg = getWorldProgress(selectedWorldId);
+  const prevWorldId = getPrevCareerWorld(selectedWorldId);
+  const prevProg = prevWorldId ? getWorldProgress(prevWorldId) : null;
+  const prevWorldInfo = prevWorldId ? getCareerWorldInfo(prevWorldId, lang) : null;
+  const nextWorldId = getNextCareerWorld(selectedWorldId);
+  const nextWorldInfo = nextWorldId ? getCareerWorldInfo(nextWorldId, lang) : null;
+  const canLaunchNextFromSelected = activeLaunched && !!nextWorldId && activeProg.complete;
+  const nextAlreadyLaunched = !!nextWorldId && isWorldLaunched(nextWorldId);
+  const canLaunchSelectedFromPrev =
+    !activeLaunched && !!prevWorldId && isWorldLaunched(prevWorldId) && !!prevProg?.complete;
+
   const totalGoldCount = Object.values(saveState.planetProgress).reduce(
     (sum, p) => sum + (p.wins > 0 ? 1 : 0),
     0,
   );
-  const worldGoldCount = PLANETS.filter((pl) => {
-    if (selectedWorldId === 'luna_ix') return pl.biomeTheme === 'luna';
-    if (selectedWorldId === 'ares_iv') return pl.biomeTheme === 'mars';
-    return pl.biomeTheme === 'terra';
-  }).reduce((sum, pl) => sum + ((saveState.planetProgress[pl.id]?.wins ?? 0) > 0 ? 1 : 0), 0);
+  const worldGoldCount = activeProg.won;
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-slate-950 tactical-scanlines animate-layer-in">
@@ -58,7 +82,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
           }}
         />
         <div className="w-full h-full lg:pl-[280px]">
-          <PlanetOrbit3D worldId={activeWorld.id} unlocked={activeWorld.unlocked} />
+          <PlanetOrbit3D worldId={activeWorld.id} unlocked={activeLaunched} />
         </div>
       </div>
 
@@ -159,13 +183,16 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
               {t.orbitalRoute}
             </span>
             <span className="font-mono-tabular text-[10px] text-cyan-300">
-              {CAREER_WORLDS.filter((w) => w.unlocked).length} / {CAREER_WORLDS.length}
+              {CAREER_WORLDS.filter((w) => isWorldLaunched(w.id)).length} / {CAREER_WORLDS.length}
             </span>
           </div>
 
           <div className="flex-1 overflow-y-auto tactical-scroll pr-1 space-y-2.5">
             {CAREER_WORLDS.map((rawWorld, index) => {
               const w = getCareerWorldInfo(rawWorld.id, lang);
+              const launched = isWorldLaunched(w.id);
+              const prevW = getPrevCareerWorld(w.id);
+              const readyToLaunch = !launched && !!prevW && isWorldLaunched(prevW) && getWorldProgress(prevW).complete;
               const selected = selectedWorldId === w.id;
               return (
                 <button
@@ -178,11 +205,15 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                   }}
                   className={`w-full text-left p-3.5 cyber-chamfer-sm border transition-all cursor-pointer relative ${
                     selected
-                      ? w.unlocked
+                      ? launched
                         ? 'bg-cyan-500/15 border-cyan-400 shadow-[0_0_20px_rgba(0,240,255,0.2)]'
+                        : readyToLaunch
+                        ? 'bg-amber-500/20 border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.28)]'
                         : 'bg-amber-500/12 border-amber-400/80'
-                      : w.unlocked
+                      : launched
                       ? 'bg-slate-900/80 border-white/15 hover:border-cyan-400/60'
+                      : readyToLaunch
+                      ? 'bg-amber-950/35 border-amber-400/60 hover:border-amber-300'
                       : 'bg-slate-900/55 border-white/8 opacity-80 hover:opacity-100 hover:border-amber-500/40'
                   }`}
                 >
@@ -200,9 +231,14 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                       </span>
                     </div>
 
-                    {w.unlocked ? (
+                    {launched ? (
                       <span className="px-1.5 py-0.5 bg-emerald-500/20 border border-emerald-400/50 text-[9px] font-mono-tabular font-extrabold text-emerald-300 uppercase">
                         {t.activeOrbit}
+                      </span>
+                    ) : readyToLaunch ? (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-amber-500/25 border border-amber-400 text-[9px] font-mono-tabular font-extrabold text-amber-200 uppercase animate-pulse">
+                        <Rocket className="w-2.5 h-2.5 text-amber-300" />
+                        {lang === 'uk' ? 'ГОТОВО ДО СТАРТУ' : 'READY TO LAUNCH'}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-slate-800 border border-white/10 text-[9px] font-mono-tabular font-bold text-slate-400 uppercase">
@@ -242,7 +278,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                 <Globe className="w-3.5 h-3.5" />
                 {activeWorld.code} · {activeWorld.designation}
               </span>
-              {!activeWorld.unlocked && <Lock className="w-4 h-4 text-amber-400 shrink-0" />}
+              {!activeLaunched && <Lock className="w-4 h-4 text-amber-400 shrink-0" />}
             </div>
 
             <h2 className="font-display text-2xl md:text-3xl font-bold uppercase text-white leading-tight">
@@ -281,12 +317,12 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
               <div className="p-2.5 cyber-chamfer-sm bg-slate-900/85 border border-white/10">
                 <div className="text-[10px] text-slate-400 flex items-center gap-1">
                   <Trophy className="w-3 h-3 text-emerald-400" />
-                  {activeWorld.unlocked ? t.sectorsCleared : t.tracksCount}
+                  {activeLaunched ? t.sectorsCleared : t.tracksCount}
                 </div>
                 <div className="text-emerald-400 font-bold mt-0.5">
-                  {activeWorld.unlocked
-                    ? `${worldGoldCount} / ${activeWorld.sectorsCount}`
-                    : `${activeWorld.sectorsCount}`}
+                  {activeLaunched
+                    ? `${worldGoldCount} / ${activeProg.total}`
+                    : `${activeProg.total}`}
                 </div>
               </div>
             </div>
@@ -309,39 +345,96 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
 
           {/* CTA Section */}
           <div className="space-y-2.5 pt-3 border-t border-white/10">
-            {activeWorld.unlocked ? (
+            {activeLaunched ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onEnterWorldSectors(activeWorld.id);
+                  }}
+                  className="btn-launch w-full py-3.5 px-5 flex items-center justify-center gap-2 text-sm md:text-base cursor-pointer shadow-[0_0_24px_rgba(255,157,0,0.45)]"
+                >
+                  <span>{t.enterPlanetSectors}</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                {canLaunchNextFromSelected && nextWorldId && nextWorldInfo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      soundEngine.playUiClick();
+                      onLaunchTransfer(activeWorld.id, nextWorldId);
+                    }}
+                    className={`w-full py-3 px-4 cyber-btn-slant font-display text-xs md:text-sm font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all ${
+                      nextAlreadyLaunched
+                        ? 'bg-slate-900 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-400/70'
+                        : 'bg-gradient-to-r from-amber-500 via-orange-500 to-cyan-500 hover:brightness-110 text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.45)]'
+                    }`}
+                  >
+                    <Rocket className="w-4 h-4" />
+                    <span>
+                      {lang === 'uk'
+                        ? nextAlreadyLaunched
+                          ? `ПЕРЕЛІТ ШАТЛОМ → ${nextWorldInfo.name}`
+                          : `ПЕРЕЛІТ НА ${nextWorldInfo.name}`
+                        : nextAlreadyLaunched
+                        ? `FLY SHUTTLE → ${nextWorldInfo.name}`
+                        : `LAUNCH TO ${nextWorldInfo.name}`}
+                    </span>
+                  </button>
+                )}
+              </>
+            ) : canLaunchSelectedFromPrev && prevWorldId ? (
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
                   soundEngine.playUiClick();
-                  onEnterWorldSectors(activeWorld.id);
+                  onLaunchTransfer(prevWorldId, activeWorld.id);
                 }}
-                className="btn-launch w-full py-3.5 px-5 flex items-center justify-center gap-2 text-sm md:text-base cursor-pointer shadow-[0_0_24px_rgba(255,157,0,0.45)]"
+                className="w-full py-3.5 px-5 cyber-btn-slant bg-gradient-to-r from-amber-500 via-orange-500 to-cyan-400 hover:brightness-110 text-slate-950 font-display text-sm md:text-base font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_28px_rgba(251,191,36,0.5)]"
               >
-                <span>{t.enterPlanetSectors}</span>
-                <ChevronRight className="w-4 h-4" />
+                <Rocket className="w-4 h-4" />
+                <span>
+                  {lang === 'uk'
+                    ? `ЗАПУСТИТИ ШАТЛ · ${activeWorld.name}`
+                    : `LAUNCH SHUTTLE · ${activeWorld.name}`}
+                </span>
               </button>
             ) : (
               <>
                 <div className="p-3 cyber-chamfer-sm bg-amber-500/10 border border-amber-400/40 text-[11px] text-amber-200 leading-snug">
                   <div className="font-mono-tabular font-bold text-amber-300 uppercase mb-1 flex items-center gap-1.5">
                     <Lock className="w-3.5 h-3.5" />
-                    {t.comingSoon}
+                    {lang === 'uk' ? 'ОРБІТА ЗАКРИТА' : 'ORBIT LOCKED'}
                   </div>
-                  <span>{t.lockedNotice}</span>
+                  <span>
+                    {prevWorldInfo && prevProg
+                      ? lang === 'uk'
+                        ? `Щоб відкрити переліт на ${activeWorld.name}, пройдіть усі траси або переможіть боса на ${prevWorldInfo.name} (${prevProg.won}/${prevProg.total}).`
+                        : `Complete all tracks or defeat the boss on ${prevWorldInfo.name} (${prevProg.won}/${prevProg.total}) to launch transfer flight to ${activeWorld.name}.`
+                      : t.lockedNotice}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick();
-                    setSelectedWorldId('terra_prime');
-                  }}
-                  className="w-full py-2.5 px-4 cyber-btn-slant bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display text-xs font-extrabold uppercase tracking-wider cursor-pointer"
-                >
-                  {t.returnToTerra}
-                </button>
+                {prevWorldId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      soundEngine.playUiClick();
+                      setSelectedWorldId(prevWorldId);
+                    }}
+                    className="w-full py-2.5 px-4 cyber-btn-slant bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display text-xs font-extrabold uppercase tracking-wider cursor-pointer"
+                  >
+                    {prevWorldInfo
+                      ? lang === 'uk'
+                        ? `ДО ${prevWorldInfo.name}`
+                        : `GO TO ${prevWorldInfo.name}`
+                      : t.returnToTerra}
+                  </button>
+                )}
               </>
             )}
           </div>

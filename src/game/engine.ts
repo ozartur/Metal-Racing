@@ -434,7 +434,7 @@ export class RockRacingEngine {
   private virtualSteer = 0;
   private virtualDrift = false;
   private virtualNitro = false;
-  private cameraMode: CameraMode = 'third';
+  private cameraMode: CameraMode = 'cockpit';
   private fpAirCamBlend = 0;
   private fpAirCamHold = 0;
   private fpAirCamYaw = 0;
@@ -472,6 +472,7 @@ export class RockRacingEngine {
   private hostileChopperTimer = 0;
   private hostileChopperSpawned = false;
   private impactCutsceneCooldown = 0;
+  private lastExplosiveHitAt = -10;
   private routeChangers: RouteChangerSystem | null = null;
   private callout: AnnouncerCallout | null = null;
   private calloutTimer = 0;
@@ -533,7 +534,7 @@ export class RockRacingEngine {
     pmrem.dispose();
 
     // Elevated wide isometric chase camera showing multi-tier track & distant horizon skybox
-    this.camera = new THREE.PerspectiveCamera(34, w / h, 0.5, 3400);
+    this.camera = new THREE.PerspectiveCamera(34, w / h, 0.5, 4800);
     this.camera.position.set(44, 48, -110);
 
     const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x262936, 0.9);
@@ -864,6 +865,9 @@ export class RockRacingEngine {
 
   public cycleMusic(): number {
     soundEngine.unlock();
+    if (this.phase === 'shop') {
+      return soundEngine.getCurrentTrackIdx();
+    }
     const idx = soundEngine.cycleMusicTrack(this.phase === 'title');
     const uk = this.saveState.language === 'uk';
     if (this.phase === 'playing' && !this.callout) {
@@ -1108,7 +1112,33 @@ export class RockRacingEngine {
     // Dynamic lighting mood per time-of-day & weather
     const tod = planet.timeOfDay ?? 'day';
     const wx = planet.weather ?? 'clear';
-    if (tod === 'night') {
+    if (planet.biomeTheme === 'kronos') {
+      if (tod === 'night') {
+        this.hemiLight.color.setHex(0xc4b5fd);
+        this.hemiLight.groundColor.setHex(0x1f103d);
+        this.hemiLight.intensity = wx === 'fog' ? 0.78 : 0.72;
+        this.sunLight.color.setHex(planet.envBiome === 'kronos_rings' ? 0xbae6fd : 0xfde68a);
+        this.sunLight.intensity = 1.05;
+        this.rimLight.color.setHex(planet.accentHex);
+        this.rimLight.intensity = 1.15;
+      } else if (tod === 'dusk') {
+        this.hemiLight.color.setHex(0xd8b4fe);
+        this.hemiLight.groundColor.setHex(0x2a1440);
+        this.hemiLight.intensity = 0.88;
+        this.sunLight.color.setHex(0xfcd34d);
+        this.sunLight.intensity = 1.55;
+        this.rimLight.color.setHex(0x38bdf8);
+        this.rimLight.intensity = 0.95;
+      } else {
+        this.hemiLight.color.setHex(0xe0e7ff);
+        this.hemiLight.groundColor.setHex(0x2e1a4a);
+        this.hemiLight.intensity = 1.0;
+        this.sunLight.color.setHex(planet.envBiome === 'kronos_rings' ? 0xe0f2fe : 0xfef08a);
+        this.sunLight.intensity = 1.85;
+        this.rimLight.color.setHex(0xc084fc);
+        this.rimLight.intensity = 0.88;
+      }
+    } else if (tod === 'night') {
       this.hemiLight.color.setHex(planet.envBiome === 'snow' ? 0x60a5fa : 0x475569);
       this.hemiLight.groundColor.setHex(0x0b0f1a);
       this.hemiLight.intensity = wx === 'fog' ? 0.52 : 0.44;
@@ -1192,7 +1222,7 @@ export class RockRacingEngine {
         const tHud = getLocale(this.saveState.language).hud;
         this.triggerCallout(tHud.copWrecked, tHud.copWreckedSub, 'gold');
       },
-      playTruckHorn: () => soundEngine.playTruckHorn(),
+      playTruckHorn: (includeHorn = true) => soundEngine.playTruckHorn(includeHorn),
       playPoliceSiren: () => soundEngine.playPoliceSiren(),
       stopPoliceSiren: () => soundEngine.stopPoliceSiren(),
       playMetalCrash: (heavy) => soundEngine.playCarCollision(heavy ? 48 : 22),
@@ -1224,7 +1254,9 @@ export class RockRacingEngine {
       this.planet.weather === 'sandstorm';
 
     const worldSkillBonus =
-      this.planet.worldId === 'luna_ix'
+      this.planet.worldId === 'kronos_v'
+        ? 0.16
+        : this.planet.worldId === 'luna_ix'
         ? 0.06
         : this.planet.worldId === 'ares_iv'
         ? 0.1
@@ -1589,11 +1621,17 @@ export class RockRacingEngine {
   }
 
   public setPhase(phase: GamePhase): void {
+    const prevPhase = this.phase;
     this.phase = phase;
     if (phase !== 'playing') {
       soundEngine.updateEngine(false, 0, false, false);
       soundEngine.updateChopperAudio(false, 999);
       soundEngine.stopCountdownBeeps();
+    }
+    if (phase === 'shop' && prevPhase !== 'shop') {
+      soundEngine.startGarageMusic();
+    } else if (prevPhase === 'shop' && phase !== 'shop' && phase !== 'title') {
+      soundEngine.exitGarageMusic();
     }
     if (phase === 'title') {
       soundEngine.startMenuMusic();
@@ -1707,11 +1745,21 @@ export class RockRacingEngine {
     this.slowMoScale = Math.min(this.slowMoScale, scale);
   }
 
-  private spawnExplosion(x: number, y: number, z: number, count = 30, scale = 1.0, bigKind?: 'car' | 'barrel'): void {
-    if (bigKind) {
-      soundEngine.playBigExplosion(bigKind);
-    } else {
-      soundEngine.playExplosion(scale);
+  private spawnExplosion(
+    x: number,
+    y: number,
+    z: number,
+    count = 30,
+    scale = 1.0,
+    bigKind?: 'car' | 'barrel',
+    silentSfx = false,
+  ): void {
+    if (!silentSfx) {
+      if (bigKind) {
+        soundEngine.playBigExplosion(bigKind);
+      } else {
+        soundEngine.playExplosion(scale);
+      }
     }
     for (let i = 0; i < count; i++) {
       const isHot = i % 2 === 0;
@@ -2772,7 +2820,13 @@ export class RockRacingEngine {
         );
 
         if (r.isPlayer) {
-          soundEngine.playGuardrailHit(Math.min(1, vnIntoWall / 24));
+          const inChopperBlast =
+            (this.elapsed >= this.lastExplosiveHitAt && this.elapsed - this.lastExplosiveHitAt < 0.7) ||
+            (this.cinematic.isActive &&
+              (this.cinematic.mode === 'threat_chase' || this.cinematic.mode === 'allied_strike'));
+          if (!inChopperBlast) {
+            soundEngine.playGuardrailHit(Math.min(1, vnIntoWall / 24));
+          }
           this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.65, 0.22 + vnIntoWall / 50));
         }
 
@@ -2928,7 +2982,8 @@ export class RockRacingEngine {
       ? roadSurfaceY - 30
       : roadSurfaceY + colCheck.surfaceOffsetY + r.spec.hoverHeight;
 
-    if (r.y > groundY + 0.25 || r.vy > 0.5) {
+    const snapDownTol = !r.airborne && !overAbyss && r.vy <= 0.5 ? Math.max(2.6, speed * dt * 3.5) : 0.25;
+    if (overAbyss || r.y > groundY + snapDownTol || r.vy > 0.5) {
       r.airborne = true;
       r.airTime += dt;
       r.vy -= 30 * this.planet.gravityScale * dt;
@@ -2963,9 +3018,9 @@ export class RockRacingEngine {
       if (r.y <= groundY) {
         r.y = groundY;
         const impactVy = -r.vy;
-        if (impactVy > 4.5) {
-          // Suspension compression + underbody sparks!
-          r.suspVelY -= Math.min(8.5, impactVy * 0.42);
+        if (r.airTime > 0.24 && impactVy > 9.5) {
+          // Suspension compression + underbody sparks only on real jumps, never downhill road-hugging!
+          r.suspVelY -= Math.min(8.5, impactVy * 0.36);
           this.spawnSparks(r.x, groundY + 0.25, r.z, -nfx * 10, -nfz * 10, 12, 0.95);
           if (r.isPlayer) {
             soundEngine.playLand(impactVy);
@@ -3002,19 +3057,39 @@ export class RockRacingEngine {
     }
 
     // Jump Ramps & Broken Bridge Launch Lips
-    if (r.rampCooldown <= 0 && !r.airborne && speed > 16) {
+    if (r.rampCooldown <= 0 && speed > 14) {
       for (let i = 0; i < this.track.ramps.length; i++) {
         const ramp = this.track.ramps[i];
+        const canTrigger = ramp.isGapLauncher ? !r.airborne || r.vy < 8 : !r.airborne;
+        if (!canTrigger) continue;
+        const tWindow = ramp.isGapLauncher
+          ? Math.max(0.005, 16 / Math.max(1000, this.track.totalLength))
+          : 0.0045;
         const hitRamp = ramp.halfWidth
           ? !proj.onShortcut &&
-            Math.hypot(r.x - ramp.x, r.z - ramp.z) < ramp.halfWidth + 1.8 &&
-            Math.abs(((proj.t - ramp.t + 1.5) % 1) - 0.5) < 0.0045
-          : Math.hypot(r.x - ramp.x, r.z - ramp.z) < 5.4 && Math.abs(r.y - ramp.y) < 3.6;
+            Math.hypot(r.x - ramp.x, r.z - ramp.z) < ramp.halfWidth + 2.6 &&
+            Math.abs(((proj.t - ramp.t + 1.5) % 1) - 0.5) < tWindow &&
+            Math.abs(r.y - ramp.y) < 4.8
+          : Math.hypot(r.x - ramp.x, r.z - ramp.z) < 5.6 && Math.abs(r.y - ramp.y) < 3.8;
         if (hitRamp) {
-          r.rampCooldown = 1.1;
-          r.vy = 16.5 + speed * 0.17;
-          r.vx += ramp.tx * 10;
-          r.vz += ramp.tz * 10;
+          r.rampCooldown = 1.05;
+          if (ramp.isGapLauncher) {
+            // Exact gravity-compensated ballistic arc so every gap is cleanly clearable on any planet
+            const g = 30 * this.planet.gravityScale;
+            const fwdSpeed = Math.max(speed + 16, maxSpeed * 0.94);
+            const gapDist = Math.max(30, ramp.gapLength ?? 62);
+            const hDelta = ramp.gapHeightDelta ?? 0;
+            const flightTime = (gapDist * 1.24) / fwdSpeed;
+            const neededVy = 0.5 * g * flightTime + Math.max(0, hDelta) / Math.max(0.4, flightTime) + 4.5;
+            r.vy = THREE.MathUtils.clamp(neededVy, 22, 48);
+            const boostAdd = Math.max(12, maxSpeed * 0.94 - speed);
+            r.vx += ramp.tx * boostAdd;
+            r.vz += ramp.tz * boostAdd;
+          } else {
+            r.vy = 16.5 + speed * 0.17;
+            r.vx += ramp.tx * 10;
+            r.vz += ramp.tz * 10;
+          }
           r.airborne = true;
           if (r.isPlayer) {
             soundEngine.playJump();
@@ -3935,7 +4010,15 @@ export class RockRacingEngine {
         const hitRadius = p.aerial ? 3.3 : 2.8;
         if (Math.hypot(r.x - p.x, r.z - p.z) < hitRadius && Math.abs(r.y + 0.9 - p.y) < 3.0) {
           hit = true;
-          this.applyDamage(r, p.damage, p.ownerId, p.vx * 0.2, p.vz * 0.2, p.kind === 'missile');
+          this.applyDamage(
+            r,
+            p.damage,
+            p.ownerId,
+            p.vx * 0.2,
+            p.vz * 0.2,
+            p.kind === 'missile',
+            !!p.aerial,
+          );
           if (p.aerial && p.ownerId === 'player' && this.activeChopper?.friendly) {
             this.activeChopper.hitsLanded += 1;
             const tHud = getLocale(this.saveState.language).hud;
@@ -3999,7 +4082,16 @@ export class RockRacingEngine {
       }
 
       if (hit || groundImpact || p.life <= 0) {
-        if (hit || groundImpact) this.spawnExplosion(p.x, p.y, p.z, 26);
+        if (hit || groundImpact) {
+          if (p.aerial) {
+            this.lastExplosiveHitAt = this.elapsed;
+            soundEngine.playAerialShotExplosion(hit);
+            this.spawnExplosion(p.x, p.y, p.z, 30, 1.32, undefined, true);
+          } else {
+            const expScale = p.kind === 'missile' || p.kind === 'scatter' ? 1.25 : 1.0;
+            this.spawnExplosion(p.x, p.y, p.z, 26, expScale);
+          }
+        }
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
@@ -4399,6 +4491,7 @@ export class RockRacingEngine {
     ch.shotsRemaining = 3;
     ch.shotTimer = 0.04;
     soundEngine.playChopperLock(true);
+    soundEngine.updateChopperAudio(true, 16, ch.rig.isHelicopter !== false, true);
 
     const tHud = getLocale(this.saveState.language).hud;
     this.cinematic.playAlliedStrike(
@@ -4486,6 +4579,7 @@ export class RockRacingEngine {
       } else {
         this.cinematic.playClassicThreatLetterbox(caption, tone, onPart1Done, introDuration, introTimeScale);
       }
+      soundEngine.updateChopperAudio(true, 28, rig.isHelicopter !== false, true);
     }
   }
 
@@ -4752,7 +4846,22 @@ export class RockRacingEngine {
     }
 
     const distFromPlayer = Math.hypot(ch.x - player.x, ch.z - player.z);
-    soundEngine.updateChopperAudio(true, distFromPlayer);
+    const distFromCamera = Math.hypot(
+      ch.x - this.camera.position.x,
+      ch.y - this.camera.position.y,
+      ch.z - this.camera.position.z,
+    );
+    const inChopperCutscene =
+      this.cinematic.isActive &&
+      (this.cinematic.mode === 'threat_intro' ||
+        this.cinematic.mode === 'threat_chase' ||
+        this.cinematic.mode === 'allied_strike');
+    soundEngine.updateChopperAudio(
+      true,
+      Math.min(distFromPlayer, distFromCamera),
+      ch.rig.isHelicopter !== false,
+      inChopperCutscene,
+    );
   }
 
   private spawnSiegeMissile(
@@ -5752,6 +5861,7 @@ export class RockRacingEngine {
     knockX: number,
     knockZ: number,
     heavyLaunch: boolean,
+    suppressArmorSfx = false,
   ): void {
     target.hp = Math.max(0, target.hp - amount);
     target.vx += knockX;
@@ -5768,7 +5878,7 @@ export class RockRacingEngine {
     target.rig.updateHpBar(target.hp / target.maxHp);
 
     if (target.isPlayer || attackerId === 'player') {
-      if (target.hp > 0) {
+      if (target.hp > 0 && !suppressArmorSfx) {
         soundEngine.playArmorHit(heavyLaunch || amount >= 35);
       }
       this.shakeIntensity = Math.max(this.shakeIntensity, target.hp <= 0 ? 0.85 : 0.78);

@@ -93,7 +93,40 @@ export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
     name: 'Heavy Industrial Metal',
     src: '/assets/aistudio/331music-industrial-metal-603036_210a9e6c.mp3',
   },
+  {
+    name: 'Intense Industrial Nu-Metal',
+    src: '/assets/aistudio/nickpanek-intense-industrial-nu-metal-instrumental-263374_7d4e28a0.mp3',
+  },
+  {
+    name: 'Socrates Mode Nu-Thrash',
+    src: '/assets/aistudio/nickpanek-aggressive-nu-thrash-metal-instrumental-socrates-mode-472080_7dcf1cee.mp3',
+  },
+  {
+    name: 'Heavy Drag Nu-Metal',
+    src: '/assets/aistudio/nickpanek-heavy-drag-mid-tempo-nu-metal-instrumental-379674_d1ece7b9.mp3',
+  },
+  {
+    name: 'Rebelexe Thrash Nu-Metal',
+    src: '/assets/aistudio/nickpanek-rebelexe-thrash-amp-nu-metal-fusion-328434_4f753fd5.mp3',
+  },
+  {
+    name: 'Subsonic Chaos Nu-Metal',
+    src: '/assets/aistudio/nickpanek-subsonic-chaos-aggressive-nu-metal-core-with-turntable-scratches-403034_c75760b3.mp3',
+  },
+  {
+    name: 'Heavy Groove Nu-Metal',
+    src: '/assets/aistudio/alec_koff-heavy-groove-nu-metal-493405_a6ff4d68.mp3',
+  },
+  {
+    name: 'Nu-Metal Overdrive',
+    src: '/assets/aistudio/audiodollar-nu-metal-476156_9f83acdf.mp3',
+  },
 ];
+
+export const GARAGE_MUSIC_TRACK: MusicTrackInfo = {
+  name: 'Garage Pit Rap-Metal',
+  src: '/assets/aistudio/yegorr-angry-aggressive-heavy-nu-metal-hip-hop-649962_4d80338a.mp3',
+};
 
 export const VICTORY_MUSIC_TRACKS: MusicTrackInfo[] = [
   {
@@ -104,6 +137,7 @@ export const VICTORY_MUSIC_TRACKS: MusicTrackInfo[] = [
 
 const MENU_TRACK_IDX = -1;
 const VICTORY_TRACK_IDX = -2;
+const GARAGE_TRACK_IDX = -3;
 const MUSIC_VOLUME = 0.42;
 const SFX_VOLUME = 0.34;
 
@@ -132,6 +166,10 @@ const FINISH_VICTORY_SFX_SRC = '/assets/aistudio/floraphonic-level-up-bonus-sequ
 const CASH_UPGRADE_SFX_SRC = '/assets/aistudio/freesound_community-cash-register-fake-88639_f67007f3.mp3';
 const CASH_MAJOR_SFX_SRC = '/assets/aistudio/vadim_makes_sound-retro-cash-register-ka-ching-with-coin-drawer-1-546555_9cfdecb0.mp3';
 const POLICE_SIREN_SFX_SRC = '/assets/aistudio/soundreality-police-operation-siren-144229_bf9ed035.mp3';
+const TRUCK_REVERSE_BEEP_SFX_SRC = '/assets/aistudio/pwlpl-truck-reversing-beep-sound-effect-359232_00a63ec7.mp3';
+const TRUCK_HORN_SFX_SRC = '/assets/aistudio/universfield-truck-horn-153263_5096511a.mp3';
+const HELICOPTER_AMBIENCE_SFX_SRC = '/assets/aistudio/gd_salman-helicopter-ambience-353004_d208d09f.mp3';
+const ROCKET_LAUNCH_SFX_SRC = '/assets/aistudio/freesound_community-rocket-launch-collage-34311_787678c1.mp3';
 
 interface CarEngineSampleSpec {
   url: string;
@@ -404,28 +442,37 @@ class RockAudioEngine {
   private nitroSampleSrc: AudioBufferSourceNode | null = null;
   private nitroSampleGain: GainNode | null = null;
 
-  // Continuous Attack Chopper Rotor Chop Loop
+  // Continuous Attack Chopper Rotor Chop Loop (synth fallback + real MP3 for Terra helicopters)
   private chopperSrc: AudioBufferSourceNode | null = null;
   private chopperLfo: OscillatorNode | null = null;
   private chopperGain: GainNode | null = null;
+  private chopperRealSrc: AudioBufferSourceNode | null = null;
+  private chopperRealGain: GainNode | null = null;
 
   // Music Player
   private menuAudio: HTMLAudioElement | null = null;
+  private garageAudio: HTMLAudioElement | null = null;
   private raceAudios: Array<HTMLAudioElement | null> = RACE_MUSIC_TRACKS.map(() => null);
   private victoryAudios: Array<HTMLAudioElement | null> = VICTORY_MUSIC_TRACKS.map(() => null);
   private activeAudio: HTMLAudioElement | null = null;
+  private preGarageTrack: number | null = null;
+  private preGarageAudio: HTMLAudioElement | null = null;
+  private preGarageTime = 0;
 
   private initialized = false;
   private sfxMuted = false;
   private musicMuted = false;
   private sfxVolumeScale = 1.0;
   private musicVolumeScale = 1.0;
+  private chopperCutsceneDuck = 1.0;
+  private aerialExplosionToggle = false;
+  private lastAerialExplosionAt = -10;
   private musicActive = false;
   private pendingPlay = false;
   private gestureBound = false;
   private currentTrack = MENU_TRACK_IDX;
   private userPickedRaceTrack = false;
-  private racePlaylistCursor = 17; // Start with newly added metal tracks, then rotate through all race tracks
+  private racePlaylistCursor = 20; // Start with newly added nu-metal tracks, then rotate through all race tracks
   private victoryPlaylistCursor = 0;
 
   // Sample-based Realistic SFX & Engine Buffers
@@ -454,10 +501,18 @@ class RockAudioEngine {
   private cashUpgradeBuffer: AudioBuffer | null = null;
   private cashMajorBuffer: AudioBuffer | null = null;
   private policeSirenBuffer: AudioBuffer | null = null;
+  private truckReverseBeepBuffer: AudioBuffer | null = null;
+  private truckHornBuffer: AudioBuffer | null = null;
+  private chopperRealBuffer: AudioBuffer | null = null;
+  private rocketLaunchBuffer: AudioBuffer | null = null;
   private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
   private activeBombCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private activeCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private activePoliceSirenSrc: AudioBufferSourceNode | null = null;
+  private activeTruckReverseSrc: AudioBufferSourceNode | null = null;
+  private activeTruckHornSrc: AudioBufferSourceNode | null = null;
+  private activeRocketLaunchSrc: AudioBufferSourceNode | null = null;
+  private rocketLaunchRequestToken = 0;
   private sfxPreloadStarted = false;
 
   // Cooldowns to prevent overlapping impact spam
@@ -528,6 +583,19 @@ class RockAudioEngine {
       this.raceAudios[norm] = audio;
     }
     return this.raceAudios[norm];
+  }
+
+  private getOrCreateGarageAudio(): HTMLAudioElement | null {
+    if (typeof Audio === 'undefined') return null;
+    if (!this.garageAudio) {
+      const audio = new Audio(GARAGE_MUSIC_TRACK.src);
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
+      audio.muted = this.musicMuted;
+      this.garageAudio = audio;
+    }
+    return this.garageAudio;
   }
 
   private getOrCreateVictoryAudio(subIdx: number): HTMLAudioElement | null {
@@ -608,6 +676,10 @@ class RockAudioEngine {
   }
 
   private playTrack(idx: number, resetTime: boolean): void {
+    this.preGarageTrack = null;
+    this.preGarageAudio = null;
+    this.preGarageTime = 0;
+
     const normalizedIdx =
       idx < 0
         ? MENU_TRACK_IDX
@@ -909,6 +981,19 @@ class RockAudioEngine {
     this.chopperLfo = chLfo;
     this.chopperGain = chGain;
 
+    const chRealGain = ctx.createGain();
+    chRealGain.gain.value = 0;
+    const chRealHp = ctx.createBiquadFilter();
+    chRealHp.type = 'highpass';
+    chRealHp.frequency.value = 48;
+    const chRealRevSend = ctx.createGain();
+    chRealRevSend.gain.value = 0.14;
+    chRealGain.connect(chRealHp);
+    chRealHp.connect(sfx);
+    chRealHp.connect(chRealRevSend);
+    chRealRevSend.connect(revSend);
+    this.chopperRealGain = chRealGain;
+
     this.initialized = true;
     void this.preloadSampleSfx(ctx);
 
@@ -972,6 +1057,35 @@ class RockAudioEngine {
         this.raceStartBeepsBuffer = buf;
       }
     });
+    // Preload real helicopter ambience loop & rocket launch collage independently
+    void this.loadAudioBuffer(ctx, HELICOPTER_AMBIENCE_SFX_SRC).then((buf) => {
+      if (buf && this.ctx === ctx) {
+        const trimEnd = Math.max(2.0, buf.duration - 0.6);
+        const trimStart = buf.duration > 3.5 ? 0.45 : 0.1;
+        const loopBuf = this.makeSeamlessLoopBuffer(ctx, buf, trimStart, trimEnd, 0.18);
+        // Gently soft-boost the -18.5 dB raw MP3 so rotor blades cut clearly through engines and heavy metal
+        for (let ch = 0; ch < loopBuf.numberOfChannels; ch++) {
+          const data = loopBuf.getChannelData(ch);
+          for (let i = 0; i < data.length; i++) {
+            data[i] = Math.tanh(data[i] * 3.2);
+          }
+        }
+        this.chopperRealBuffer = loopBuf;
+        if (this.chopperRealGain && !this.chopperRealSrc) {
+          const rSrc = ctx.createBufferSource();
+          rSrc.buffer = this.chopperRealBuffer;
+          rSrc.loop = true;
+          rSrc.connect(this.chopperRealGain);
+          rSrc.start(ctx.currentTime);
+          this.chopperRealSrc = rSrc;
+        }
+      }
+    });
+    void this.loadAudioBuffer(ctx, ROCKET_LAUNCH_SFX_SRC).then((buf) => {
+      if (buf && this.ctx === ctx) {
+        this.rocketLaunchBuffer = buf;
+      }
+    });
     const carIds = Object.keys(CAR_ENGINE_SPECS) as CarId[];
 
     const [
@@ -997,6 +1111,8 @@ class RockAudioEngine {
       cashUpgradeBuf,
       cashMajorBuf,
       policeSirenBuf,
+      truckReverseBeepBuf,
+      truckHornBuf,
       ...carRawBufs
     ] = await Promise.all([
       this.loadAudioBuffer(ctx, MISSILE_FIRE_SFX_SRC),
@@ -1021,6 +1137,8 @@ class RockAudioEngine {
       this.loadAudioBuffer(ctx, CASH_UPGRADE_SFX_SRC),
       this.loadAudioBuffer(ctx, CASH_MAJOR_SFX_SRC),
       this.loadAudioBuffer(ctx, POLICE_SIREN_SFX_SRC),
+      this.loadAudioBuffer(ctx, TRUCK_REVERSE_BEEP_SFX_SRC),
+      this.loadAudioBuffer(ctx, TRUCK_HORN_SFX_SRC),
       this.loadAudioBuffer(ctx, METAL_SCRAPE_SFX_SRC),
       ...carIds.map((id) => this.loadAudioBuffer(ctx, CAR_ENGINE_SPECS[id].url)),
     ]);
@@ -1045,6 +1163,8 @@ class RockAudioEngine {
     this.cashUpgradeBuffer = cashUpgradeBuf;
     this.cashMajorBuffer = cashMajorBuf;
     this.policeSirenBuffer = policeSirenBuf;
+    this.truckReverseBeepBuffer = truckReverseBeepBuf;
+    this.truckHornBuffer = truckHornBuf;
     const scrapeBuf = carRawBufs.shift() ?? null;
     if (scrapeBuf) {
       this.metalScrapeLoopBuffer = this.makeSeamlessLoopBuffer(ctx, scrapeBuf, 0.22, 3.15, 0.09);
@@ -1183,13 +1303,14 @@ class RockAudioEngine {
     this.musicVolumeScale = Math.max(0, Math.min(1, scale));
     const vol = MUSIC_VOLUME * this.musicVolumeScale;
     if (this.menuAudio) this.menuAudio.volume = vol;
+    if (this.garageAudio) this.garageAudio.volume = vol;
     this.raceAudios.forEach((a) => {
       if (a) a.volume = vol;
     });
     this.victoryAudios.forEach((a) => {
       if (a) a.volume = vol;
     });
-    if (this.activeAudio) this.activeAudio.volume = vol;
+    if (this.activeAudio) this.activeAudio.volume = vol * this.chopperCutsceneDuck;
   }
 
   public setSfxVolume(scale: number): void {
@@ -1211,6 +1332,7 @@ class RockAudioEngine {
       );
     }
     if (this.menuAudio) this.menuAudio.muted = next;
+    if (this.garageAudio) this.garageAudio.muted = next;
     this.raceAudios.forEach((a) => {
       if (a) a.muted = next;
     });
@@ -1248,6 +1370,9 @@ class RockAudioEngine {
   }
 
   public getTrackName(idx = this.currentTrack): string {
+    if (idx === GARAGE_TRACK_IDX) {
+      return GARAGE_MUSIC_TRACK.name;
+    }
     if (idx === VICTORY_TRACK_IDX) {
       return VICTORY_MUSIC_TRACKS[0]?.name ?? 'Victory Theme';
     }
@@ -1265,8 +1390,85 @@ class RockAudioEngine {
     this.playTrack(MENU_TRACK_IDX, shouldReset);
   }
 
+  public startGarageMusic(): void {
+    if (this.currentTrack === GARAGE_TRACK_IDX && this.musicActive) {
+      if (this.activeAudio && this.activeAudio.paused && !this.musicMuted) {
+        this.tryPlayActiveAudio();
+      }
+      return;
+    }
+
+    // Save previous track & position without resetting so returning from the garage resumes smoothly
+    this.preGarageTrack = this.currentTrack;
+    this.preGarageAudio = this.activeAudio;
+    this.preGarageTime = this.activeAudio ? this.activeAudio.currentTime : 0;
+
+    if (this.activeAudio) {
+      this.activeAudio.pause();
+    }
+
+    const nextAudio = this.getOrCreateGarageAudio();
+    this.currentTrack = GARAGE_TRACK_IDX;
+    this.musicActive = true;
+    if (!nextAudio) return;
+
+    this.activeAudio = nextAudio;
+    try {
+      nextAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    if (!this.musicMuted) {
+      this.tryPlayActiveAudio();
+    } else {
+      this.pendingPlay = false;
+    }
+  }
+
+  public exitGarageMusic(): void {
+    const prevTrack = this.preGarageTrack;
+    const prevAudio = this.preGarageAudio;
+    const prevTime = this.preGarageTime;
+    this.preGarageTrack = null;
+    this.preGarageAudio = null;
+    this.preGarageTime = 0;
+
+    if (this.currentTrack !== GARAGE_TRACK_IDX) return;
+
+    if (this.garageAudio) {
+      this.garageAudio.pause();
+      try {
+        this.garageAudio.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+
+    if (prevAudio && prevTrack !== null && prevTrack !== GARAGE_TRACK_IDX) {
+      this.activeAudio = prevAudio;
+      this.currentTrack = prevTrack;
+      this.musicActive = true;
+      try {
+        prevAudio.currentTime = prevTime;
+      } catch {
+        // ignore
+      }
+      if (!this.musicMuted) {
+        this.tryPlayActiveAudio();
+      } else {
+        this.pendingPlay = false;
+      }
+      return;
+    }
+
+    this.startMenuMusic();
+  }
+
   public startVictoryMusic(): void {
     if (VICTORY_MUSIC_TRACKS.length === 0) return;
+    this.preGarageTrack = null;
+    this.preGarageAudio = null;
+    this.preGarageTime = 0;
     const subIdx = this.victoryPlaylistCursor % VICTORY_MUSIC_TRACKS.length;
     this.victoryPlaylistCursor = (this.victoryPlaylistCursor + 1) % VICTORY_MUSIC_TRACKS.length;
     const nextAudio = this.getOrCreateVictoryAudio(subIdx);
@@ -1294,6 +1496,9 @@ class RockAudioEngine {
   public stopMusic(): void {
     this.musicActive = false;
     this.pendingPlay = false;
+    this.preGarageTrack = null;
+    this.preGarageAudio = null;
+    this.preGarageTime = 0;
     if (this.activeAudio) {
       this.activeAudio.pause();
       try {
@@ -1818,6 +2023,29 @@ class RockAudioEngine {
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.09, 'highpass', 1800, 750, 1.5, 0.34 * scale, 0.3, true);
   }
 
+  // Dedicated multi-shot explosion for helicopter cannon/rocket impacts (never blocked by curb hits or burst cooldowns)
+  public playAerialShotExplosion(heavy = true): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastAerialExplosionAt < 0.055) return;
+    this.lastAerialExplosionAt = now;
+    this.lastMassiveExplosionAt = now;
+    this.aerialExplosionToggle = !this.aerialExplosionToggle;
+
+    const primaryBuf = this.aerialExplosionToggle
+      ? this.carHitExplosionBuffer ?? this.bigExplosionBuffer
+      : this.bigExplosionBuffer ?? this.carHitExplosionBuffer;
+    if (primaryBuf) {
+      const rate = 0.9 + Math.random() * 0.16;
+      const level = heavy ? 1.42 : 1.24;
+      if (this.playSampleBuffer(primaryBuf, level, rate, 0.24)) {
+        return;
+      }
+    }
+
+    this.playExplosion(1.35);
+  }
+
   public playTrapDrop(): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
 
@@ -2006,9 +2234,10 @@ class RockAudioEngine {
       return;
     }
 
-    if (this.carHitExplosionBuffer && scale >= 1.15) {
+    if (this.carHitExplosionBuffer && scale >= 0.7) {
       this.lastMassiveExplosionAt = now;
-      if (this.playSampleBuffer(this.carHitExplosionBuffer, 1.38, 0.94, 0.2)) {
+      const rate = 0.92 + Math.random() * 0.12;
+      if (this.playSampleBuffer(this.carHitExplosionBuffer, Math.min(1.42, 0.98 + scale * 0.28), rate, 0.2)) {
         return;
       }
     }
@@ -2118,7 +2347,7 @@ class RockAudioEngine {
   public playLand(impactVelocity = 12): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
-    if (now - this.lastLandAt < 0.25) return;
+    if (now - this.lastLandAt < 0.38) return;
     this.lastLandAt = now;
     const power = Math.max(0.45, Math.min(1.25, impactVelocity / 16));
 
@@ -2483,16 +2712,59 @@ class RockAudioEngine {
     });
   }
 
-  public updateChopperAudio(active: boolean, distance: number): void {
+  public updateChopperAudio(
+    active: boolean,
+    distance: number,
+    isRealHelicopter = true,
+    inCutscene = false,
+  ): void {
+    const targetDuck = active && inCutscene ? 0.52 : 1.0;
+    if (Math.abs(this.chopperCutsceneDuck - targetDuck) > 0.01) {
+      this.chopperCutsceneDuck += (targetDuck - this.chopperCutsceneDuck) * 0.18;
+      if (Math.abs(this.chopperCutsceneDuck - targetDuck) <= 0.01) {
+        this.chopperCutsceneDuck = targetDuck;
+      }
+      if (this.activeAudio) {
+        this.activeAudio.volume = MUSIC_VOLUME * this.musicVolumeScale * this.chopperCutsceneDuck;
+      }
+    }
+
     if (!this.initialized || !this.ctx || !this.chopperGain) return;
     const now = this.ctx.currentTime;
     if (!active) {
       this.chopperGain.gain.setTargetAtTime(0, now, 0.08);
+      if (this.chopperRealGain) {
+        this.chopperRealGain.gain.setTargetAtTime(0, now, 0.08);
+      }
       return;
     }
-    const proximity = Math.max(0, Math.min(1, 1 - distance / 115));
-    const level = 0.08 + proximity * 0.42;
-    this.chopperGain.gain.setTargetAtTime(level, now, 0.06);
+
+    // Safety guard: ensure the decoded real helicopter loop is running once ready
+    if (isRealHelicopter && this.chopperRealBuffer && this.chopperRealGain && !this.chopperRealSrc) {
+      const rSrc = this.ctx.createBufferSource();
+      rSrc.buffer = this.chopperRealBuffer;
+      rSrc.loop = true;
+      rSrc.connect(this.chopperRealGain);
+      rSrc.start(now);
+      this.chopperRealSrc = rSrc;
+    }
+
+    const baseProx = Math.max(0, Math.min(1, 1 - distance / 220));
+    const proximity = inCutscene ? Math.max(0.85, baseProx) : baseProx;
+
+    if (isRealHelicopter && this.chopperRealSrc && this.chopperRealGain) {
+      // Soft-normalized real helicopter MP3: audible on approach, front-and-center in chase & cutscenes
+      const realLevel = inCutscene ? 2.45 : 0.42 + proximity * 1.65;
+      this.chopperRealGain.gain.setTargetAtTime(realLevel, now, 0.06);
+      this.chopperGain.gain.setTargetAtTime(0, now, 0.06);
+    } else {
+      // Non-helicopter spacecraft (e.g., lunar dropship) or brief preload fallback
+      const level = (inCutscene ? 0.85 : 0.16 + proximity * 0.62);
+      this.chopperGain.gain.setTargetAtTime(level, now, 0.06);
+      if (this.chopperRealGain) {
+        this.chopperRealGain.gain.setTargetAtTime(0, now, 0.06);
+      }
+    }
   }
 
   public playLockOnWarning(kind: 'chopper' | 'missile' = 'missile'): void {
@@ -2651,53 +2923,130 @@ class RockAudioEngine {
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.26, 'bandpass', 2400, 720, 2.6, 0.34, 0.35, true);
   }
 
-  public playTruckHorn(): void {
+  public playTruckHorn(includeHorn = true): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
 
-    // Dual-chord diesel pneumatic air horn (D3 + F#3 gritty brass chord)
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1150, now);
-    filter.Q.setValueAtTime(1.4, now);
+    // Real recorded truck air horn (replaces old synthetic 3-oscillator chord)
+    if (includeHorn && this.truckHornBuffer) {
+      if (this.activeTruckHornSrc) {
+        try {
+          this.activeTruckHornSrc.stop();
+        } catch {
+          // already ended
+        }
+        this.activeTruckHornSrc = null;
+      }
+      const hBuf = this.truckHornBuffer;
+      const hDur = Math.min(2.2, hBuf.duration);
+      const hSrc = this.ctx.createBufferSource();
+      hSrc.buffer = hBuf;
 
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.28, now + 0.05);
-    g.gain.setValueAtTime(0.26, now + 0.52);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.82);
+      const hg = this.ctx.createGain();
+      hg.gain.setValueAtTime(0.001, now);
+      hg.gain.linearRampToValueAtTime(0.72, now + 0.04);
+      hg.gain.setValueAtTime(0.68, now + Math.max(0.12, hDur - 0.16));
+      hg.gain.exponentialRampToValueAtTime(0.001, now + hDur);
 
-    filter.connect(g);
-    g.connect(this.sfxGain);
-    if (this.reverbSend) g.connect(this.reverbSend);
+      hSrc.connect(hg);
+      hg.connect(this.sfxGain);
+      if (this.reverbSend) hg.connect(this.reverbSend);
+      hSrc.onended = () => {
+        if (this.activeTruckHornSrc === hSrc) {
+          this.activeTruckHornSrc = null;
+        }
+      };
+      this.activeTruckHornSrc = hSrc;
+      hSrc.start(now, 0, hDur);
+    }
 
-    [146.8, 185.0, 220.0].forEach((freq, idx) => {
-      if (!this.ctx) return;
-      const osc = this.ctx.createOscillator();
-      osc.type = idx === 2 ? 'triangle' : 'sawtooth';
-      osc.frequency.setValueAtTime(freq, now);
-      osc.frequency.linearRampToValueAtTime(freq * 0.97, now + 0.8);
-      osc.connect(filter);
-      osc.start(now);
-      osc.stop(now + 0.84);
-    });
+    // Real recorded truck reversing backup beep (preserved as requested)
+    if (this.truckReverseBeepBuffer) {
+      if (this.activeTruckReverseSrc) {
+        try {
+          this.activeTruckReverseSrc.stop();
+        } catch {
+          // already ended
+        }
+        this.activeTruckReverseSrc = null;
+      }
+      const buf = this.truckReverseBeepBuffer;
+      const dur = Math.min(2.6, buf.duration);
+      const startAt = includeHorn && this.truckHornBuffer ? now + 0.28 : now;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
 
-    // Reverse warning backup beeps (2 crisp 1050 Hz pulses)
-    [0.08, 0.52].forEach((offset) => {
-      if (!this.ctx || !this.sfxGain) return;
-      const beep = this.ctx.createOscillator();
       const bg = this.ctx.createGain();
-      beep.type = 'square';
-      beep.frequency.setValueAtTime(1040, now + offset);
-      bg.gain.setValueAtTime(0.001, now + offset);
-      bg.gain.linearRampToValueAtTime(0.08, now + offset + 0.015);
-      bg.gain.setValueAtTime(0.08, now + offset + 0.14);
-      bg.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.18);
-      beep.connect(bg);
+      bg.gain.setValueAtTime(0.001, startAt);
+      bg.gain.linearRampToValueAtTime(0.55, startAt + 0.04);
+      bg.gain.setValueAtTime(0.52, startAt + Math.max(0.1, dur - 0.18));
+      bg.gain.exponentialRampToValueAtTime(0.001, startAt + dur);
+
+      src.connect(bg);
       bg.connect(this.sfxGain);
-      beep.start(now + offset);
-      beep.stop(now + offset + 0.2);
-    });
+      if (this.reverbSend) bg.connect(this.reverbSend);
+      src.onended = () => {
+        if (this.activeTruckReverseSrc === src) {
+          this.activeTruckReverseSrc = null;
+        }
+      };
+      this.activeTruckReverseSrc = src;
+      src.start(startAt, 0, dur);
+    }
+  }
+
+  public stopRocketLaunch(): void {
+    this.rocketLaunchRequestToken += 1;
+    if (this.activeRocketLaunchSrc) {
+      try {
+        this.activeRocketLaunchSrc.stop();
+      } catch {
+        // already ended
+      }
+      this.activeRocketLaunchSrc = null;
+    }
+  }
+
+  public playRocketLaunch(onEnded?: () => void): void {
+    this.unlock();
+    this.stopRocketLaunch();
+    const token = this.rocketLaunchRequestToken;
+    const ctx = this.ctx;
+    if (!ctx || this.sfxMuted) return;
+
+    const startPlayback = (buf: AudioBuffer): void => {
+      if (token !== this.rocketLaunchRequestToken || this.ctx !== ctx || this.sfxMuted) return;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      const level = Math.max(0.2, Math.min(1.0, 0.92 * this.sfxVolumeScale));
+      const now = ctx.currentTime;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(level, now + 0.18);
+      g.gain.setValueAtTime(level, now + Math.max(0.5, buf.duration - 0.8));
+      g.gain.exponentialRampToValueAtTime(0.001, now + buf.duration);
+      src.connect(g);
+      g.connect(ctx.destination);
+      src.onended = () => {
+        if (this.activeRocketLaunchSrc === src) {
+          this.activeRocketLaunchSrc = null;
+          onEnded?.();
+        }
+      };
+      this.activeRocketLaunchSrc = src;
+      src.start(now, 0, buf.duration);
+    };
+
+    if (this.rocketLaunchBuffer) {
+      startPlayback(this.rocketLaunchBuffer);
+    } else {
+      void this.loadAudioBuffer(ctx, ROCKET_LAUNCH_SFX_SRC).then((buf) => {
+        if (buf && this.ctx === ctx) {
+          this.rocketLaunchBuffer = buf;
+          startPlayback(buf);
+        }
+      });
+    }
   }
 
   public playPoliceSiren(): void {
@@ -2804,6 +3153,7 @@ class RockAudioEngine {
       this.nitroSampleSrc?.stop();
       this.chopperSrc?.stop();
       this.chopperLfo?.stop();
+      this.chopperRealSrc?.stop();
       void this.ctx?.close();
     } catch {
       // ignore
@@ -2815,6 +3165,9 @@ class RockAudioEngine {
     this.driftSampleSrc = null;
     this.scrapeSampleSrc = null;
     this.nitroSampleSrc = null;
+    this.chopperRealSrc = null;
+    this.chopperRealGain = null;
+    this.chopperCutsceneDuck = 1.0;
     this.sfxPreloadStarted = false;
     this.missileFireBuffer = null;
     this.carHitExplosionBuffer = null;
@@ -2836,6 +3189,23 @@ class RockAudioEngine {
     this.stopBombCountdowns();
     this.stopCountdownBeeps();
     this.stopPoliceSiren();
+    this.stopRocketLaunch();
+    if (this.activeTruckReverseSrc) {
+      try {
+        this.activeTruckReverseSrc.stop();
+      } catch {
+        // already ended
+      }
+      this.activeTruckReverseSrc = null;
+    }
+    if (this.activeTruckHornSrc) {
+      try {
+        this.activeTruckHornSrc.stop();
+      } catch {
+        // already ended
+      }
+      this.activeTruckHornSrc = null;
+    }
     this.powerUpBuffer = null;
     this.bombCountdownBuffer = null;
     this.lockOnWarningBuffer = null;
@@ -2844,6 +3214,10 @@ class RockAudioEngine {
     this.cashUpgradeBuffer = null;
     this.cashMajorBuffer = null;
     this.policeSirenBuffer = null;
+    this.truckReverseBeepBuffer = null;
+    this.truckHornBuffer = null;
+    this.chopperRealBuffer = null;
+    this.rocketLaunchBuffer = null;
     this.carEngineLoopBuffers = {};
   }
 }

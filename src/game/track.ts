@@ -7,6 +7,15 @@ import {
   buildFloodlightTower,
   buildForestLanternRig,
   buildFuelTankComplex,
+  buildKronosCitadelRig,
+  buildKronosCruiserRig,
+  buildKronosHyperRailRig,
+  buildKronosPrismMonolithRig,
+  buildKronosRingCrystalRig,
+  buildKronosShipyardRig,
+  buildKronosStormCoilRig,
+  buildKronosStormTurbineRig,
+  buildKronosVoidGateRig,
   buildLunarBiodomeRig,
   buildLunarCryoSpireRig,
   buildLunarHe3SiloRig,
@@ -89,6 +98,9 @@ export interface JumpRamp {
   tx: number;
   tz: number;
   halfWidth?: number;
+  isGapLauncher?: boolean;
+  gapLength?: number;
+  gapHeightDelta?: number;
   mesh: THREE.Group;
 }
 
@@ -644,6 +656,266 @@ function getControlPoints(planetId: PlanetId): THREE.Vector3[] {
       new THREE.Vector3(-505, 36, -365),
       new THREE.Vector3(-255, 24, -525),
     ];
+  }
+
+  // =========================================================================
+  // KRONOS-V — BATCH 1 (Stages 1–15 of 33) · Storm Gas Giant Hyper-Circuits
+  // 15 unique silhouettes (8 CW, 7 CCW), 3.8×–5.0× Earth length, Δy 90–145m,
+  // mathematically verified: loopInter=0, brInter=0, clear>=308m, bend<=27°
+  // =========================================================================
+  const makePolarLoop = (
+    N: number,
+    fn: (a: number) => { r: number; y: number },
+    rot = -Math.PI / 2,
+    reverse = false,
+  ): THREE.Vector3[] => {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2 + rot;
+      const { r, y } = fn(a);
+      pts.push(new THREE.Vector3(Math.round(Math.cos(a) * r), Math.round(y), Math.round(Math.sin(a) * r)));
+    }
+    return reverse ? [pts[0], ...pts.slice(1).reverse()] : pts;
+  };
+  const revK = (pts: THREE.Vector3[]) => [pts[0], ...pts.slice(1).reverse()];
+
+  if (planetId === 'kronos_citadel_gate') {
+    return makePolarLoop(16, (a) => ({
+      r: 680 + 135 * Math.cos(4 * a) + 45 * Math.sin(2 * a),
+      y: 36 + 38 * Math.sin(2 * a - 0.5) + 18 * Math.cos(4 * a),
+    }));
+  }
+  if (planetId === 'kronos_ice_ring') {
+    return makePolarLoop(16, (a) => ({
+      r: 720 + 145 * Math.cos(2 * a) - 70 * Math.cos(3 * a),
+      y: 34 + 44 * Math.sin(a + 0.4) + 22 * Math.sin(3 * a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_storm_eye') {
+    return makePolarLoop(16, (a) => ({
+      r: 700 + 160 * Math.sin(a) + 95 * Math.cos(2 * a + 0.6),
+      y: 34 + 46 * Math.cos(a - 0.8) + 22 * Math.sin(3 * a),
+    }));
+  }
+  if (planetId === 'kronos_hyper_rail') {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      pts.push(new THREE.Vector3(
+        Math.round(Math.sign(ca) * Math.pow(Math.abs(ca), 0.72) * 860),
+        Math.round(38 + 42 * Math.sin(2 * a) + 16 * Math.cos(a)),
+        Math.round(Math.sign(sa) * Math.pow(Math.abs(sa), 0.72) * 530),
+      ));
+    }
+    return revK(pts);
+  }
+  if (planetId === 'kronos_shipyard') {
+    return makePolarLoop(16, (a) => ({
+      r: 695 + 115 * Math.cos(3 * a - 0.4) + 55 * Math.sin(5 * a),
+      y: 30 + 36 * Math.cos(2 * a + 0.7) + 26 * Math.sin(a),
+    }));
+  }
+  if (planetId === 'kronos_prism_spire') {
+    return makePolarLoop(18, (a) => ({
+      r: 725 + 110 * Math.cos(6 * a) * 0.55 + 90 * Math.sin(2 * a),
+      y: 40 + 44 * Math.sin(3 * a) + 18 * Math.cos(a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_turbine_deck') {
+    return makePolarLoop(18, (a) => ({
+      r: 680 + 185 * Math.cos(3 * a),
+      y: 38 + 30 * Math.sin(3 * a + 0.5) + 18 * Math.cos(a),
+    }));
+  }
+  if (planetId === 'kronos_void_arch') {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+      pts.push(new THREE.Vector3(
+        Math.round(Math.cos(a) * 820),
+        Math.round(44 + 48 * Math.sin(a - 0.3) + 20 * Math.cos(3 * a)),
+        Math.round(Math.sin(a) * 610 + 125 * Math.cos(2 * a)),
+      ));
+    }
+    return revK(pts);
+  }
+  if (planetId === 'kronos_sky_bridges') {
+    return makePolarLoop(16, (a) => ({
+      r: 735 + 150 * Math.sin(2 * a - 0.6) + 75 * Math.cos(4 * a),
+      y: 42 + 46 * Math.cos(2 * a) + 20 * Math.sin(a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_frost_shard') {
+    return makePolarLoop(20, (a) => ({
+      r: 710 + 125 * Math.cos(5 * a) + 45 * Math.sin(2 * a),
+      y: 36 + 38 * Math.sin(2 * a + 0.8) + 20 * Math.cos(5 * a),
+    }));
+  }
+  if (planetId === 'kronos_tesla_ridge') {
+    return makePolarLoop(18, (a) => ({
+      r: 740 + 150 * Math.cos(2 * a + 0.5) - 90 * Math.sin(4 * a) * 0.65,
+      y: 46 + 52 * Math.sin(a + 0.7) + 22 * Math.cos(4 * a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_golden_arc') {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+      pts.push(new THREE.Vector3(
+        Math.round(Math.cos(a) * 890 + 95 * Math.sin(2 * a)),
+        Math.round(38 + 42 * Math.cos(2 * a - 0.5) + 20 * Math.sin(a)),
+        Math.round(Math.sin(a) * 585 - 95 * Math.cos(2 * a)),
+      ));
+    }
+    return pts;
+  }
+  if (planetId === 'kronos_freight_bay') {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      pts.push(new THREE.Vector3(
+        Math.round(Math.sign(ca) * Math.pow(Math.abs(ca), 0.58) * 760),
+        Math.round(36 + 24 * Math.sin(3 * a) + 18 * Math.cos(2 * a)),
+        Math.round(Math.sign(sa) * Math.pow(Math.abs(sa), 0.58) * 655),
+      ));
+    }
+    return revK(pts);
+  }
+  if (planetId === 'kronos_crystal_vein') {
+    return makePolarLoop(20, (a) => ({
+      r: 760 + 165 * Math.cos(4 * a + 0.4) * 0.72 + 80 * Math.cos(a),
+      y: 42 + 48 * Math.sin(2 * a - 0.3) + 20 * Math.cos(4 * a),
+    }));
+  }
+  if (planetId === 'kronos_storm_archon') {
+    return makePolarLoop(20, (a) => ({
+      r: 820 + 145 * Math.cos(5 * a) + 55 * Math.sin(2 * a),
+      y: 46 + 48 * Math.sin(2 * a) + 22 * Math.cos(5 * a),
+    }));
+  }
+
+  // =========================================================================
+  // KRONOS-V — BATCH 2 (Stages 16–33 of 33) · Extreme Finale Hyper-Circuits
+  // 18 unique silhouettes (9 CW, 9 CCW), 5.3–6.8km, Δy 103–162m,
+  // mathematically verified: inter=0, clear>=420m, bend<=56.8°
+  // =========================================================================
+  const makeSuperLoop = (
+    N: number,
+    rx: number,
+    rz: number,
+    p: number,
+    yFn: (a: number) => number,
+    reverse = false,
+  ): THREE.Vector3[] => {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2 - Math.PI / 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      pts.push(new THREE.Vector3(
+        Math.round(Math.sign(ca) * Math.pow(Math.abs(ca), p) * rx),
+        Math.round(yFn(a)),
+        Math.round(Math.sign(sa) * Math.pow(Math.abs(sa), p) * rz),
+      ));
+    }
+    return reverse ? revK(pts) : pts;
+  };
+  if (planetId === 'kronos_aurora_belt') {
+    return makePolarLoop(20, (a) => ({
+      r: 810 + 125 * Math.cos(3 * a + 0.3) + 36 * Math.sin(5 * a),
+      y: 46 + 52 * Math.sin(2 * a) + 20 * Math.cos(4 * a),
+    }));
+  }
+  if (planetId === 'kronos_monolith_spire') {
+    return makePolarLoop(18, (a) => ({
+      r: 790 + 175 * Math.sin(2 * a) + 85 * Math.cos(4 * a - 0.4),
+      y: 52 + 58 * Math.cos(a + 0.5) + 26 * Math.sin(3 * a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_ion_maelstrom') {
+    return makePolarLoop(20, (a) => ({
+      r: 830 + 105 * Math.cos(4 * a - 0.2) - 65 * Math.sin(3 * a),
+      y: 48 + 54 * Math.sin(3 * a) + 22 * Math.cos(2 * a),
+    }));
+  }
+  if (planetId === 'kronos_chrono_rail') {
+    return makeSuperLoop(20, 960, 620, 0.68, (a) => 44 + 46 * Math.sin(2 * a + 0.4) + 22 * Math.cos(3 * a), true);
+  }
+  if (planetId === 'kronos_dreadnought_yard') {
+    return makeSuperLoop(20, 860, 740, 0.52, (a) => 42 + 38 * Math.cos(2 * a) + 26 * Math.sin(4 * a));
+  }
+  if (planetId === 'kronos_obsidian_prism') {
+    return makePolarLoop(22, (a) => ({
+      r: 860 + 60 * Math.cos(7 * a) + 85 * Math.sin(2 * a),
+      y: 50 + 52 * Math.sin(2 * a - 0.5) + 22 * Math.cos(3 * a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_vortex_stators') {
+    return makePolarLoop(20, (a) => ({
+      r: 810 + 165 * Math.cos(3 * a) - 42 * Math.cos(6 * a),
+      y: 46 + 48 * Math.sin(3 * a + 0.4) + 26 * Math.cos(a),
+    }));
+  }
+  if (planetId === 'kronos_eclipse_gate') {
+    return makePolarLoop(20, (a) => ({
+      r: 860 + 130 * Math.sin(a + 0.3) + 80 * Math.cos(2 * a),
+      y: 56 + 62 * Math.sin(a - 0.4) + 22 * Math.cos(3 * a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_celestial_arch') {
+    return makePolarLoop(20, (a) => ({
+      r: 845 + 135 * Math.cos(4 * a + 0.5) + 85 * Math.sin(2 * a),
+      y: 50 + 56 * Math.cos(2 * a - 0.3) + 20 * Math.sin(4 * a),
+    }));
+  }
+  if (planetId === 'kronos_cryo_comet') {
+    return makePolarLoop(20, (a) => ({
+      r: 875 + 150 * Math.cos(2 * a - 0.4) - 40 * Math.cos(5 * a),
+      y: 46 + 50 * Math.sin(2 * a + 0.6) + 22 * Math.cos(3 * a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_lightning_anvil') {
+    return makePolarLoop(20, (a) => ({
+      r: 860 + 135 * Math.sin(3 * a) + 45 * Math.cos(5 * a + 0.2),
+      y: 56 + 62 * Math.sin(a + 0.6) + 24 * Math.cos(4 * a),
+    }));
+  }
+  if (planetId === 'kronos_solar_slingshot') {
+    return makeSuperLoop(20, 1040, 680, 0.78, (a) => 52 + 50 * Math.cos(2 * a - 0.4) + 22 * Math.sin(3 * a), true);
+  }
+  if (planetId === 'kronos_leviathan_dock') {
+    return makeSuperLoop(20, 920, 770, 0.5, (a) => 44 + 42 * Math.sin(2 * a) + 28 * Math.cos(4 * a - 0.3));
+  }
+  if (planetId === 'kronos_starlight_vein') {
+    return makePolarLoop(24, (a) => ({
+      r: 890 + 85 * Math.cos(6 * a) + 90 * Math.sin(3 * a),
+      y: 52 + 54 * Math.cos(3 * a) + 24 * Math.sin(2 * a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_magma_turbine') {
+    return makePolarLoop(20, (a) => ({
+      r: 875 + 125 * Math.cos(4 * a) + 75 * Math.sin(2 * a + 0.7),
+      y: 50 + 56 * Math.sin(2 * a - 0.5) + 24 * Math.cos(4 * a),
+    }));
+  }
+  if (planetId === 'kronos_nexus_abyss') {
+    return makePolarLoop(22, (a) => ({
+      r: 915 + 155 * Math.sin(2 * a + 0.4) + 60 * Math.cos(5 * a),
+      y: 58 + 62 * Math.cos(a + 0.8) + 26 * Math.sin(3 * a),
+    }), -Math.PI / 2, true);
+  }
+  if (planetId === 'kronos_imperial_crown') {
+    return makePolarLoop(24, (a) => ({
+      r: 940 + 115 * Math.cos(5 * a) + 85 * Math.sin(2 * a - 0.3),
+      y: 60 + 60 * Math.sin(2 * a + 0.5) + 26 * Math.cos(5 * a),
+    }));
+  }
+  if (planetId === 'kronos_omega_sovereign') {
+    return makePolarLoop(24, (a) => ({
+      r: 1010 + 95 * Math.cos(6 * a) + 110 * Math.sin(2 * a) + 40 * Math.cos(3 * a),
+      y: 66 + 64 * Math.sin(2 * a - 0.3) + 26 * Math.cos(4 * a),
+    }));
   }
 
   if (planetId === 'rust_gorge') {
@@ -1599,6 +1871,287 @@ function getFeatureLayout(planetId: PlanetId): PlanetTrackFeatureLayout {
   if (planetId === 'phobos_plains_rev') return reverseLayout(getFeatureLayout('phobos_plains'));
   if (planetId === 'tharsis_frost_rev') return reverseLayout(getFeatureLayout('tharsis_frost'));
 
+  // Kronos-V Batch 2 (Stages 16–33) — 8 distinct high-difficulty archetypes with escalating variability
+  const kronosB2Order: PlanetId[] = [
+    'kronos_aurora_belt',
+    'kronos_monolith_spire',
+    'kronos_ion_maelstrom',
+    'kronos_chrono_rail',
+    'kronos_dreadnought_yard',
+    'kronos_obsidian_prism',
+    'kronos_vortex_stators',
+    'kronos_eclipse_gate',
+    'kronos_celestial_arch',
+    'kronos_cryo_comet',
+    'kronos_lightning_anvil',
+    'kronos_solar_slingshot',
+    'kronos_leviathan_dock',
+    'kronos_starlight_vein',
+    'kronos_magma_turbine',
+    'kronos_nexus_abyss',
+    'kronos_imperial_crown',
+    'kronos_omega_sovereign',
+  ];
+  const kb2Idx = kronosB2Order.indexOf(planetId);
+  if (kb2Idx >= 0) {
+    const isFinalBoss = planetId === 'kronos_omega_sovereign';
+    const isSpeedway = planetId === 'kronos_chrono_rail' || planetId === 'kronos_solar_slingshot';
+    const isGauntlet =
+      planetId === 'kronos_ion_maelstrom' ||
+      planetId === 'kronos_vortex_stators' ||
+      planetId === 'kronos_magma_turbine' ||
+      planetId === 'kronos_imperial_crown';
+    const isPrismOrDock =
+      planetId === 'kronos_obsidian_prism' ||
+      planetId === 'kronos_starlight_vein' ||
+      planetId === 'kronos_leviathan_dock' ||
+      planetId === 'kronos_dreadnought_yard';
+    const shift = ((kb2Idx + 1) * 0.004) % 0.016;
+    const w = (t: number) => +((t + shift) % 1).toFixed(4);
+    const ramps = isFinalBoss || planetId === 'kronos_lightning_anvil'
+      ? [
+          { t: w(0.03), lat: 0 },
+          { t: w(0.16), lat: 0 },
+          { t: w(0.32), lat: -2.4 },
+          { t: w(0.41), lat: 2.4 },
+          { t: w(0.54), lat: 0 },
+          { t: w(0.69), lat: -2.2 },
+          { t: w(0.76), lat: 2.2 },
+          { t: w(0.91), lat: 0 },
+        ]
+      : isSpeedway
+      ? [
+          { t: w(0.14), lat: 0 },
+          { t: w(0.38), lat: 0 },
+          { t: w(0.63), lat: 0 },
+          { t: w(0.86), lat: 0 },
+        ]
+      : [
+          { t: w(0.035), lat: kb2Idx % 2 === 0 ? 0 : -2.6 },
+          { t: w(0.19), lat: kb2Idx % 2 === 0 ? 2.8 : 0 },
+          { t: w(0.375), lat: 0 },
+          { t: w(0.55), lat: kb2Idx % 3 === 0 ? -2.8 : 2.6 },
+          { t: w(0.72), lat: 0 },
+          { t: w(0.895), lat: 0 },
+        ];
+    const boosts = isSpeedway || isFinalBoss
+      ? [
+          { t: w(0.02), lat: -4.6 },
+          { t: w(0.04), lat: 4.6 },
+          { t: w(0.145), lat: -4.2 },
+          { t: w(0.19), lat: 4.2 },
+          { t: w(0.275), lat: 0 },
+          { t: w(0.365), lat: -4.4 },
+          { t: w(0.42), lat: 4.4 },
+          { t: w(0.52), lat: -4.2 },
+          { t: w(0.59), lat: 4.2 },
+          { t: w(0.68), lat: 0 },
+          { t: w(0.76), lat: -4.5 },
+          { t: w(0.835), lat: 4.5 },
+          { t: w(0.905), lat: -4.0 },
+          { t: w(0.955), lat: 4.0 },
+        ]
+      : [
+          { t: w(0.025), lat: -4.2 },
+          { t: w(0.155), lat: 4.0 },
+          { t: w(0.255), lat: -3.8 },
+          { t: w(0.36), lat: 4.2 },
+          { t: w(0.46), lat: -4.0 },
+          { t: w(0.565), lat: 3.8 },
+          { t: w(0.66), lat: -4.2 },
+          { t: w(0.755), lat: 4.2 },
+          { t: w(0.855), lat: -3.8 },
+          { t: w(0.945), lat: 3.8 },
+        ];
+    const repulsors = isPrismOrDock || isGauntlet
+      ? [
+          { t: w(0.175), lat: -4.4 },
+          { t: w(0.345), lat: 4.2 },
+          { t: w(0.505), lat: -4.2 },
+          { t: w(0.645), lat: 4.4 },
+          { t: w(0.775), lat: -4.0 },
+          { t: w(0.925), lat: 4.2 },
+        ]
+      : [
+          { t: w(0.205), lat: -4.4 },
+          { t: w(0.465), lat: 4.4 },
+          { t: w(0.695), lat: -4.2 },
+          { t: w(0.92), lat: 4.2 },
+        ];
+    const oils =
+      planetId === 'kronos_cryo_comet' || isPrismOrDock || isGauntlet
+        ? [
+            { t: w(0.165), lat: -3.6 },
+            { t: w(0.265), lat: 3.6 },
+            { t: w(0.39), lat: 0 },
+            { t: w(0.525), lat: -3.8 },
+            { t: w(0.655), lat: 3.8 },
+            { t: w(0.765), lat: -3.4 },
+            { t: w(0.935), lat: 3.4 },
+          ]
+        : [
+            { t: w(0.18), lat: -3.8 },
+            { t: w(0.405), lat: 3.8 },
+            { t: w(0.625), lat: 0 },
+            { t: w(0.87), lat: -3.8 },
+          ];
+    const timedHazards = isGauntlet || planetId === 'kronos_lightning_anvil' || isFinalBoss
+      ? [
+          { t: w(0.16), lat: -2.6, offset: 0.2 },
+          { t: w(0.22), lat: 2.6, offset: 1.4 },
+          { t: w(0.365), lat: -2.4, offset: 2.7 },
+          { t: w(0.48), lat: 2.8, offset: 0.9 },
+          { t: w(0.575), lat: -2.8, offset: 3.4 },
+          { t: w(0.695), lat: 2.4, offset: 1.8 },
+          { t: w(0.795), lat: -2.2, offset: 4.2 },
+          { t: w(0.935), lat: 2.4, offset: 2.9 },
+        ]
+      : [
+          { t: w(0.175), lat: -2.2, offset: 0.3 },
+          { t: w(0.395), lat: 2.2, offset: 1.9 },
+          { t: w(0.57), lat: -2.4, offset: 3.6 },
+          { t: w(0.76), lat: 2.2, offset: 5.0 },
+          { t: w(0.93), lat: -2.0, offset: 1.2 },
+        ];
+    const barrels =
+      planetId === 'kronos_starlight_vein' || isGauntlet || isFinalBoss
+        ? [
+            { t: w(0.045), lat: 7.4 },
+            { t: w(0.155), lat: -7.2 },
+            { t: w(0.245), lat: 7.2 },
+            { t: w(0.335), lat: -7.4 },
+            { t: w(0.425), lat: 7.2 },
+            { t: w(0.515), lat: -7.2 },
+            { t: w(0.59), lat: 7.4 },
+            { t: w(0.675), lat: -7.0 },
+            { t: w(0.755), lat: 7.2 },
+            { t: w(0.845), lat: -7.4 },
+            { t: w(0.945), lat: 7.2 },
+          ]
+        : [
+            { t: w(0.055), lat: 7.4 },
+            { t: w(0.215), lat: -7.2 },
+            { t: w(0.38), lat: 7.2 },
+            { t: w(0.53), lat: -7.4 },
+            { t: w(0.685), lat: 7.2 },
+            { t: w(0.845), lat: -7.2 },
+            { t: w(0.94), lat: 7.4 },
+          ];
+    return {
+      ramps,
+      boosts,
+      repulsors,
+      oils,
+      pickups: [
+        { t: w(0.03), lat: 4.2, kind: 'ammo' },
+        { t: w(0.15), lat: -4.0, kind: 'nitro' },
+        { t: w(0.21), lat: 4.0, kind: 'cash' },
+        { t: w(0.34), lat: 0, kind: 'repair' },
+        { t: w(0.415), lat: -4.2, kind: 'ammo' },
+        { t: w(0.49), lat: 4.0, kind: 'nitro' },
+        { t: w(0.575), lat: -4.0, kind: 'cash' },
+        { t: w(0.685), lat: 0, kind: 'repair' },
+        { t: w(0.765), lat: 4.2, kind: 'ammo' },
+        { t: w(0.845), lat: -4.0, kind: 'nitro' },
+        { t: w(0.92), lat: 4.0, kind: 'cash' },
+        { t: w(0.96), lat: 0, kind: 'repair' },
+      ],
+      barrels,
+      timedHazards,
+      arches: isFinalBoss
+        ? [0.04, 0.16, 0.29, 0.42, 0.55, 0.68, 0.81, 0.93]
+        : [0.05, 0.2, 0.35, 0.5, 0.66, 0.82, 0.94],
+    };
+  }
+
+  // Kronos-V Batch 1 — high-speed spaced feature layouts strictly clear of branch & gap mouths
+  if (planetId.startsWith('kronos_')) {
+    const seed =
+      planetId === 'kronos_citadel_gate' ? 1 :
+      planetId === 'kronos_ice_ring' ? 2 :
+      planetId === 'kronos_storm_eye' ? 3 :
+      planetId === 'kronos_hyper_rail' ? 4 :
+      planetId === 'kronos_shipyard' ? 5 :
+      planetId === 'kronos_prism_spire' ? 6 :
+      planetId === 'kronos_turbine_deck' ? 7 :
+      planetId === 'kronos_void_arch' ? 8 :
+      planetId === 'kronos_sky_bridges' ? 9 :
+      planetId === 'kronos_frost_shard' ? 10 :
+      planetId === 'kronos_tesla_ridge' ? 11 :
+      planetId === 'kronos_golden_arc' ? 12 :
+      planetId === 'kronos_freight_bay' ? 13 :
+      planetId === 'kronos_crystal_vein' ? 14 : 15;
+    const isBoss = planetId === 'kronos_storm_archon';
+    const shift = (seed * 0.006) % 0.022;
+    const s = (t: number) => (t + shift) % 1;
+    return {
+      ramps: [
+        { t: s(0.045), lat: 0 },
+        { t: s(0.22), lat: 0 },
+        { t: s(0.365), lat: 0 },
+        { t: s(0.475), lat: 0 },
+        { t: s(0.61), lat: 0 },
+        { t: s(0.845), lat: 0 },
+      ],
+      boosts: [
+        { t: s(0.025), lat: -4.2 },
+        { t: s(0.165), lat: 4.2 },
+        { t: s(0.35), lat: -4.2 },
+        { t: s(0.455), lat: 4.2 },
+        { t: s(0.595), lat: -4.2 },
+        { t: s(0.715), lat: 4.2 },
+        { t: s(0.855), lat: -4.0 },
+        { t: s(0.915), lat: 4.0 },
+        { t: s(0.955), lat: -3.6 },
+      ],
+      repulsors: isBoss
+        ? [
+            { t: s(0.235), lat: -4.4 },
+            { t: s(0.695), lat: 4.4 },
+          ]
+        : [
+            { t: s(0.235), lat: -4.2 },
+            { t: s(0.485), lat: 4.2 },
+            { t: s(0.705), lat: -4.0 },
+          ],
+      oils: [
+        { t: s(0.18), lat: -3.8 },
+        { t: s(0.465), lat: 0 },
+        { t: s(0.695), lat: 3.8 },
+        { t: s(0.925), lat: -3.6 },
+      ],
+      pickups: [
+        { t: s(0.035), lat: 4.2, kind: 'ammo' },
+        { t: s(0.16), lat: -3.8, kind: 'nitro' },
+        { t: s(0.24), lat: 4.0, kind: 'cash' },
+        { t: s(0.355), lat: 0, kind: 'repair' },
+        { t: s(0.445), lat: -4.2, kind: 'ammo' },
+        { t: s(0.49), lat: 3.8, kind: 'nitro' },
+        { t: s(0.62), lat: -4.0, kind: 'cash' },
+        { t: s(0.72), lat: 0, kind: 'repair' },
+        { t: s(0.835), lat: 4.2, kind: 'ammo' },
+        { t: s(0.92), lat: -3.8, kind: 'nitro' },
+        { t: s(0.96), lat: 4.0, kind: 'cash' },
+      ],
+      barrels: [
+        { t: s(0.06), lat: 7.4 },
+        { t: s(0.215), lat: -7.2 },
+        { t: s(0.375), lat: 7.2 },
+        { t: s(0.47), lat: -7.4 },
+        { t: s(0.63), lat: 7.2 },
+        { t: s(0.83), lat: -7.0 },
+        { t: s(0.94), lat: 7.4 },
+      ],
+      timedHazards: [
+        { t: s(0.175), lat: -2.0, offset: 0.2 },
+        { t: s(0.46), lat: 2.2, offset: 1.9 },
+        { t: s(0.685), lat: -2.0, offset: 3.7 },
+        { t: s(0.935), lat: 2.0, offset: 5.1 },
+      ],
+      arches: [0.055, 0.22, 0.39, 0.56, 0.725, 0.895],
+    };
+  }
+
   // fallback
   return {
     ramps: [
@@ -1834,6 +2387,110 @@ function getWidthSectors(planetId: PlanetId): WidthSectorSpec[] {
   if (planetId === 'iron_foundry_rev') return reverseSectors(getWidthSectors('iron_foundry'));
   if (planetId === 'phobos_plains_rev') return reverseSectors(getWidthSectors('phobos_plains'));
   if (planetId === 'tharsis_frost_rev') return reverseSectors(getWidthSectors('tharsis_frost'));
+  if (planetId.startsWith('kronos_')) {
+    // Batch 2 — bespoke dynamic lane width choreography per stage
+    if (planetId === 'kronos_aurora_belt' || planetId === 'kronos_celestial_arch') {
+      return [
+        { tStart: 0.0, tEnd: 0.16, lanes: 4, halfWidth: 14.4 },
+        { tStart: 0.16, tEnd: 0.28, lanes: 2, halfWidth: 9.4 },
+        { tStart: 0.28, tEnd: 0.44, lanes: 4, halfWidth: 14.2 },
+        { tStart: 0.44, tEnd: 0.58, lanes: 2, halfWidth: 9.6 },
+        { tStart: 0.58, tEnd: 0.78, lanes: 3, halfWidth: 12.0 },
+        { tStart: 0.78, tEnd: 1.0, lanes: 4, halfWidth: 14.4 },
+      ];
+    }
+    if (planetId === 'kronos_monolith_spire' || planetId === 'kronos_leviathan_dock') {
+      return [
+        { tStart: 0.0, tEnd: 0.18, lanes: 3, halfWidth: 12.2 },
+        { tStart: 0.18, tEnd: 0.42, lanes: 2, halfWidth: 9.2 },
+        { tStart: 0.42, tEnd: 0.64, lanes: 4, halfWidth: 14.4 },
+        { tStart: 0.64, tEnd: 0.82, lanes: 2, halfWidth: 9.4 },
+        { tStart: 0.82, tEnd: 1.0, lanes: 3, halfWidth: 12.2 },
+      ];
+    }
+    if (planetId === 'kronos_ion_maelstrom' || planetId === 'kronos_imperial_crown') {
+      return [
+        { tStart: 0.0, tEnd: 0.15, lanes: 4, halfWidth: 14.6 },
+        { tStart: 0.15, tEnd: 0.27, lanes: 2, halfWidth: 9.0 },
+        { tStart: 0.27, tEnd: 0.4, lanes: 3, halfWidth: 11.8 },
+        { tStart: 0.4, tEnd: 0.53, lanes: 2, halfWidth: 8.8 },
+        { tStart: 0.53, tEnd: 0.69, lanes: 4, halfWidth: 14.4 },
+        { tStart: 0.69, tEnd: 0.83, lanes: 2, halfWidth: 9.0 },
+        { tStart: 0.83, tEnd: 1.0, lanes: 4, halfWidth: 14.2 },
+      ];
+    }
+    if (planetId === 'kronos_chrono_rail' || planetId === 'kronos_solar_slingshot') {
+      return [
+        { tStart: 0.0, tEnd: 0.36, lanes: 4, halfWidth: 15.0 },
+        { tStart: 0.36, tEnd: 0.48, lanes: 2, halfWidth: 9.6 },
+        { tStart: 0.48, tEnd: 0.86, lanes: 4, halfWidth: 15.0 },
+        { tStart: 0.86, tEnd: 1.0, lanes: 3, halfWidth: 12.6 },
+      ];
+    }
+    if (
+      planetId === 'kronos_obsidian_prism' ||
+      planetId === 'kronos_cryo_comet' ||
+      planetId === 'kronos_magma_turbine'
+    ) {
+      return [
+        { tStart: 0.0, tEnd: 0.14, lanes: 3, halfWidth: 12.0 },
+        { tStart: 0.14, tEnd: 0.3, lanes: 2, halfWidth: 9.0 },
+        { tStart: 0.3, tEnd: 0.46, lanes: 3, halfWidth: 11.6 },
+        { tStart: 0.46, tEnd: 0.62, lanes: 2, halfWidth: 9.0 },
+        { tStart: 0.62, tEnd: 0.8, lanes: 4, halfWidth: 14.2 },
+        { tStart: 0.8, tEnd: 1.0, lanes: 2, halfWidth: 9.2 },
+      ];
+    }
+    if (planetId === 'kronos_dreadnought_yard' || planetId === 'kronos_starlight_vein' || planetId === 'kronos_nexus_abyss') {
+      return [
+        { tStart: 0.0, tEnd: 0.17, lanes: 3, halfWidth: 12.2 },
+        { tStart: 0.17, tEnd: 0.31, lanes: 2, halfWidth: 9.2 },
+        { tStart: 0.31, tEnd: 0.5, lanes: 4, halfWidth: 14.2 },
+        { tStart: 0.5, tEnd: 0.66, lanes: 2, halfWidth: 9.2 },
+        { tStart: 0.66, tEnd: 0.84, lanes: 3, halfWidth: 12.0 },
+        { tStart: 0.84, tEnd: 1.0, lanes: 4, halfWidth: 14.4 },
+      ];
+    }
+    if (planetId === 'kronos_vortex_stators' || planetId === 'kronos_eclipse_gate' || planetId === 'kronos_lightning_anvil') {
+      return [
+        { tStart: 0.0, tEnd: 0.22, lanes: 4, halfWidth: 14.6 },
+        { tStart: 0.22, tEnd: 0.39, lanes: 2, halfWidth: 9.0 },
+        { tStart: 0.39, tEnd: 0.6, lanes: 4, halfWidth: 14.4 },
+        { tStart: 0.6, tEnd: 0.78, lanes: 2, halfWidth: 9.2 },
+        { tStart: 0.78, tEnd: 1.0, lanes: 3, halfWidth: 12.2 },
+      ];
+    }
+    if (planetId === 'kronos_omega_sovereign') {
+      return [
+        { tStart: 0.0, tEnd: 0.2, lanes: 4, halfWidth: 15.2 },
+        { tStart: 0.2, tEnd: 0.34, lanes: 3, halfWidth: 12.4 },
+        { tStart: 0.34, tEnd: 0.48, lanes: 2, halfWidth: 9.8 },
+        { tStart: 0.48, tEnd: 0.68, lanes: 4, halfWidth: 15.2 },
+        { tStart: 0.68, tEnd: 0.82, lanes: 2, halfWidth: 10.0 },
+        { tStart: 0.82, tEnd: 1.0, lanes: 4, halfWidth: 15.0 },
+      ];
+    }
+    if (
+      planetId === 'kronos_hyper_rail' ||
+      planetId === 'kronos_golden_arc' ||
+      planetId === 'kronos_citadel_gate' ||
+      planetId === 'kronos_storm_archon'
+    ) {
+      return [
+        { tStart: 0.0, tEnd: 0.28, lanes: 4, halfWidth: 14.4 },
+        { tStart: 0.28, tEnd: 0.52, lanes: 3, halfWidth: 12.2 },
+        { tStart: 0.52, tEnd: 0.8, lanes: 4, halfWidth: 14.4 },
+        { tStart: 0.8, tEnd: 1.0, lanes: 4, halfWidth: 14.2 },
+      ];
+    }
+    return [
+      { tStart: 0.0, tEnd: 0.19, lanes: 4, halfWidth: 14.0 },
+      { tStart: 0.19, tEnd: 0.37, lanes: 3, halfWidth: 11.8 },
+      { tStart: 0.37, tEnd: 0.52, lanes: 2, halfWidth: 9.8 },
+      { tStart: 0.52, tEnd: 0.78, lanes: 4, halfWidth: 14.2 },
+      { tStart: 0.78, tEnd: 1.0, lanes: 3, halfWidth: 12.0 },
+    ];
+  }
 
   return [
     { tStart: 0.0, tEnd: 0.11, lanes: 4, halfWidth: 13.2 },
@@ -2001,6 +2658,62 @@ function getRoadGapDefs(planetId: PlanetId): Array<{
       { id: `${planetId}_gap_2`, tStart: 0.875, tEnd: 0.889, kind: 'full', hasLaunchRamp: true },
     ];
   }
+  if (planetId.startsWith('kronos_')) {
+    if (planetId === 'kronos_citadel_gate' || planetId === 'kronos_hyper_rail') {
+      return [];
+    }
+    if (
+      planetId === 'kronos_aurora_belt' ||
+      planetId === 'kronos_celestial_arch' ||
+      planetId === 'kronos_dreadnought_yard'
+    ) {
+      return [
+        { id: `${planetId}_gap_1`, tStart: 0.165, tEnd: 0.177, kind: 'left' },
+        { id: `${planetId}_gap_2`, tStart: 0.57, tEnd: 0.582, kind: 'center' },
+      ];
+    }
+    if (
+      planetId === 'kronos_eclipse_gate' ||
+      planetId === 'kronos_solar_slingshot' ||
+      planetId === 'kronos_omega_sovereign'
+    ) {
+      return [
+        { id: `${planetId}_gap_1`, tStart: 0.365, tEnd: 0.3755, kind: 'full', hasLaunchRamp: true },
+        { id: `${planetId}_gap_2`, tStart: 0.895, tEnd: 0.9055, kind: 'full', hasLaunchRamp: true },
+      ];
+    }
+    if (
+      planetId === 'kronos_ion_maelstrom' ||
+      planetId === 'kronos_vortex_stators' ||
+      planetId === 'kronos_cryo_comet' ||
+      planetId === 'kronos_lightning_anvil' ||
+      planetId === 'kronos_leviathan_dock' ||
+      planetId === 'kronos_magma_turbine' ||
+      planetId === 'kronos_nexus_abyss' ||
+      planetId === 'kronos_imperial_crown'
+    ) {
+      return [
+        { id: `${planetId}_gap_1`, tStart: 0.185, tEnd: 0.1955, kind: 'left' },
+        { id: `${planetId}_gap_2`, tStart: 0.385, tEnd: 0.3955, kind: 'right' },
+        { id: `${planetId}_gap_3`, tStart: 0.935, tEnd: 0.9455, kind: 'full', hasLaunchRamp: true },
+      ];
+    }
+    if (
+      planetId === 'kronos_monolith_spire' ||
+      planetId === 'kronos_chrono_rail' ||
+      planetId === 'kronos_obsidian_prism' ||
+      planetId === 'kronos_starlight_vein'
+    ) {
+      return [
+        { id: `${planetId}_gap_1`, tStart: 0.395, tEnd: 0.4055, kind: 'center' },
+        { id: `${planetId}_gap_2`, tStart: 0.91, tEnd: 0.9205, kind: 'full', hasLaunchRamp: true },
+      ];
+    }
+    return [
+      { id: `${planetId}_gap_1`, tStart: 0.415, tEnd: 0.4255, kind: 'center' },
+      { id: `${planetId}_gap_2`, tStart: 0.88, tEnd: 0.8905, kind: 'full', hasLaunchRamp: true },
+    ];
+  }
   return [
     { id: `${planetId}_gap_1`, tStart: 0.34, tEnd: 0.36, kind: 'right' },
     { id: `${planetId}_gap_2`, tStart: 0.45, tEnd: 0.468, kind: 'full', hasLaunchRamp: true },
@@ -2123,6 +2836,48 @@ function getCollapsingDefs(planetId: PlanetId): Array<{ id: string; tStart: numb
       { id: `${planetId}_col_2`, tStart: 0.655, tEnd: 0.669 },
     ];
   }
+  if (planetId.startsWith('kronos_')) {
+    if (
+      planetId === 'kronos_citadel_gate' ||
+      planetId === 'kronos_ice_ring' ||
+      planetId === 'kronos_chrono_rail' ||
+      planetId === 'kronos_solar_slingshot'
+    ) {
+      return [];
+    }
+    if (
+      planetId === 'kronos_vortex_stators' ||
+      planetId === 'kronos_leviathan_dock' ||
+      planetId === 'kronos_magma_turbine' ||
+      planetId === 'kronos_nexus_abyss' ||
+      planetId === 'kronos_imperial_crown'
+    ) {
+      return [
+        { id: `${planetId}_col_1`, tStart: 0.16, tEnd: 0.172 },
+        { id: `${planetId}_col_2`, tStart: 0.41, tEnd: 0.422 },
+        { id: `${planetId}_col_3`, tStart: 0.705, tEnd: 0.717 },
+        { id: `${planetId}_col_4`, tStart: 0.885, tEnd: 0.897 },
+      ];
+    }
+    if (
+      planetId === 'kronos_aurora_belt' ||
+      planetId === 'kronos_ion_maelstrom' ||
+      planetId === 'kronos_dreadnought_yard' ||
+      planetId === 'kronos_cryo_comet' ||
+      planetId === 'kronos_starlight_vein' ||
+      planetId === 'kronos_omega_sovereign'
+    ) {
+      return [
+        { id: `${planetId}_col_1`, tStart: 0.15, tEnd: 0.162 },
+        { id: `${planetId}_col_2`, tStart: 0.545, tEnd: 0.557 },
+        { id: `${planetId}_col_3`, tStart: 0.865, tEnd: 0.877 },
+      ];
+    }
+    return [
+      { id: `${planetId}_col_1`, tStart: 0.195, tEnd: 0.207 },
+      { id: `${planetId}_col_2`, tStart: 0.655, tEnd: 0.667 },
+    ];
+  }
   return [
     { id: 'obs_col_1', tStart: 0.28, tEnd: 0.297 },
     { id: 'obs_col_2', tStart: 0.55, tEnd: 0.567 },
@@ -2224,6 +2979,72 @@ function getShortcutDefs(planetId: PlanetId): Array<{
   if (planetId === 'iron_foundry_rev') return revSc(getShortcutDefs('iron_foundry'));
   if (planetId === 'phobos_plains_rev') return revSc(getShortcutDefs('phobos_plains'));
   if (planetId === 'tharsis_frost_rev') return revSc(getShortcutDefs('tharsis_frost'));
+  if (planetId.startsWith('kronos_')) {
+    if (
+      planetId === 'kronos_aurora_belt' ||
+      planetId === 'kronos_celestial_arch' ||
+      planetId === 'kronos_imperial_crown'
+    ) {
+      return [
+        { id: `${planetId}_sc1`, tEntry: 0.06, tExit: 0.125, side: 1, outerOffset: 38, midOffset: 52 },
+        { id: `${planetId}_sc2`, tEntry: 0.46, tExit: 0.525, side: 1, outerOffset: 40, midOffset: 55 },
+        { id: `${planetId}_sc3`, tEntry: 0.805, tExit: 0.86, side: 1, outerOffset: 38, midOffset: 52 },
+      ];
+    }
+    if (planetId === 'kronos_monolith_spire' || planetId === 'kronos_cryo_comet') {
+      return [
+        { id: `${planetId}_sc1`, tEntry: 0.075, tExit: 0.135, side: -1, outerOffset: 38, midOffset: 52 },
+        { id: `${planetId}_sc2`, tEntry: 0.5, tExit: 0.57, side: -1, outerOffset: 40, midOffset: 54 },
+      ];
+    }
+    if (planetId === 'kronos_ion_maelstrom' || planetId === 'kronos_lightning_anvil') {
+      return [
+        { id: `${planetId}_sc1`, tEntry: 0.28, tExit: 0.34, side: -1, outerOffset: 40, midOffset: 54 },
+        { id: `${planetId}_sc2`, tEntry: 0.7, tExit: 0.76, side: -1, outerOffset: 40, midOffset: 54 },
+      ];
+    }
+    if (planetId === 'kronos_chrono_rail' || planetId === 'kronos_solar_slingshot') {
+      return [
+        { id: `${planetId}_sc1`, tEntry: 0.05, tExit: 0.115, side: 1, outerOffset: 42, midOffset: 58 },
+        { id: `${planetId}_sc2`, tEntry: 0.29, tExit: 0.355, side: -1, outerOffset: 42, midOffset: 58 },
+        { id: `${planetId}_sc3`, tEntry: 0.74, tExit: 0.805, side: -1, outerOffset: 42, midOffset: 58 },
+      ];
+    }
+    if (planetId === 'kronos_dreadnought_yard' || planetId === 'kronos_leviathan_dock') {
+      return [
+        { id: `${planetId}_sc1`, tEntry: 0.065, tExit: 0.13, side: -1, outerOffset: 38, midOffset: 54 },
+        { id: `${planetId}_sc2`, tEntry: 0.63, tExit: 0.695, side: 1, outerOffset: 38, midOffset: 54 },
+      ];
+    }
+    if (planetId === 'kronos_obsidian_prism' || planetId === 'kronos_starlight_vein') {
+      return [
+        { id: `${planetId}_sc1`, tEntry: 0.08, tExit: 0.14, side: 1, outerOffset: 38, midOffset: 52 },
+        { id: `${planetId}_sc2`, tEntry: 0.45, tExit: 0.515, side: -1, outerOffset: 40, midOffset: 54 },
+        { id: `${planetId}_sc3`, tEntry: 0.79, tExit: 0.855, side: 1, outerOffset: 38, midOffset: 52 },
+      ];
+    }
+    if (planetId === 'kronos_vortex_stators' || planetId === 'kronos_magma_turbine') {
+      return [
+        { id: `${planetId}_sc1`, tEntry: 0.3, tExit: 0.365, side: 1, outerOffset: 40, midOffset: 55 },
+        { id: `${planetId}_sc2`, tEntry: 0.75, tExit: 0.815, side: 1, outerOffset: 40, midOffset: 55 },
+      ];
+    }
+    if (
+      planetId === 'kronos_eclipse_gate' ||
+      planetId === 'kronos_nexus_abyss' ||
+      planetId === 'kronos_omega_sovereign'
+    ) {
+      return [
+        { id: `${planetId}_sc1`, tEntry: 0.055, tExit: 0.12, side: 1, outerOffset: 42, midOffset: 58 },
+        { id: `${planetId}_sc2`, tEntry: 0.43, tExit: 0.495, side: 1, outerOffset: 42, midOffset: 58 },
+        { id: `${planetId}_sc3`, tEntry: 0.78, tExit: 0.84, side: -1, outerOffset: 42, midOffset: 58 },
+      ];
+    }
+    return [
+      { id: `${planetId}_sc1`, tEntry: 0.08, tExit: 0.145, side: 1, outerOffset: 38, midOffset: 52 },
+      { id: `${planetId}_sc2`, tEntry: 0.515, tExit: 0.58, side: 1, outerOffset: 38, midOffset: 52 },
+    ];
+  }
   if (planetId === 'luna_crater') {
     return [
       { id: 'luna_sc_1', tEntry: 0.16, tExit: 0.26, side: 1 },
@@ -2408,6 +3229,69 @@ function getRouteChangerDefs(planetId: PlanetId): Array<{
   if (planetId === 'iron_foundry_rev') return revRc(getRouteChangerDefs('iron_foundry'));
   if (planetId === 'phobos_plains_rev') return revRc(getRouteChangerDefs('phobos_plains'));
   if (planetId === 'tharsis_frost_rev') return revRc(getRouteChangerDefs('tharsis_frost'));
+  if (planetId.startsWith('kronos_')) {
+    if (
+      planetId === 'kronos_aurora_belt' ||
+      planetId === 'kronos_celestial_arch' ||
+      planetId === 'kronos_imperial_crown'
+    ) {
+      return [
+        { id: `${planetId}_rc1`, kind: 'hangar', tEntry: 0.24, tExit: 0.305, side: -1, outerOffset: 38, midOffset: 52 },
+        { id: `${planetId}_rc2`, kind: 'overpass', tEntry: 0.66, tExit: 0.725, side: -1, outerOffset: 40, midOffset: 55 },
+      ];
+    }
+    if (planetId === 'kronos_monolith_spire' || planetId === 'kronos_cryo_comet') {
+      return [
+        { id: `${planetId}_rc1`, kind: 'overpass', tEntry: 0.25, tExit: 0.32, side: 1, outerOffset: 40, midOffset: 54 },
+        { id: `${planetId}_rc2`, kind: 'hangar', tEntry: 0.73, tExit: 0.8, side: 1, outerOffset: 40, midOffset: 54 },
+      ];
+    }
+    if (planetId === 'kronos_ion_maelstrom' || planetId === 'kronos_lightning_anvil') {
+      return [
+        { id: `${planetId}_rc1`, kind: 'hangar', tEntry: 0.08, tExit: 0.145, side: 1, outerOffset: 38, midOffset: 52 },
+        { id: `${planetId}_rc2`, kind: 'overpass', tEntry: 0.49, tExit: 0.555, side: 1, outerOffset: 40, midOffset: 55 },
+        { id: `${planetId}_rc3`, kind: 'hangar', tEntry: 0.86, tExit: 0.92, side: 1, outerOffset: 38, midOffset: 52 },
+      ];
+    }
+    if (planetId === 'kronos_chrono_rail' || planetId === 'kronos_solar_slingshot') {
+      return [
+        { id: `${planetId}_rc1`, kind: 'overpass', tEntry: 0.51, tExit: 0.575, side: 1, outerOffset: 42, midOffset: 58 },
+      ];
+    }
+    if (planetId === 'kronos_dreadnought_yard' || planetId === 'kronos_leviathan_dock') {
+      return [
+        { id: `${planetId}_rc1`, kind: 'hangar', tEntry: 0.22, tExit: 0.29, side: 1, outerOffset: 38, midOffset: 54 },
+        { id: `${planetId}_rc2`, kind: 'overpass', tEntry: 0.44, tExit: 0.51, side: -1, outerOffset: 40, midOffset: 56 },
+        { id: `${planetId}_rc3`, kind: 'hangar', tEntry: 0.8, tExit: 0.865, side: -1, outerOffset: 38, midOffset: 54 },
+      ];
+    }
+    if (planetId === 'kronos_obsidian_prism' || planetId === 'kronos_starlight_vein') {
+      return [
+        { id: `${planetId}_rc1`, kind: 'hangar', tEntry: 0.26, tExit: 0.325, side: -1, outerOffset: 38, midOffset: 52 },
+        { id: `${planetId}_rc2`, kind: 'overpass', tEntry: 0.61, tExit: 0.68, side: 1, outerOffset: 40, midOffset: 54 },
+      ];
+    }
+    if (planetId === 'kronos_vortex_stators' || planetId === 'kronos_magma_turbine') {
+      return [
+        { id: `${planetId}_rc1`, kind: 'overpass', tEntry: 0.09, tExit: 0.155, side: -1, outerOffset: 40, midOffset: 54 },
+        { id: `${planetId}_rc2`, kind: 'hangar', tEntry: 0.54, tExit: 0.605, side: -1, outerOffset: 40, midOffset: 54 },
+      ];
+    }
+    if (
+      planetId === 'kronos_eclipse_gate' ||
+      planetId === 'kronos_nexus_abyss' ||
+      planetId === 'kronos_omega_sovereign'
+    ) {
+      return [
+        { id: `${planetId}_rc1`, kind: 'hangar', tEntry: 0.23, tExit: 0.3, side: -1, outerOffset: 42, midOffset: 58 },
+        { id: `${planetId}_rc2`, kind: 'overpass', tEntry: 0.6, tExit: 0.67, side: -1, outerOffset: 42, midOffset: 58 },
+      ];
+    }
+    return [
+      { id: `${planetId}_rc1`, kind: 'hangar', tEntry: 0.27, tExit: 0.335, side: -1, outerOffset: 38, midOffset: 52 },
+      { id: `${planetId}_rc2`, kind: 'overpass', tEntry: 0.745, tExit: 0.81, side: -1, outerOffset: 38, midOffset: 52 },
+    ];
+  }
   if (planetId === 'rust_gorge') {
     return [
       { id: 'rust_rc_hangar', kind: 'hangar', tEntry: 0.352, tExit: 0.442, side: 1 },
@@ -2732,6 +3616,8 @@ export class RaceTrack {
   private mistLayer: THREE.Group | null = null;
   private orbitalRingGroup: THREE.Group | null = null;
   private orbitalShuttlesGroup: THREE.Group | null = null;
+  private kronosRotors: THREE.Group[] = [];
+  private kronosLightningBolts: THREE.Mesh[] = [];
   private worldScale = 1;
 
   constructor(planet: PlanetConfig, textures: ProceduralTextures) {
@@ -2745,6 +3631,7 @@ export class RaceTrack {
     let maxZ = -Infinity;
 
     const widthSectors = getWidthSectors(planet.id);
+    const gapDefsForWidth = getRoadGapDefs(planet.id);
     for (let i = 0; i < TRACK_SAMPLES; i++) {
       const t = i / TRACK_SAMPLES;
       const pos = curve.getPointAt(t);
@@ -2758,7 +3645,33 @@ export class RaceTrack {
       const nextTan = curve.getTangentAt((t + 0.01) % 1).normalize();
       const crossY = tan.x * nextTan.z - tan.z * nextTan.x;
       const bankAngle = THREE.MathUtils.clamp(crossY * 2.2, -0.2, 0.2);
-      const { halfWidth, lanes } = evalWidthAtT(widthSectors, t);
+      let { halfWidth, lanes } = evalWidthAtT(widthSectors, t);
+
+      // Smoothly ensure every road gap has a wide 4-lane approach/landing deck so players can line up ramps or dodge cleanly
+      for (const gd of gapDefsForWidth) {
+        const startPad = 0.028;
+        const endPad = 0.024;
+        const blendSpan = 0.016;
+        const dStart = ((gd.tStart - startPad - t + 1.5) % 1) - 0.5;
+        const dEnd = ((t - (gd.tEnd + endPad) + 1.5) % 1) - 0.5;
+        const inside =
+          dStart <= 0 && dEnd <= 0;
+        let widenAlpha = inside ? 1 : 0;
+        if (!inside) {
+          if (dStart > 0 && dStart < blendSpan) {
+            const u = 1 - dStart / blendSpan;
+            widenAlpha = Math.max(widenAlpha, u * u * (3 - 2 * u));
+          } else if (dEnd > 0 && dEnd < blendSpan) {
+            const u = 1 - dEnd / blendSpan;
+            widenAlpha = Math.max(widenAlpha, u * u * (3 - 2 * u));
+          }
+        }
+        if (widenAlpha > 0) {
+          const targetHw = Math.max(halfWidth, 13.6);
+          halfWidth = THREE.MathUtils.lerp(halfWidth, targetHw, widenAlpha);
+          if (widenAlpha > 0.45) lanes = 4;
+        }
+      }
 
       this.samples.push({
         t,
@@ -2792,7 +3705,7 @@ export class RaceTrack {
       Math.abs(minZ),
       Math.abs(maxZ),
     );
-    this.worldScale = THREE.MathUtils.clamp(maxAbsExtent / 245, 1, 3.2);
+    this.worldScale = THREE.MathUtils.clamp(maxAbsExtent / 245, 1, 4.2);
 
     this.initGapsCollapsingAndShortcuts(planet);
 
@@ -3028,6 +3941,18 @@ export class RaceTrack {
     if (this.orbitalShuttlesGroup) {
       this.orbitalShuttlesGroup.rotation.y -= dt * 0.032;
     }
+    for (let i = 0; i < this.kronosRotors.length; i++) {
+      this.kronosRotors[i].rotation.z += dt * (i % 2 === 0 ? 1.35 : -0.65);
+    }
+    for (let i = 0; i < this.kronosLightningBolts.length; i++) {
+      const bolt = this.kronosLightningBolts[i];
+      const wave = Math.sin(elapsed * (3.8 + i * 0.9) + i * 2.1);
+      const flash = wave > 0.86 ? (wave - 0.86) / 0.14 : 0;
+      bolt.visible = flash > 0.05;
+      if (bolt.visible) {
+        (bolt.material as THREE.MeshBasicMaterial).opacity = flash * 0.92;
+      }
+    }
 
     // 5b. Animate Weather Particles (Blizzard Snow / Sandstorm Dust)
     if (this.weatherParticles) {
@@ -3191,9 +4116,18 @@ export class RaceTrack {
     const isFoggy = weather === 'fog';
     const isLuna = planet.biomeTheme === 'luna';
     const isVolcano = planet.biomeTheme === 'mars';
+    const isKronos = planet.biomeTheme === 'kronos';
 
     // 1. 3D Skybox Dome (textured nebula/starfield atmospheric sphere)
-    const skyTint = isLuna
+    const skyTint = isKronos
+      ? envBiome === 'kronos_rings'
+        ? 0x2a3b6e
+        : envBiome === 'kronos_hyperrail'
+        ? 0x4c2d5e
+        : envBiome === 'kronos_dock'
+        ? 0x1e2c52
+        : 0x3b1f66
+      : isLuna
       ? 0x94a3b8
       : isNight
       ? isCity
@@ -3438,6 +4372,227 @@ export class RaceTrack {
       );
       silverMoon.position.set(275 * ws, 165 * ws * 0.82, -315 * ws);
       this.group.add(silverMoon);
+    } else if (isKronos) {
+      // =====================================================================
+      // KRONOS-V STORM GAS GIANT SKYBOX (faithful to reference artwork):
+      // Deep violet nebula starfield + giant banded purple/gold storm planet
+      // with crackling lightning bolts + double icy crystalline planetary rings
+      // + intersecting golden orbital hyper-rail + floating citadel silhouettes
+      // + patrolling cyan-thruster space freighters.
+      // =====================================================================
+      const starVerts: number[] = [];
+      for (let s = 0; s < 680; s++) {
+        const theta = (s * 2.39996) % (Math.PI * 2);
+        const phi = Math.acos(THREE.MathUtils.clamp(0.04 + ((s * 0.61803) % 0.96), 0.03, 0.99));
+        const r = 482 * ws;
+        starVerts.push(
+          r * Math.sin(phi) * Math.cos(theta),
+          r * Math.cos(phi),
+          r * Math.sin(phi) * Math.sin(theta),
+        );
+      }
+      const starGeo = new THREE.BufferGeometry();
+      starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
+      this.group.add(
+        new THREE.Points(
+          starGeo,
+          new THREE.PointsMaterial({ color: 0xe9d5ff, size: isNight ? 2.8 : 2.1, fog: false }),
+        ),
+      );
+
+      // Procedural swirling purple/gold storm gas giant texture
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = 512;
+      pCanvas.height = 256;
+      const pCtx = pCanvas.getContext('2d');
+      if (pCtx) {
+        const grad = pCtx.createLinearGradient(0, 0, 0, 256);
+        grad.addColorStop(0.0, '#3b1d6e');
+        grad.addColorStop(0.18, '#6d28d9');
+        grad.addColorStop(0.32, '#4c1d95');
+        grad.addColorStop(0.45, '#d97706');
+        grad.addColorStop(0.52, '#fbbf24');
+        grad.addColorStop(0.60, '#7e22ce');
+        grad.addColorStop(0.76, '#312e81');
+        grad.addColorStop(0.88, '#9333ea');
+        grad.addColorStop(1.0, '#2e1065');
+        pCtx.fillStyle = grad;
+        pCtx.fillRect(0, 0, 512, 256);
+        // Storm bands
+        for (let b = 0; b < 32; b++) {
+          pCtx.fillStyle = b % 3 === 0 ? 'rgba(251,191,36,0.22)' : b % 2 === 0 ? 'rgba(192,132,252,0.18)' : 'rgba(15,23,42,0.24)';
+          const y = (b / 32) * 256;
+          pCtx.fillRect(0, y, 512, 4 + (b % 4) * 2);
+        }
+        // Swirling Great Cyclone Eyes
+        const drawEye = (cx: number, cy: number, rx: number, ry: number) => {
+          const eg = pCtx.createRadialGradient(cx, cy, 4, cx, cy, rx);
+          eg.addColorStop(0, 'rgba(224,242,254,0.95)');
+          eg.addColorStop(0.35, 'rgba(192,132,252,0.7)');
+          eg.addColorStop(0.7, 'rgba(56,189,248,0.35)');
+          eg.addColorStop(1, 'rgba(46,16,101,0)');
+          pCtx.fillStyle = eg;
+          pCtx.beginPath();
+          pCtx.ellipse(cx, cy, rx, ry, 0.15, 0, Math.PI * 2);
+          pCtx.fill();
+        };
+        drawEye(170, 58, 56, 22);
+        drawEye(355, 192, 68, 28);
+      }
+      const gasTex = new THREE.CanvasTexture(pCanvas);
+      gasTex.colorSpace = THREE.SRGBColorSpace;
+      this.ownedTextures.push(gasTex);
+
+      const giantGroup = new THREE.Group();
+      const giantOrb = new THREE.Mesh(
+        new THREE.SphereGeometry(132 * ws * 0.45, 36, 24),
+        new THREE.MeshBasicMaterial({ map: gasTex, fog: false }),
+      );
+      const giantHalo = new THREE.Mesh(
+        new THREE.SphereGeometry(142 * ws * 0.45, 28, 18),
+        new THREE.MeshBasicMaterial({
+          color: 0xa855f7,
+          transparent: true,
+          opacity: 0.18,
+          side: THREE.BackSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      // Icy-blue double rings tilted across the looming gas giant
+      const iceRingInner = new THREE.Mesh(
+        new THREE.RingGeometry(165 * ws * 0.45, 205 * ws * 0.45, 64),
+        new THREE.MeshBasicMaterial({
+          color: 0xbae6fd,
+          transparent: true,
+          opacity: 0.48,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      iceRingInner.rotation.x = Math.PI * 0.42;
+      iceRingInner.rotation.y = 0.24;
+      const iceRingOuter = new THREE.Mesh(
+        new THREE.RingGeometry(214 * ws * 0.45, 232 * ws * 0.45, 64),
+        new THREE.MeshBasicMaterial({
+          color: 0x7dd3fc,
+          transparent: true,
+          opacity: 0.32,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      iceRingOuter.rotation.x = Math.PI * 0.42;
+      iceRingOuter.rotation.y = 0.24;
+      giantGroup.add(giantOrb, giantHalo, iceRingInner, iceRingOuter);
+      giantGroup.position.set(-140 * ws, 138 * ws * 0.58, -370 * ws);
+      this.group.add(giantGroup);
+
+      // Flickering electric cyan & violet lightning bolts slashing across the storm giant
+      for (let lb = 0; lb < 5; lb++) {
+        const boltMat = new THREE.MeshBasicMaterial({
+          color: lb % 2 === 0 ? 0x38bdf8 : 0xe879f9,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        });
+        const bolt = new THREE.Mesh(new THREE.BoxGeometry(2.2 * ws, 42 * ws * 0.55, 0.8 * ws), boltMat);
+        bolt.position.set(
+          giantGroup.position.x + (lb - 2) * 32 * ws * 0.55,
+          giantGroup.position.y + (lb % 2 === 0 ? 18 : -16) * ws * 0.5,
+          giantGroup.position.z + 62 * ws * 0.46,
+        );
+        bolt.rotation.z = (lb % 2 === 0 ? 0.32 : -0.28) + lb * 0.08;
+        this.kronosLightningBolts.push(bolt);
+        this.group.add(bolt);
+      }
+
+      // Sweeping orbital double-ring sky canopy: Icy-blue ring + Golden intersecting hyper-rail!
+      const orbitalGroup = new THREE.Group();
+      const skyIceRing = new THREE.Mesh(
+        new THREE.RingGeometry(360 * ws, 378 * ws, 80),
+        new THREE.MeshBasicMaterial({
+          color: 0xbae6fd,
+          transparent: true,
+          opacity: 0.32,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      skyIceRing.rotation.x = Math.PI * 0.47;
+      skyIceRing.rotation.y = 0.14;
+      skyIceRing.position.y = 92 * ws * 0.65;
+
+      const skyGoldRail = new THREE.Mesh(
+        new THREE.RingGeometry(392 * ws, 399 * ws, 80),
+        new THREE.MeshBasicMaterial({
+          color: 0xfbbf24,
+          transparent: true,
+          opacity: 0.56,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      skyGoldRail.rotation.x = Math.PI * 0.39;
+      skyGoldRail.rotation.y = -0.34;
+      skyGoldRail.position.y = 112 * ws * 0.65;
+      orbitalGroup.add(skyIceRing, skyGoldRail);
+      this.orbitalRingGroup = orbitalGroup;
+      this.group.add(orbitalGroup);
+
+      // Patrolling fleet of sleek cyan-thruster cruisers & floating distant citadels
+      const cruiserGroup = new THREE.Group();
+      for (let sh = 0; sh < 8; sh++) {
+        const a = (sh / 8) * Math.PI * 2;
+        const r = (340 + (sh % 2) * 32) * ws;
+        const cruiser = buildKronosCruiserRig(planet.accentHex, 2.25);
+        cruiser.position.set(Math.cos(a) * r, 108 + (sh % 4) * 36, Math.sin(a) * r);
+        cruiser.rotation.y = -a;
+        cruiserGroup.add(cruiser);
+      }
+      this.orbitalShuttlesGroup = cruiserGroup;
+      this.group.add(cruiserGroup);
+
+      // Distant floating gothic citadels crowning the outer ring skyline
+      for (let ct = 0; ct < 6; ct++) {
+        const a = (ct / 6) * Math.PI * 2 + 0.38;
+        const r = 368 * ws;
+        const cit = buildKronosCitadelRig(planet.accentHex, 1.85 + (ct % 2) * 0.4, ct);
+        cit.group.position.set(Math.cos(a) * r, 55 + (ct % 3) * 28, Math.sin(a) * r);
+        cit.group.rotation.y = -a;
+        this.blinkingBeacons.push(cit.beacon);
+        this.group.add(cit.group);
+      }
+
+      // Luminous violet storm cloud horizon puffs
+      const cloudGroup = new THREE.Group();
+      const cloudMat = new THREE.MeshBasicMaterial({
+        color: envBiome === 'kronos_rings' ? 0x7dd3fc : envBiome === 'kronos_hyperrail' ? 0xfbbf24 : 0xa855f7,
+        transparent: true,
+        opacity: isNight ? 0.14 : 0.2,
+        depthWrite: false,
+        fog: false,
+      });
+      for (let c = 0; c < 20; c++) {
+        const a = (c / 20) * Math.PI * 2;
+        const dist = (355 + (c % 3) * 28) * ws;
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(30 + (c % 4) * 10, 1), cloudMat);
+        puff.scale.set(3.2, 0.44, 1.6);
+        puff.position.set(Math.cos(a) * dist, 96 + (c % 5) * 18, Math.sin(a) * dist);
+        puff.rotation.y = -a;
+        cloudGroup.add(puff);
+      }
+      this.cloudLayer = cloudGroup;
+      this.group.add(cloudGroup);
     } else if (isVolcano) {
       // Ares IV Mars Forge Skybox (from concept art: golden orbital rings, satellites, crimson Phobos, smoking Olympus silhouette)
       const starVerts: number[] = [];
@@ -3611,6 +4766,7 @@ export class RaceTrack {
     }
 
     // 4. 360° Distant Industrial Skyline & Jagged Mountain Silhouettes on Horizon
+    if (isKronos) return;
     const silhouetteMat = new THREE.MeshStandardMaterial({
       color: planet.cliffHex,
       roughness: 0.95,
@@ -3657,29 +4813,85 @@ export class RaceTrack {
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vz = pos.getZ(i);
-      const proj = this.projectPointCoarse(vx, vz);
-      pos.setY(i, this.getTerrainFloorAt(vx, vz, proj));
+    if (planet.biomeTheme === 'kronos') {
+      // Swirling storm-giant cloud abyss well below the lowest elevated viaduct plunge!
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i);
+        const vz = pos.getZ(i);
+        const wave = Math.sin(vx * 0.014) * 6.5 + Math.cos(vz * 0.014) * 6.5;
+        pos.setY(i, -62 + wave);
+      }
+    } else {
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i);
+        const vz = pos.getZ(i);
+        const proj = this.projectPointCoarse(vx, vz);
+        pos.setY(i, this.getTerrainFloorAt(vx, vz, proj));
+      }
     }
     geo.computeVertexNormals();
 
-    const terrMat = new THREE.MeshStandardMaterial({
-      color: planet.groundHex,
-      map: textures.terrainGrit,
-      bumpMap: textures.terrainBump,
-      bumpScale: planet.biomeTheme === 'luna' ? 0.65 : 0.45,
-      roughness: 0.94,
-      metalness: 0.06,
-      flatShading: true,
-    });
+    let kronosCloudTex: THREE.CanvasTexture | null = null;
+    if (planet.biomeTheme === 'kronos') {
+      const kc = document.createElement('canvas');
+      kc.width = 512;
+      kc.height = 512;
+      const ctx = kc.getContext('2d');
+      if (ctx) {
+        const rg = ctx.createRadialGradient(256, 256, 20, 256, 256, 260);
+        rg.addColorStop(0.0, planet.envBiome === 'kronos_rings' ? '#0c4a6e' : '#6d28d9');
+        rg.addColorStop(0.45, '#3b0764');
+        rg.addColorStop(0.72, '#d97706');
+        rg.addColorStop(1.0, '#1e1b4b');
+        ctx.fillStyle = rg;
+        ctx.fillRect(0, 0, 512, 512);
+        for (let r = 0; r < 14; r++) {
+          ctx.strokeStyle = r % 3 === 0 ? 'rgba(56,189,248,0.28)' : 'rgba(251,191,36,0.22)';
+          ctx.lineWidth = 5 + (r % 3) * 3;
+          ctx.beginPath();
+          ctx.arc(256, 256, 36 + r * 17, r * 0.4, r * 0.4 + Math.PI * 1.45);
+          ctx.stroke();
+        }
+      }
+      kronosCloudTex = new THREE.CanvasTexture(kc);
+      kronosCloudTex.colorSpace = THREE.SRGBColorSpace;
+      this.ownedTextures.push(kronosCloudTex);
+    }
+
+    const terrMat =
+      planet.biomeTheme === 'kronos' && kronosCloudTex
+        ? new THREE.MeshBasicMaterial({ map: kronosCloudTex })
+        : new THREE.MeshStandardMaterial({
+            color: planet.groundHex,
+            map: textures.terrainGrit,
+            bumpMap: textures.terrainBump,
+            bumpScale: planet.biomeTheme === 'luna' ? 0.65 : 0.45,
+            roughness: 0.94,
+            metalness: 0.06,
+            flatShading: true,
+          });
     const terrain = new THREE.Mesh(geo, terrMat);
-    terrain.receiveShadow = true;
+    terrain.receiveShadow = planet.biomeTheme !== 'kronos';
     this.group.add(terrain);
 
     // Lower caldera / glacial lake / regolith dust basin with sculpted crater rings
-    if (planet.biomeTheme === 'luna') {
+    if (planet.biomeTheme === 'kronos') {
+      // Glowing orbital trajectory grid halo suspended beneath the cloud deck
+      const energyRing = new THREE.Mesh(
+        new THREE.RingGeometry(210 * ws, 218 * ws, 64),
+        new THREE.MeshBasicMaterial({
+          color: planet.accentHex,
+          transparent: true,
+          opacity: 0.36,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      energyRing.rotation.x = -Math.PI / 2;
+      energyRing.position.y = -32;
+      this.group.add(energyRing);
+    } else if (planet.biomeTheme === 'luna') {
       const isPolarIce = planet.envBiome === 'polar_ice';
       const isLavaTube = planet.envBiome === 'lava_tubes';
       const seaColor = isPolarIce ? 0x0e7490 : isLavaTube ? 0x451a03 : 0x1e293b;
@@ -4376,17 +5588,24 @@ export class RaceTrack {
         this.group.add(gGroup);
       });
 
-      // Full-width broken bridge gets a high-visibility launch lip ramp right before tStart!
+      // Full-width broken bridge gets a full-deck launch lip ramp right at tStart with exact jump metadata!
       if (gap.hasLaunchRamp) {
-        const rampT = (gap.tStart - 0.0045 + 1) % 1;
+        const offsetT = Math.min(0.0018, 7.0 / Math.max(1000, this.totalLength));
+        const rampT = (gap.tStart - offsetT + 1) % 1;
         const rs = this.getSampleAtT(rampT);
+        const landT = (gap.tEnd + Math.min(0.0025, 9.0 / Math.max(1000, this.totalLength))) % 1;
+        const ls = this.getSampleAtT(landT);
+        const spanT = (landT - rampT + 1) % 1;
+        const gapLength = spanT * this.totalLength;
+        const gapHeightDelta = ls.y - rs.y;
+
         const lipShape = new THREE.Shape();
-        lipShape.moveTo(-3.4, 0);
-        lipShape.lineTo(3.4, 0);
-        lipShape.lineTo(3.4, 1.65);
+        lipShape.moveTo(-4.0, 0);
+        lipShape.lineTo(4.0, 0);
+        lipShape.lineTo(4.0, 1.95);
         lipShape.closePath();
 
-        const lipW = rs.halfWidth * 1.78;
+        const lipW = rs.halfWidth * 1.96;
         const lipGeo = new THREE.ExtrudeGeometry(lipShape, {
           depth: lipW,
           bevelEnabled: false,
@@ -4400,11 +5619,20 @@ export class RaceTrack {
         lipGroup.add(lipMesh);
 
         const glowLip = new THREE.Mesh(
-          new THREE.BoxGeometry(lipW + 0.2, 0.24, 0.45),
+          new THREE.BoxGeometry(lipW + 0.3, 0.28, 0.55),
           new THREE.MeshBasicMaterial({ color: 0xfef08a }),
         );
-        glowLip.position.set(0, 1.72, 3.35);
+        glowLip.position.set(0, 2.02, 3.92);
         lipGroup.add(glowLip);
+
+        // Twin glowing launch arrows on the deck so the jump reads clearly from far away
+        const arrowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+        [-lipW * 0.28, 0, lipW * 0.28].forEach((ax) => {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.14, 3.4), arrowMat);
+          bar.position.set(ax, 1.05, 0.35);
+          bar.rotation.x = -0.24;
+          lipGroup.add(bar);
+        });
 
         lipGroup.position.set(rs.x, rs.y + 0.02, rs.z);
         lipGroup.rotation.order = 'YXZ';
@@ -4413,7 +5641,7 @@ export class RaceTrack {
         lipGroup.rotation.z = -rs.bankAngle;
         this.group.add(lipGroup);
 
-        // Register in ramps so cars driving fast over the lip launch smoothly over the abyss!
+        // Register in ramps so cars driving across launch cleanly over the entire abyss on any planet!
         this.ramps.push({
           t: rampT,
           x: rs.x,
@@ -4421,7 +5649,10 @@ export class RaceTrack {
           z: rs.z,
           tx: rs.tx,
           tz: rs.tz,
-          halfWidth: rs.halfWidth * 0.9,
+          halfWidth: rs.halfWidth * 1.05,
+          isGapLauncher: true,
+          gapLength,
+          gapHeightDelta,
           mesh: lipGroup,
         });
       }
@@ -4630,7 +5861,9 @@ export class RaceTrack {
   private buildViaductPiers(planet: PlanetConfig, textures: ProceduralTextures): void {
     const pierMat = new THREE.MeshStandardMaterial({
       color:
-        planet.id === 'drakonis' || planet.id === 'cryo_spire'
+        planet.biomeTheme === 'kronos'
+          ? 0x1e1633
+          : planet.id === 'drakonis' || planet.id === 'cryo_spire'
           ? 0x3b4d68
           : planet.biomeTheme === 'mars'
           ? 0x221c27
@@ -4638,8 +5871,8 @@ export class RaceTrack {
       map: textures.metalPanel,
       bumpMap: textures.metalBump,
       bumpScale: 0.04,
-      roughness: 0.78,
-      metalness: 0.35,
+      roughness: planet.biomeTheme === 'kronos' ? 0.34 : 0.78,
+      metalness: planet.biomeTheme === 'kronos' ? 0.85 : 0.35,
     });
     const capMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
@@ -4670,13 +5903,23 @@ export class RaceTrack {
       const colOffset = s.halfWidth * 0.65;
       [-colOffset, colOffset].forEach((lat) => {
         const topY = s.y + Math.sin(s.bankAngle) * lat - 1.3;
-        const pierHeight = Math.max(4, topY + 14);
+        const baseFloorY = planet.biomeTheme === 'kronos' ? -62 : -14;
+        const pierHeight = Math.max(4, topY - baseFloorY);
         const col = new THREE.Mesh(pierGeo, pierMat);
         col.scale.y = pierHeight;
         col.position.set(s.x + s.nx * lat, topY - pierHeight * 0.5, s.z + s.nz * lat);
         col.rotation.y = yaw;
         col.castShadow = true;
         this.group.add(col);
+        if (planet.biomeTheme === 'kronos' && i % 56 === 0) {
+          const halo = new THREE.Mesh(
+            new THREE.TorusGeometry(2.6, 0.28, 6, 12),
+            new THREE.MeshBasicMaterial({ color: planet.accentHex }),
+          );
+          halo.rotation.x = Math.PI / 2;
+          halo.position.set(s.x + s.nx * lat, topY - 4.5, s.z + s.nz * lat);
+          this.group.add(halo);
+        }
       });
     }
   }
@@ -5182,13 +6425,14 @@ export class RaceTrack {
     const isFrost = envBiome === 'snow' || planet.id === 'drakonis' || planet.id === 'cryo_spire';
     const isLuna = planet.biomeTheme === 'luna';
     const isVolcano = planet.biomeTheme === 'mars';
+    const isKronos = planet.biomeTheme === 'kronos';
     const isForest = envBiome === 'forest';
     const isDesert = envBiome === 'desert';
     const isCity = envBiome === 'city';
     const isCliffs = envBiome === 'cliffs';
 
     const rockMat = new THREE.MeshStandardMaterial({
-      color: isLuna ? 0x475569 : isFrost ? 0x476488 : isVolcano ? 0x3b1718 : isDesert ? 0x9c6b3d : 0x573b2c,
+      color: isKronos ? 0x261a42 : isLuna ? 0x475569 : isFrost ? 0x476488 : isVolcano ? 0x3b1718 : isDesert ? 0x9c6b3d : 0x573b2c,
       map: textures.terrainGrit,
       bumpMap: textures.terrainBump,
       bumpScale: 0.35,
@@ -5196,14 +6440,16 @@ export class RaceTrack {
       flatShading: true,
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: isLuna ? 0x38bdf8 : isFrost ? 0xe0f2fe : isVolcano ? 0xf97316 : 0xb45309,
-      emissive: isLuna ? 0x0284c7 : isVolcano ? 0xea580c : isFrost ? 0x0284c7 : 0x000000,
-      emissiveIntensity: isLuna ? 0.65 : isVolcano ? 1.35 : isFrost ? 0.35 : 0,
+      color: isKronos ? planet.accentHex : isLuna ? 0x38bdf8 : isFrost ? 0xe0f2fe : isVolcano ? 0xf97316 : 0xb45309,
+      emissive: isKronos ? planet.accentHex : isLuna ? 0x0284c7 : isVolcano ? 0xea580c : isFrost ? 0x0284c7 : 0x000000,
+      emissiveIntensity: isKronos ? 1.1 : isLuna ? 0.65 : isVolcano ? 1.35 : isFrost ? 0.35 : 0,
       roughness: isFrost ? 0.22 : 0.7,
       flatShading: true,
     });
 
-    const targetCount = isLuna || isVolcano
+    const targetCount = isKronos
+      ? Math.round(92 * Math.min(1.55, this.worldScale * 0.45))
+      : isLuna || isVolcano
       ? Math.round((isCity ? 88 : 112) * Math.min(1.6, this.worldScale * 0.85))
       : isForest || isDesert
       ? 132
@@ -5212,7 +6458,7 @@ export class RaceTrack {
       : 104;
     let placed = 0;
     let attempts = 0;
-    const maxAttempts = isLuna || isVolcano ? 2400 : 1400;
+    const maxAttempts = isKronos || isLuna || isVolcano ? 2800 : 1400;
     while (placed < targetCount && attempts < maxAttempts) {
       attempts++;
       const angle = (attempts * 2.39996) % (Math.PI * 2);
@@ -5222,7 +6468,10 @@ export class RaceTrack {
 
       let propRadius = isCity ? 8.2 : isForest ? 4.2 : isDesert ? 3.8 : 5.2;
       let propHeight = 16;
-      if (isFrost) {
+      if (isKronos) {
+        propRadius = 15.0;
+        propHeight = 42 + (placed % 4) * 10;
+      } else if (isFrost) {
         propHeight = placed % 3 === 0 ? 19 + (placed % 4) * 3.5 : 13.5;
         propRadius = placed % 3 === 0 ? 4.6 : 4.0;
       } else if (isCity) {
@@ -5235,10 +6484,10 @@ export class RaceTrack {
       }
 
       const proj = this.projectDrivingSurface(px, pz);
-      const minClearance = proj.sample.halfWidth + (isCity || isLuna || isVolcano ? 22.0 : 15.0) + propRadius;
+      const minClearance = proj.sample.halfWidth + (isKronos ? 34.0 : isCity || isLuna || isVolcano ? 22.0 : 15.0) + propRadius;
       if (proj.distSq < minClearance * minClearance) continue;
 
-      const baseY = this.getTerrainFloorAt(px, pz, proj) - 0.6;
+      const baseY = isKronos ? proj.sample.y - 26 + ((placed % 5) * 9) : this.getTerrainFloorAt(px, pz, proj) - 0.6;
       let prop: THREE.Group;
 
       if (isLuna) {
@@ -5365,6 +6614,88 @@ export class RaceTrack {
               : placed % 3 === 1
               ? buildMarsRiftPillarRig(planet.accentHex, sc * 0.92, placed)
               : buildMarsVolcanoConeRig(planet.accentHex, sc * 0.78, placed);
+        }
+      } else if (isKronos) {
+        const sc = 1.05 + (placed % 4) * 0.24;
+        if (envBiome === 'kronos_citadel') {
+          if (placed % 3 === 0) {
+            const cit = buildKronosCitadelRig(planet.accentHex, sc * 1.15, placed);
+            this.blinkingBeacons.push(cit.beacon);
+            prop = cit.group;
+          } else if (placed % 3 === 1) {
+            prop = buildKronosHyperRailRig(planet.accentHex, sc * 1.05);
+          } else {
+            prop = buildKronosCruiserRig(planet.accentHex, sc * 1.35);
+          }
+        } else if (envBiome === 'kronos_rings') {
+          prop =
+            placed % 3 === 0
+              ? buildKronosRingCrystalRig(planet.accentHex, sc * 1.35, placed)
+              : placed % 3 === 1
+              ? buildKronosCruiserRig(0x38bdf8, sc * 1.25)
+              : buildKronosHyperRailRig(0x7dd3fc, sc * 0.95);
+        } else if (envBiome === 'kronos_storm') {
+          if (placed % 2 === 0) {
+            const coil = buildKronosStormCoilRig(planet.accentHex, sc * 1.2, placed);
+            this.blinkingBeacons.push(coil.beacon);
+            prop = coil.group;
+          } else {
+            const turb = buildKronosStormTurbineRig(planet.accentHex, sc * 1.05);
+            this.kronosRotors.push(turb.rotor);
+            this.blinkingBeacons.push(turb.beacon);
+            prop = turb.group;
+          }
+        } else if (envBiome === 'kronos_hyperrail') {
+          if (placed % 3 === 0) {
+            prop = buildKronosHyperRailRig(planet.accentHex, sc * 1.28);
+          } else if (placed % 3 === 1) {
+            const cit = buildKronosCitadelRig(0xfbbf24, sc * 0.95, placed);
+            this.blinkingBeacons.push(cit.beacon);
+            prop = cit.group;
+          } else {
+            prop = buildKronosCruiserRig(0xfde047, sc * 1.2);
+          }
+        } else if (envBiome === 'kronos_dock') {
+          prop =
+            placed % 3 === 0
+              ? buildKronosShipyardRig(planet.accentHex, sc * 1.18, placed)
+              : placed % 3 === 1
+              ? buildKronosCruiserRig(0x38bdf8, sc * 1.45)
+              : buildKronosHyperRailRig(planet.accentHex, sc * 0.95);
+        } else if (envBiome === 'kronos_prism') {
+          prop =
+            placed % 3 === 0
+              ? buildKronosPrismMonolithRig(planet.accentHex, sc * 1.32, placed)
+              : placed % 3 === 1
+              ? buildKronosRingCrystalRig(0xe879f9, sc * 1.1, placed)
+              : buildKronosHyperRailRig(0xc084fc, sc * 0.92);
+        } else if (envBiome === 'kronos_turbine') {
+          if (placed % 2 === 0) {
+            const turb = buildKronosStormTurbineRig(planet.accentHex, sc * 1.28);
+            this.kronosRotors.push(turb.rotor);
+            this.blinkingBeacons.push(turb.beacon);
+            prop = turb.group;
+          } else {
+            const coil = buildKronosStormCoilRig(0xfb923c, sc * 1.1, placed);
+            this.blinkingBeacons.push(coil.beacon);
+            prop = coil.group;
+          }
+        } else {
+          // kronos_voidgate
+          if (placed % 3 === 0) {
+            const vg = buildKronosVoidGateRig(planet.accentHex, sc * 1.18);
+            this.kronosRotors.push(vg.rotor);
+            this.blinkingBeacons.push(vg.beacon);
+            prop = vg.group;
+          } else if (placed % 3 === 1) {
+            const cit = buildKronosCitadelRig(0xc084fc, sc * 1.12, placed);
+            this.blinkingBeacons.push(cit.beacon);
+            prop = cit.group;
+          } else {
+            const coil = buildKronosStormCoilRig(0xfbbf24, sc * 1.1, placed);
+            this.blinkingBeacons.push(coil.beacon);
+            prop = coil.group;
+          }
         }
       } else if (isCity) {
         const sky = buildSkyscraperRig(planet.accentHex, isNight, placed);

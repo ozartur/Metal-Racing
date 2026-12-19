@@ -46,6 +46,7 @@ export interface ChopperRig {
   laserBeam: THREE.Mesh;
   muzzleFlash: THREE.Mesh;
   isPolice?: boolean;
+  isHelicopter?: boolean;
   redBeaconMat?: THREE.MeshBasicMaterial;
   blueBeaconMat?: THREE.MeshBasicMaterial;
   policeLight?: THREE.PointLight;
@@ -2591,13 +2592,14 @@ export function buildOverheadTrussArch(
     planetId === 'phobos_plains_rev' ||
     planetId === 'tharsis_frost_rev' ||
     planetId === 'ares_olympus_boss';
+  const isKronos = planetId.startsWith('kronos_');
   const steelMat = new THREE.MeshStandardMaterial({
-    color: isLuna ? 0x475569 : isFrost ? 0x3b4d68 : isVolcano ? 0x241d29 : 0x333c4a,
+    color: isKronos ? 0x1e1833 : isLuna ? 0x475569 : isFrost ? 0x3b4d68 : isVolcano ? 0x241d29 : 0x333c4a,
     map: textures?.metalPanel ?? null,
     bumpMap: textures?.metalBump ?? null,
     bumpScale: 0.04,
-    roughness: 0.45,
-    metalness: 0.78,
+    roughness: isKronos ? 0.3 : 0.45,
+    metalness: isKronos ? 0.88 : 0.78,
   });
   const darkSteelMat = new THREE.MeshStandardMaterial({
     color: 0x111827,
@@ -3519,6 +3521,7 @@ export function buildAttackChopper(friendly: boolean, isPolice = false): Chopper
     laserBeam,
     muzzleFlash,
     isPolice,
+    isHelicopter: true,
     redBeaconMat,
     blueBeaconMat,
     policeLight,
@@ -3689,6 +3692,7 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
     laserBeam,
     muzzleFlash,
     isPolice,
+    isHelicopter: false,
     redBeaconMat,
     blueBeaconMat,
     policeLight,
@@ -3834,12 +3838,12 @@ export function buildTargetZoneMesh(
 export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRig {
   const root = new THREE.Group();
 
-  const hullColor = biome === 'luna' ? 0xcbd5e1 : biome === 'mars' ? 0x7c2d12 : 0x364134;
+  const hullColor = biome === 'kronos' ? 0x2e1f4d : biome === 'luna' ? 0xcbd5e1 : biome === 'mars' ? 0x7c2d12 : 0x364134;
   const armorMat = new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.48, metalness: 0.52 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.68, metalness: 0.55 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.34, metalness: 0.82 });
   const glassMat = new THREE.MeshStandardMaterial({
-    color: biome === 'luna' ? 0xfbbf24 : 0x0ea5e9,
+    color: biome === 'kronos' ? 0x38bdf8 : biome === 'luna' ? 0xfbbf24 : 0x0ea5e9,
     emissive: biome === 'luna' ? 0xb45309 : 0x0284c7,
     emissiveIntensity: 0.65,
   });
@@ -3934,7 +3938,7 @@ export function buildStrikeDroneRig(biome: PlanetBiomeTheme = 'terra'): StrikeDr
   root.add(bodyGroup);
 
   const carbonMat = new THREE.MeshStandardMaterial({
-    color: biome === 'luna' ? 0xe2e8f0 : biome === 'mars' ? 0x450a0a : 0x111827,
+    color: biome === 'kronos' ? 0x2b1647 : biome === 'luna' ? 0xe2e8f0 : biome === 'mars' ? 0x450a0a : 0x111827,
     roughness: 0.32,
     metalness: 0.78,
   });
@@ -6178,6 +6182,469 @@ export function buildMarsSatelliteRig(accentHex: number, scale = 1): THREE.Group
   beacon.position.z = 3.2 * scale;
   group.add(body, wing, beacon);
   return group;
+}
+
+// =============================================================================
+// KRONOS-V — STORM GAS GIANT & FLOATING CITADEL LANDMARK RIGS
+// Multi-part, richly detailed gothic-orbital silhouettes tuned for the close-chase
+// camera: floating citadels, icy ring crystals, lightning coils, golden hyper-rails,
+// orbital drydocks, amethyst prisms, spinning plasma turbines, void gates & cruisers.
+// =============================================================================
+
+export function buildKronosCitadelRig(
+  accentHex: number,
+  scale = 1,
+  seed = 0,
+): { group: THREE.Group; beacon: THREE.Mesh } {
+  const group = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: 0x251d3d,
+    roughness: 0.36,
+    metalness: 0.82,
+    flatShading: true,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x463a6e,
+    roughness: 0.32,
+    metalness: 0.88,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfde68a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+    metalness: 0.6,
+  });
+  const repulsorMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const accentMat = new THREE.MeshBasicMaterial({ color: accentHex });
+
+  // Lower inverted repulsor hull cone & thruster glow
+  const lowerHull = new THREE.Mesh(new THREE.ConeGeometry(13.5 * scale, 22 * scale, 8), hullMat);
+  lowerHull.rotation.x = Math.PI;
+  lowerHull.position.y = 14 * scale;
+  const repulsorRing = new THREE.Mesh(new THREE.TorusGeometry(6.2 * scale, 0.55 * scale, 6, 16), repulsorMat);
+  repulsorRing.rotation.x = Math.PI / 2;
+  repulsorRing.position.y = 9.5 * scale;
+  const repulsorCore = new THREE.Mesh(new THREE.CylinderGeometry(3.2 * scale, 1.4 * scale, 6 * scale, 8), repulsorMat);
+  repulsorCore.position.y = 3.5 * scale;
+  group.add(lowerHull, repulsorRing, repulsorCore);
+
+  // Main stepped citadel plaza decks with warm golden window rings
+  const decks: Array<[number, number, number]> = [
+    [14.2, 3.2, 26.0],
+    [11.0, 3.8, 29.8],
+    [7.4, 5.2, 34.0],
+  ];
+  decks.forEach(([r, h, y], idx) => {
+    const slab = new THREE.Mesh(new THREE.CylinderGeometry(r * scale, (r + 1.0) * scale, h * scale, 8), idx % 2 === 0 ? hullMat : trimMat);
+    slab.position.y = y * scale;
+    const winBand = new THREE.Mesh(
+      new THREE.CylinderGeometry((r + 0.16) * scale, (r + 0.16) * scale, h * 0.34 * scale, 8),
+      idx === 1 ? accentMat : goldMat,
+    );
+    winBand.position.y = (y + 0.15) * scale;
+    group.add(slab, winBand);
+  });
+
+  // Outer transit dock ring halo
+  const dockRing = new THREE.Mesh(new THREE.TorusGeometry(17.5 * scale, 0.58 * scale, 6, 20), trimMat);
+  dockRing.rotation.x = Math.PI / 2;
+  dockRing.position.y = 26.2 * scale;
+  const dockGlow = new THREE.Mesh(new THREE.TorusGeometry(17.5 * scale, 0.22 * scale, 6, 20), goldMat);
+  dockGlow.rotation.x = Math.PI / 2;
+  dockGlow.position.y = 26.6 * scale;
+  group.add(dockRing, dockGlow);
+
+  // Central soaring gothic spire + crown needle
+  const spireH = (26 + (seed % 3) * 8) * scale;
+  const mainSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.65 * scale, 4.4 * scale, spireH, 6), hullMat);
+  mainSpire.position.y = 36 * scale + spireH * 0.5;
+  const spireCollar = new THREE.Mesh(new THREE.TorusGeometry(2.8 * scale, 0.38 * scale, 6, 12), goldMat);
+  spireCollar.rotation.x = Math.PI / 2;
+  spireCollar.position.y = 36 * scale + spireH * 0.42;
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.36 * scale, 12 * scale, 5), trimMat);
+  mast.position.y = 36 * scale + spireH + 5.8 * scale;
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.15 * scale, 8, 6), accentMat);
+  beacon.position.y = 36 * scale + spireH + 12.1 * scale;
+  group.add(mainSpire, spireCollar, mast, beacon);
+
+  // 4 flanking gothic buttress towers + flying struts + sky-dock lights
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + seed * 0.5;
+    const rad = 11.4 * scale;
+    const tx = Math.cos(a) * rad;
+    const tz = Math.sin(a) * rad;
+    const th = (15 + ((seed + i) % 3) * 4.5) * scale;
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.55 * scale, 1.85 * scale, th, 6), trimMat);
+    tower.position.set(tx, 27 * scale + th * 0.5, tz);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.9 * scale, 5.2 * scale, 5), goldMat);
+    tip.position.set(tx, 27 * scale + th + 2.4 * scale, tz);
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.8 * scale, 0.8 * scale, 9.5 * scale), hullMat);
+    strut.position.set(tx * 0.55, 29 * scale, tz * 0.55);
+    strut.rotation.y = -a + Math.PI / 2;
+    strut.rotation.x = 0.25;
+    group.add(tower, tip, strut);
+  }
+
+  return { group, beacon };
+}
+
+export function buildKronosRingCrystalRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
+  const group = new THREE.Group();
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9, flatShading: true });
+  const iceMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.55,
+    roughness: 0.14,
+    metalness: 0.42,
+    transparent: true,
+    opacity: 0.88,
+    flatShading: true,
+  });
+  const shardMat = new THREE.MeshStandardMaterial({
+    color: 0xbae6fd,
+    emissive: accentHex,
+    emissiveIntensity: 0.72,
+    roughness: 0.18,
+    metalness: 0.35,
+  });
+
+  const asteroid = new THREE.Mesh(new THREE.DodecahedronGeometry(8.5 * scale, 1), rockMat);
+  asteroid.scale.set(1.25, 0.72, 1.15);
+  asteroid.position.y = 4.2 * scale;
+  group.add(asteroid);
+
+  // Cluster of gleaming crystalline ice obelisks
+  const shards: Array<[number, number, number, number, number]> = [
+    [0, 0, 26, 3.6, 0],
+    [3.8, 1.6, 18, 2.5, 0.24],
+    [-3.5, -1.8, 16, 2.3, -0.22],
+    [1.2, -3.4, 14, 2.1, 0.18],
+    [-1.9, 3.2, 12, 1.9, -0.28],
+  ];
+  shards.forEach(([ox, oz, h, r, tilt], idx) => {
+    const ob = new THREE.Mesh(
+      new THREE.ConeGeometry(r * scale, h * scale, 6),
+      idx % 2 === 0 ? iceMat : shardMat,
+    );
+    ob.position.set(ox * scale, 4.5 * scale + h * 0.48 * scale, oz * scale);
+    ob.rotation.z = tilt;
+    ob.rotation.x = ((seed + idx) % 3 - 1) * 0.14;
+    group.add(ob);
+  });
+
+  // Tilted crystalline debris ring halo
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(11.5 * scale, 0.42 * scale, 5, 22),
+    new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.65 }),
+  );
+  halo.rotation.x = Math.PI * 0.42;
+  halo.rotation.y = seed * 0.7;
+  halo.position.y = 14 * scale;
+  group.add(halo);
+  return group;
+}
+
+export function buildKronosStormCoilRig(
+  accentHex: number,
+  scale = 1,
+  seed = 0,
+): { group: THREE.Group; beacon: THREE.Mesh } {
+  const group = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x1b1530, roughness: 0.44, metalness: 0.85 });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    emissive: 0x92400e,
+    emissiveIntensity: 0.35,
+    roughness: 0.25,
+    metalness: 0.9,
+  });
+  const arcMat = new THREE.MeshBasicMaterial({ color: seed % 2 === 0 ? 0x38bdf8 : 0xc084fc });
+  const beaconMat = new THREE.MeshBasicMaterial({ color: accentHex });
+
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(5.6 * scale, 8.2 * scale, 5.2 * scale, 6), baseMat);
+  plinth.position.y = 2.6 * scale;
+  const mastH = (34 + (seed % 3) * 7) * scale;
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.15 * scale, 2.8 * scale, mastH, 6), baseMat);
+  mast.position.y = 4.5 * scale + mastH * 0.5;
+  group.add(plinth, mast);
+
+  // 4 stacked induction coils + plasma halo arcs
+  for (let i = 0; i < 4; i++) {
+    const r = (5.4 - i * 0.65) * scale;
+    const cy = (11 + i * 7.2) * scale;
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(r, 0.55 * scale, 6, 18), copperMat);
+    coil.rotation.x = Math.PI / 2;
+    coil.position.y = cy;
+    group.add(coil);
+    if (i >= 1) {
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(r + 1.15 * scale, 0.16 * scale, 5, 16), arcMat);
+      halo.rotation.x = Math.PI / 2 + (i % 2 === 0 ? 0.16 : -0.16);
+      halo.position.y = cy + 0.5 * scale;
+      group.add(halo);
+    }
+  }
+
+  // Twin arrestor pylons & top plasma orb
+  [-1, 1].forEach((side) => {
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.28 * scale, 0.55 * scale, 18 * scale, 5), baseMat);
+    rod.position.set(side * 5.8 * scale, 10 * scale, 0);
+    rod.rotation.z = -side * 0.18;
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.75 * scale, 8, 6), arcMat);
+    orb.position.set(side * 7.3 * scale, 18.8 * scale, 0);
+    group.add(rod, orb);
+  });
+
+  const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(2.1 * scale, 0), beaconMat);
+  beacon.position.y = 4.5 * scale + mastH + 2.4 * scale;
+  group.add(beacon);
+  return { group, beacon };
+}
+
+export function buildKronosHyperRailRig(accentHex: number, scale = 1): THREE.Group {
+  const group = new THREE.Group();
+  const titaniumMat = new THREE.MeshStandardMaterial({ color: 0x1e2235, roughness: 0.32, metalness: 0.88 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 1.55,
+    roughness: 0.2,
+    metalness: 0.72,
+  });
+  const accentMat = new THREE.MeshBasicMaterial({ color: accentHex });
+
+  // Monumental swept magnetic accelerator ring
+  const archOuter = new THREE.Mesh(new THREE.TorusGeometry(18.5 * scale, 1.45 * scale, 8, 28), titaniumMat);
+  archOuter.position.y = 19 * scale;
+  const archGold = new THREE.Mesh(new THREE.TorusGeometry(17.1 * scale, 0.42 * scale, 6, 28), goldMat);
+  archGold.position.y = 19 * scale;
+  const archInner = new THREE.Mesh(new THREE.TorusGeometry(19.9 * scale, 0.28 * scale, 5, 28), accentMat);
+  archInner.position.y = 19 * scale;
+  group.add(archOuter, archGold, archInner);
+
+  // Twin flared anchor buttresses
+  [-1, 1].forEach((side) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(3.2 * scale, 22 * scale, 4.6 * scale), titaniumMat);
+    leg.position.set(side * 16.5 * scale, 9.5 * scale, 0);
+    leg.rotation.z = side * 0.24;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.9 * scale, 14 * scale, 6.2 * scale), goldMat);
+    fin.position.set(side * 18.6 * scale, 11.5 * scale, 0);
+    fin.rotation.z = side * 0.24;
+    group.add(leg, fin);
+  });
+
+  // Top telemetry crown
+  const crown = new THREE.Mesh(new THREE.BoxGeometry(10 * scale, 1.6 * scale, 3.2 * scale), titaniumMat);
+  crown.position.y = 38.2 * scale;
+  const light = new THREE.Mesh(new THREE.BoxGeometry(7.2 * scale, 0.55 * scale, 1.1 * scale), accentMat);
+  light.position.y = 39.2 * scale;
+  group.add(crown, light);
+  return group;
+}
+
+export function buildKronosCruiserRig(accentHex: number, scale = 1): THREE.Group {
+  const group = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x3b425c, roughness: 0.36, metalness: 0.82 });
+  const armorMat = new THREE.MeshStandardMaterial({ color: 0x1e2538, roughness: 0.42, metalness: 0.85 });
+  const cyanMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const goldMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+  const accentMat = new THREE.MeshBasicMaterial({ color: accentHex });
+
+  const fuselage = new THREE.Mesh(new THREE.BoxGeometry(5.2 * scale, 2.8 * scale, 19.5 * scale), hullMat);
+  const prow = new THREE.Mesh(new THREE.ConeGeometry(3.2 * scale, 6.8 * scale, 4), armorMat);
+  prow.rotation.x = Math.PI / 2;
+  prow.rotation.y = Math.PI / 4;
+  prow.scale.set(1.15, 1, 0.65);
+  prow.position.set(0, -0.2 * scale, 13.0 * scale);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(3.6 * scale, 1.8 * scale, 5.4 * scale), armorMat);
+  bridge.position.set(0, 2.1 * scale, -1.8 * scale);
+  const bridgeWin = new THREE.Mesh(new THREE.BoxGeometry(3.8 * scale, 0.45 * scale, 1.2 * scale), goldMat);
+  bridgeWin.position.set(0, 2.25 * scale, 0.9 * scale);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(15.5 * scale, 0.65 * scale, 6.8 * scale), armorMat);
+  wing.position.set(0, -0.3 * scale, -2.5 * scale);
+  group.add(fuselage, prow, bridge, bridgeWin, wing);
+
+  [-4.2, 4.2].forEach((ox) => {
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(1.1 * scale, 1.45 * scale, 9.2 * scale, 8), hullMat);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(ox * scale, -0.2 * scale, -4.8 * scale);
+    const thruster = new THREE.Mesh(new THREE.SphereGeometry(1.05 * scale, 8, 6), cyanMat);
+    thruster.position.set(ox * scale, -0.2 * scale, -9.6 * scale);
+    const plume = new THREE.Mesh(new THREE.ConeGeometry(1.0 * scale, 6.2 * scale, 6), cyanMat);
+    plume.rotation.x = -Math.PI / 2;
+    plume.position.set(ox * scale, -0.2 * scale, -12.8 * scale);
+    group.add(pod, thruster, plume);
+  });
+
+  const keelLight = new THREE.Mesh(new THREE.BoxGeometry(1.4 * scale, 0.35 * scale, 12.0 * scale), accentMat);
+  keelLight.position.set(0, -1.55 * scale, 1.2 * scale);
+  group.add(keelLight);
+  return group;
+}
+
+export function buildKronosShipyardRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
+  const group = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x262d47, roughness: 0.4, metalness: 0.85 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.8 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
+  const cyanMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(7.2 * scale, 9.4 * scale, 4.8 * scale, 8), steelMat);
+  base.position.y = 2.4 * scale;
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(4.2 * scale, 36 * scale, 4.2 * scale), steelMat);
+  spine.position.y = 20 * scale;
+  const gantry = new THREE.Mesh(new THREE.BoxGeometry(22 * scale, 2.2 * scale, 3.6 * scale), trimMat);
+  gantry.position.set(4.5 * scale, 32 * scale, 0);
+  const gantry2 = new THREE.Mesh(new THREE.BoxGeometry(18 * scale, 1.6 * scale, 2.8 * scale), trimMat);
+  gantry2.position.set(3.2 * scale, 21 * scale, 0);
+  const padHalo = new THREE.Mesh(new THREE.TorusGeometry(6.8 * scale, 0.34 * scale, 6, 18), cyanMat);
+  padHalo.rotation.x = Math.PI / 2;
+  padHalo.position.set(9.5 * scale, 17 * scale, 0);
+  const cruiser = buildKronosCruiserRig(accentHex, 0.56 * scale);
+  cruiser.position.set(9.5 * scale, 26 * scale, 0);
+  cruiser.rotation.x = Math.PI * 0.08;
+  cruiser.rotation.y = seed % 2 === 0 ? 0.3 : -0.3;
+  const topBeacon = new THREE.Mesh(new THREE.SphereGeometry(1.1 * scale, 8, 6), glowMat);
+  topBeacon.position.y = 39 * scale;
+  group.add(base, spine, gantry, gantry2, padHalo, cruiser, topBeacon);
+  return group;
+}
+
+export function buildKronosPrismMonolithRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
+  const group = new THREE.Group();
+  const basaltMat = new THREE.MeshStandardMaterial({ color: 0x1e1330, roughness: 0.72, metalness: 0.55, flatShading: true });
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: 0xf5d0fe,
+    emissive: accentHex,
+    emissiveIntensity: 0.9,
+    roughness: 0.12,
+    metalness: 0.32,
+    transparent: true,
+    opacity: 0.9,
+    flatShading: true,
+  });
+  const cyanMat = new THREE.MeshStandardMaterial({
+    color: 0xa5f3fc,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 0.75,
+    roughness: 0.15,
+    metalness: 0.38,
+    flatShading: true,
+  });
+
+  const cradle = new THREE.Mesh(new THREE.CylinderGeometry(6.8 * scale, 4.2 * scale, 7.5 * scale, 6), basaltMat);
+  cradle.position.y = 3.8 * scale;
+  group.add(cradle);
+
+  const mainH = (32 + (seed % 3) * 8) * scale;
+  const mainP = new THREE.Mesh(new THREE.OctahedronGeometry(4.6 * scale, 0), crystalMat);
+  mainP.scale.set(1.0, mainH / (9.2 * scale), 0.92);
+  mainP.position.y = 7.5 * scale + mainH * 0.44;
+  group.add(mainP);
+
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + seed * 0.6;
+    const h = (14 + ((seed + i) % 3) * 5) * scale;
+    const sub = new THREE.Mesh(new THREE.OctahedronGeometry(2.6 * scale, 0), i % 2 === 0 ? cyanMat : crystalMat);
+    sub.scale.set(0.9, h / (5.2 * scale), 0.9);
+    sub.position.set(Math.cos(a) * 5.2 * scale, 6 * scale + h * 0.38, Math.sin(a) * 5.2 * scale);
+    sub.rotation.z = Math.cos(a) * -0.24;
+    sub.rotation.x = Math.sin(a) * 0.24;
+    group.add(sub);
+  }
+
+  const belt = new THREE.Mesh(
+    new THREE.TorusGeometry(8.6 * scale, 0.32 * scale, 6, 18),
+    new THREE.MeshBasicMaterial({ color: 0xfde68a }),
+  );
+  belt.rotation.x = Math.PI / 2;
+  belt.position.y = 18 * scale;
+  group.add(belt);
+  return group;
+}
+
+export function buildKronosStormTurbineRig(
+  accentHex: number,
+  scale = 1,
+): { group: THREE.Group; rotor: THREE.Group; beacon: THREE.Mesh } {
+  const group = new THREE.Group();
+  const titaniumMat = new THREE.MeshStandardMaterial({ color: 0x242038, roughness: 0.36, metalness: 0.86 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.55,
+    roughness: 0.26,
+    metalness: 0.88,
+  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
+
+  const pylon = new THREE.Mesh(new THREE.CylinderGeometry(1.6 * scale, 3.6 * scale, 30 * scale, 8), titaniumMat);
+  pylon.position.y = 15 * scale;
+  const stator = new THREE.Mesh(new THREE.TorusGeometry(10.5 * scale, 1.15 * scale, 8, 22), goldMat);
+  stator.position.y = 30 * scale;
+  const shroud = new THREE.Mesh(new THREE.TorusGeometry(11.9 * scale, 0.32 * scale, 6, 22), glowMat);
+  shroud.position.y = 30 * scale;
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(2.2 * scale, 2.2 * scale, 4.2 * scale, 10), titaniumMat);
+  hub.rotation.x = Math.PI / 2;
+  hub.position.y = 30 * scale;
+  group.add(pylon, stator, shroud, hub);
+
+  // Spinning 6-blade plasma rotor
+  const rotor = new THREE.Group();
+  rotor.position.y = 30 * scale;
+  for (let b = 0; b < 6; b++) {
+    const a = (b / 6) * Math.PI * 2;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.4 * scale, 9.2 * scale, 0.32 * scale), b % 2 === 0 ? glowMat : goldMat);
+    blade.position.set(Math.cos(a) * 5.0 * scale, Math.sin(a) * 5.0 * scale, 0);
+    blade.rotation.z = a - Math.PI / 2;
+    rotor.add(blade);
+  }
+  group.add(rotor);
+
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.0 * scale, 8, 6), glowMat);
+  beacon.position.y = 43.2 * scale;
+  group.add(beacon);
+  return { group, rotor, beacon };
+}
+
+export function buildKronosVoidGateRig(
+  accentHex: number,
+  scale = 1,
+): { group: THREE.Group; rotor: THREE.Group; beacon: THREE.Mesh } {
+  const group = new THREE.Group();
+  const obsidianMat = new THREE.MeshStandardMaterial({ color: 0x170f2b, roughness: 0.28, metalness: 0.9 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x3b2a66, roughness: 0.34, metalness: 0.85 });
+  const violetMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+  const goldMat = new THREE.MeshBasicMaterial({ color: accentHex });
+
+  const outerFrame = new THREE.Mesh(new THREE.TorusGeometry(20 * scale, 2.2 * scale, 8, 28), obsidianMat);
+  outerFrame.position.y = 22 * scale;
+  const trimRing = new THREE.Mesh(new THREE.TorusGeometry(22.4 * scale, 0.45 * scale, 6, 28), goldMat);
+  trimRing.position.y = 22 * scale;
+  group.add(outerFrame, trimRing);
+
+  // 4 cardinal floating buttress fins
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(3.2 * scale, 9.5 * scale, 5.2 * scale), trimMat);
+    fin.position.set(Math.cos(a) * 23 * scale, 22 * scale + Math.sin(a) * 23 * scale, 0);
+    fin.rotation.z = a + Math.PI / 2;
+    group.add(fin);
+  }
+
+  // Slowly spinning inner portal ring + suspended diamond core
+  const rotor = new THREE.Group();
+  rotor.position.y = 22 * scale;
+  const innerRing = new THREE.Mesh(new THREE.TorusGeometry(15.5 * scale, 0.55 * scale, 6, 24), violetMat);
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(3.8 * scale, 0), goldMat);
+  rotor.add(innerRing, core);
+  group.add(rotor);
+
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.4 * scale, 8, 6), violetMat);
+  beacon.position.y = 48.2 * scale;
+  group.add(beacon);
+  return { group, rotor, beacon };
 }
 
 

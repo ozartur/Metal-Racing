@@ -94,7 +94,7 @@ export interface TrafficEventsCallbacks {
   onExcavatorSpawn?: (laneHint: 'left' | 'right') => void;
   onPursuitSpawn?: (count: number) => void;
   onCopWrecked?: () => void;
-  playTruckHorn: () => void;
+  playTruckHorn: (includeHorn?: boolean) => void;
   playPoliceSiren: () => void;
   stopPoliceSiren?: () => void;
   playMetalCrash: (heavy: boolean) => void;
@@ -375,7 +375,7 @@ export class TrafficEventsDirector {
       hitCooldowns: new Map(),
     });
 
-    this.cb.playTruckHorn();
+    this.cb.playTruckHorn(true);
     this.cb.onTruckSpawn?.(laneHint);
     return true;
   }
@@ -597,7 +597,7 @@ export class TrafficEventsDirector {
         tr.hornTimer -= dt;
         if (tr.hornTimer <= 0 && player && Math.hypot(player.x - tr.x, player.z - tr.z) < 75) {
           tr.hornTimer = 2.8;
-          this.cb.playTruckHorn();
+          this.cb.playTruckHorn(false);
         }
       }
 

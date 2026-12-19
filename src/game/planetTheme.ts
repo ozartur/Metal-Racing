@@ -58,6 +58,20 @@ const PLANET_THEMES: Record<PlanetBiomeTheme, PlanetThemeDescriptor> = {
     hasCraters: false,
     isVacuumSky: false,
   },
+  kronos: {
+    biome: 'kronos',
+    badgeEn: 'KRONOS-V CITADEL',
+    badgeUk: 'КРОНОС-V · ЦИТАДЕЛЬ',
+    airUnitEn: 'Storm Interceptor',
+    airUnitUk: 'Штормовий перехоплювач',
+    cargoUnitEn: 'Orbital Freighter',
+    cargoUnitUk: 'Орбітальний фрахтер',
+    roadworkUnitEn: 'Ring Maintenance Rig',
+    roadworkUnitUk: 'Кільцевий комбайн',
+    gravityTag: '1.42 G · HEAVY',
+    hasCraters: false,
+    isVacuumSky: false,
+  },
 };
 
 export function getPlanetTheme(biome: PlanetBiomeTheme): PlanetThemeDescriptor {

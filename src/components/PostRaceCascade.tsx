@@ -8,6 +8,7 @@ import {
   Globe,
   Map,
   Play,
+  Rocket,
   Skull,
   Sparkles,
   Trophy,
@@ -18,12 +19,22 @@ import { soundEngine } from '../game/audio';
 import {
   formatOrdinalPlace,
   getCarInfo,
+  getCareerWorldInfo,
   getContractInfo,
   getLocale,
   getLocalizedRank,
   getPlanetInfo,
 } from '../game/i18n';
-import { CAR_CATALOG, ContractId, HudSnapshot, PLANETS, SaveState } from '../game/types';
+import {
+  CAR_CATALOG,
+  CareerWorldId,
+  ContractId,
+  getCareerWorldProgress,
+  getNextCareerWorld,
+  HudSnapshot,
+  PLANETS,
+  SaveState,
+} from '../game/types';
 
 interface PostRaceCascadeProps {
   hud: HudSnapshot;
@@ -36,6 +47,7 @@ interface PostRaceCascadeProps {
   onOpenGarage: () => void;
   onOpenCareerMap: () => void;
   onQuitToTitle: () => void;
+  onLaunchTransfer?: (fromWorld: CareerWorldId, toWorld: CareerWorldId) => void;
 }
 
 export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
@@ -49,6 +61,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
   onOpenGarage,
   onOpenCareerMap,
   onQuitToTitle,
+  onLaunchTransfer,
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [animatedTotal, setAnimatedTotal] = useState(0);
@@ -74,6 +87,16 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
   const nextLockedCar = CAR_CATALOG.find(
     (c) => !saveState.unlockedCars.includes(c.id) && saveState.cash >= c.price,
   );
+  const currentPlanetCfg = PLANETS.find((p) => p.id === hud.planetId);
+  const curWorldId: CareerWorldId = currentPlanetCfg?.worldId ?? 'terra_prime';
+  const curWorldProg = getCareerWorldProgress(curWorldId, saveState);
+  const nextWorldId = getNextCareerWorld(curWorldId);
+  const launchedWorlds = saveState.launchedWorlds ?? ['terra_prime'];
+  const transferReady =
+    !!nextWorldId &&
+    !launchedWorlds.includes(nextWorldId) &&
+    curWorldProg.complete;
+  const nextWorldInfo = nextWorldId ? getCareerWorldInfo(nextWorldId, lang) : null;
 
   useEffect(() => {
     if (step !== 2) return;
@@ -409,6 +432,25 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
               )}
 
               <div className="space-y-2.5 pt-1">
+                {transferReady && nextWorldId && nextWorldInfo && onLaunchTransfer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      soundEngine.playUiClick();
+                      onLaunchTransfer(curWorldId, nextWorldId);
+                    }}
+                    className="w-full py-3.5 cyber-btn-slant bg-gradient-to-r from-amber-500 via-orange-500 to-cyan-400 hover:brightness-110 text-slate-950 font-display text-sm font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_24px_rgba(251,191,36,0.45)]"
+                  >
+                    <Rocket className="w-4 h-4" />
+                    <span>
+                      {lang === 'uk'
+                        ? `ПЕРЕЙТИ НА ${nextWorldInfo.name}`
+                        : `LAUNCH TO ${nextWorldInfo.name}`}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {

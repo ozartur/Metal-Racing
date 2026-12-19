@@ -27,11 +27,14 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
-import { getCarInfo, getDivisionInfo, getLocale, getPlanetInfo } from '../game/i18n';
+import { getCarInfo, getCareerWorldInfo, getDivisionInfo, getLocale, getPlanetInfo } from '../game/i18n';
 import { getPlanetTheme } from '../game/planetTheme';
 import { getPlanetTrackPreview } from '../game/track';
 import {
   EnvironmentBiome,
+  getCareerWorldProgress,
+  getNextCareerWorld,
+  getPrevCareerWorld,
   PLANETS,
   PlanetConfig,
   PlanetId,
@@ -39,7 +42,7 @@ import {
 } from '../game/types';
 import { TrackPreviewSvg } from './TrackPreviewSvg';
 
-type ActiveCareerWorld = 'terra_prime' | 'luna_ix' | 'ares_iv';
+type ActiveCareerWorld = 'terra_prime' | 'luna_ix' | 'ares_iv' | 'kronos_v';
 
 interface CareerMapScreenProps {
   saveState: SaveState;
@@ -49,12 +52,14 @@ interface CareerMapScreenProps {
   onOpenGarage: () => void;
   onSelectPlanetForBriefing: (planetId: PlanetId) => void;
   onUnlockPlanet: (planetId: PlanetId) => void;
+  onLaunchTransfer: (fromWorld: ActiveCareerWorld, toWorld: ActiveCareerWorld) => void;
 }
 
 const WORLD_TABS: Array<{ id: ActiveCareerWorld; labelEn: string; labelUk: string }> = [
   { id: 'terra_prime', labelEn: 'TERRA · 15', labelUk: 'ЗЕМЛЯ · 15' },
   { id: 'luna_ix', labelEn: 'LUNA-IX · 19', labelUk: 'МІСЯЦЬ · 19' },
   { id: 'ares_iv', labelEn: 'ARES IV · 16', labelUk: 'МАРС · 16' },
+  { id: 'kronos_v', labelEn: 'KRONOS-V · 33', labelUk: 'КРОНОС · 33' },
 ];
 
 function getEnvBiomeMeta(biome: EnvironmentBiome | undefined, lang: 'en' | 'uk') {
@@ -179,6 +184,54 @@ function getEnvBiomeMeta(biome: EnvironmentBiome | undefined, lang: 'en' | 'uk')
         cls: 'bg-sky-500/20 border-sky-300/55 text-sky-200',
         Icon: Snowflake,
       };
+    case 'kronos_citadel':
+      return {
+        label: lang === 'uk' ? 'Цитадель' : 'Citadel',
+        cls: 'bg-purple-500/25 border-amber-400/60 text-amber-200',
+        Icon: Crown,
+      };
+    case 'kronos_rings':
+      return {
+        label: lang === 'uk' ? 'Криж. кільця' : 'Ice Rings',
+        cls: 'bg-sky-500/25 border-cyan-300/60 text-cyan-100',
+        Icon: Orbit,
+      };
+    case 'kronos_storm':
+      return {
+        label: lang === 'uk' ? 'Шторм' : 'Plasma Storm',
+        cls: 'bg-violet-500/25 border-fuchsia-400/60 text-fuchsia-200',
+        Icon: Sparkles,
+      };
+    case 'kronos_hyperrail':
+      return {
+        label: lang === 'uk' ? 'Гіперрейка' : 'Hyper-Rail',
+        cls: 'bg-amber-500/25 border-yellow-300/60 text-yellow-200',
+        Icon: Orbit,
+      };
+    case 'kronos_dock':
+      return {
+        label: lang === 'uk' ? 'Верф' : 'Drydock',
+        cls: 'bg-cyan-500/25 border-sky-400/60 text-sky-200',
+        Icon: Rocket,
+      };
+    case 'kronos_prism':
+      return {
+        label: lang === 'uk' ? 'Призми' : 'Prism',
+        cls: 'bg-fuchsia-500/25 border-pink-400/60 text-pink-200',
+        Icon: Sparkles,
+      };
+    case 'kronos_turbine':
+      return {
+        label: lang === 'uk' ? 'Турбіни' : 'Turbines',
+        cls: 'bg-orange-500/25 border-amber-400/60 text-amber-200',
+        Icon: Wind,
+      };
+    case 'kronos_voidgate':
+      return {
+        label: lang === 'uk' ? 'Портал' : 'Void Gate',
+        cls: 'bg-indigo-500/25 border-purple-400/60 text-purple-200',
+        Icon: Radio,
+      };
     default:
       return {
         label: lang === 'uk' ? 'Індустрія' : 'Industrial',
@@ -202,15 +255,25 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
   onOpenGarage,
   onSelectPlanetForBriefing,
   onUnlockPlanet,
+  onLaunchTransfer,
 }) => {
   const [unlockTarget, setUnlockTarget] = useState<PlanetConfig | null>(null);
   const lang = saveState.language;
   const t = getLocale(lang).careerMap;
   const activeCar = getCarInfo(saveState.selectedCar, lang);
 
+  const launchedWorlds = saveState.launchedWorlds ?? ['terra_prime'];
+  const isWorldLaunched = (wId: ActiveCareerWorld) =>
+    wId === 'terra_prime' || launchedWorlds.includes(wId);
+  const getWorldProg = (wId: ActiveCareerWorld) => getCareerWorldProgress(wId, saveState);
+
   const worldPlanets = PLANETS.filter(
     (p) => (p.worldId ?? 'terra_prime') === activeWorld,
   ).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  const activeProg = getWorldProg(activeWorld);
+  const nextWorld = getNextCareerWorld(activeWorld);
+  const nextWorldInfo = nextWorld ? getCareerWorldInfo(nextWorld, lang) : null;
+  const nextWorldLocked = !!nextWorld && !isWorldLaunched(nextWorld);
 
   const totalGoldMedals = Object.values(saveState.planetProgress).reduce(
     (sum, p) => sum + (p.wins > 0 ? 1 : 0),
@@ -250,12 +313,10 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
         <div className="flex items-center gap-1.5 order-3 w-full sm:order-2 sm:w-auto justify-center">
           {WORLD_TABS.map((tab) => {
             const active = activeWorld === tab.id;
-            const count = PLANETS.filter((p) => (p.worldId ?? 'terra_prime') === tab.id).length;
-            const won = PLANETS.filter(
-              (p) =>
-                (p.worldId ?? 'terra_prime') === tab.id &&
-                (saveState.planetProgress[p.id]?.wins ?? 0) > 0,
-            ).length;
+            const launched = isWorldLaunched(tab.id);
+            const prevW = getPrevCareerWorld(tab.id);
+            const readyToLaunch = !launched && !!prevW && isWorldLaunched(prevW) && getWorldProg(prevW).complete;
+            const { won, total: count } = getWorldProg(tab.id);
             return (
               <button
                 key={tab.id}
@@ -263,18 +324,30 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                 onClick={() => {
                   soundEngine.unlock();
                   soundEngine.playUiClick();
-                  onChangeWorld(tab.id);
+                  if (launched) {
+                    onChangeWorld(tab.id);
+                  } else if (readyToLaunch && prevW) {
+                    onLaunchTransfer(prevW, tab.id);
+                  }
                 }}
-                className={`px-3 py-1.5 cyber-btn-slant border text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                disabled={!launched && !readyToLaunch}
+                className={`px-3 py-1.5 cyber-btn-slant border text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider transition-all whitespace-nowrap flex items-center gap-1.5 ${
                   active
-                    ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.35)]'
-                    : 'bg-slate-900/90 text-slate-300 border-white/15 hover:border-cyan-400/50 hover:text-white'
+                    ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.35)] cursor-pointer'
+                    : readyToLaunch
+                    ? 'bg-amber-500/20 text-amber-200 border-amber-400 hover:bg-amber-400 hover:text-slate-950 cursor-pointer animate-pulse'
+                    : launched
+                    ? 'bg-slate-900/90 text-slate-300 border-white/15 hover:border-cyan-400/50 hover:text-white cursor-pointer'
+                    : 'bg-slate-950/70 text-slate-500 border-white/10 opacity-70 cursor-not-allowed'
                 }`}
               >
+                {!launched && (
+                  readyToLaunch ? <Rocket className="w-3 h-3 shrink-0" /> : <Lock className="w-3 h-3 shrink-0" />
+                )}
                 <span>{lang === 'uk' ? tab.labelUk : tab.labelEn}</span>
                 <span
                   className={`font-mono-tabular text-[9px] ${
-                    active ? 'text-slate-900/80' : 'text-cyan-300/80'
+                    active ? 'text-slate-900/80' : launched ? 'text-cyan-300/80' : 'text-slate-500'
                   }`}
                 >
                   {won}/{count}
@@ -313,6 +386,65 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
 
       {/* Center Sector Map Nodes */}
       <div className="flex-1 min-h-0 py-4 overflow-y-auto tactical-scroll">
+        {/* Interplanetary Shuttle Transfer Card */}
+        {nextWorld && nextWorldInfo && (nextWorldLocked || activeProg.complete) && (
+          <div className="max-w-6xl mx-auto mb-4">
+            {activeProg.complete ? (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onLaunchTransfer(activeWorld, nextWorld);
+                }}
+                className={`w-full p-4 cyber-chamfer-sm transition-all flex flex-wrap items-center justify-between gap-3 cursor-pointer ${
+                  nextWorldLocked
+                    ? 'bg-gradient-to-r from-amber-500/25 via-orange-500/20 to-cyan-500/25 border-2 border-amber-400 hover:brightness-110 shadow-[0_0_28px_rgba(251,191,36,0.3)]'
+                    : 'bg-slate-900/90 border border-amber-400/60 hover:border-amber-300 hover:bg-slate-900'
+                }`}
+              >
+                <div className="flex items-center gap-3 text-left">
+                  <span className="w-11 h-11 cyber-btn-slant bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+                    <Rocket className="w-5 h-5" />
+                  </span>
+                  <div>
+                    <div className="text-[10px] font-mono-tabular font-extrabold uppercase tracking-[0.2em] text-amber-300">
+                      {lang === 'uk'
+                        ? nextWorldLocked
+                          ? 'ТРАНСФЕР РОЗБЛОКОВАНО'
+                          : 'ПЛАНЕТУ ПРОЙДЕНО · ПОВТОР ПЕРЕЛЬОТУ'
+                        : nextWorldLocked
+                        ? 'TRANSFER FLIGHT READY'
+                        : 'WORLD COMPLETE · REPLAY FLIGHT'}
+                    </div>
+                    <div className="font-display text-lg sm:text-xl font-bold uppercase text-white">
+                      {lang === 'uk'
+                        ? `ПЕРЕЛІТ ШАТЛОМ → ${nextWorldInfo.name}`
+                        : `LAUNCH SHUTTLE → ${nextWorldInfo.name}`}
+                    </div>
+                  </div>
+                </div>
+                <span className="px-4 py-2 cyber-btn-slant bg-amber-400 text-slate-950 font-display text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                  <span>{lang === 'uk' ? 'ЗАПУСК ШАТЛА' : 'LAUNCH SHUTTLE'}</span>
+                  <ChevronRight className="w-4 h-4" />
+                </span>
+              </button>
+            ) : (
+              <div className="w-full px-4 py-3 cyber-chamfer-sm bg-slate-900/80 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
+                <span className="flex items-center gap-2 text-slate-300">
+                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  {lang === 'uk'
+                    ? `Переліт на ${nextWorldInfo.name}: пройдіть усі траси або переможіть боса цієї планети`
+                    : `Transfer to ${nextWorldInfo.name}: complete all tracks or defeat this planet's boss`}
+                </span>
+                <span className="text-amber-300 font-bold">
+                  {activeProg.won} / {activeProg.total}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch pb-2">
           {worldPlanets.map((planet, idx) => {
             const pInfo = getPlanetInfo(planet.id, lang);

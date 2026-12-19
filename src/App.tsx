@@ -4,6 +4,7 @@ import { CareerMapScreen } from './components/CareerMapScreen';
 import { GalaxyPlanetsScreen } from './components/GalaxyPlanetsScreen';
 import { GameHud } from './components/GameHud';
 import { GarageModal } from './components/GarageModal';
+import { InterplanetaryCutscene } from './components/InterplanetaryCutscene';
 import { PauseModal } from './components/PauseModal';
 import { PilotSettingsModal } from './components/PilotSettingsModal';
 import { PostRaceCascade } from './components/PostRaceCascade';
@@ -24,12 +25,14 @@ import {
 import {
   CAR_CATALOG,
   CarId,
+  CareerWorldId,
   CONTRACT_CATALOG,
   ContractId,
   FRONT_WEAPONS,
   FrontWeaponId,
   GamePhase,
   HudSnapshot,
+  inferLaunchedWorlds,
   Language,
   PAINT_OPTIONS,
   PaintId,
@@ -130,10 +133,44 @@ const DEFAULT_SAVE: SaveState = {
     phobos_plains_rev: { wins: 0, bestPlace: null, races: 0 },
     tharsis_frost_rev: { wins: 0, bestPlace: null, races: 0 },
     ares_olympus_boss: { wins: 0, bestPlace: null, races: 0 },
+    kronos_citadel_gate: { wins: 0, bestPlace: null, races: 0 },
+    kronos_ice_ring: { wins: 0, bestPlace: null, races: 0 },
+    kronos_storm_eye: { wins: 0, bestPlace: null, races: 0 },
+    kronos_hyper_rail: { wins: 0, bestPlace: null, races: 0 },
+    kronos_shipyard: { wins: 0, bestPlace: null, races: 0 },
+    kronos_prism_spire: { wins: 0, bestPlace: null, races: 0 },
+    kronos_turbine_deck: { wins: 0, bestPlace: null, races: 0 },
+    kronos_void_arch: { wins: 0, bestPlace: null, races: 0 },
+    kronos_sky_bridges: { wins: 0, bestPlace: null, races: 0 },
+    kronos_frost_shard: { wins: 0, bestPlace: null, races: 0 },
+    kronos_tesla_ridge: { wins: 0, bestPlace: null, races: 0 },
+    kronos_golden_arc: { wins: 0, bestPlace: null, races: 0 },
+    kronos_freight_bay: { wins: 0, bestPlace: null, races: 0 },
+    kronos_crystal_vein: { wins: 0, bestPlace: null, races: 0 },
+    kronos_storm_archon: { wins: 0, bestPlace: null, races: 0 },
+    kronos_aurora_belt: { wins: 0, bestPlace: null, races: 0 },
+    kronos_monolith_spire: { wins: 0, bestPlace: null, races: 0 },
+    kronos_ion_maelstrom: { wins: 0, bestPlace: null, races: 0 },
+    kronos_chrono_rail: { wins: 0, bestPlace: null, races: 0 },
+    kronos_dreadnought_yard: { wins: 0, bestPlace: null, races: 0 },
+    kronos_obsidian_prism: { wins: 0, bestPlace: null, races: 0 },
+    kronos_vortex_stators: { wins: 0, bestPlace: null, races: 0 },
+    kronos_eclipse_gate: { wins: 0, bestPlace: null, races: 0 },
+    kronos_celestial_arch: { wins: 0, bestPlace: null, races: 0 },
+    kronos_cryo_comet: { wins: 0, bestPlace: null, races: 0 },
+    kronos_lightning_anvil: { wins: 0, bestPlace: null, races: 0 },
+    kronos_solar_slingshot: { wins: 0, bestPlace: null, races: 0 },
+    kronos_leviathan_dock: { wins: 0, bestPlace: null, races: 0 },
+    kronos_starlight_vein: { wins: 0, bestPlace: null, races: 0 },
+    kronos_magma_turbine: { wins: 0, bestPlace: null, races: 0 },
+    kronos_nexus_abyss: { wins: 0, bestPlace: null, races: 0 },
+    kronos_imperial_crown: { wins: 0, bestPlace: null, races: 0 },
+    kronos_omega_sovereign: { wins: 0, bestPlace: null, races: 0 },
   },
   defeatedBosses: [],
   bestTimes: {},
   claimedRewards: [],
+  launchedWorlds: ['terra_prime'],
   language: 'en',
 };
 
@@ -145,9 +182,9 @@ function loadSaveState(): SaveState {
     const rawUnlockedPlanets: PlanetId[] =
       Array.isArray(parsed.unlockedPlanets) && parsed.unlockedPlanets.length > 0
         ? parsed.unlockedPlanets
-        : ['chem_vi', 'drakonis', 'luna_crater', 'new_mojave'];
+        : ['chem_vi', 'drakonis', 'luna_crater', 'new_mojave', 'kronos_citadel_gate'];
     const mergedUnlockedPlanets = Array.from(
-      new Set<PlanetId>([...rawUnlockedPlanets, 'luna_crater', 'new_mojave']),
+      new Set<PlanetId>([...rawUnlockedPlanets, 'luna_crater', 'new_mojave', 'kronos_citadel_gate']),
     );
     const rawUnlockedCars: CarId[] =
       Array.isArray(parsed.unlockedCars) && parsed.unlockedCars.length > 0
@@ -156,6 +193,16 @@ function loadSaveState(): SaveState {
     const mergedUnlockedCars = Array.from(
       new Set<CarId>([...rawUnlockedCars, ...SPECIAL_CAR_IDS]),
     );
+    const mergedProgress = {
+      ...DEFAULT_SAVE.planetProgress,
+      ...(parsed.planetProgress ?? {}),
+    };
+    const mergedBosses = Array.isArray(parsed.defeatedBosses) ? parsed.defeatedBosses : [];
+    const mergedLaunchedWorlds = inferLaunchedWorlds({
+      launchedWorlds: Array.isArray(parsed.launchedWorlds) ? parsed.launchedWorlds : ['terra_prime'],
+      planetProgress: mergedProgress,
+      defeatedBosses: mergedBosses,
+    });
     return {
       ...DEFAULT_SAVE,
       ...parsed,
@@ -163,13 +210,11 @@ function loadSaveState(): SaveState {
         ...DEFAULT_SAVE.upgrades,
         ...(parsed.upgrades ?? {}),
       },
-      planetProgress: {
-        ...DEFAULT_SAVE.planetProgress,
-        ...(parsed.planetProgress ?? {}),
-      },
-      defeatedBosses: Array.isArray(parsed.defeatedBosses) ? parsed.defeatedBosses : [],
+      planetProgress: mergedProgress,
+      defeatedBosses: mergedBosses,
       bestTimes: parsed.bestTimes && typeof parsed.bestTimes === 'object' ? parsed.bestTimes : {},
       claimedRewards: Array.isArray(parsed.claimedRewards) ? parsed.claimedRewards : [],
+      launchedWorlds: mergedLaunchedWorlds,
       unlockedCars: mergedUnlockedCars,
       unlockedPlanets: mergedUnlockedPlanets,
       unlockedPaints:
@@ -205,7 +250,11 @@ export default function App() {
 
   const [saveState, setSaveState] = useState<SaveState>(() => loadSaveState());
   const [screenStack, setScreenStack] = useState<ScreenId[]>(['title']);
-  const [activeCareerWorld, setActiveCareerWorld] = useState<'terra_prime' | 'luna_ix' | 'ares_iv'>('terra_prime');
+  const [activeCareerWorld, setActiveCareerWorld] = useState<CareerWorldId>('terra_prime');
+  const [activeCutscene, setActiveCutscene] = useState<{
+    from: CareerWorldId;
+    to: CareerWorldId;
+  } | null>(null);
   const [muted, setMuted] = useState(false);
   const [musicTrackIdx, setMusicTrackIdx] = useState(-1);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -278,7 +327,7 @@ export default function App() {
     chopperReady: false,
     chopperActive: 'none',
     musicTrackIdx: -1,
-    cameraMode: 'third',
+    cameraMode: 'cockpit',
     minimapPath: '',
     minimapDots: [],
     callout: null,
@@ -626,13 +675,20 @@ export default function App() {
   const handleImportSave = (rawJson: string) => {
     try {
       const parsed = JSON.parse(rawJson) as Partial<SaveState>;
+      const mergedProgress = { ...DEFAULT_SAVE.planetProgress, ...(parsed.planetProgress ?? {}) };
+      const mergedBosses = Array.isArray(parsed.defeatedBosses) ? parsed.defeatedBosses : [];
       const merged: SaveState = {
         ...DEFAULT_SAVE,
         ...parsed,
         upgrades: { ...DEFAULT_SAVE.upgrades, ...(parsed.upgrades ?? {}) },
-        planetProgress: { ...DEFAULT_SAVE.planetProgress, ...(parsed.planetProgress ?? {}) },
-        defeatedBosses: Array.isArray(parsed.defeatedBosses) ? parsed.defeatedBosses : [],
+        planetProgress: mergedProgress,
+        defeatedBosses: mergedBosses,
         bestTimes: parsed.bestTimes && typeof parsed.bestTimes === 'object' ? parsed.bestTimes : {},
+        launchedWorlds: inferLaunchedWorlds({
+          launchedWorlds: Array.isArray(parsed.launchedWorlds) ? parsed.launchedWorlds : ['terra_prime'],
+          planetProgress: mergedProgress,
+          defeatedBosses: mergedBosses,
+        }),
         unlockedCars: Array.from(new Set<CarId>([...(parsed.unlockedCars ?? ['dirt_devil']), ...SPECIAL_CAR_IDS])),
         unlockedPlanets: Array.from(new Set<PlanetId>([...(parsed.unlockedPlanets ?? ['chem_vi', 'drakonis', 'luna_crater']), 'luna_crater'])),
       };
@@ -882,6 +938,43 @@ export default function App() {
     });
   };
 
+  const handleLaunchTransfer = useCallback((from: CareerWorldId, to: CareerWorldId) => {
+    soundEngine.stopMusic();
+    setActiveCutscene({ from, to });
+  }, []);
+
+  const handleCompleteCutscene = useCallback(() => {
+    if (!activeCutscene) return;
+    const targetWorld = activeCutscene.to;
+    const firstTrackByWorld: Record<CareerWorldId, PlanetId> = {
+      terra_prime: 'chem_vi',
+      luna_ix: 'luna_crater',
+      ares_iv: 'new_mojave',
+      kronos_v: 'kronos_citadel_gate',
+    };
+    const firstTrack = firstTrackByWorld[targetWorld];
+    setSaveState((prev) => {
+      const nextLaunched = Array.from(
+        new Set<CareerWorldId>(['terra_prime', ...(prev.launchedWorlds ?? []), targetWorld]),
+      );
+      const nextUnlocked = Array.from(new Set<PlanetId>([...prev.unlockedPlanets, firstTrack]));
+      const updated: SaveState = {
+        ...prev,
+        launchedWorlds: nextLaunched,
+        unlockedPlanets: nextUnlocked,
+        selectedPlanet: firstTrack,
+      };
+      engineRef.current?.syncSaveState(updated);
+      return updated;
+    });
+    setActiveCareerWorld(targetWorld);
+    setActiveCutscene(null);
+    engineRef.current?.setPhase('title');
+    soundEngine.startMenuMusic();
+    setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+    replaceStack(['title', 'galaxy_map', 'career_map']);
+  }, [activeCutscene, replaceStack]);
+
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-slate-950">
       <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
@@ -916,6 +1009,11 @@ export default function App() {
               if (saveState.unlockedPlanets.includes('new_mojave')) {
                 handleSelectOrBuyPlanet('new_mojave');
               }
+            } else if (worldId === 'kronos_v') {
+              setActiveCareerWorld('kronos_v');
+              if (saveState.unlockedPlanets.includes('kronos_citadel_gate')) {
+                handleSelectOrBuyPlanet('kronos_citadel_gate');
+              }
             } else {
               setActiveCareerWorld('terra_prime');
               const cur = PLANETS.find((p) => p.id === saveState.selectedPlanet);
@@ -925,6 +1023,7 @@ export default function App() {
             }
             navigateTo('career_map');
           }}
+          onLaunchTransfer={handleLaunchTransfer}
         />
       )}
 
@@ -943,6 +1042,7 @@ export default function App() {
           onUnlockPlanet={(planetId) => {
             handleSelectOrBuyPlanet(planetId);
           }}
+          onLaunchTransfer={handleLaunchTransfer}
         />
       )}
 
@@ -1043,6 +1143,19 @@ export default function App() {
             replaceStack(['title', 'galaxy_map', 'career_map']);
           }}
           onQuitToTitle={handleQuitToTitle}
+          onLaunchTransfer={handleLaunchTransfer}
+        />
+      )}
+
+      {/* INTERPLANETARY SHUTTLE TRANSFER CUTSCENE */}
+      {activeCutscene && (
+        <InterplanetaryCutscene
+          fromWorld={activeCutscene.from}
+          toWorld={activeCutscene.to}
+          carId={saveState.selectedCar}
+          paintId={saveState.selectedPaint}
+          language={saveState.language}
+          onComplete={handleCompleteCutscene}
         />
       )}
 
