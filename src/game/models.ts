@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CameraMode, CarId, FrontWeaponId, PaintOption, PlanetBiomeTheme, PlanetId, RearWeaponId } from './types';
 import { ProceduralTextures } from './textures';
 
@@ -1610,6 +1611,7 @@ export function buildCombatCar(
   isSoftwareGl: boolean,
   showWorldHpBar: boolean,
   enableHeadlights = false,
+  skipCustomGlb = false,
 ): CombatCarRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -2096,7 +2098,7 @@ export function buildCombatCar(
     cockpitData.nitroBarMat.color.setHex(nClamp > 0.25 ? 0x22d3ee : 0xf97316);
   };
 
-  return {
+  const rig: CombatCarRig = {
     root,
     bodyGroup,
     frontWheels,
@@ -2126,6 +2128,288 @@ export function buildCombatCar(
     setHeadlightMode,
     onAnimate: specialAnimate,
   };
+
+  if (carId === 'havoc_titan' && !skipCustomGlb) {
+    attachCustomGlbCarModel(
+      rig,
+      '/3d/havoc_titan/base_basic_pbr.glb',
+      ['/3d/havoc_titan/texture_emissive.png'],
+      {
+        targetLength: 5.1,
+        yaw: 0,
+        emissiveIntensity: 1.45,
+        recolorBlueTo: paint.primary,
+      },
+    );
+  }
+
+  return rig;
+}
+
+// One-line yaw adjustment if an imported GLB faces -Z instead of +Z (use Math.PI to flip)
+const CUSTOM_BOSS_GLB_YAW = 0;
+
+const glbSceneCache = new Map<string, Promise<THREE.Group | null>>();
+const glbEmissiveCache = new Map<string, Promise<THREE.Texture | null>>();
+const sharedGltfLoader = new GLTFLoader();
+const sharedTexLoader = new THREE.TextureLoader();
+
+function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
+  const existing = glbSceneCache.get(url);
+  if (existing) return existing;
+  const promise = new Promise<THREE.Group | null>((resolve) => {
+    sharedGltfLoader.load(
+      url,
+      (gltf) => resolve(gltf.scene),
+      undefined,
+      () => resolve(null),
+    );
+  });
+  glbSceneCache.set(url, promise);
+  return promise;
+}
+
+function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture | null> {
+  const cacheKey = urls.join('|');
+  const existing = glbEmissiveCache.get(cacheKey);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    for (const url of urls) {
+      const tex = await new Promise<THREE.Texture | null>((resolve) => {
+        sharedTexLoader.load(
+          url,
+          (loaded) => {
+            loaded.flipY = false;
+            loaded.colorSpace = THREE.SRGBColorSpace;
+            resolve(loaded);
+          },
+          undefined,
+          () => resolve(null),
+        );
+      });
+      if (tex) return tex;
+    }
+    return null;
+  })();
+
+  glbEmissiveCache.set(cacheKey, promise);
+  return promise;
+}
+
+function applySelectiveBluePaintShader(
+  mat: THREE.MeshStandardMaterial,
+  paintUniform: { value: THREE.Color },
+  strengthUniform: { value: number },
+): void {
+  mat.customProgramCacheKey = () => 'mr_blue_paint_recolor_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPaintColor = paintUniform;
+    shader.uniforms.uRecolorStrength = strengthUniform;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+uniform vec3 uPaintColor;
+uniform float uRecolorStrength;
+
+vec3 mr_rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  float e = 1.0e-10;
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+
+vec3 mr_hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+{
+  vec3 mrSrgb = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.0 / 2.2));
+  vec3 mrHsv = mr_rgb2hsv(mrSrgb);
+  // Selective mask calibrated for blue car paint (hue 180-255 deg) leaving tires, rims, glass & warm lights intact
+  float mrHueMask = smoothstep(0.46, 0.51, mrHsv.x) * (1.0 - smoothstep(0.70, 0.76, mrHsv.x));
+  float mrSatMask = smoothstep(0.14, 0.27, mrHsv.y);
+  float mrValMask = smoothstep(0.08, 0.22, mrHsv.z);
+  float mrMask = clamp(mrHueMask * mrSatMask * mrValMask, 0.0, 1.0) * uRecolorStrength;
+  if (mrMask > 0.001) {
+    vec3 mrTargetSrgb = pow(clamp(uPaintColor, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
+    vec3 mrTargetHsv = mr_rgb2hsv(mrTargetSrgb);
+    // Preserve Hyper3D baked panel shading, scratches, AO, and specular variation
+    float mrRelLight = clamp(mrHsv.z / 0.45, 0.0, 2.2);
+    float mrNewSat = clamp(mrTargetHsv.y * (0.62 + 0.58 * mrHsv.y), 0.0, 1.0);
+    float mrNewVal = clamp(mrTargetHsv.z * mrRelLight, 0.0, 1.0);
+    vec3 mrRecoloredLinear = pow(max(mr_hsv2rgb(vec3(mrTargetHsv.x, mrNewSat, mrNewVal)), vec3(0.0)), vec3(2.2));
+    diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrMask);
+  }
+}`,
+    );
+  };
+}
+
+export function attachCustomGlbCarModel(
+  rig: CombatCarRig,
+  glbUrl: string,
+  emissiveUrls: string[] = [],
+  options?: {
+    targetLength?: number;
+    yaw?: number;
+    emissiveIntensity?: number;
+    recolorBlueTo?: string | number;
+  },
+): void {
+  const targetLength = options?.targetLength ?? 5.2;
+  const yaw = options?.yaw ?? CUSTOM_BOSS_GLB_YAW;
+  const emissiveIntensity = options?.emissiveIntensity ?? 1.5;
+
+  const paintUniform =
+    options?.recolorBlueTo !== undefined
+      ? { value: new THREE.Color(options.recolorBlueTo) }
+      : null;
+  const strengthUniform = { value: paintUniform ? 1.0 : 0.0 };
+
+  // Wire updatePaint immediately so any paint change before async load resolves is still respected
+  if (paintUniform) {
+    const origUpdatePaint = rig.updatePaint;
+    rig.updatePaint = (newPaint: PaintOption) => {
+      origUpdatePaint(newPaint);
+      paintUniform.value.set(newPaint.primary);
+    };
+  }
+
+  void Promise.all([
+    loadGlbSceneOnce(glbUrl),
+    emissiveUrls.length > 0 ? loadFirstEmissiveTexture(emissiveUrls) : Promise.resolve(null),
+  ]).then(([sourceScene, emissiveTex]) => {
+    if (!sourceScene) {
+      console.warn(`[Metal Racing] Custom GLB not found at ${glbUrl} — using default mesh.`);
+      return;
+    }
+    // Guard in case the rig was already detached/disposed before the async load completed
+    if (!rig.root.parent) return;
+
+    const modelRoot = new THREE.Group();
+    modelRoot.name = 'custom_glb_car_model';
+    const cloned = sourceScene.clone(true);
+    cloned.rotation.y = yaw;
+
+    const glbStandardMats: Array<{
+      mat: THREE.MeshStandardMaterial;
+      baseEmissive: THREE.Color;
+      baseIntensity: number;
+    }> = [];
+
+    cloned.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.userData.sharedGeometry = true;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const clonedMats = srcMats.map((m) => {
+          const mat = m.clone();
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            if (emissiveTex && !mat.emissiveMap) {
+              mat.emissiveMap = emissiveTex;
+              mat.emissive.setHex(0xffffff);
+              mat.emissiveIntensity = emissiveIntensity;
+            } else if (mat.emissiveMap) {
+              mat.emissiveIntensity = Math.max(mat.emissiveIntensity, emissiveIntensity);
+            }
+            if (paintUniform) {
+              applySelectiveBluePaintShader(mat, paintUniform, strengthUniform);
+            }
+            mat.needsUpdate = true;
+            glbStandardMats.push({
+              mat,
+              baseEmissive: mat.emissive.clone(),
+              baseIntensity: mat.emissiveIntensity,
+            });
+          }
+          return mat;
+        });
+        mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+      }
+    });
+
+    // Normalize scale & ground placement so the GLB matches car hitbox & track clearance
+    cloned.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(cloned);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const horizMax = Math.max(size.x, size.z, 0.001);
+    const scale = targetLength / horizMax;
+    cloned.scale.setScalar(scale);
+    cloned.position.set(
+      -center.x * scale,
+      -box.min.y * scale + 0.02,
+      -center.z * scale,
+    );
+    modelRoot.add(cloned);
+
+    const finalHeight = size.y * scale + 0.02;
+    rig.hpBarGroup.position.y = Math.max(rig.hpBarGroup.position.y, finalHeight + 0.85);
+
+    // Hide procedural chassis meshes (including interior cockpit) while preserving FX, lights, flames, and garage weapon mount
+    const keepInBody = new Set<THREE.Object3D>([
+      ...rig.nitroFlames,
+      ...rig.jumpJets,
+      ...rig.headlightLights,
+    ]);
+    for (const child of rig.bodyGroup.children) {
+      if (keepInBody.has(child) || child.userData.preserveOnGlbSwap) continue;
+      // Preserve headlightBeams group (contains additive light cones & pools)
+      if (
+        child instanceof THREE.Group &&
+        child.children.some(
+          (c) =>
+            c instanceof THREE.Mesh &&
+            (c.material as THREE.MeshBasicMaterial)?.blending === THREE.AdditiveBlending,
+        )
+      ) {
+        continue;
+      }
+      child.visible = false;
+    }
+
+    // Hide procedural wheel/track pivots attached directly to root
+    for (const child of rig.root.children) {
+      if (child === rig.bodyGroup || child === rig.hpBarGroup || child === rig.shieldBubble) {
+        continue;
+      }
+      if (child instanceof THREE.Group) {
+        child.visible = false;
+      }
+    }
+
+    rig.bodyGroup.add(modelRoot);
+
+    // Route damage flashes onto the GLB materials while preserving base emissive glow
+    const origSetDamageFlash = rig.setDamageFlash;
+    rig.setDamageFlash = (strength: number, isRed = true) => {
+      origSetDamageFlash(strength, isRed);
+      for (const entry of glbStandardMats) {
+        if (strength <= 0.01) {
+          entry.mat.emissive.copy(entry.baseEmissive);
+          entry.mat.emissiveIntensity = entry.baseIntensity;
+        } else {
+          entry.mat.emissive.setHex(isRed ? 0xff3b30 : 0xfef08a);
+          entry.mat.emissiveIntensity = entry.baseIntensity + strength * 1.4;
+        }
+      }
+    };
+  });
 }
 
 function buildSpecialVehicleHull(

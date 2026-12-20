@@ -178,6 +178,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                   >
                     <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     <span className="truncate">{soundEngine.getTrackName(hud.musicTrackIdx)}</span>
+                    {hud.musicTrackIdx >= 0 && (
+                      <span className="text-[10px] font-mono-tabular text-amber-300 shrink-0">
+                        {hud.musicTrackIdx + 1}/{soundEngine.getTrackCount()}
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"

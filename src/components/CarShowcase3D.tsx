@@ -25,7 +25,7 @@ const ROOF_Y_BY_CAR: Partial<Record<CarId, number>> = {
   marauder: 1.42,
   battle_trak: 1.72,
   air_blade: 1.08,
-  havoc_titan: 1.32,
+  havoc_titan: 1.88,
 };
 
 function buildRoofWeaponPreview(weaponId: FrontWeaponId): THREE.Group {
@@ -322,7 +322,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       obj.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           const m = child as THREE.Mesh;
-          m.geometry?.dispose();
+          if (!m.userData.sharedGeometry) m.geometry?.dispose();
           if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
           else m.material?.dispose();
         }
@@ -355,6 +355,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       if (weaponIdRef.current && !spec.id.startsWith('spec_')) {
         const wGroup = buildRoofWeaponPreview(weaponIdRef.current);
         wGroup.position.set(0, ROOF_Y_BY_CAR[spec.id] ?? 1.45, 0.15);
+        wGroup.userData.preserveOnGlbSwap = true;
         rig.bodyGroup.add(wGroup);
         weaponMount = wGroup;
       }

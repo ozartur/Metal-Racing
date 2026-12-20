@@ -14,6 +14,34 @@ export const MENU_MUSIC_TRACK: MusicTrackInfo = {
 
 export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
   {
+    name: 'Пали не чекай',
+    src: '/assets/aistudio/______________a606b564.mp3',
+  },
+  {
+    name: 'Сталь палає v2',
+    src: '/assets/aistudio/_____________2_34241124.mp3',
+  },
+  {
+    name: 'За межею червоного',
+    src: '/assets/aistudio/___________________0d3529b1.mp3',
+  },
+  {
+    name: 'Межа витривалості',
+    src: '/assets/aistudio/__________________03ddeff6.mp3',
+  },
+  {
+    name: 'Будівничі вогню',
+    src: '/assets/aistudio/________________8ba4c068.mp3',
+  },
+  {
+    name: 'Залізна кров',
+    src: '/assets/aistudio/_____________3913777e.mp3',
+  },
+  {
+    name: 'Сталь у твоїх очах',
+    src: '/assets/aistudio/___________________bcda9d90.mp3',
+  },
+  {
     name: 'Extreme Rock Inspiration',
     src: '/assets/aistudio/moodmode-extreme-rock-inspiration-165380_a16d5bcb.mp3',
   },
@@ -449,15 +477,21 @@ class RockAudioEngine {
   private chopperRealSrc: AudioBufferSourceNode | null = null;
   private chopperRealGain: GainNode | null = null;
 
-  // Music Player
-  private menuAudio: HTMLAudioElement | null = null;
-  private garageAudio: HTMLAudioElement | null = null;
-  private raceAudios: Array<HTMLAudioElement | null> = RACE_MUSIC_TRACKS.map(() => null);
-  private victoryAudios: Array<HTMLAudioElement | null> = VICTORY_MUSIC_TRACKS.map(() => null);
+  // Music Player (single reusable element + automatic Web Audio fallback)
+  private musicEl: HTMLAudioElement | null = null;
   private activeAudio: HTMLAudioElement | null = null;
+  private currentMusicSrc = '';
+  private currentMusicLoop = false;
+  private musicPlayToken = 0;
+  private pendingSeekSec: number | null = null;
   private preGarageTrack: number | null = null;
-  private preGarageAudio: HTMLAudioElement | null = null;
   private preGarageTime = 0;
+  private musicFallbackGain: GainNode | null = null;
+  private musicFallbackSrc: AudioBufferSourceNode | null = null;
+  private musicFallbackBuffers: Map<string, AudioBuffer> = new Map();
+  private usingFallback = false;
+  private fallbackFailedForSrc: Set<string> = new Set();
+  private onTrackChangeListener: ((idx: number) => void) | null = null;
 
   private initialized = false;
   private sfxMuted = false;
@@ -471,8 +505,7 @@ class RockAudioEngine {
   private pendingPlay = false;
   private gestureBound = false;
   private currentTrack = MENU_TRACK_IDX;
-  private userPickedRaceTrack = false;
-  private racePlaylistCursor = 20; // Start with newly added nu-metal tracks, then rotate through all race tracks
+  private racePlaylistCursor = 0; // Start with newly added Ukrainian tracks, then rotate through all race tracks
   private victoryPlaylistCursor = 0;
 
   // Sample-based Realistic SFX & Engine Buffers
@@ -553,116 +586,245 @@ class RockAudioEngine {
     window.removeEventListener('touchstart', this.handleFirstGesture, true);
   }
 
-  private getOrCreateAudio(idx: number): HTMLAudioElement | null {
-    if (typeof Audio === 'undefined') return null;
+  public setTrackChangeListener(cb: ((idx: number) => void) | null): void {
+    this.onTrackChangeListener = cb;
+  }
 
-    if (idx < 0) {
-      if (!this.menuAudio) {
-        const audio = new Audio(MENU_MUSIC_TRACK.src);
-        audio.loop = true;
-        audio.preload = 'auto';
-        audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
-        audio.muted = this.musicMuted;
-        this.menuAudio = audio;
-      }
-      return this.menuAudio;
+  private getEffectiveMusicVolume(): number {
+    return MUSIC_VOLUME * this.musicVolumeScale * this.chopperCutsceneDuck;
+  }
+
+  private syncMusicGain(): void {
+    const vol = this.getEffectiveMusicVolume();
+    if (this.musicEl) {
+      this.musicEl.volume = vol;
+      this.musicEl.muted = this.musicMuted;
     }
+    if (this.musicFallbackGain && this.ctx) {
+      this.musicFallbackGain.gain.setTargetAtTime(
+        this.musicMuted ? 0 : vol,
+        this.ctx.currentTime,
+        0.04,
+      );
+    }
+  }
 
-    const norm = ((idx % RACE_MUSIC_TRACKS.length) + RACE_MUSIC_TRACKS.length) % RACE_MUSIC_TRACKS.length;
-    if (!this.raceAudios[norm]) {
-      const audio = new Audio(RACE_MUSIC_TRACKS[norm].src);
-      audio.loop = false;
+  private stopFallbackMusic(): void {
+    if (this.musicFallbackSrc) {
+      try {
+        this.musicFallbackSrc.onended = null;
+        this.musicFallbackSrc.stop();
+        this.musicFallbackSrc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.musicFallbackSrc = null;
+    }
+    this.usingFallback = false;
+  }
+
+  private ensureMusicElement(): HTMLAudioElement | null {
+    if (typeof Audio === 'undefined') return null;
+    if (!this.musicEl) {
+      const audio = new Audio();
       audio.preload = 'auto';
-      audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
+      audio.volume = this.getEffectiveMusicVolume();
       audio.muted = this.musicMuted;
-      audio.addEventListener('ended', () => {
-        if (this.musicActive && this.currentTrack === norm) {
-          this.cycleMusicTrack(false);
+      audio.addEventListener('loadedmetadata', () => {
+        if (this.pendingSeekSec !== null) {
+          const seekTo = this.pendingSeekSec;
+          this.pendingSeekSec = null;
+          try {
+            if (Number.isFinite(audio.duration) && audio.duration > 0) {
+              audio.currentTime = Math.min(Math.max(0, seekTo), Math.max(0, audio.duration - 0.5));
+            } else {
+              audio.currentTime = Math.max(0, seekTo);
+            }
+          } catch {
+            // ignore
+          }
         }
       });
-      this.raceAudios[norm] = audio;
+      audio.addEventListener('ended', () => {
+        if (this.usingFallback || !this.musicActive) return;
+        if (this.currentTrack >= 0) {
+          const next = this.cycleMusicTrack(false);
+          this.onTrackChangeListener?.(next);
+        }
+      });
+      audio.addEventListener('error', () => {
+        if (!this.musicActive || !this.currentMusicSrc || this.usingFallback) return;
+        const src = this.currentMusicSrc;
+        const token = this.musicPlayToken;
+        if (this.fallbackFailedForSrc.has(src)) {
+          return;
+        }
+        void this.playViaWebAudioFallback(src, this.currentMusicLoop, 0, token);
+      });
+      this.musicEl = audio;
+      this.activeAudio = audio;
     }
-    return this.raceAudios[norm];
+    return this.musicEl;
   }
 
-  private getOrCreateGarageAudio(): HTMLAudioElement | null {
-    if (typeof Audio === 'undefined') return null;
-    if (!this.garageAudio) {
-      const audio = new Audio(GARAGE_MUSIC_TRACK.src);
-      audio.loop = true;
-      audio.preload = 'auto';
-      audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
-      audio.muted = this.musicMuted;
-      this.garageAudio = audio;
-    }
-    return this.garageAudio;
-  }
+  private async playViaWebAudioFallback(
+    src: string,
+    loop: boolean,
+    offsetSec: number,
+    token: number,
+  ): Promise<void> {
+    if (this.fallbackFailedForSrc.has(src)) return;
+    this.unlock();
+    const ctx = this.ctx;
+    if (!ctx) return;
 
-  private getOrCreateVictoryAudio(subIdx: number): HTMLAudioElement | null {
-    if (typeof Audio === 'undefined' || VICTORY_MUSIC_TRACKS.length === 0) return null;
-    const norm = ((subIdx % VICTORY_MUSIC_TRACKS.length) + VICTORY_MUSIC_TRACKS.length) % VICTORY_MUSIC_TRACKS.length;
-    if (!this.victoryAudios[norm]) {
-      const audio = new Audio(VICTORY_MUSIC_TRACKS[norm].src);
-      audio.loop = true;
-      audio.preload = 'auto';
-      audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
-      audio.muted = this.musicMuted;
-      this.victoryAudios[norm] = audio;
+    if (!this.musicFallbackGain) {
+      const g = ctx.createGain();
+      g.gain.value = this.musicMuted ? 0 : this.getEffectiveMusicVolume();
+      g.connect(ctx.destination);
+      this.musicFallbackGain = g;
     }
-    return this.victoryAudios[norm];
+
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore
+      }
+    }
+
+    let buffer = this.musicFallbackBuffers.get(src) ?? null;
+    if (!buffer) {
+      buffer = await this.loadAudioBuffer(ctx, src);
+      if (buffer) {
+        if (this.musicFallbackBuffers.size >= 10) {
+          const oldestKey = this.musicFallbackBuffers.keys().next().value;
+          if (oldestKey) this.musicFallbackBuffers.delete(oldestKey);
+        }
+        this.musicFallbackBuffers.set(src, buffer);
+      }
+    }
+
+    if (token !== this.musicPlayToken || !this.musicActive || this.currentMusicSrc !== src) {
+      return;
+    }
+
+    if (!buffer) {
+      this.fallbackFailedForSrc.add(src);
+      return;
+    }
+
+    if (this.musicEl) {
+      this.musicEl.pause();
+    }
+    this.stopFallbackMusic();
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = loop;
+    source.connect(this.musicFallbackGain);
+    source.onended = () => {
+      if (token !== this.musicPlayToken || !this.musicActive || loop || !this.usingFallback) return;
+      this.musicFallbackSrc = null;
+      this.usingFallback = false;
+      if (this.currentTrack >= 0) {
+        const next = this.cycleMusicTrack(false);
+        this.onTrackChangeListener?.(next);
+      }
+    };
+
+    const safeOffset = Math.max(0, Math.min(offsetSec, Math.max(0, buffer.duration - 0.5)));
+    this.musicFallbackSrc = source;
+    this.usingFallback = true;
+    this.pendingPlay = false;
+    this.unbindGestureUnlock();
+    this.syncMusicGain();
+    source.start(0, safeOffset);
   }
 
   private tryPlayActiveAudio(): void {
-    const audio = this.activeAudio;
-    if (!audio || !this.musicActive) return;
+    if (!this.musicActive || !this.currentMusicSrc) return;
+    const token = this.musicPlayToken;
 
-    audio.volume = MUSIC_VOLUME * this.musicVolumeScale;
+    if (this.usingFallback) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      this.syncMusicGain();
+      return;
+    }
+
+    const audio = this.ensureMusicElement();
+    if (!audio) return;
+
+    audio.volume = this.getEffectiveMusicVolume();
     audio.muted = this.musicMuted;
 
+    const src = this.currentMusicSrc;
+    const loop = this.currentMusicLoop;
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.then === 'function') {
       playPromise
         .then(() => {
+          if (token !== this.musicPlayToken) return;
           this.pendingPlay = false;
           this.unbindGestureUnlock();
         })
-        .catch(() => {
-          this.pendingPlay = true;
-          this.bindGestureUnlock();
+        .catch((err: unknown) => {
+          if (token !== this.musicPlayToken || !this.musicActive) return;
+          const name =
+            err && typeof err === 'object' && 'name' in err
+              ? String((err as { name: unknown }).name)
+              : '';
+          if (name === 'AbortError') {
+            return;
+          }
+          if (name === 'NotAllowedError') {
+            this.pendingPlay = true;
+            this.bindGestureUnlock();
+            return;
+          }
+          void this.playViaWebAudioFallback(src, loop, 0, token);
         });
     } else {
       this.pendingPlay = false;
     }
   }
 
-  private switchToAudioElement(nextAudio: HTMLAudioElement, resetTime: boolean): void {
-    if (this.activeAudio === nextAudio) {
-      if (resetTime) {
-        try {
-          nextAudio.currentTime = 0;
-        } catch {
-          // ignore
-        }
-      }
-      if (nextAudio.paused && !this.musicMuted) {
-        this.tryPlayActiveAudio();
-      }
+  private playMusicSource(src: string, loop: boolean, resetTime: boolean, seekSec: number | null = null): void {
+    const audio = this.ensureMusicElement();
+    this.musicPlayToken += 1;
+    this.stopFallbackMusic();
+    this.musicActive = true;
+    this.currentMusicLoop = loop;
+
+    if (!audio) {
+      this.currentMusicSrc = src;
       return;
     }
 
-    if (this.activeAudio) {
-      this.activeAudio.pause();
-      try {
-        this.activeAudio.currentTime = 0;
-      } catch {
-        // ignore
-      }
-    }
+    const srcChanged = this.currentMusicSrc !== src;
+    this.currentMusicSrc = src;
+    audio.loop = loop;
+    audio.volume = this.getEffectiveMusicVolume();
+    audio.muted = this.musicMuted;
 
-    this.activeAudio = nextAudio;
-    if (resetTime) {
+    if (srcChanged) {
+      this.pendingSeekSec = seekSec;
+      audio.pause();
+      audio.src = src;
+      audio.load();
+    } else if (seekSec !== null) {
+      this.pendingSeekSec = null;
       try {
-        nextAudio.currentTime = 0;
+        audio.currentTime = Math.max(0, seekSec);
+      } catch {
+        this.pendingSeekSec = seekSec;
+      }
+    } else if (resetTime) {
+      this.pendingSeekSec = null;
+      try {
+        audio.currentTime = 0;
       } catch {
         // ignore
       }
@@ -675,22 +837,32 @@ class RockAudioEngine {
     }
   }
 
-  private playTrack(idx: number, resetTime: boolean): void {
+  private getTrackSpecByIdx(idx: number): { normalizedIdx: number; src: string; loop: boolean } {
+    if (idx === GARAGE_TRACK_IDX) {
+      return { normalizedIdx: GARAGE_TRACK_IDX, src: GARAGE_MUSIC_TRACK.src, loop: true };
+    }
+    if (idx === VICTORY_TRACK_IDX) {
+      const subIdx = this.victoryPlaylistCursor % Math.max(1, VICTORY_MUSIC_TRACKS.length);
+      return {
+        normalizedIdx: VICTORY_TRACK_IDX,
+        src: VICTORY_MUSIC_TRACKS[subIdx]?.src ?? MENU_MUSIC_TRACK.src,
+        loop: true,
+      };
+    }
+    if (idx < 0) {
+      return { normalizedIdx: MENU_TRACK_IDX, src: MENU_MUSIC_TRACK.src, loop: true };
+    }
+    const norm = ((idx % RACE_MUSIC_TRACKS.length) + RACE_MUSIC_TRACKS.length) % RACE_MUSIC_TRACKS.length;
+    return { normalizedIdx: norm, src: RACE_MUSIC_TRACKS[norm].src, loop: false };
+  }
+
+  private playTrack(idx: number, resetTime: boolean, seekSec: number | null = null): void {
     this.preGarageTrack = null;
-    this.preGarageAudio = null;
     this.preGarageTime = 0;
 
-    const normalizedIdx =
-      idx < 0
-        ? MENU_TRACK_IDX
-        : ((idx % RACE_MUSIC_TRACKS.length) + RACE_MUSIC_TRACKS.length) % RACE_MUSIC_TRACKS.length;
-
-    const nextAudio = this.getOrCreateAudio(normalizedIdx);
-    this.currentTrack = normalizedIdx;
-    this.musicActive = true;
-
-    if (!nextAudio) return;
-    this.switchToAudioElement(nextAudio, resetTime);
+    const spec = this.getTrackSpecByIdx(idx);
+    this.currentTrack = spec.normalizedIdx;
+    this.playMusicSource(spec.src, spec.loop, resetTime, seekSec);
   }
 
   private makeDistortionCurve(amount: number): Float32Array<ArrayBuffer> {
@@ -1301,16 +1473,7 @@ class RockAudioEngine {
 
   public setMusicVolume(scale: number): void {
     this.musicVolumeScale = Math.max(0, Math.min(1, scale));
-    const vol = MUSIC_VOLUME * this.musicVolumeScale;
-    if (this.menuAudio) this.menuAudio.volume = vol;
-    if (this.garageAudio) this.garageAudio.volume = vol;
-    this.raceAudios.forEach((a) => {
-      if (a) a.volume = vol;
-    });
-    this.victoryAudios.forEach((a) => {
-      if (a) a.volume = vol;
-    });
-    if (this.activeAudio) this.activeAudio.volume = vol * this.chopperCutsceneDuck;
+    this.syncMusicGain();
   }
 
   public setSfxVolume(scale: number): void {
@@ -1331,16 +1494,9 @@ class RockAudioEngine {
         0.04,
       );
     }
-    if (this.menuAudio) this.menuAudio.muted = next;
-    if (this.garageAudio) this.garageAudio.muted = next;
-    this.raceAudios.forEach((a) => {
-      if (a) a.muted = next;
-    });
-    this.victoryAudios.forEach((a) => {
-      if (a) a.muted = next;
-    });
+    this.syncMusicGain();
     if (next) {
-      this.activeAudio?.pause();
+      this.musicEl?.pause();
     } else if (this.musicActive) {
       this.tryPlayActiveAudio();
     }
@@ -1362,11 +1518,28 @@ class RockAudioEngine {
     }
 
     if (nextIdx >= 0) {
-      this.userPickedRaceTrack = true;
-      this.racePlaylistCursor = nextIdx;
+      this.racePlaylistCursor = (nextIdx + 1) % RACE_MUSIC_TRACKS.length;
     }
     this.playTrack(nextIdx, true);
+    this.onTrackChangeListener?.(this.currentTrack);
     return this.currentTrack;
+  }
+
+  public selectMusicTrack(idx: number): number {
+    const target =
+      idx < 0
+        ? MENU_TRACK_IDX
+        : ((idx % RACE_MUSIC_TRACKS.length) + RACE_MUSIC_TRACKS.length) % RACE_MUSIC_TRACKS.length;
+    if (target >= 0) {
+      this.racePlaylistCursor = (target + 1) % RACE_MUSIC_TRACKS.length;
+    }
+    this.playTrack(target, true);
+    this.onTrackChangeListener?.(this.currentTrack);
+    return this.currentTrack;
+  }
+
+  public getTrackCount(): number {
+    return RACE_MUSIC_TRACKS.length;
   }
 
   public getTrackName(idx = this.currentTrack): string {
@@ -1388,76 +1561,37 @@ class RockAudioEngine {
   public startMenuMusic(): void {
     const shouldReset = this.currentTrack !== MENU_TRACK_IDX;
     this.playTrack(MENU_TRACK_IDX, shouldReset);
+    this.onTrackChangeListener?.(this.currentTrack);
   }
 
   public startGarageMusic(): void {
     if (this.currentTrack === GARAGE_TRACK_IDX && this.musicActive) {
-      if (this.activeAudio && this.activeAudio.paused && !this.musicMuted) {
+      if (this.musicEl && this.musicEl.paused && !this.usingFallback && !this.musicMuted) {
         this.tryPlayActiveAudio();
       }
       return;
     }
 
-    // Save previous track & position without resetting so returning from the garage resumes smoothly
+    // Save previous track & position so returning from the garage resumes smoothly
     this.preGarageTrack = this.currentTrack;
-    this.preGarageAudio = this.activeAudio;
-    this.preGarageTime = this.activeAudio ? this.activeAudio.currentTime : 0;
+    this.preGarageTime = !this.usingFallback && this.musicEl ? this.musicEl.currentTime : 0;
 
-    if (this.activeAudio) {
-      this.activeAudio.pause();
-    }
-
-    const nextAudio = this.getOrCreateGarageAudio();
     this.currentTrack = GARAGE_TRACK_IDX;
-    this.musicActive = true;
-    if (!nextAudio) return;
-
-    this.activeAudio = nextAudio;
-    try {
-      nextAudio.currentTime = 0;
-    } catch {
-      // ignore
-    }
-    if (!this.musicMuted) {
-      this.tryPlayActiveAudio();
-    } else {
-      this.pendingPlay = false;
-    }
+    this.playMusicSource(GARAGE_MUSIC_TRACK.src, true, true);
+    this.onTrackChangeListener?.(this.currentTrack);
   }
 
   public exitGarageMusic(): void {
     const prevTrack = this.preGarageTrack;
-    const prevAudio = this.preGarageAudio;
     const prevTime = this.preGarageTime;
     this.preGarageTrack = null;
-    this.preGarageAudio = null;
     this.preGarageTime = 0;
 
     if (this.currentTrack !== GARAGE_TRACK_IDX) return;
 
-    if (this.garageAudio) {
-      this.garageAudio.pause();
-      try {
-        this.garageAudio.currentTime = 0;
-      } catch {
-        // ignore
-      }
-    }
-
-    if (prevAudio && prevTrack !== null && prevTrack !== GARAGE_TRACK_IDX) {
-      this.activeAudio = prevAudio;
-      this.currentTrack = prevTrack;
-      this.musicActive = true;
-      try {
-        prevAudio.currentTime = prevTime;
-      } catch {
-        // ignore
-      }
-      if (!this.musicMuted) {
-        this.tryPlayActiveAudio();
-      } else {
-        this.pendingPlay = false;
-      }
+    if (prevTrack !== null && prevTrack !== GARAGE_TRACK_IDX) {
+      this.playTrack(prevTrack, false, prevTime);
+      this.onTrackChangeListener?.(this.currentTrack);
       return;
     }
 
@@ -1467,42 +1601,40 @@ class RockAudioEngine {
   public startVictoryMusic(): void {
     if (VICTORY_MUSIC_TRACKS.length === 0) return;
     this.preGarageTrack = null;
-    this.preGarageAudio = null;
     this.preGarageTime = 0;
     const subIdx = this.victoryPlaylistCursor % VICTORY_MUSIC_TRACKS.length;
     this.victoryPlaylistCursor = (this.victoryPlaylistCursor + 1) % VICTORY_MUSIC_TRACKS.length;
-    const nextAudio = this.getOrCreateVictoryAudio(subIdx);
+    const src = VICTORY_MUSIC_TRACKS[subIdx]?.src ?? MENU_MUSIC_TRACK.src;
     this.currentTrack = VICTORY_TRACK_IDX;
-    this.musicActive = true;
-    if (!nextAudio) return;
-    this.switchToAudioElement(nextAudio, true);
+    this.playMusicSource(src, true, true);
+    this.onTrackChangeListener?.(this.currentTrack);
   }
 
   public startMusic(trackIdx?: number): void {
     let target: number;
     if (trackIdx !== undefined) {
       target = trackIdx;
-    } else if (this.userPickedRaceTrack) {
-      target = this.racePlaylistCursor;
     } else {
-      // Rotate smoothly through all action rock & metal tracks across races
       target = this.racePlaylistCursor;
       this.racePlaylistCursor = (this.racePlaylistCursor + 1) % RACE_MUSIC_TRACKS.length;
     }
     const shouldReset = this.currentTrack !== target || !this.musicActive;
     this.playTrack(target, shouldReset);
+    this.onTrackChangeListener?.(this.currentTrack);
   }
 
   public stopMusic(): void {
+    this.musicPlayToken += 1;
     this.musicActive = false;
     this.pendingPlay = false;
+    this.pendingSeekSec = null;
     this.preGarageTrack = null;
-    this.preGarageAudio = null;
     this.preGarageTime = 0;
-    if (this.activeAudio) {
-      this.activeAudio.pause();
+    this.stopFallbackMusic();
+    if (this.musicEl) {
+      this.musicEl.pause();
       try {
-        this.activeAudio.currentTime = 0;
+        this.musicEl.currentTime = 0;
       } catch {
         // ignore
       }
@@ -2724,9 +2856,7 @@ class RockAudioEngine {
       if (Math.abs(this.chopperCutsceneDuck - targetDuck) <= 0.01) {
         this.chopperCutsceneDuck = targetDuck;
       }
-      if (this.activeAudio) {
-        this.activeAudio.volume = MUSIC_VOLUME * this.musicVolumeScale * this.chopperCutsceneDuck;
-      }
+      this.syncMusicGain();
     }
 
     if (!this.initialized || !this.ctx || !this.chopperGain) return;
@@ -3119,26 +3249,18 @@ class RockAudioEngine {
   public dispose(): void {
     this.stopMusic();
     this.unbindGestureUnlock();
-    if (this.menuAudio) {
-      this.menuAudio.pause();
-      this.menuAudio.src = '';
-      this.menuAudio = null;
+    this.currentMusicSrc = '';
+    this.stopFallbackMusic();
+    if (this.musicEl) {
+      this.musicEl.pause();
+      this.musicEl.removeAttribute('src');
+      this.musicEl.load();
+      this.musicEl = null;
     }
-    this.raceAudios = this.raceAudios.map((a) => {
-      if (a) {
-        a.pause();
-        a.src = '';
-      }
-      return null;
-    });
-    this.victoryAudios = this.victoryAudios.map((a) => {
-      if (a) {
-        a.pause();
-        a.src = '';
-      }
-      return null;
-    });
     this.activeAudio = null;
+    this.musicFallbackGain = null;
+    this.musicFallbackBuffers.clear();
+    this.onTrackChangeListener = null;
     try {
       this.engineSampleSrc?.stop();
       this.engineOsc1?.stop();

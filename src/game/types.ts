@@ -3519,19 +3519,27 @@ export function getCareerWorldProgress(
 export function inferLaunchedWorlds(
   saveState: Pick<SaveState, 'launchedWorlds' | 'planetProgress' | 'defeatedBosses'>,
 ): CareerWorldId[] {
-  const launched = new Set<CareerWorldId>(['terra_prime', ...(saveState.launchedWorlds ?? [])]);
-  for (const w of CAREER_WORLDS) {
-    if (w.id === 'terra_prime') continue;
-    const tracks = PLANETS.filter((p) => (p.worldId ?? 'terra_prime') === w.id);
+  const rawLaunched = new Set<CareerWorldId>(['terra_prime', ...(saveState.launchedWorlds ?? [])]);
+  const validLaunched: CareerWorldId[] = ['terra_prime'];
+  for (let i = 1; i < CAREER_WORLD_ORDER.length; i++) {
+    const prevWorld = CAREER_WORLD_ORDER[i - 1];
+    const world = CAREER_WORLD_ORDER[i];
+    const prevProg = getCareerWorldProgress(prevWorld, saveState);
+    if (!validLaunched.includes(prevWorld) || !prevProg.complete) {
+      break;
+    }
+    const tracks = PLANETS.filter((p) => (p.worldId ?? 'terra_prime') === world);
     const hasProgress = tracks.some((p) => {
       const prog = saveState.planetProgress?.[p.id];
       return (prog?.wins ?? 0) > 0 || (prog?.races ?? 0) > 0;
     });
-    if (hasProgress) {
-      launched.add(w.id);
+    if (rawLaunched.has(world) || hasProgress) {
+      validLaunched.push(world);
+    } else {
+      break;
     }
   }
-  return Array.from(launched);
+  return validLaunched;
 }
 
 export interface SaveState {

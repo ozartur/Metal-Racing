@@ -3,6 +3,7 @@ import {
   Award,
   Crosshair,
   Flame,
+  FlaskConical,
   Map,
   Music,
   Play,
@@ -21,6 +22,8 @@ interface TitleScreenProps {
   saveState: SaveState;
   muted: boolean;
   musicTrackIdx: number;
+  testMode?: boolean;
+  onToggleTestMode?: () => void;
   onOpenCareerMap: () => void;
   onQuickRace: () => void;
   onOpenGarage: () => void;
@@ -33,6 +36,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   saveState,
   muted,
   musicTrackIdx,
+  testMode = false,
+  onToggleTestMode,
   onOpenCareerMap,
   onQuickRace,
   onOpenGarage,
@@ -54,6 +59,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="flex items-center gap-1.5">
             <Award className="w-3.5 h-3.5 text-cyan-400" />
             <span className="font-display font-bold text-white uppercase">{saveState.pilotName}</span>
+            {testMode && (
+              <span className="px-1.5 py-0.5 bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 text-[10px] font-mono-tabular font-bold uppercase tracking-wider">
+                {lang === 'uk' ? 'ТЕСТ' : 'TEST'}
+              </span>
+            )}
             <span className="text-slate-400 text-[11px] font-mono-tabular hidden sm:inline">
               · {rank.title}
             </span>
@@ -93,7 +103,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             className="flex items-center gap-1.5 sm:gap-2 min-h-[38px] px-3 sm:px-4 py-1.5 sm:py-2 cyber-btn-slant text-xs font-semibold text-slate-100 bg-slate-950/90 border border-amber-500/35 hover:border-amber-400 hover:bg-slate-900 transition-colors cursor-pointer whitespace-nowrap shadow-lg"
           >
             <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="font-display font-bold max-w-[115px] sm:max-w-none truncate">{soundEngine.getTrackName(musicTrackIdx)}</span>
+            <span className="font-display font-bold max-w-[115px] sm:max-w-none truncate">
+              {soundEngine.getTrackName(musicTrackIdx)}
+            </span>
+            {musicTrackIdx >= 0 && (
+              <span className="hidden sm:inline text-[10px] font-mono-tabular text-amber-300/90 shrink-0">
+                {musicTrackIdx + 1}/{soundEngine.getTrackCount()}
+              </span>
+            )}
             <kbd className="hidden sm:inline px-1.5 py-0.5 bg-slate-800 border border-white/15 text-amber-300 font-mono-tabular text-[10px] font-bold">
               M
             </kbd>
@@ -217,6 +234,33 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <Settings className="w-3.5 h-3.5 text-slate-400" />
                 <span>{t.pilotSettings}</span>
               </button>
+
+              {onToggleTestMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onToggleTestMode();
+                  }}
+                  className={`w-full py-2.5 px-4 cyber-btn-slant font-display font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-colors cursor-pointer border ${
+                    testMode
+                      ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.28)]'
+                      : 'bg-slate-950/85 hover:bg-emerald-950/50 text-emerald-300 hover:text-emerald-200 border-emerald-500/40 hover:border-emerald-400'
+                  }`}
+                >
+                  <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>
+                    {testMode
+                      ? lang === 'uk'
+                        ? 'Вийти з тест-режиму'
+                        : 'Exit Test Mode'
+                      : lang === 'uk'
+                        ? 'Тестування · Все відкрито'
+                        : 'Test Mode · Unlock All'}
+                  </span>
+                </button>
+              )}
             </div>
 
             <div className="mt-5 flex items-center gap-2 text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-amber-300/85 animate-delta-pulse">

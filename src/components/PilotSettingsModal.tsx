@@ -14,7 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { soundEngine } from '../game/audio';
+import { MENU_MUSIC_TRACK, RACE_MUSIC_TRACKS, soundEngine } from '../game/audio';
 import { getLocale, getLocalizedRank } from '../game/i18n';
 import { CAR_CATALOG, Language, PLANETS, SaveState } from '../game/types';
 
@@ -26,6 +26,7 @@ interface PilotSettingsModalProps {
   onChangeLanguage: (lang: Language) => void;
   onToggleMute: () => void;
   onCycleMusic: () => void;
+  onSelectMusic: (idx: number) => void;
   onExportSave: () => void;
   onImportSave: (rawJson: string) => void;
   onBack: () => void;
@@ -39,6 +40,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
   onChangeLanguage,
   onToggleMute,
   onCycleMusic,
+  onSelectMusic,
   onExportSave,
   onImportSave,
   onBack,
@@ -343,8 +345,13 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   onClick={onCycleMusic}
                   className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 cyber-btn-slant bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-xs font-display font-bold text-white cursor-pointer"
                 >
-                  <Music className="w-4 h-4 text-amber-400" />
+                  <Music className="w-4 h-4 text-amber-400 shrink-0" />
                   <span className="truncate">{soundEngine.getTrackName(musicTrackIdx)}</span>
+                  {musicTrackIdx >= 0 && (
+                    <span className="text-[10px] font-mono-tabular text-amber-300 shrink-0">
+                      {musicTrackIdx + 1}/{RACE_MUSIC_TRACKS.length}
+                    </span>
+                  )}
                 </button>
 
                 <button
@@ -359,6 +366,50 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   )}
                   <span>{muted ? t.unmute : t.mute}</span>
                 </button>
+              </div>
+
+              <div className="border border-white/10 bg-slate-950/75 cyber-chamfer-sm p-2">
+                <div className="flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-[0.14em] text-amber-300 px-1 pb-1.5 border-b border-white/10 mb-1.5">
+                  <span>{lang === 'uk' ? 'Саундтрек гри' : 'Soundtrack Playlist'}</span>
+                  <span className="text-slate-400">{RACE_MUSIC_TRACKS.length + 1}</span>
+                </div>
+                <div className="max-h-40 overflow-y-auto tactical-scroll space-y-1 pr-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectMusic(-1)}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 text-left text-xs font-mono-tabular border transition-colors cursor-pointer ${
+                      musicTrackIdx === -1
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-bold'
+                        : 'bg-slate-900/60 border-transparent hover:border-white/15 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <span className="truncate">{MENU_MUSIC_TRACK.name}</span>
+                    <span className="text-[10px] text-slate-400 shrink-0">
+                      {lang === 'uk' ? 'МЕНЮ' : 'MENU'}
+                    </span>
+                  </button>
+                  {RACE_MUSIC_TRACKS.map((track, idx) => (
+                    <button
+                      key={track.src}
+                      type="button"
+                      onClick={() => onSelectMusic(idx)}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 text-left text-xs font-mono-tabular border transition-colors cursor-pointer ${
+                        musicTrackIdx === idx
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200 font-bold'
+                          : 'bg-slate-900/60 border-transparent hover:border-white/15 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {String(idx + 1).padStart(2, '0')}. {track.name}
+                      </span>
+                      {idx < 7 && (
+                        <span className="text-[9px] uppercase text-emerald-300 shrink-0">
+                          {lang === 'uk' ? 'NEW' : 'NEW'}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 

@@ -6,6 +6,7 @@ import { ClusterBombSystem } from './clusterBomb';
 import { CollapsingTrackManager } from './collapsingTrack';
 import { getLocale } from './i18n';
 import {
+  attachCustomGlbCarModel,
   buildCombatCar,
   buildHeavySiegeMissileMesh,
   buildLaserBeamMesh,
@@ -873,13 +874,23 @@ export class RockRacingEngine {
     }
     const idx = soundEngine.cycleMusicTrack(this.phase === 'title');
     const uk = this.saveState.language === 'uk';
-    if (this.phase === 'playing' && !this.callout) {
+    if (this.phase === 'playing') {
       this.triggerCallout(
         soundEngine.getTrackName(idx),
         uk ? 'Трек змінено · Натисни M' : 'Music Switched · Press M',
         'cyan',
       );
     }
+    this.emitHud();
+    return idx;
+  }
+
+  public selectMusic(trackIdx: number): number {
+    soundEngine.unlock();
+    if (this.phase === 'shop') {
+      return soundEngine.getCurrentTrackIdx();
+    }
+    const idx = soundEngine.selectMusicTrack(trackIdx);
     this.emitHud();
     return idx;
   }
@@ -1441,7 +1452,16 @@ export class RockRacingEngine {
     rivalConfigs.forEach((rc, idx) => {
       const spec = CAR_CATALOG.find((c) => c.id === rc.carId) ?? CAR_CATALOG[1];
       const paint = PAINT_OPTIONS[rc.paintIdx % PAINT_OPTIONS.length];
-      const rig = buildCombatCar(spec.id, paint, this.textures, this.isSoftwareGl, true, Boolean(rc.isBoss));
+      const isKronosFinalBoss = this.planet.id === 'kronos_omega_sovereign' && Boolean(rc.isBoss);
+      const rig = buildCombatCar(
+        spec.id,
+        paint,
+        this.textures,
+        this.isSoftwareGl,
+        true,
+        Boolean(rc.isBoss),
+        isKronosFinalBoss,
+      );
       rig.setHeadlightMode?.(isLowVis);
       if (rc.isBoss) rig.setNemesis(true);
       const s = this.track.getSampleAtT(rc.tOffset);
@@ -1451,6 +1471,14 @@ export class RockRacingEngine {
       rig.root.rotation.y = heading;
       rig.updateHpBar(1);
       this.scene.add(rig.root);
+      if (isKronosFinalBoss) {
+        attachCustomGlbCarModel(
+          rig,
+          '/3d/base_basic_pbr.glb',
+          ['/3d/texture_emissive.png', '/assets/aistudio/texture_emissive_67be0355.png'],
+          { targetLength: 5.2, yaw: 0, emissiveIntensity: 1.85 },
+        );
+      }
 
       const rivalMaxHp = rc.isBoss ? Math.round(spec.maxHp * 1.45) : spec.maxHp;
 

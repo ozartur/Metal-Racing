@@ -203,9 +203,24 @@ function loadSaveState(): SaveState {
       planetProgress: mergedProgress,
       defeatedBosses: mergedBosses,
     });
+    const cleanedUnlockedPlanets = mergedLaunchedWorlds.includes('kronos_v')
+      ? mergedUnlockedPlanets
+      : mergedUnlockedPlanets.filter((id) => {
+          if (id === 'kronos_omega_sovereign' || id === 'kronos_imperial_crown') {
+            return (mergedProgress[id]?.wins ?? 0) > 0;
+          }
+          return true;
+        });
+    const parsedSelectedPlanet = parsed.selectedPlanet ?? DEFAULT_SAVE.selectedPlanet;
+    const selectedCfg = PLANETS.find((p) => p.id === parsedSelectedPlanet);
+    const selectedWorld = selectedCfg?.worldId ?? 'terra_prime';
+    const safeSelectedPlanet: PlanetId = mergedLaunchedWorlds.includes(selectedWorld)
+      ? parsedSelectedPlanet
+      : 'chem_vi';
     return {
       ...DEFAULT_SAVE,
       ...parsed,
+      selectedPlanet: safeSelectedPlanet,
       upgrades: {
         ...DEFAULT_SAVE.upgrades,
         ...(parsed.upgrades ?? {}),
@@ -216,7 +231,7 @@ function loadSaveState(): SaveState {
       claimedRewards: Array.isArray(parsed.claimedRewards) ? parsed.claimedRewards : [],
       launchedWorlds: mergedLaunchedWorlds,
       unlockedCars: mergedUnlockedCars,
-      unlockedPlanets: mergedUnlockedPlanets,
+      unlockedPlanets: cleanedUnlockedPlanets,
       unlockedPaints:
         Array.isArray(parsed.unlockedPaints) && parsed.unlockedPaints.length > 0
           ? parsed.unlockedPaints
@@ -235,6 +250,31 @@ function loadSaveState(): SaveState {
   }
 }
 
+function buildTestModeSave(language: Language): SaveState {
+  const maxUpgrades: UpgradeLevels = {
+    engine: 5,
+    tires: 5,
+    armor: 5,
+    weapons: 5,
+    nitro: 5,
+  };
+  return {
+    ...DEFAULT_SAVE,
+    cash: 99_999_999,
+    pilotName: language === 'uk' ? 'ТЕСТ ПІЛОТ' : 'TEST PILOT',
+    selectedCar: 'havoc_titan',
+    unlockedCars: CAR_CATALOG.map((c) => c.id),
+    selectedPlanet: 'kronos_omega_sovereign',
+    unlockedPlanets: PLANETS.map((p) => p.id),
+    unlockedPaints: PAINT_OPTIONS.map((p) => p.id),
+    unlockedFrontWeapons: FRONT_WEAPONS.map((w) => w.id),
+    unlockedRearWeapons: REAR_WEAPONS.map((w) => w.id),
+    upgrades: maxUpgrades,
+    launchedWorlds: ['terra_prime', 'luna_ix', 'ares_iv', 'kronos_v'],
+    language,
+  };
+}
+
 interface ToastItem {
   id: number;
   title: string;
@@ -247,8 +287,10 @@ export default function App() {
   const engineRef = useRef<RockRacingEngine | null>(null);
   const returnPhaseRef = useRef<GamePhase>('title');
   const toastIdRef = useRef(1);
+  const normalSaveBackupRef = useRef<SaveState | null>(null);
 
   const [saveState, setSaveState] = useState<SaveState>(() => loadSaveState());
+  const [testMode, setTestMode] = useState(false);
   const [screenStack, setScreenStack] = useState<ScreenId[]>(['title']);
   const [activeCareerWorld, setActiveCareerWorld] = useState<CareerWorldId>('terra_prime');
   const [activeCutscene, setActiveCutscene] = useState<{
@@ -340,12 +382,13 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.lang = saveState.language;
+    if (testMode) return;
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(saveState));
     } catch {
       // Ignore quota errors
     }
-  }, [saveState]);
+  }, [saveState, testMode]);
 
   const syncCashFromEngine = useCallback(() => {
     const engine = engineRef.current;
@@ -391,8 +434,13 @@ export default function App() {
       },
     );
 
+    soundEngine.setTrackChangeListener((idx) => {
+      setMusicTrackIdx(idx);
+      setHud((prev) => (prev.musicTrackIdx === idx ? prev : { ...prev, musicTrackIdx: idx }));
+    });
     engineRef.current = engine;
     return () => {
+      soundEngine.setTrackChangeListener(null);
       engine.dispose();
       engineRef.current = null;
     };
@@ -630,6 +678,15 @@ export default function App() {
     const idx = engineRef.current
       ? engineRef.current.cycleMusic()
       : soundEngine.cycleMusicTrack(hud.phase === 'title');
+    setMusicTrackIdx(idx);
+    setHud((prev) => ({ ...prev, musicTrackIdx: idx }));
+  };
+
+  const handleSelectMusic = (trackIdx: number) => {
+    soundEngine.unlock();
+    const idx = engineRef.current
+      ? engineRef.current.selectMusic(trackIdx)
+      : soundEngine.selectMusicTrack(trackIdx);
     setMusicTrackIdx(idx);
     setHud((prev) => ({ ...prev, musicTrackIdx: idx }));
   };
@@ -985,6 +1042,37 @@ export default function App() {
           saveState={saveState}
           muted={muted}
           musicTrackIdx={hud.musicTrackIdx ?? musicTrackIdx}
+          testMode={testMode}
+          onToggleTestMode={() => {
+            if (!testMode) {
+              normalSaveBackupRef.current = saveState;
+              const testSave = buildTestModeSave(saveState.language);
+              setTestMode(true);
+              setSaveState(testSave);
+              engineRef.current?.syncSaveState(testSave);
+              pushToast(
+                saveState.language === 'uk' ? 'ТЕСТОВИЙ РЕЖИМ' : 'TEST MODE',
+                saveState.language === 'uk'
+                  ? 'Все відкрито · $99,999,999 (збереження захищено)'
+                  : 'All unlocked · $99,999,999 (real save protected)',
+                'emerald',
+              );
+            } else {
+              const restored = normalSaveBackupRef.current ?? loadSaveState();
+              const synced: SaveState = { ...restored, language: saveState.language };
+              normalSaveBackupRef.current = null;
+              setTestMode(false);
+              setSaveState(synced);
+              engineRef.current?.syncSaveState(synced);
+              pushToast(
+                saveState.language === 'uk' ? 'ЗВИЧАЙНИЙ РЕЖИМ' : 'NORMAL MODE',
+                saveState.language === 'uk'
+                  ? 'Основне збереження відновлено'
+                  : 'Real career save restored',
+                'cyan',
+              );
+            }
+          }}
           onOpenCareerMap={() => navigateTo('galaxy_map')}
           onQuickRace={handleStartRace}
           onOpenGarage={handleOpenGarage}
@@ -1067,6 +1155,7 @@ export default function App() {
           onChangeLanguage={handleChangeLanguage}
           onToggleMute={handleToggleMute}
           onCycleMusic={handleCycleMusic}
+          onSelectMusic={handleSelectMusic}
           onExportSave={handleExportSave}
           onImportSave={handleImportSave}
           onBack={handleGoBack}
