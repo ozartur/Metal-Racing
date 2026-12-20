@@ -2129,7 +2129,20 @@ export function buildCombatCar(
     onAnimate: specialAnimate,
   };
 
-  if (carId === 'marauder' && !skipCustomGlb) {
+  if (carId === 'dirt_devil' && !skipCustomGlb) {
+    attachCustomGlbCarModel(
+      rig,
+      '/3d/dune_crusher/base_basic_pbr.glb',
+      ['/3d/dune_crusher/texture_emissive.png'],
+      {
+        targetLength: 5.0,
+        yaw: 0,
+        emissiveIntensity: 1.4,
+        recolorBlueTo: paint.primary,
+        recolorSource: 'blue',
+      },
+    );
+  } else if (carId === 'marauder' && !skipCustomGlb) {
     attachCustomGlbCarModel(
       rig,
       '/3d/v8_interceptor/base_basic_pbr.glb',
@@ -2199,6 +2212,7 @@ export function buildCombatCar(
 
 export function isCustomGlbCar(carId: CarId): boolean {
   return (
+    carId === 'dirt_devil' ||
     carId === 'marauder' ||
     carId === 'battle_trak' ||
     carId === 'air_blade' ||
@@ -3653,7 +3667,132 @@ export function buildShoulderProp(
 }
 
 
-export function buildAttackChopper(friendly: boolean, isPolice = false): ChopperRig {
+const sharedBuildingMatCache = new Map<string, THREE.Material[]>();
+
+function attachGlbToRig(
+  root: THREE.Object3D,
+  targetGroup: THREE.Group,
+  glbUrl: string,
+  emissiveUrls: string[],
+  options: {
+    targetLength?: number;
+    targetHeight?: number;
+    maxHorizWidth?: number;
+    centerY?: boolean;
+    offsetZ?: number;
+    offsetY?: number;
+    yaw?: number;
+    emissiveIntensity?: number;
+    hideObjects?: THREE.Object3D[];
+    shareMaterials?: boolean;
+    onPlaced?: (bounds: { minY: number; maxY: number; minZ: number; maxZ: number }) => void;
+  },
+): void {
+  const emissiveIntensity = options.emissiveIntensity ?? 1.35;
+  const matCacheKey = `${glbUrl}|${emissiveUrls.join(',')}|${emissiveIntensity}`;
+
+  void Promise.all([
+    loadGlbSceneOnce(glbUrl),
+    emissiveUrls.length > 0 ? loadFirstEmissiveTexture(emissiveUrls) : Promise.resolve(null),
+  ]).then(([sourceScene, emissiveTex]) => {
+    if (!sourceScene || !root.parent) return;
+
+    const cloned = sourceScene.clone(true);
+    cloned.rotation.y = options.yaw ?? 0;
+
+    let cachedMats = options.shareMaterials ? sharedBuildingMatCache.get(matCacheKey) : undefined;
+    const builtMats: THREE.Material[] = [];
+
+    cloned.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.userData.sharedGeometry = true;
+        mesh.castShadow = !options.shareMaterials;
+        mesh.receiveShadow = true;
+
+        if (cachedMats && cachedMats.length > 0) {
+          mesh.material = cachedMats.length === 1 ? cachedMats[0] : cachedMats;
+          return;
+        }
+
+        const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const clonedMats = srcMats.map((m) => {
+          const mat = m.clone();
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            if (emissiveTex && !mat.emissiveMap) {
+              mat.emissiveMap = emissiveTex;
+              mat.emissive.setHex(0xffffff);
+              mat.emissiveIntensity = emissiveIntensity;
+            } else if (mat.emissiveMap) {
+              mat.emissiveIntensity = Math.max(mat.emissiveIntensity, emissiveIntensity);
+            }
+            mat.needsUpdate = true;
+          }
+          return mat;
+        });
+        builtMats.push(...clonedMats);
+        mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+      }
+    });
+
+    if (options.shareMaterials && !cachedMats && builtMats.length > 0) {
+      sharedBuildingMatCache.set(matCacheKey, builtMats);
+    }
+
+    cloned.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(cloned);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    let scale = 1;
+    if (options.targetHeight !== undefined) {
+      scale = options.targetHeight / Math.max(size.y, 0.001);
+      if (options.maxHorizWidth !== undefined) {
+        const horizMax = Math.max(size.x, size.z, 0.001);
+        scale = Math.min(scale, options.maxHorizWidth / horizMax);
+      }
+    } else {
+      const horizMax = Math.max(size.x, size.z, 0.001);
+      scale = (options.targetLength ?? 5.0) / horizMax;
+    }
+
+    cloned.scale.setScalar(scale);
+    const posY = options.centerY
+      ? -center.y * scale + (options.offsetY ?? 0)
+      : -box.min.y * scale + (options.offsetY ?? 0);
+    const posZ = -center.z * scale + (options.offsetZ ?? 0);
+    cloned.position.set(-center.x * scale, posY, posZ);
+
+    const modelRoot = new THREE.Group();
+    modelRoot.name = 'custom_glb_prop_model';
+    modelRoot.add(cloned);
+
+    if (options.hideObjects) {
+      for (const h of options.hideObjects) {
+        h.visible = false;
+      }
+    }
+
+    targetGroup.add(modelRoot);
+
+    if (options.onPlaced) {
+      options.onPlaced({
+        minY: box.min.y * scale + posY,
+        maxY: box.max.y * scale + posY,
+        minZ: box.min.z * scale + posZ,
+        maxZ: box.max.z * scale + posZ,
+      });
+    }
+  });
+}
+
+export function buildAttackChopper(
+  friendly: boolean,
+  isPolice = false,
+  skipCustomGlb = false,
+): ChopperRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
@@ -3685,6 +3824,8 @@ export function buildAttackChopper(friendly: boolean, isPolice = false): Chopper
     metalness: 0.85,
   });
 
+  const hideOnGlb: THREE.Object3D[] = [];
+
   // Main Apache-style angular fuselage (+Z forward)
   const fuselage = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.45, 4.8), hullMat);
   fuselage.position.set(0, 0.4, 0.2);
@@ -3699,18 +3840,22 @@ export function buildAttackChopper(friendly: boolean, isPolice = false): Chopper
   cockpit.position.set(0, 1.05, 1.2);
   cockpit.rotation.x = 0.22;
 
+  hideOnGlb.push(fuselage, nose, cockpit);
+
   if (isPolice) {
     const sideDoorL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.85, 1.9), accentMat);
     sideDoorL.position.set(-0.89, 0.42, 0.45);
     const sideDoorR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.85, 1.9), accentMat);
     sideDoorR.position.set(0.89, 0.42, 0.45);
     bodyGroup.add(sideDoorL, sideDoorR);
+    hideOnGlb.push(sideDoorL, sideDoorR);
   }
 
   // Twin stub weapon wings & rocket pods
   const wing = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.22, 1.15), accentMat);
   wing.position.set(0, 0.25, 0.3);
   wing.castShadow = true;
+  hideOnGlb.push(wing);
 
   [-1.9, 1.9].forEach((wx) => {
     const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.6, 10), metalMat);
@@ -3723,17 +3868,20 @@ export function buildAttackChopper(friendly: boolean, isPolice = false): Chopper
     tip.rotation.x = Math.PI / 2;
     tip.position.set(wx, 0.05, 1.32);
     bodyGroup.add(pod, tip);
+    hideOnGlb.push(pod, tip);
   });
 
   // Chin autocannon turret
   const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 1.3, 8), metalMat);
   turret.rotation.x = Math.PI / 2;
   turret.position.set(0, -0.32, 2.8);
+  hideOnGlb.push(turret);
 
-  // Tail boom & vertical stabilizer
+  // Tail boom & vertical stabilizer (kept visible for Terra helicopter tail elements)
   const tailBoom = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.65, 4.4), hullMat);
   tailBoom.position.set(0, 0.55, -3.9);
   tailBoom.castShadow = true;
+  hideOnGlb.push(tailBoom);
 
   const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.65, 1.0), accentMat);
   tailFin.position.set(0, 1.25, -5.85);
@@ -3745,11 +3893,13 @@ export function buildAttackChopper(friendly: boolean, isPolice = false): Chopper
     skid.rotation.x = Math.PI / 2;
     skid.position.set(sx, -0.82, 0.4);
     bodyGroup.add(skid);
+    hideOnGlb.push(skid);
   });
 
   // Rotor mast + 4-blade Main Rotor
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.85, 8), metalMat);
   mast.position.set(0, 1.55, 0.1);
+  hideOnGlb.push(mast);
 
   const mainRotor = new THREE.Group();
   mainRotor.position.set(0, 1.98, 0.1);
@@ -3821,6 +3971,7 @@ export function buildAttackChopper(friendly: boolean, isPolice = false): Chopper
   let searchCone: THREE.Mesh | undefined;
 
   if (isPolice) {
+    // Flashing beacons stay inside/attached to the helicopter so they blink outward through the GLB mesh
     redBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff1e3a });
     blueBeaconMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
 
@@ -3869,6 +4020,32 @@ export function buildAttackChopper(friendly: boolean, isPolice = false): Chopper
     bodyGroup.add(lightBarRack, redPod, bluePod, chinRed, chinBlue, searchHousing, searchLens, searchCone, policeLight);
   }
 
+  if (!skipCustomGlb) {
+    // Keep Terra helicopter tail fin, tail rotor, top main rotor & internal flashing police beacons intact!
+    attachGlbToRig(
+      root,
+      bodyGroup,
+      isPolice ? '/3d/police_gunship_spec/base_basic_pbr.glb' : '/3d/gunship_spec/base_basic_pbr.glb',
+      isPolice ? [] : ['/3d/gunship_spec/texture_emissive.png'],
+      {
+        targetLength: 10.0,
+        centerY: true,
+        offsetY: 0.55,
+        offsetZ: -0.75,
+        yaw: 0,
+        emissiveIntensity: 1.4,
+        hideObjects: hideOnGlb,
+        onPlaced: ({ maxY, minZ }) => {
+          mainRotor.position.y = Math.max(1.98, maxY + 0.06);
+          tailRotor.position.z = minZ + 0.65;
+          tailFin.position.z = minZ + 0.65;
+        },
+      },
+    );
+  } else {
+    root.userData.hideOnSpaceGlb = [...hideOnGlb, tailFin, mainRotor, tailRotor];
+  }
+
   return {
     root,
     bodyGroup,
@@ -3913,6 +4090,7 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
   const ionMat = new THREE.MeshBasicMaterial({ color: ionColor });
 
   // Orbital Dropship faceted shuttle fuselage (+Z forward)
+  const hideOnGlb: THREE.Object3D[] = [];
   const mainHull = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.35, 5.4), hullMat);
   mainHull.position.set(0, 0.35, -0.1);
   mainHull.castShadow = true;
@@ -3928,6 +4106,8 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
   const cockpitDome = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.75, 2.2), goldCanopyMat);
   cockpitDome.position.set(0, 1.05, 1.55);
   cockpitDome.rotation.x = 0.24;
+
+  hideOnGlb.push(mainHull, heatShield, shuttleNose, cockpitDome);
 
   // Swept delta wings & canted vertical stabilizers
   [-1, 1].forEach((side) => {
@@ -3950,9 +4130,10 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
     skid.position.set(side * 1.05, -0.82, 0.2);
 
     bodyGroup.add(wing, wingEdge, tailFin, skid);
+    hideOnGlb.push(wing, wingEdge, tailFin, skid);
   });
 
-  // Twin rear/wing ion thruster nacelles (rotating ion cores mapped to mainRotor / tailRotor)
+  // Twin rear/wing ion thruster nacelles (no helicopter rotors on lunar spacecraft)
   const mainRotor = new THREE.Group();
   mainRotor.position.set(0, 0.28, -2.85);
   const tailRotor = new THREE.Group();
@@ -3966,6 +4147,7 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
     glow.rotation.x = Math.PI / 2;
     glow.position.set(nx, 0.28, -3.15);
     bodyGroup.add(pod, glow);
+    hideOnGlb.push(pod, glow);
 
     const ionRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.06, 6, 12), ionMat);
     ionRing.position.set(nx, 0, -0.28);
@@ -3980,6 +4162,7 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
   haloRing.rotation.x = -Math.PI / 2;
   haloRing.position.set(0, 1.6, 2.2);
   mainRotor.add(haloRing);
+  hideOnGlb.push(mainRotor, tailRotor);
 
   const beamGeo = new THREE.CylinderGeometry(0.05, 0.34, 1, 8, 1, true);
   beamGeo.rotateX(Math.PI / 2);
@@ -4040,6 +4223,16 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
     bodyGroup.add(barRack, redPod, bluePod, searchCone, policeLight);
   }
 
+  attachGlbToRig(root, bodyGroup, '/3d/orbital_dropship_spec/base_basic_pbr.glb', [], {
+    targetLength: 7.8,
+    centerY: true,
+    offsetY: 0.35,
+    offsetZ: 0.4,
+    yaw: 0,
+    emissiveIntensity: 1.4,
+    hideObjects: hideOnGlb,
+  });
+
   return {
     root,
     bodyGroup,
@@ -4057,7 +4250,11 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
 }
 
 function buildMarsTiltJet(friendly: boolean, isPolice = false): ChopperRig {
-  const rig = buildAttackChopper(friendly, isPolice);
+  const rig = buildAttackChopper(friendly, isPolice, true);
+  rig.isHelicopter = false;
+  const hideOnGlb: THREE.Object3D[] = [
+    ...((rig.root.userData.hideOnSpaceGlb as THREE.Object3D[] | undefined) ?? []),
+  ];
   // Tint body hull and add twin heavy armored tilt-nacelle pods on wingtips
   const nacelleMat = new THREE.MeshStandardMaterial({
     color: isPolice ? 0x1e293b : 0x7f1d1d,
@@ -4073,7 +4270,25 @@ function buildMarsTiltJet(friendly: boolean, isPolice = false): ChopperRig {
     intake.position.set(nx, 1.18, 0.52);
     intake.rotation.x = 0.25;
     rig.bodyGroup.add(shroud, intake);
+    hideOnGlb.push(shroud, intake);
   });
+
+  // Space/Mars tilt-jet uses no helicopter top/tail rotors
+  attachGlbToRig(
+    rig.root,
+    rig.bodyGroup,
+    '/3d/mars_tiltjet_spec/base_basic_pbr.glb',
+    ['/3d/mars_tiltjet_spec/texture_emissive.png'],
+    {
+      targetLength: 8.6,
+      centerY: true,
+      offsetY: 0.45,
+      offsetZ: -0.2,
+      yaw: 0,
+      emissiveIntensity: 1.45,
+      hideObjects: hideOnGlb,
+    },
+  );
   return rig;
 }
 
@@ -4383,6 +4598,7 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x09111e, roughness: 0.1, metalness: 0.75 });
 
   // Lower body & hood/trunk
+  const hideOnGlb: THREE.Object3D[] = [];
   const body = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.82, 4.65), blackMat);
   body.position.set(0, 0.72, 0);
   body.castShadow = true;
@@ -4399,6 +4615,7 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
   // Heavy front push-bar ram
   const pushBar = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.48, 0.32), metalMat);
   pushBar.position.set(0, 0.68, 2.42);
+  hideOnGlb.push(body, doors, cabin, glass, pushBar);
 
   // 4 Tires sitting on y=0
   [
@@ -4414,14 +4631,16 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
     rim.rotation.z = Math.PI / 2;
     rim.position.set(wx, 0.45, wz);
     root.add(tire, rim);
+    hideOnGlb.push(tire, rim);
   });
 
-  // Headlights + Lightbar
+  // Headlights + Lightbar (blinking beacons stay inside the GLB car mesh)
   const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   [-0.72, 0.72].forEach((hx) => {
     const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.08), hlMat);
     hl.position.set(hx, 0.76, 2.34);
     root.add(hl);
+    hideOnGlb.push(hl);
   });
 
   const redMat = new THREE.MeshBasicMaterial({ color: 0xff1e3a });
@@ -4434,6 +4653,20 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
   blueDome.position.set(0.42, 1.89, -0.15);
 
   root.add(body, doors, cabin, glass, pushBar, barBase, redDome, blueDome);
+
+  attachGlbToRig(
+    root,
+    root,
+    '/3d/police_interceptor_spec/base_basic_pbr.glb',
+    ['/3d/police_interceptor_spec/texture_emissive.png'],
+    {
+      targetLength: 5.0,
+      offsetY: 0.02,
+      yaw: 0,
+      emissiveIntensity: 1.45,
+      hideObjects: hideOnGlb,
+    },
+  );
   return { root, redMat, blueMat };
 }
 
@@ -5575,6 +5808,15 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
   hoodScoop.position.set(0, 1.04, 1.25);
 
   bodyGroup.add(lowerHull, patrolDoors, roofCabin, glass, pushBar, wing, hoodScoop);
+  const hideOnGlb: THREE.Object3D[] = [
+    lowerHull,
+    patrolDoors,
+    roofCabin,
+    glass,
+    pushBar,
+    wing,
+    hoodScoop,
+  ];
 
   // Headlights & Taillights
   const hlMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
@@ -5585,9 +5827,10 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.15, 0.08), tlMat);
     tl.position.set(lx, 0.72, -2.37);
     bodyGroup.add(hl, tl);
+    hideOnGlb.push(hl, tl);
   });
 
-  // Flashing Red / Blue Roof Lightbar
+  // Flashing Red / Blue Roof Lightbar (kept intact inside the GLB car mesh so it blinks outward)
   const redMat = new THREE.MeshBasicMaterial({ color: 0xff1e3a });
   const blueMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
   const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.09, 0.34), steelMat);
@@ -5622,6 +5865,7 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
     wg.add(tire, rim);
     root.add(wg);
     wheels.push(wg);
+    hideOnGlb.push(wg);
   });
 
   // Compact overhead HP bar for combat feedback
@@ -5636,6 +5880,23 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
   hpFillMesh.position.z = 0.01;
   hpBarGroup.add(hpBg, hpFillMesh);
   root.add(hpBarGroup);
+
+  attachGlbToRig(
+    root,
+    bodyGroup,
+    '/3d/police_interceptor_spec/base_basic_pbr.glb',
+    ['/3d/police_interceptor_spec/texture_emissive.png'],
+    {
+      targetLength: 5.0,
+      offsetY: 0.02,
+      yaw: 0,
+      emissiveIntensity: 1.45,
+      hideObjects: hideOnGlb,
+      onPlaced: ({ maxY }) => {
+        hpBarGroup.position.y = Math.max(hpBarGroup.position.y, maxY + 0.85);
+      },
+    },
+  );
 
   const updateHpBar = (ratio: number) => {
     const r = THREE.MathUtils.clamp(ratio, 0, 1);
@@ -5715,6 +5976,7 @@ export function buildSkyscraperRig(
   accentHex: number,
   isNight: boolean,
   seed: number,
+  isTerra = true,
 ): { group: THREE.Group; height: number; beacon: THREE.Mesh | null } {
   const group = new THREE.Group();
   const baseW = 9.5 + (seed % 4) * 3.2;
@@ -5736,14 +5998,18 @@ export function buildSkyscraperRig(
     metalness: 0.25,
   });
 
+  const hideOnGlb: THREE.Object3D[] = [];
+
   const lower = new THREE.Mesh(new THREE.BoxGeometry(baseW, totalH, baseD), bodyMat);
   lower.position.y = totalH * 0.5;
   group.add(lower);
+  hideOnGlb.push(lower);
 
   const upperH = totalH * 0.28;
   const upper = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.72, upperH, baseD * 0.72), bodyMat);
   upper.position.y = totalH + upperH * 0.48;
   group.add(upper);
+  hideOnGlb.push(upper);
 
   const roofTrim = new THREE.Mesh(
     new THREE.BoxGeometry(baseW * 0.78, 0.75, baseD * 0.78),
@@ -5751,11 +6017,13 @@ export function buildSkyscraperRig(
   );
   roofTrim.position.y = totalH + upperH * 0.96;
   group.add(roofTrim);
+  hideOnGlb.push(roofTrim);
 
   let beacon: THREE.Mesh | null = null;
+  let spire: THREE.Mesh | null = null;
   if (seed % 2 === 0) {
     const spireH = 8 + (seed % 3) * 4;
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.45, spireH, 6), concreteMat);
+    spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.45, spireH, 6), concreteMat);
     spire.position.y = totalH + upperH + spireH * 0.5;
     group.add(spire);
     beacon = new THREE.Mesh(
@@ -5774,6 +6042,81 @@ export function buildSkyscraperRig(
     );
     neonBand.position.y = Math.min(totalH * 0.58, 18);
     group.add(neonBand);
+    hideOnGlb.push(neonBand);
+  }
+
+  // Place realistic Terra building GLBs strictly on Terra city buildings matching floor tier & day/night
+  const heightTier = seed % 6;
+  if (isTerra) {
+    let glbUrl: string | null = null;
+    let emissiveUrls: string[] = [];
+    let targetHeight = totalH + upperH;
+    let maxHorizWidth = Math.max(baseW, baseD) * 1.15;
+    let roofNorm = 0.9;
+
+    if (isNight) {
+      if (heightTier >= 2) {
+        // 13-floor night skyscraper on tall Terra night skyscraper slots
+        glbUrl = '/3d/home_13_night/base_basic_pbr.glb';
+        emissiveUrls = ['/3d/home_13_night/texture_emissive.png'];
+        targetHeight = totalH + upperH;
+        maxHorizWidth = 22;
+        roofNorm = 0.93;
+      } else if (heightTier === 1) {
+        // 7-floor night building on medium-height Terra night slots
+        glbUrl = '/3d/home_7_night/base_basic_pbr.glb';
+        emissiveUrls = ['/3d/home_7_night/texture_emissive.png'];
+        targetHeight = Math.min(totalH + upperH, 48);
+        maxHorizWidth = 20;
+        roofNorm = 0.855;
+      } else {
+        // 15-floor wide office building replacing remaining procedural matchbox skyscrapers
+        glbUrl = '/3d/home_15_office/base_basic_pbr.glb';
+        targetHeight = 52;
+        maxHorizWidth = 26;
+        roofNorm = 0.885;
+      }
+    } else {
+      if (heightTier >= 2) {
+        // 15-floor office skyscraper on tall Terra day slots
+        glbUrl = '/3d/home_15_office/base_basic_pbr.glb';
+        targetHeight = totalH + upperH;
+        maxHorizWidth = 26;
+        roofNorm = 0.885;
+      } else {
+        // 5-floor white day building on shorter Terra day slots
+        glbUrl = '/3d/home_white_5_day/base_basic_pbr.glb';
+        emissiveUrls = ['/3d/home_white_5_day/texture_emissive.png'];
+        targetHeight = Math.min(totalH, 34);
+        maxHorizWidth = 22;
+        roofNorm = 0.815;
+      }
+    }
+
+    if (glbUrl) {
+      attachGlbToRig(group, group, glbUrl, emissiveUrls, {
+        targetHeight,
+        maxHorizWidth,
+        yaw: 0,
+        emissiveIntensity: isNight ? 1.55 : 0.85,
+        hideObjects: hideOnGlb,
+        shareMaterials: true,
+        onPlaced: ({ minY, maxY }) => {
+          // Anchor antenna directly onto the true flat roof slab (not floating above tiny roof vents/parapets)
+          const roofY = minY + (maxY - minY) * roofNorm;
+          if (spire) {
+            const rawSpireH = (spire.geometry as THREE.CylinderGeometry).parameters.height;
+            const spireScaleY = 0.55;
+            spire.scale.y = spireScaleY;
+            const finalSpireH = rawSpireH * spireScaleY;
+            spire.position.y = roofY + finalSpireH * 0.5 - 1.2;
+            if (beacon) beacon.position.y = roofY + finalSpireH - 1.0;
+          } else if (beacon) {
+            beacon.position.y = roofY + 0.3;
+          }
+        },
+      });
+    }
   }
 
   return { group, height: totalH + upperH + 10, beacon };

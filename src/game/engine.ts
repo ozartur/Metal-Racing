@@ -498,7 +498,10 @@ export class RockRacingEngine {
     this.cash = initialSave.cash;
     this.onHudUpdate = onHudUpdate;
     this.onPhaseRequest = onPhaseRequest;
-    this.planet = PLANETS.find((p) => p.id === initialSave.selectedPlanet) ?? PLANETS[0];
+    this.planet =
+      PLANETS.find((p) => p.id === 'terra_apex_boss') ??
+      PLANETS.find((p) => p.id === initialSave.selectedPlanet) ??
+      PLANETS[0];
 
     this.isSoftwareGl = (() => {
       const probe = document.createElement('canvas').getContext('webgl2');
@@ -1566,7 +1569,9 @@ export class RockRacingEngine {
   }
 
   public syncSaveState(save: SaveState): void {
-    const planetChanged = save.selectedPlanet !== this.planet.id;
+    const selectedChanged = save.selectedPlanet !== this.saveState.selectedPlanet;
+    const planetChanged =
+      selectedChanged || (this.phase !== 'title' && save.selectedPlanet !== this.planet.id);
     const carChanged = save.selectedCar !== this.saveState.selectedCar;
     this.saveState = save;
     this.cash = save.cash;
@@ -1615,6 +1620,10 @@ export class RockRacingEngine {
     this.clusterBombs?.clear();
     soundEngine.stopBombCountdowns();
     soundEngine.stopCountdownBeeps();
+    const targetPlanet = PLANETS.find((p) => p.id === this.saveState.selectedPlanet) ?? PLANETS[0];
+    if (this.planet.id !== targetPlanet.id) {
+      this.loadPlanetScene(targetPlanet);
+    }
     this.track.pickups.forEach((pk) => {
       pk.respawnTimer = 0;
       pk.mesh.visible = true;
@@ -1715,6 +1724,12 @@ export class RockRacingEngine {
       this.clearActiveChopper();
       this.clearStage2Threats();
       this.resetAllOccluders();
+      if (prevPhase === 'playing' || prevPhase === 'raceFinish' || prevPhase === 'paused') {
+        const titleBackdrop = PLANETS.find((p) => p.id === 'terra_apex_boss');
+        if (titleBackdrop && this.planet.id !== titleBackdrop.id) {
+          this.loadPlanetScene(titleBackdrop);
+        }
+      }
     }
     this.emitHud();
   }
@@ -4699,9 +4714,11 @@ export class RockRacingEngine {
     this.clearActiveChopper();
     const rig = buildPlanetAirUnit(this.planet.biomeTheme, friendly, isPolice);
     const entryAngle = Math.atan2(target.x, target.z) + 0.75;
-    const startX = target.x + Math.cos(entryAngle) * 76;
-    const startY = target.y + 36;
-    const startZ = target.z + Math.sin(entryAngle) * 76;
+    const isCloseView = this.cameraMode === 'cockpit' || this.cameraMode === 'hood';
+    const startDist = isCloseView ? 48 : 64;
+    const startX = target.x + Math.cos(entryAngle) * startDist;
+    const startY = target.y + (isCloseView ? 14 : 22);
+    const startZ = target.z + Math.sin(entryAngle) * startDist;
 
     rig.root.position.set(startX, startY, startZ);
     this.scene.add(rig.root);
@@ -4794,9 +4811,12 @@ export class RockRacingEngine {
         ch.phase = 'retreat';
         ch.phaseTimer = 1.5;
       } else {
-        const destX = target.x + Math.cos(ch.orbitAngle) * 14;
-        const destY = target.y + 12.5;
-        const destZ = target.z + Math.sin(ch.orbitAngle) * 14;
+        const isCloseView = this.cameraMode === 'cockpit' || this.cameraMode === 'hood';
+        const approachRadius = isCloseView ? 17.5 : 15.0;
+        const approachHeight = isCloseView ? 5.8 : 9.0;
+        const destX = target.x + Math.cos(ch.orbitAngle) * approachRadius;
+        const destY = target.y + approachHeight;
+        const destZ = target.z + Math.sin(ch.orbitAngle) * approachRadius;
         const lerpK = 1 - Math.exp(-4.2 * dt);
         ch.x = THREE.MathUtils.lerp(ch.x, destX, lerpK);
         ch.y = THREE.MathUtils.lerp(ch.y, destY, lerpK);
@@ -4821,10 +4841,13 @@ export class RockRacingEngine {
         ch.phase = 'retreat';
         ch.phaseTimer = 1.5;
       } else {
+        const isCloseView = this.cameraMode === 'cockpit' || this.cameraMode === 'hood';
+        const orbitRadius = isCloseView ? 16.5 : 14.0;
+        const orbitHeight = isCloseView ? 5.2 : 8.5;
         ch.orbitAngle += dt * 1.95;
-        const destX = target.x + Math.cos(ch.orbitAngle) * 13.5;
-        const destY = target.y + 11.5;
-        const destZ = target.z + Math.sin(ch.orbitAngle) * 13.5;
+        const destX = target.x + Math.cos(ch.orbitAngle) * orbitRadius;
+        const destY = target.y + orbitHeight;
+        const destZ = target.z + Math.sin(ch.orbitAngle) * orbitRadius;
         const lerpK = 1 - Math.exp(-7.5 * dt);
         ch.x = THREE.MathUtils.lerp(ch.x, destX, lerpK);
         ch.y = THREE.MathUtils.lerp(ch.y, destY, lerpK);
@@ -4847,10 +4870,13 @@ export class RockRacingEngine {
         ch.phase = 'retreat';
         ch.phaseTimer = 1.5;
       } else {
+        const isCloseView = this.cameraMode === 'cockpit' || this.cameraMode === 'hood';
+        const strafeRadius = isCloseView ? 16.5 : 14.0;
+        const strafeHeight = isCloseView ? 5.2 : 8.5;
         ch.orbitAngle += dt * 1.45;
-        const destX = target.x + Math.cos(ch.orbitAngle) * 13.5;
-        const destY = target.y + 11.5;
-        const destZ = target.z + Math.sin(ch.orbitAngle) * 13.5;
+        const destX = target.x + Math.cos(ch.orbitAngle) * strafeRadius;
+        const destY = target.y + strafeHeight;
+        const destZ = target.z + Math.sin(ch.orbitAngle) * strafeRadius;
         const lerpK = 1 - Math.exp(-7.5 * dt);
         ch.x = THREE.MathUtils.lerp(ch.x, destX, lerpK);
         ch.y = THREE.MathUtils.lerp(ch.y, destY, lerpK);

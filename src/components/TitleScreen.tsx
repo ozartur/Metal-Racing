@@ -132,14 +132,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       </header>
 
-      {/* Center Stage: Metallic Title Logo & 4-Command Entry Stack */}
-      <div className="my-auto py-3 flex flex-col items-center text-center pointer-events-none shrink-0">
-        <div className="pointer-events-auto max-w-2xl w-full cyber-panel overflow-hidden animate-submodal-in">
-          <div className="h-2 w-full hazard-stripes" />
+      {/* Center Stage (Mobile) / Top-Left Under Telemetry Strip (Desktop): Metallic Title Logo & Command Stack */}
+      <div className="my-auto py-3 flex flex-col items-center text-center lg:my-0 lg:mt-4 lg:mb-auto lg:py-0 lg:items-start lg:text-left pointer-events-none shrink-0">
+        <div className="pointer-events-auto max-w-2xl lg:max-w-[450px] w-full cyber-panel overflow-hidden animate-submodal-in">
+          <div className="h-2 lg:h-1.5 w-full hazard-stripes" />
 
-          <div className="px-4 py-5 sm:px-6 sm:py-7 md:px-10 md:py-9 flex flex-col items-center">
-            <div className="flex items-center gap-3 mb-3">
-              <svg viewBox="0 0 64 64" className="w-12 h-12 md:w-14 md:h-14 shrink-0" aria-hidden="true">
+          <div className="px-4 py-5 sm:px-6 sm:py-7 md:px-10 md:py-9 lg:px-6 lg:py-5 flex flex-col items-center">
+            <div className="flex items-center gap-3 lg:gap-2.5 mb-3 lg:mb-2">
+              <svg viewBox="0 0 64 64" className="w-12 h-12 md:w-14 md:h-14 lg:w-10 lg:h-10 shrink-0" aria-hidden="true">
                 <polygon
                   points="32,3 59,16 55,51 32,61 9,51 5,16"
                   fill="#0b1120"
@@ -151,10 +151,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <circle cx="32" cy="11" r="2.2" fill="#00f0ff" />
               </svg>
               <div className="text-left">
-                <div className="text-[11px] font-mono-tabular uppercase tracking-[0.2em] text-cyan-300 font-bold">
+                <div className="text-[11px] lg:text-[9px] font-mono-tabular uppercase tracking-[0.2em] lg:tracking-[0.18em] text-cyan-300 font-bold">
                   {t.championship}
                 </div>
-                <h1 className="font-display text-4xl sm:text-5xl md:text-6xl font-bold uppercase tracking-tight text-white leading-none">
+                <h1 className="font-display text-4xl sm:text-5xl md:text-6xl lg:text-4xl font-bold uppercase tracking-tight text-white leading-none">
                   METAL{' '}
                   <span className="bg-gradient-to-r from-amber-300 via-orange-400 to-rose-500 bg-clip-text text-transparent">
                     RACING
@@ -163,9 +163,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-mono-tabular text-slate-300 mb-6">
+            <div className="flex flex-wrap items-center justify-center gap-3 lg:gap-2 text-xs lg:text-[11px] font-mono-tabular text-slate-300 mb-6 lg:mb-4">
               <span className="flex items-center gap-1.5">
-                <Flame className="w-3.5 h-3.5 text-amber-400" />
+                <Flame className="w-3.5 h-3.5 lg:w-3 lg:h-3 text-amber-400" />
                 {t.rig}: <strong className="text-white">{activeCar.name}</strong>
               </span>
               <span className="text-slate-600">·</span>
@@ -175,7 +175,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             {/* 4 Primary Matryoshka Entry Commands */}
-            <div className="w-full max-w-md space-y-2.5">
+            <div className="w-full max-w-md lg:max-w-none space-y-2.5 lg:space-y-2">
               <button
                 type="button"
                 onClick={() => {
@@ -183,18 +183,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   soundEngine.playUiClick();
                   onOpenCareerMap();
                 }}
-                className="btn-launch w-full py-4 px-6 flex items-center justify-between text-base md:text-lg cursor-pointer shadow-[0_0_28px_rgba(255,157,0,0.42)]"
+                className="btn-launch w-full py-4 px-6 lg:py-2.5 lg:px-4 flex items-center justify-between text-base md:text-lg lg:text-sm cursor-pointer shadow-[0_0_28px_rgba(255,157,0,0.42)]"
               >
-                <span className="flex items-center gap-2.5">
-                  <Map className="w-5 h-5" />
+                <span className="flex items-center gap-2.5 lg:gap-2">
+                  <Map className="w-5 h-5 lg:w-4 lg:h-4" />
                   <span>{t.careerMode}</span>
                 </span>
-                <span className="px-2 py-0.5 bg-slate-950/20 text-[10px] font-mono-tabular font-extrabold">
+                <span className="px-2 py-0.5 lg:px-1.5 bg-slate-950/20 text-[10px] lg:text-[9px] font-mono-tabular font-extrabold">
                   ENTER
                 </span>
               </button>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -202,9 +202,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     soundEngine.playUiClick();
                     onQuickRace();
                   }}
-                  className="py-3 px-4 cyber-btn-slant bg-slate-900/95 hover:bg-slate-800 text-amber-300 border border-amber-500/45 hover:border-amber-400 font-display font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="py-3 px-4 lg:py-2 lg:px-3 cyber-btn-slant bg-slate-900/95 hover:bg-slate-800 text-amber-300 border border-amber-500/45 hover:border-amber-400 font-display font-bold text-sm lg:text-xs uppercase tracking-wider flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Zap className="w-4 h-4" />
+                  <Zap className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
                   <span>{t.quickRace}</span>
                 </button>
 
@@ -215,9 +215,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     soundEngine.playUiClick();
                     onOpenGarage();
                   }}
-                  className="py-3 px-4 cyber-btn-slant bg-slate-900/95 hover:bg-slate-800 text-cyan-300 border border-cyan-400/45 hover:border-cyan-300 font-display font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="py-3 px-4 lg:py-2 lg:px-3 cyber-btn-slant bg-slate-900/95 hover:bg-slate-800 text-cyan-300 border border-cyan-400/45 hover:border-cyan-300 font-display font-bold text-sm lg:text-xs uppercase tracking-wider flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Wrench className="w-4 h-4" />
+                  <Wrench className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
                   <span>{t.garageArmory}</span>
                 </button>
               </div>
@@ -229,9 +229,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   soundEngine.playUiClick();
                   onOpenSettings();
                 }}
-                className="w-full py-2.5 px-4 cyber-btn-slant bg-slate-950/85 hover:bg-slate-900 text-slate-300 hover:text-white border border-white/15 hover:border-white/35 font-display font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full py-2.5 px-4 lg:py-1.5 lg:px-3 cyber-btn-slant bg-slate-950/85 hover:bg-slate-900 text-slate-300 hover:text-white border border-white/15 hover:border-white/35 font-display font-bold text-xs lg:text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer"
               >
-                <Settings className="w-3.5 h-3.5 text-slate-400" />
+                <Settings className="w-3.5 h-3.5 lg:w-3 lg:h-3 text-slate-400" />
                 <span>{t.pilotSettings}</span>
               </button>
 
@@ -243,13 +243,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     soundEngine.playUiClick();
                     onToggleTestMode();
                   }}
-                  className={`w-full py-2.5 px-4 cyber-btn-slant font-display font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-colors cursor-pointer border ${
+                  className={`w-full py-2.5 px-4 lg:py-1.5 lg:px-3 cyber-btn-slant font-display font-bold text-xs lg:text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer border ${
                     testMode
                       ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.28)]'
                       : 'bg-slate-950/85 hover:bg-emerald-950/50 text-emerald-300 hover:text-emerald-200 border-emerald-500/40 hover:border-emerald-400'
                   }`}
                 >
-                  <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
+                  <FlaskConical className="w-3.5 h-3.5 lg:w-3 lg:h-3 text-emerald-400" />
                   <span>
                     {testMode
                       ? lang === 'uk'
@@ -263,8 +263,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               )}
             </div>
 
-            <div className="mt-5 flex items-center gap-2 text-[11px] font-mono-tabular uppercase tracking-[0.16em] text-amber-300/85 animate-delta-pulse">
-              <Play className="w-3 h-3 fill-amber-300" />
+            <div className="mt-5 lg:mt-3.5 flex items-center gap-2 lg:gap-1.5 text-[11px] lg:text-[10px] font-mono-tabular uppercase tracking-[0.16em] text-amber-300/85 animate-delta-pulse">
+              <Play className="w-3 h-3 lg:w-2.5 lg:h-2.5 fill-amber-300" />
               <span>{t.pressEnterHint}</span>
             </div>
           </div>

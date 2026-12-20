@@ -6732,7 +6732,12 @@ export class RaceTrack {
           }
         }
       } else if (isCity) {
-        const sky = buildSkyscraperRig(planet.accentHex, isNight, placed);
+        const sky = buildSkyscraperRig(
+          planet.accentHex,
+          isNight,
+          placed,
+          planet.biomeTheme === 'terra',
+        );
         prop = sky.group;
         propHeight = sky.height;
         if (sky.beacon) this.blinkingBeacons.push(sky.beacon);

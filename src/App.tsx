@@ -9,6 +9,7 @@ import { PauseModal } from './components/PauseModal';
 import { PilotSettingsModal } from './components/PilotSettingsModal';
 import { PostRaceCascade } from './components/PostRaceCascade';
 import { RaceBriefingScreen } from './components/RaceBriefingScreen';
+import { LOADING_SPLASH_IMAGES, RaceLoadingScreen } from './components/RaceLoadingScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { soundEngine } from './game/audio';
 import { RockRacingEngine } from './game/engine';
@@ -297,6 +298,8 @@ export default function App() {
   const returnPhaseRef = useRef<GamePhase>('title');
   const toastIdRef = useRef(1);
   const normalSaveBackupRef = useRef<SaveState | null>(null);
+  const lastLoadImgRef = useRef(-1);
+  const lastLoadTipRef = useRef(-1);
 
   const [saveState, setSaveState] = useState<SaveState>(() => loadSaveState());
   const [testMode, setTestMode] = useState(false);
@@ -305,6 +308,11 @@ export default function App() {
   const [activeCutscene, setActiveCutscene] = useState<{
     from: CareerWorldId;
     to: CareerWorldId;
+  } | null>(null);
+  const [loadingRace, setLoadingRace] = useState<{
+    planetId: PlanetId;
+    imageIdx: number;
+    tipStartIdx: number;
   } | null>(null);
   const [muted, setMuted] = useState(false);
   const [musicTrackIdx, setMusicTrackIdx] = useState(-1);
@@ -588,6 +596,23 @@ export default function App() {
 
   const handleStartRace = useCallback(() => {
     soundEngine.unlock();
+    soundEngine.playUiClick();
+    let nextImg = Math.floor(Math.random() * LOADING_SPLASH_IMAGES.length);
+    if (nextImg === lastLoadImgRef.current) {
+      nextImg = (nextImg + 1) % LOADING_SPLASH_IMAGES.length;
+    }
+    lastLoadImgRef.current = nextImg;
+    const nextTip = (lastLoadTipRef.current + 1 + Math.floor(Math.random() * 2)) % 10;
+    lastLoadTipRef.current = nextTip;
+    setLoadingRace({
+      planetId: saveState.selectedPlanet,
+      imageIdx: nextImg,
+      tipStartIdx: nextTip,
+    });
+  }, [saveState.selectedPlanet]);
+
+  const handleFinishLoadingRace = useCallback(() => {
+    setLoadingRace(null);
     engineRef.current?.startRace();
     setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
     setScreenStack(['playing']);
@@ -632,6 +657,12 @@ export default function App() {
   // Screen-aware Enter / Escape navigation outside active racing
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (loadingRace) {
+        if (e.code === 'Enter' || e.code === 'Escape' || e.code === 'Space') {
+          e.preventDefault();
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
         return;
@@ -661,7 +692,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeScreen, handleGoBack, handleStartRace, navigateTo]);
+  }, [activeScreen, handleGoBack, handleStartRace, loadingRace, navigateTo]);
 
   const handlePause = () => {
     engineRef.current?.setPhase('paused');
@@ -1263,6 +1294,17 @@ export default function App() {
           paintId={saveState.selectedPaint}
           language={saveState.language}
           onComplete={handleCompleteCutscene}
+        />
+      )}
+
+      {/* CINEMATIC PRE-RACE LOADING SCREEN */}
+      {loadingRace && (
+        <RaceLoadingScreen
+          planetId={loadingRace.planetId}
+          imageIdx={loadingRace.imageIdx}
+          tipStartIdx={loadingRace.tipStartIdx}
+          language={saveState.language}
+          onComplete={handleFinishLoadingRace}
         />
       )}
 

@@ -308,84 +308,100 @@ export class CinematicDirector {
       const aimTarget = this.getThreatAimTarget?.() ?? this.getPlayer();
 
       if (aimTarget) {
+        // 3-plane triangle staging:
+        // Foreground (near low-side third): target car speeding ahead
+        // Midground (opposite upper-mid third): helicopter sweeping in with targeting laser
+        // Background: distant track horizon & skyline
         _dirToTarget.set(
-          aimTarget.x - _threatPos.x,
-          aimTarget.y - _threatPos.y,
-          aimTarget.z - _threatPos.z,
+          _threatPos.x - aimTarget.x,
+          0,
+          _threatPos.z - aimTarget.z,
         );
         if (_dirToTarget.lengthSq() < 0.01) {
-          _dirToTarget.set(0, -0.3, 1);
+          _dirToTarget.set(1, 0, 0);
         }
         _dirToTarget.normalize();
 
-        // Lateral vector so we frame the ascending chopper heroically in 3/4 view aimed at the target
-        _sideVec.set(-_dirToTarget.z, 0, _dirToTarget.x);
-        if (_sideVec.lengthSq() < 0.01) _sideVec.set(1, 0, 0);
-        _sideVec.normalize();
+        _sideVec.set(-_dirToTarget.z, 0, _dirToTarget.x).normalize();
 
-        const sweep = (progress - 0.5) * 7.5;
-        _desiredCam
-          .copy(_threatPos)
-          .addScaledVector(_dirToTarget, -12.5)
-          .addScaledVector(_sideVec, 6.2 + sweep)
-          .add(new THREE.Vector3(0, 3.2 - progress * 1.1, 0));
+        const sweep = (progress - 0.5) * 4.5;
+        _desiredCam.set(
+          aimTarget.x - _dirToTarget.x * 11.5 + _sideVec.x * (6.8 + sweep),
+          aimTarget.y + THREE.MathUtils.lerp(2.6, 3.3, progress),
+          aimTarget.z - _dirToTarget.z * 11.5 + _sideVec.z * (6.8 + sweep),
+        );
 
         const floorY = this.getTerrainHeight(_desiredCam.x, _desiredCam.z);
-        if (_desiredCam.y < floorY + 4.5) _desiredCam.y = floorY + 4.5;
+        if (_desiredCam.y < floorY + 2.2) _desiredCam.y = floorY + 2.2;
 
-        // Look slightly past the chopper toward the locked target car
+        // Frame midway between foreground car and incoming gunship so the laser diagonal binds the triangle
+        const heliBlend = THREE.MathUtils.lerp(0.56, 0.44, progress);
         _desiredLook.set(
-          THREE.MathUtils.lerp(_threatPos.x, aimTarget.x, 0.42),
-          THREE.MathUtils.lerp(_threatPos.y, aimTarget.y + 1.1, 0.42),
-          THREE.MathUtils.lerp(_threatPos.z, aimTarget.z, 0.42),
+          THREE.MathUtils.lerp(aimTarget.x, _threatPos.x, heliBlend),
+          THREE.MathUtils.lerp(aimTarget.y + 1.0, _threatPos.y, heliBlend),
+          THREE.MathUtils.lerp(aimTarget.z, _threatPos.z, heliBlend),
         );
 
         const damp = 1 - Math.exp(-8.5 * rawDt);
         this.camera.position.lerp(_desiredCam, damp);
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 42, 7, rawDt);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 48, 7, rawDt);
         this.camera.updateProjectionMatrix();
         this.camera.lookAt(_desiredLook);
       }
     } else if (this.mode === 'allied_strike') {
       const targetCar = this.getThreatAimTarget?.() ?? null;
       if (targetCar) {
-        const fwdX = Math.sin(targetCar.heading);
-        const fwdZ = Math.cos(targetCar.heading);
         const rightX = Math.cos(targetCar.heading);
         const rightZ = -Math.sin(targetCar.heading);
 
         if (this.threatObject) {
           this.threatObject.getWorldPosition(_threatPos);
         } else {
-          _threatPos.set(targetCar.x + rightX * 12, targetCar.y + 11, targetCar.z + rightZ * 12);
+          _threatPos.set(targetCar.x + rightX * 14, targetCar.y + 6.5, targetCar.z + rightZ * 14);
         }
 
-        // Frame from forward-diagonal / opposite side of the chopper so both incoming fire AND target car impact/dodge fill the shot!
-        const heliSideDot = (_threatPos.x - targetCar.x) * rightX + (_threatPos.z - targetCar.z) * rightZ;
-        const camSide = heliSideDot >= 0 ? -1 : 1;
-        const leadDist = THREE.MathUtils.lerp(13.5, 9.5, progress);
-        const sideDist = camSide * THREE.MathUtils.lerp(8.2, 6.2, progress);
-        const heightOffset = THREE.MathUtils.lerp(5.2, 3.4, progress);
+        // Over-the-wing triangle composition:
+        // Foreground (near upper-side third): gunship banking and firing rockets/lasers
+        // Midground (opposite lower-mid third): rival car dodging/exploding under fire
+        // Background: track road, buildings & sky stretching to horizon
+        _dirToTarget.set(
+          targetCar.x - _threatPos.x,
+          0,
+          targetCar.z - _threatPos.z,
+        );
+        if (_dirToTarget.lengthSq() < 0.01) {
+          _dirToTarget.set(0, 0, 1);
+        }
+        _dirToTarget.normalize();
+        _sideVec.set(-_dirToTarget.z, 0, _dirToTarget.x).normalize();
+
+        const sweep = (progress - 0.5) * 4.0;
+        const behindHeli = THREE.MathUtils.lerp(11.5, 9.2, progress);
+        const sideOffset = THREE.MathUtils.lerp(7.2, 5.4, progress) + sweep;
+        const camY = Math.max(
+          this.getTerrainHeight(_threatPos.x, _threatPos.z) + 3.0,
+          THREE.MathUtils.lerp(_threatPos.y + 1.8, Math.max(targetCar.y + 4.4, _threatPos.y + 0.8), progress),
+        );
 
         _desiredCam.set(
-          targetCar.x + fwdX * leadDist + rightX * sideDist,
-          targetCar.y + heightOffset,
-          targetCar.z + fwdZ * leadDist + rightZ * sideDist,
+          _threatPos.x - _dirToTarget.x * behindHeli + _sideVec.x * sideOffset,
+          camY,
+          _threatPos.z - _dirToTarget.z * behindHeli + _sideVec.z * sideOffset,
         );
         const floorY = this.getTerrainHeight(_desiredCam.x, _desiredCam.z);
-        if (_desiredCam.y < floorY + 2.2) _desiredCam.y = floorY + 2.2;
+        if (_desiredCam.y < floorY + 2.4) _desiredCam.y = floorY + 2.4;
 
-        // First half looks slightly up to keep chopper salvo in frame, second half locks tightly onto target car for hit/miss payoff
-        const aimHeightBlend = progress < 0.42 ? 0.22 : 0.06;
+        // Keep gunship silhouette in the near frame while shifting focus along its fire line onto the rival car impact
+        const targetBlend = THREE.MathUtils.lerp(0.52, 0.72, progress);
         _desiredLook.set(
-          THREE.MathUtils.lerp(targetCar.x, _threatPos.x, aimHeightBlend),
-          THREE.MathUtils.lerp(targetCar.y + 1.1, _threatPos.y, aimHeightBlend),
-          THREE.MathUtils.lerp(targetCar.z, _threatPos.z, aimHeightBlend),
+          THREE.MathUtils.lerp(_threatPos.x, targetCar.x, targetBlend),
+          THREE.MathUtils.lerp(_threatPos.y - 0.2, targetCar.y + 1.1, targetBlend),
+          THREE.MathUtils.lerp(_threatPos.z, targetCar.z, targetBlend),
         );
 
         const damp = 1 - Math.exp(-9.5 * rawDt);
         this.camera.position.lerp(_desiredCam, damp);
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 44, 7, rawDt);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 46, 7, rawDt);
         this.camera.updateProjectionMatrix();
         this.camera.lookAt(_desiredLook);
       }
