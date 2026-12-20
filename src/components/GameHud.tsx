@@ -707,10 +707,29 @@ export const GameHud: React.FC<GameHudProps> = ({
             <Flame className="w-5 h-5 text-amber-300 animate-pulse shrink-0" />
             <div className="text-left">
               <div className="font-display text-xs md:text-sm font-extrabold uppercase tracking-wider text-rose-100">
-                {t.detonateCharge}
+                {hud.routeChangerPrompt.targetKind === 'chopper'
+                  ? language === 'uk'
+                    ? '[E] ПІДІРВАТИ ВЕРТОЛІТ (50%)'
+                    : '[E] BLAST CHOPPER (50%)'
+                  : hud.routeChangerPrompt.targetKind === 'station'
+                  ? language === 'uk'
+                    ? '[E] ОБВАЛИТИ СТАНЦІЮ НА ТРАСУ'
+                    : '[E] COLLAPSE ORBITAL STATION'
+                  : t.detonateCharge}
               </div>
               <div className="font-mono-tabular text-[10px] sm:text-[11px] text-amber-300/95">
-                {hud.routeChangerPrompt.kind === 'hangar' ? t.detonateHangarSub : t.detonateOverpassSub} · {hud.routeChangerPrompt.dist}m
+                {hud.routeChangerPrompt.targetKind === 'chopper'
+                  ? language === 'uk'
+                    ? 'Шанс збиття 50% обвалом конструкції'
+                    : '50% chance to take down chopper'
+                  : hud.routeChangerPrompt.targetKind === 'station'
+                  ? language === 'uk'
+                    ? 'Перекриє дорогу і відкриє об’їзд через відсік'
+                    : 'Seals main road & opens station hull detour'
+                  : hud.routeChangerPrompt.kind === 'hangar'
+                  ? t.detonateHangarSub
+                  : t.detonateOverpassSub}{' '}
+                · {hud.routeChangerPrompt.dist}m
               </div>
             </div>
           </button>

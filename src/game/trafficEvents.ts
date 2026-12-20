@@ -1113,6 +1113,16 @@ export class TrafficEventsDirector {
     }));
   }
 
+  public hasCopNear(x: number, z: number, radius: number): boolean {
+    for (let i = 0; i < this.cops.length; i++) {
+      const c = this.cops[i];
+      if (Math.hypot(c.x - x, c.z - z) <= radius) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public damageCop(
     copId: string,
     amount: number,
@@ -1230,7 +1240,6 @@ export class TrafficEventsDirector {
   ): boolean {
     for (let i = this.cops.length - 1; i >= 0; i--) {
       const cop = this.cops[i];
-      if (cop.airborne) continue;
       if (Math.hypot(cop.x - tx, cop.z - tz) < radius) {
         if (effect === 'spin') {
           cop.spinTimer = 1.05;

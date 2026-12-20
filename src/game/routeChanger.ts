@@ -31,6 +31,12 @@ export interface RouteChangerEntity {
   root: THREE.Group;
   hangarRig?: RouteChangerHangarRig;
   overpassRig?: RouteChangerOverpassRig;
+  isStationCollapse?: boolean;
+  stationHoverGroup?: THREE.Group;
+  stationRingMesh?: THREE.Mesh;
+  stationFallProgress?: number;
+  stationBlockGateGroup?: THREE.Group;
+  stationDeckGroup?: THREE.Group;
 }
 
 export interface TacticalPropEntity {
@@ -81,8 +87,20 @@ export interface RouteChangerRacerProxy {
   airborne: boolean;
 }
 
+export interface ActiveChopperProxy {
+  x: number;
+  y: number;
+  z: number;
+  friendly: boolean;
+  isPolice: boolean;
+}
+
 export interface RouteChangerCallbacks {
-  onRouteChangerDetonated: (rc: RouteChangerEntity, attackerId: string) => void;
+  onRouteChangerDetonated: (
+    rc: RouteChangerEntity,
+    attackerId: string,
+    info?: { chopperResult: 'none' | 'destroyed' | 'missed'; hitRivalCount: number },
+  ) => void;
   onTacticalPropTriggered: (
     prop: TacticalPropEntity,
     blastX: number,
@@ -202,6 +220,121 @@ export class RouteChangerSystem {
 
         this.group.add(rig.root);
 
+        const isStationCollapse = sc.id === 'kronos_omega_sovereign_rc2';
+        let stationHoverGroup: THREE.Group | undefined;
+        let stationRingMesh: THREE.Mesh | undefined;
+        let stationBlockGateGroup: THREE.Group | undefined;
+        let stationDeckGroup: THREE.Group | undefined;
+
+        if (isStationCollapse) {
+          // Hovering Orbital Space Station superstructure poised right above the main road edge
+          const hullMat = new THREE.MeshStandardMaterial({
+            color: 0x334155,
+            metalness: 0.78,
+            roughness: 0.32,
+          });
+          const darkHullMat = new THREE.MeshStandardMaterial({
+            color: 0x1e1b4b,
+            metalness: 0.82,
+            roughness: 0.28,
+          });
+          const cyanGlow = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+          const goldGlow = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+          const redWarn = new THREE.MeshBasicMaterial({ color: 0xff2244 });
+
+          stationHoverGroup = new THREE.Group();
+          const sMidMain = this.track.getSampleAtT((sc.tEntry + sc.tExit) * 0.5);
+          stationHoverGroup.position.set(
+            sMidMain.x + sMidMain.nx * (-sc.side) * 32,
+            sMidMain.y + 42,
+            sMidMain.z + sMidMain.nz * (-sc.side) * 32,
+          );
+          stationHoverGroup.rotation.order = 'YXZ';
+          stationHoverGroup.rotation.y = Math.atan2(sMidMain.tx, sMidMain.tz);
+
+          // Central cylindrical station spine + glowing docking ring + solar wings
+          const spine = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 5.2, 54, 12), hullMat);
+          spine.rotation.z = Math.PI / 2;
+          const coreBand = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 6, 12), darkHullMat);
+          coreBand.rotation.z = Math.PI / 2;
+          stationRingMesh = new THREE.Mesh(new THREE.TorusGeometry(13.5, 1.5, 8, 28), darkHullMat);
+          stationRingMesh.rotation.y = Math.PI / 2;
+          const ringLight = new THREE.Mesh(new THREE.TorusGeometry(13.5, 0.35, 6, 28), cyanGlow);
+          ringLight.rotation.y = Math.PI / 2;
+          stationRingMesh.add(ringLight);
+          stationHoverGroup.add(spine, coreBand, stationRingMesh);
+          [-24, 24].forEach((ox) => {
+            const pod = new THREE.Mesh(new THREE.BoxGeometry(6, 14, 18), darkHullMat);
+            pod.position.set(ox, 0, 0);
+            const strip = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.7, 17.5), goldGlow);
+            strip.position.set(ox, 6.2, 0);
+            stationHoverGroup!.add(pod, strip);
+          });
+          this.group.add(stationHoverGroup);
+
+          // Physical main-road blockade gate revealed once the Orbital Space Station crashes across the track!
+          stationBlockGateGroup = new THREE.Group();
+          stationBlockGateGroup.visible = false;
+          const sBlock = this.track.getSampleAtT(sc.tEntry + 0.008);
+          stationBlockGateGroup.position.set(sBlock.x, sBlock.y, sBlock.z);
+          stationBlockGateGroup.rotation.order = 'YXZ';
+          stationBlockGateGroup.rotation.y = Math.atan2(sBlock.tx, sBlock.tz);
+          stationBlockGateGroup.rotation.z = -sBlock.bankAngle;
+          const slabW = sBlock.halfWidth * 2.08;
+          const hullWall = new THREE.Mesh(new THREE.BoxGeometry(slabW, 8.5, 5.2), darkHullMat);
+          hullWall.position.y = 4.25;
+          stationBlockGateGroup.add(hullWall);
+          // Huge glowing red X blockade sign on the crashed bulkhead
+          [-1, 1].forEach((s) => {
+            const xBar = new THREE.Mesh(new THREE.BoxGeometry(slabW * 0.58, 0.75, 0.5), redWarn);
+            xBar.position.set(0, 4.4, -2.85);
+            xBar.rotation.z = s * 0.36;
+            stationBlockGateGroup!.add(xBar);
+          });
+          // Bright cyan reroute arrow chevrons pointing players smoothly onto the fallen station detour!
+          for (let ci = 0; ci < 3; ci++) {
+            const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.4, 3.2, 4), cyanGlow);
+            arrow.position.set(-sc.side * (sBlock.halfWidth * 0.55) - sc.side * ci * 3.8, 3.0, -5.5 - ci * 2.2);
+            arrow.rotation.z = sc.side * Math.PI * 0.5;
+            stationBlockGateGroup.add(arrow);
+          }
+          this.group.add(stationBlockGateGroup);
+
+          // Drivable fallen Space Station corridor deck along the detour branch!
+          stationDeckGroup = new THREE.Group();
+          stationDeckGroup.visible = false;
+          const brSamples = sc.samples;
+          for (let si = 2; si < brSamples.length - 2; si += 3) {
+            const sm = brSamples[si];
+            const rib = new THREE.Group();
+            rib.position.set(sm.x, sm.y, sm.z);
+            rib.rotation.order = 'YXZ';
+            rib.rotation.y = Math.atan2(sm.tx, sm.tz);
+            rib.rotation.x = -Math.asin(THREE.MathUtils.clamp(sm.ty, -0.5, 0.5));
+            rib.rotation.z = -sm.bankAngle;
+            const deckW = sc.halfWidth * 2.08;
+            const floorSlab = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.35, 11.5), darkHullMat);
+            floorSlab.position.y = 0.08;
+            rib.add(floorSlab);
+            [-deckW * 0.44, deckW * 0.44].forEach((sx) => {
+              const rail = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.5, 11.2), cyanGlow);
+              rail.position.set(sx, 0.35, 0);
+              const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 9.2, 2.2), hullMat);
+              pillar.position.set(sx * 1.06, 4.6, 0);
+              rib.add(rail, pillar);
+            });
+            if (si % 6 === 2) {
+              const arch = new THREE.Mesh(new THREE.BoxGeometry(deckW + 2.2, 1.8, 2.6), hullMat);
+              arch.position.y = 9.4;
+              const archStrip = new THREE.Mesh(new THREE.BoxGeometry(deckW * 0.72, 0.35, 0.6), goldGlow);
+              archStrip.position.y = 8.4;
+              rib.add(arch, archStrip);
+            }
+            stationDeckGroup.add(rib);
+          }
+          this.group.add(stationDeckGroup);
+        }
+
         this.routeChangers.push({
           id: sc.id,
           kind: 'overpass',
@@ -219,6 +352,12 @@ export class RouteChangerSystem {
           detonatedTimer: 0,
           root: rig.root,
           overpassRig: rig,
+          isStationCollapse,
+          stationHoverGroup,
+          stationRingMesh,
+          stationFallProgress: 0,
+          stationBlockGateGroup,
+          stationDeckGroup,
         });
       }
     }
@@ -310,13 +449,54 @@ export class RouteChangerSystem {
   public getProximityPrompt(
     px: number,
     pz: number,
-  ): { id: string; kind: 'hangar' | 'overpass'; dist: number } | null {
-    let best: { id: string; kind: 'hangar' | 'overpass'; dist: number } | null = null;
+    racers: RouteChangerRacerProxy[] = [],
+    cops: Array<{ x: number; z: number }> = [],
+    activeChopper: ActiveChopperProxy | null = null,
+  ): { id: string; kind: 'hangar' | 'overpass'; dist: number; targetKind: 'vehicle' | 'chopper' | 'station' } | null {
+    let best: { id: string; kind: 'hangar' | 'overpass'; dist: number; targetKind: 'vehicle' | 'chopper' | 'station' } | null = null;
     for (const rc of this.routeChangers) {
       if (rc.detonated) continue;
       const dist = Math.hypot(rc.triggerX - px, rc.triggerZ - pz);
-      if (dist <= 58 && (!best || dist < best.dist)) {
-        best = { id: rc.id, kind: rc.kind, dist: Math.round(dist) };
+      if (dist > 64) continue;
+
+      // Check if an active hostile/police chopper is near an overhead structure
+      const chopperInRange =
+        !!activeChopper &&
+        !activeChopper.friendly &&
+        rc.kind === 'overpass' &&
+        Math.hypot(activeChopper.x - rc.blastX, activeChopper.z - rc.blastZ) <= 82;
+
+      // Check if any rival racer or police car is actually inside the blast zone
+      let vehicleInRange = false;
+      for (let i = 0; i < racers.length; i++) {
+        const r = racers[i];
+        if (r.isPlayer || r.respawnTimer > 0) continue;
+        if (Math.hypot(r.x - rc.blastX, r.z - rc.blastZ) <= 38) {
+          vehicleInRange = true;
+          break;
+        }
+      }
+      if (!vehicleInRange) {
+        for (let i = 0; i < cops.length; i++) {
+          const c = cops[i];
+          if (Math.hypot(c.x - rc.blastX, c.z - rc.blastZ) <= 38) {
+            vehicleInRange = true;
+            break;
+          }
+        }
+      }
+
+      // Only show [E] prompt when a real target is present (or on the Stage 33 collapsing Orbital Station prototype!)
+      if (!chopperInRange && !vehicleInRange && !rc.isStationCollapse) continue;
+
+      const targetKind: 'vehicle' | 'chopper' | 'station' = chopperInRange
+        ? 'chopper'
+        : vehicleInRange
+        ? 'vehicle'
+        : 'station';
+
+      if (!best || dist < best.dist) {
+        best = { id: rc.id, kind: rc.kind, dist: Math.round(dist), targetKind };
       }
     }
     return best;
@@ -327,9 +507,11 @@ export class RouteChangerSystem {
     pz: number,
     attackerId: string,
     callbacks: RouteChangerCallbacks,
+    racers: RouteChangerRacerProxy[] = [],
+    activeChopper: ActiveChopperProxy | null = null,
   ): RouteChangerEntity | null {
     let best: RouteChangerEntity | null = null;
-    let bestDist = 64;
+    let bestDist = 70;
     for (const rc of this.routeChangers) {
       if (rc.detonated) continue;
       const d = Math.hypot(rc.triggerX - px, rc.triggerZ - pz);
@@ -339,7 +521,7 @@ export class RouteChangerSystem {
       }
     }
     if (!best) return null;
-    this.triggerRouteChanger(best, attackerId, callbacks);
+    this.triggerRouteChanger(best, attackerId, callbacks, racers, activeChopper);
     return best;
   }
 
@@ -347,6 +529,8 @@ export class RouteChangerSystem {
     rc: RouteChangerEntity,
     attackerId: string,
     callbacks: RouteChangerCallbacks,
+    racers: RouteChangerRacerProxy[] = [],
+    activeChopper: ActiveChopperProxy | null = null,
   ): void {
     if (rc.detonated) return;
     rc.detonated = true;
@@ -361,8 +545,38 @@ export class RouteChangerSystem {
       rc.overpassRig.overheadGroup.visible = false;
       rc.overpassRig.collapsedBridgeGroup.visible = true;
     }
+    if (rc.isStationCollapse) {
+      if (rc.stationBlockGateGroup) rc.stationBlockGateGroup.visible = true;
+      if (rc.stationDeckGroup) rc.stationDeckGroup.visible = true;
+    }
 
-    callbacks.onRouteChangerDetonated(rc, attackerId);
+    // Blast any rival cars caught inside the route-changer zone!
+    let hitRivalCount = 0;
+    for (const r of racers) {
+      if (r.respawnTimer > 0 || r.shieldTimer > 0 || r.id === attackerId) continue;
+      const dist = Math.hypot(r.x - rc.blastX, r.z - rc.blastZ);
+      if (dist <= 38) {
+        const dx = (r.x - rc.blastX) / (dist || 1);
+        const dz = (r.z - rc.blastZ) / (dist || 1);
+        r.vy = Math.max(r.vy, 11.5);
+        r.airborne = true;
+        callbacks.onDamageRacer(r.id, 65, attackerId, dx * 20, dz * 20, true);
+        if (!r.isPlayer) hitRivalCount++;
+      }
+    }
+
+    // Overhead bridge / overpass blast has a 50% chance to destroy an active hostile or police helicopter nearby!
+    let chopperResult: 'none' | 'destroyed' | 'missed' = 'none';
+    if (
+      activeChopper &&
+      !activeChopper.friendly &&
+      rc.kind === 'overpass' &&
+      Math.hypot(activeChopper.x - rc.blastX, activeChopper.z - rc.blastZ) <= 82
+    ) {
+      chopperResult = Math.random() < 0.5 ? 'destroyed' : 'missed';
+    }
+
+    callbacks.onRouteChangerDetonated(rc, attackerId, { chopperResult, hitRivalCount });
   }
 
   private triggerTacticalProp(
@@ -516,6 +730,32 @@ export class RouteChangerSystem {
         }
       } else {
         rc.detonatedTimer += dt;
+      }
+
+      // Animate the Stage 33 Orbital Space Station hovering & crashing across the main road on detonation!
+      if (rc.isStationCollapse && rc.stationHoverGroup) {
+        if (rc.stationRingMesh) {
+          rc.stationRingMesh.rotation.z += dt * (rc.detonated ? 0.35 : 0.9);
+        }
+        if (rc.detonated && (rc.stationFallProgress ?? 0) < 1) {
+          rc.stationFallProgress = Math.min(1, (rc.stationFallProgress ?? 0) + dt * 1.15);
+          const p = rc.stationFallProgress;
+          const ease = p * p;
+          const sMidMain = this.track.getSampleAtT((rc.branch.tEntry + rc.branch.tExit) * 0.5);
+          const startX = sMidMain.x + sMidMain.nx * (-rc.side) * 32;
+          const startY = sMidMain.y + 42;
+          const startZ = sMidMain.z + sMidMain.nz * (-rc.side) * 32;
+          rc.stationHoverGroup.position.set(
+            THREE.MathUtils.lerp(startX, sMidMain.x, ease),
+            THREE.MathUtils.lerp(startY, sMidMain.y + 5.5, ease),
+            THREE.MathUtils.lerp(startZ, sMidMain.z, ease),
+          );
+          rc.stationHoverGroup.rotation.z = ease * rc.side * 0.42;
+          rc.stationHoverGroup.rotation.x = ease * 0.16;
+          if (p >= 1) {
+            callbacks.onImpactSparks(sMidMain.x, sMidMain.y + 2, sMidMain.z, 0, 0, 28);
+          }
+        }
       }
     }
 

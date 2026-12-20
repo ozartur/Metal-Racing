@@ -3595,6 +3595,13 @@ export class RaceTrack {
   public roadGaps: RoadGap[] = [];
   public collapsingSpecs: CollapsingSegmentSpec[] = [];
   public shortcuts: ShortcutBranch[] = [];
+  public blockedMainSegments: Array<{
+    id: string;
+    tStart: number;
+    tEnd: number;
+    detourId: string;
+    redirectSide: -1 | 1;
+  }> = [];
   public shortcutMinimapPaths: string[] = [];
   public totalLength = 0;
 
@@ -3896,8 +3903,35 @@ export class RaceTrack {
           mesh: new THREE.Group(),
         });
       }
+      // Prototype dynamic main-road collapse on final track (Stage 33 kronos_omega_sovereign):
+      // Crashing the Orbital Space Station blocks the normal road and forces driving through the fallen station deck!
+      if (id === 'kronos_omega_sovereign_rc2') {
+        if (!this.blockedMainSegments.some((b) => b.id === id)) {
+          this.blockedMainSegments.push({
+            id,
+            tStart: Math.min(0.99, sc.tEntry + 0.008),
+            tEnd: Math.max(sc.tEntry + 0.012, sc.tExit - 0.008),
+            detourId: sc.id,
+            redirectSide: sc.side,
+          });
+        }
+      }
     }
     return sc;
+  }
+
+  public getBlockedMainSegmentAtT(t: number): {
+    id: string;
+    tStart: number;
+    tEnd: number;
+    detourId: string;
+    redirectSide: -1 | 1;
+  } | null {
+    for (let i = 0; i < this.blockedMainSegments.length; i++) {
+      const b = this.blockedMainSegments[i];
+      if (t >= b.tStart && t <= b.tEnd) return b;
+    }
+    return null;
   }
 
   public updateEnvironment(dt: number, elapsed: number): void {

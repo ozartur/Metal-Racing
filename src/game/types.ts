@@ -3660,6 +3660,7 @@ export interface HudSnapshot {
   routeChangerPrompt?: {
     kind: 'hangar' | 'overpass';
     dist: number;
+    targetKind?: 'vehicle' | 'chopper' | 'station';
   } | null;
   cinematic: {
     active: boolean;

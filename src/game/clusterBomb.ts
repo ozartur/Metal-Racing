@@ -34,6 +34,7 @@ export interface ClusterBombCallbacks {
     heavyLaunch: boolean,
     ownerId: string,
   ) => void;
+  shouldProximityDetonate?: (x: number, z: number, radius: number, ownerId: string) => boolean;
 }
 
 export interface ClusterBombAlert {
@@ -173,10 +174,10 @@ export class ClusterBombSystem {
       timer: 5.0,
       maxTime: 5.0,
       centerDamage: 85,
-      centerRadius: 4.2,
+      centerRadius: 6.4,
       subCount: 7,
       subDamage: 28,
-      subExplosionRadius: 4.8,
+      subExplosionRadius: 5.8,
       spreadRadius: 11.5,
     });
   }
@@ -217,7 +218,25 @@ export class ClusterBombSystem {
       const outerScale = 0.94 + pulse * 0.12;
       bomb.outerRingMesh.scale.set(outerScale, outerScale, 1);
 
-      if (bomb.timer <= 0) {
+      const armed = bomb.maxTime - bomb.timer >= 0.16;
+      let proxTriggered = false;
+      if (armed && bomb.landed) {
+        for (const car of cars) {
+          if (car.id === bomb.ownerId || car.respawnTimer > 0 || car.shieldTimer > 0) continue;
+          if (Math.hypot(car.x - bomb.x, car.z - bomb.z) <= bomb.centerRadius) {
+            proxTriggered = true;
+            break;
+          }
+        }
+        if (
+          !proxTriggered &&
+          this.callbacks.shouldProximityDetonate?.(bomb.x, bomb.z, bomb.centerRadius, bomb.ownerId)
+        ) {
+          proxTriggered = true;
+        }
+      }
+
+      if (bomb.timer <= 0 || proxTriggered) {
         this.detonateMain(bomb, cars);
         this.removeBomb(i);
       }

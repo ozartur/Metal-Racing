@@ -675,8 +675,8 @@ export class RockRacingEngine {
         soundEngine.playBombCountdown(dist);
       },
       onMainExplosion: (pos, ownerId) => {
-        this.spawnExplosion(pos.x, pos.y, pos.z, 40);
-        this.trafficEvents?.applyAreaBlastToCops(pos.x, pos.y, pos.z, 5.2, 85, 22, ownerId, true);
+        this.spawnExplosion(pos.x, pos.y, pos.z, 40, 1.4);
+        this.trafficEvents?.applyAreaBlastToCops(pos.x, pos.y, pos.z, 8.5, 95, 24, ownerId, true);
         const player = this.racers[0];
         const dist = player ? Math.hypot(pos.x - player.x, pos.z - player.z) : 0;
         if (dist < 110) {
@@ -687,8 +687,8 @@ export class RockRacingEngine {
         }
       },
       onSubExplosion: (pos, ownerId) => {
-        this.spawnExplosion(pos.x, pos.y, pos.z, 18);
-        this.trafficEvents?.applyAreaBlastToCops(pos.x, pos.y, pos.z, 5.2, 32, 14, ownerId, true);
+        this.spawnExplosion(pos.x, pos.y, pos.z, 18, 1.15);
+        this.trafficEvents?.applyAreaBlastToCops(pos.x, pos.y, pos.z, 7.5, 38, 16, ownerId, true);
         const player = this.racers[0];
         const dist = player ? Math.hypot(pos.x - player.x, pos.z - player.z) : 0;
         if (dist < 105) {
@@ -697,6 +697,9 @@ export class RockRacingEngine {
         if (dist < 32) {
           this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
         }
+      },
+      shouldProximityDetonate: (x, z, radius) => {
+        return !!this.trafficEvents?.hasCopNear(x, z, radius);
       },
       applyDamage: (car, damage, impulseX, impulseZ, heavyLaunch, ownerId) => {
         const target = this.racers.find((rc) => rc.id === car.id);
@@ -913,11 +916,14 @@ export class RockRacingEngine {
     if (this.phase !== 'playing' || this.countdownTimer > 0 || !this.routeChangers) return false;
     const player = this.racers[0];
     if (!player || player.respawnTimer > 0 || player.finished) return false;
+    const ch = this.activeChopper;
     const hit = this.routeChangers.detonateNearest(
       player.x,
       player.z,
       'player',
       this.getRouteChangerCallbacks(),
+      this.racers,
+      ch ? { x: ch.x, y: ch.y, z: ch.z, friendly: ch.friendly, isPolice: ch.isPolice } : null,
     );
     if (hit) {
       this.emitHud();
@@ -928,17 +934,54 @@ export class RockRacingEngine {
 
   private getRouteChangerCallbacks(): RouteChangerCallbacks {
     return {
-      onRouteChangerDetonated: (rc, attackerId) => {
+      onRouteChangerDetonated: (rc, attackerId, info) => {
         soundEngine.playDemolitionBlast();
         this.spawnExplosion(rc.blastX, rc.blastY, rc.blastZ, 64, 1.9, 'car');
+        this.trafficEvents?.applyAreaBlastToCops(rc.blastX, rc.blastY, rc.blastZ, 38, 120, 26, attackerId, true);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.92);
         const tHud = getLocale(this.saveState.language).hud;
+        const uk = this.saveState.language === 'uk';
         if (attackerId === 'player') {
           this.cash += 110;
           this.raceEarnings += 110;
           this.addStrikePoints(18);
         }
-        this.triggerCallout(tHud.routeChangedTitle, tHud.routeChangedSub, 'gold');
+
+        // Handle 50% helicopter takedown result!
+        if (info?.chopperResult === 'destroyed' && this.activeChopper) {
+          const cx = this.activeChopper.x;
+          const cy = this.activeChopper.y;
+          const cz = this.activeChopper.z;
+          this.spawnExplosion(cx, cy, cz, 56, 2.0, 'car');
+          this.clearActiveChopper();
+          this.triggerSlowMo(0.42, 0.32);
+          if (attackerId === 'player') {
+            this.cash += 650;
+            this.raceEarnings += 650;
+            this.addStrikePoints(45);
+          }
+          this.triggerCallout(
+            uk ? 'ВЕРТОЛІТ ЗБИТО ВИБУХОМ! +$650' : 'HOSTILE CHOPPER BLASTED! +$650',
+            uk ? 'Пряме влучання обвалом конструкції (50%)' : 'Direct collapse strike (50% roll)',
+            'gold',
+          );
+        } else if (info?.chopperResult === 'missed' && this.activeChopper) {
+          this.spawnExplosion(this.activeChopper.x, this.activeChopper.y - 3, this.activeChopper.z, 28, 1.3);
+          this.triggerCallout(
+            uk ? 'ВИБУХ МИМО! ВЕРТОЛІТ УХИЛИВСЯ' : 'CHOPPER EVADED BLAST!',
+            uk ? 'Уламки пройшли поруч — шанс був 50%' : 'Debris narrowly missed (50% roll)',
+            'cyan',
+          );
+        } else if (rc.isStationCollapse) {
+          this.triggerCallout(
+            uk ? 'ОРБІТАЛЬНА СТАНЦІЯ ВПАЛА!' : 'ORBITAL STATION COLLAPSED!',
+            uk ? 'Основну трасу перекрито — їдь через відсік станції!' : 'Main road sealed — detour through station deck!',
+            'gold',
+          );
+        } else {
+          this.triggerCallout(tHud.routeChangedTitle, tHud.routeChangedSub, 'gold');
+        }
+
         if (
           attackerId === 'player' &&
           this.phase === 'playing' &&
@@ -948,7 +991,11 @@ export class RockRacingEngine {
           this.cinematic.playRouteChangerBlast(
             new THREE.Vector3(rc.blastX, rc.blastY, rc.blastZ),
             new THREE.Vector3(rc.approachTx, 0, rc.approachTz),
-            tHud.routeChangerCaption,
+            rc.isStationCollapse
+              ? uk
+                ? 'СТАНЦІЯ ПЕРЕКРИЛА ТРАСУ — ОБ’ЇЗД ЧЕРЕЗ ВІДСІК!'
+                : 'STATION BLOCKED ROAD — DETOUR THROUGH HULL!'
+              : tHud.routeChangerCaption,
           );
         }
       },
@@ -2487,6 +2534,22 @@ export class RockRacingEngine {
             }
           }
 
+          // Stage 33 prototype: if main road is sealed by the collapsed Orbital Space Station, AI reroutes through it!
+          for (let bi = 0; bi < this.track.blockedMainSegments.length; bi++) {
+            const blk = this.track.blockedMainSegments[bi];
+            const distToBlk = (blk.tStart - proj.t + 1) % 1;
+            const nearBlk = distToBlk <= 0.05 || (proj.t >= blk.tStart - 0.015 && proj.t <= blk.tEnd + 0.008);
+            if (nearBlk) {
+              const sc = this.track.shortcuts.find((s) => s.id === blk.detourId);
+              if (sc && sc.samples.length > 0) {
+                const pickIdx = Math.min(sc.samples.length - 1, Math.max(2, Math.floor(sc.samples.length * 0.25)));
+                tx = sc.samples[pickIdx].x;
+                tz = sc.samples[pickIdx].z;
+              }
+              break;
+            }
+          }
+
           // Boost across cracked or collapsed bridge decks
           const upCol = this.collapsingTrack?.findUpcomingSegment(proj.t, 0.045);
           if (upCol && upCol.state !== 'intact') {
@@ -2975,6 +3038,27 @@ export class RockRacingEngine {
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.78);
       const tHud = getLocale(this.saveState.language).hud;
       this.triggerCallout(tHud.bridgeCollapsed, undefined, 'red');
+    }
+
+    // Stage 33 prototype: softly deflect anyone entering the sealed main road onto the fallen Space Station detour!
+    if (!proj.onShortcut && r.respawnTimer <= 0) {
+      const blocked = this.track.getBlockedMainSegmentAtT(proj.t);
+      if (blocked) {
+        const pushDir = blocked.redirectSide;
+        r.x += proj.sample.nx * pushDir * 3.8;
+        r.z += proj.sample.nz * pushDir * 3.8;
+        r.vx = r.vx * 0.72 + proj.sample.nx * pushDir * 18;
+        r.vz = r.vz * 0.72 + proj.sample.nz * pushDir * 18;
+        if (r.isPlayer) {
+          this.spawnSparks(r.x, r.y + 0.6, r.z, -proj.sample.tx * 8, -proj.sample.tz * 8, 10, 0.9);
+          const uk = this.saveState.language === 'uk';
+          this.triggerCallout(
+            uk ? 'ПРОХІД ПЕРЕКРИТО СТАНЦІЄЮ!' : 'ROAD BLOCKED BY STATION!',
+            uk ? 'Тримайся об’їзду через відсік станції!' : 'Take the station hull detour!',
+            'red',
+          );
+        }
+      }
     }
 
     const overAbyss = gapCheck.overGap || colCheck.inCollapsedAbyss;
@@ -3887,7 +3971,7 @@ export class RockRacingEngine {
       z: mz,
       groundY,
       landed,
-      armTimer: 0.45,
+      armTimer: 0.14,
       life: 20,
     });
     if (r.isPlayer) soundEngine.playTrapDrop();
@@ -5799,7 +5883,7 @@ export class RockRacingEngine {
           if (r.respawnTimer > 0 || r.shieldTimer > 0 || r.airborne) continue;
           if (r.isPlayer && this.isAlliedAutopilotActive()) continue;
           if (r.id === tr.ownerId && tr.life > 18.0) continue;
-          if (Math.hypot(r.x - tr.x, r.z - tr.z) < 2.7) {
+          if (Math.hypot(r.x - tr.x, r.z - tr.z) < 3.4) {
             triggered = true;
             const trapSpec = REAR_WEAPONS.find((w) => w.id === tr.kind) ?? REAR_WEAPONS[0];
             if (trapSpec.effect === 'spin') {
@@ -5832,7 +5916,7 @@ export class RockRacingEngine {
             this.trafficEvents.applyTrapHitToCops(
               tr.x,
               tr.z,
-              2.8,
+              5.5,
               trapSpec.effect === 'spin' ? 'spin' : trapSpec.effect === 'knockback' ? 'knockback' : 'explode',
               trapSpec.damage,
               tr.ownerId,
@@ -6716,13 +6800,28 @@ export class RockRacingEngine {
       }
     }
 
+    const chPrompt = this.activeChopper;
     const rcPrompt =
       player.respawnTimer <= 0 &&
       !player.finished &&
       !this.cinematic.isActive &&
       this.countdownTimer <= 0 &&
       this.finishCamTimer <= 0
-        ? this.routeChangers?.getProximityPrompt(player.x, player.z) ?? null
+        ? this.routeChangers?.getProximityPrompt(
+            player.x,
+            player.z,
+            this.racers,
+            this.trafficEvents?.getPursuitCops() ?? [],
+            chPrompt
+              ? {
+                  x: chPrompt.x,
+                  y: chPrompt.y,
+                  z: chPrompt.z,
+                  friendly: chPrompt.friendly,
+                  isPolice: chPrompt.isPolice,
+                }
+              : null,
+          ) ?? null
         : null;
 
     this.onHudUpdate({
@@ -6785,7 +6884,9 @@ export class RockRacingEngine {
       bombAlert,
       threatAlert,
       trafficAlert: this.trafficEvents?.getHudAlert(player) ?? null,
-      routeChangerPrompt: rcPrompt ? { kind: rcPrompt.kind, dist: rcPrompt.dist } : null,
+      routeChangerPrompt: rcPrompt
+        ? { kind: rcPrompt.kind, dist: rcPrompt.dist, targetKind: rcPrompt.targetKind }
+        : null,
       cinematic: {
         active: this.cinematic.showLetterbox,
         mode: this.cinematic.mode,
