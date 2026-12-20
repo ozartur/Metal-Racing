@@ -1379,7 +1379,7 @@ function buildCockpitInterior(
     cockpitLookOffset = new THREE.Vector3(0, 1.20, 16);
     hoodCamOffset = new THREE.Vector3(0, 1.22, 1.35);
     dashPos = new THREE.Vector3(0, 1.04, 0.68);
-  } else if (carId === 'havoc_titan') {
+  } else if (carId === 'havoc_titan' || carId === 'omega_archon') {
     cockpitEyeOffset = new THREE.Vector3(0, 1.48, 0.12);
     cockpitLookOffset = new THREE.Vector3(0, 1.34, 16);
     hoodCamOffset = new THREE.Vector3(0, 1.32, 1.50);
@@ -2129,21 +2129,82 @@ export function buildCombatCar(
     onAnimate: specialAnimate,
   };
 
-  if (carId === 'havoc_titan' && !skipCustomGlb) {
+  if (carId === 'marauder' && !skipCustomGlb) {
     attachCustomGlbCarModel(
       rig,
-      '/3d/havoc_titan/base_basic_pbr.glb',
-      ['/3d/havoc_titan/texture_emissive.png'],
+      '/3d/v8_interceptor/base_basic_pbr.glb',
+      [],
+      {
+        targetLength: 5.0,
+        yaw: 0,
+        emissiveIntensity: 1.4,
+        recolorBlueTo: paint.primary,
+        recolorSource: 'red',
+      },
+    );
+  } else if (carId === 'battle_trak' && !skipCustomGlb) {
+    attachCustomGlbCarModel(
+      rig,
+      '/3d/iron_rhino/base_basic_pbr.glb',
+      [],
+      {
+        targetLength: 5.3,
+        yaw: 0,
+        emissiveIntensity: 1.4,
+        recolorBlueTo: paint.primary,
+        recolorSource: 'blue',
+      },
+    );
+  } else if (carId === 'air_blade' && !skipCustomGlb) {
+    attachCustomGlbCarModel(
+      rig,
+      '/3d/hover_viper/base_basic_pbr.glb',
+      ['/3d/hover_viper/texture_emissive.png'],
+      {
+        targetLength: 5.0,
+        yaw: 0,
+        emissiveIntensity: 1.55,
+        recolorBlueTo: paint.primary,
+        recolorSource: 'blue',
+      },
+    );
+  } else if (carId === 'havoc_titan' && !skipCustomGlb) {
+    attachCustomGlbCarModel(
+      rig,
+      '/3d/havoc_titan/base_basic_pbr.glb?v=2',
+      ['/3d/havoc_titan/texture_emissive.png?v=2'],
       {
         targetLength: 5.1,
         yaw: 0,
         emissiveIntensity: 1.45,
         recolorBlueTo: paint.primary,
+        recolorSource: 'blue',
+      },
+    );
+  } else if (carId === 'omega_archon' && !skipCustomGlb) {
+    attachCustomGlbCarModel(
+      rig,
+      '/3d/base_basic_pbr.glb',
+      ['/3d/texture_emissive.png', '/assets/aistudio/texture_emissive_67be0355.png'],
+      {
+        targetLength: 5.2,
+        yaw: 0,
+        emissiveIntensity: 1.85,
       },
     );
   }
 
   return rig;
+}
+
+export function isCustomGlbCar(carId: CarId): boolean {
+  return (
+    carId === 'marauder' ||
+    carId === 'battle_trak' ||
+    carId === 'air_blade' ||
+    carId === 'havoc_titan' ||
+    carId === 'omega_archon'
+  );
 }
 
 // One-line yaw adjustment if an imported GLB faces -Z instead of +Z (use Math.PI to flip)
@@ -2201,8 +2262,10 @@ function applySelectiveBluePaintShader(
   mat: THREE.MeshStandardMaterial,
   paintUniform: { value: THREE.Color },
   strengthUniform: { value: number },
+  recolorSource: 'blue' | 'red' = 'blue',
 ): void {
-  mat.customProgramCacheKey = () => 'mr_blue_paint_recolor_v1';
+  mat.customProgramCacheKey = () => `mr_paint_recolor_v3_${recolorSource}`;
+  const isRed = recolorSource === 'red';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPaintColor = paintUniform;
     shader.uniforms.uRecolorStrength = strengthUniform;
@@ -2211,43 +2274,50 @@ function applySelectiveBluePaintShader(
       '#include <common>',
       `#include <common>
 uniform vec3 uPaintColor;
-uniform float uRecolorStrength;
-
-vec3 mr_rgb2hsv(vec3 c) {
-  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
-  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
-  float d = q.x - min(q.w, q.y);
-  float e = 1.0e-10;
-  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
-}
-
-vec3 mr_hsv2rgb(vec3 c) {
-  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
-  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
-  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
-}`,
+uniform float uRecolorStrength;`,
     );
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
-      `#include <map_fragment>
+      isRed
+        ? `#include <map_fragment>
 {
-  vec3 mrSrgb = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.0 / 2.2));
-  vec3 mrHsv = mr_rgb2hsv(mrSrgb);
-  // Selective mask calibrated for blue car paint (hue 180-255 deg) leaving tires, rims, glass & warm lights intact
-  float mrHueMask = smoothstep(0.46, 0.51, mrHsv.x) * (1.0 - smoothstep(0.70, 0.76, mrHsv.x));
-  float mrSatMask = smoothstep(0.14, 0.27, mrHsv.y);
-  float mrValMask = smoothstep(0.08, 0.22, mrHsv.z);
-  float mrMask = clamp(mrHueMask * mrSatMask * mrValMask, 0.0, 1.0) * uRecolorStrength;
+  // Direct linear-space red body paint mask (leaves blue glass, chrome & tires untouched)
+  vec3 mrSq = sqrt(max(diffuseColor.rgb, vec3(0.0)));
+  float mrInvR = 1.0 / max(mrSq.r, 0.001);
+  float mrRedVsB = (mrSq.r - mrSq.b) * mrInvR;
+  float mrRedVsG = (mrSq.r - mrSq.g) * mrInvR;
+  float mrMaskRB = smoothstep(0.16, 0.30, mrRedVsB);
+  float mrMaskRG = smoothstep(0.12, 0.26, mrRedVsG);
+  float mrMaskVal = smoothstep(0.14, 0.24, mrSq.r);
+  float mrMask = clamp(mrMaskRB * mrMaskRG * mrMaskVal, 0.0, 1.0) * uRecolorStrength;
   if (mrMask > 0.001) {
-    vec3 mrTargetSrgb = pow(clamp(uPaintColor, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
-    vec3 mrTargetHsv = mr_rgb2hsv(mrTargetSrgb);
-    // Preserve Hyper3D baked panel shading, scratches, AO, and specular variation
-    float mrRelLight = clamp(mrHsv.z / 0.45, 0.0, 2.2);
-    float mrNewSat = clamp(mrTargetHsv.y * (0.62 + 0.58 * mrHsv.y), 0.0, 1.0);
-    float mrNewVal = clamp(mrTargetHsv.z * mrRelLight, 0.0, 1.0);
-    vec3 mrRecoloredLinear = pow(max(mr_hsv2rgb(vec3(mrTargetHsv.x, mrNewSat, mrNewVal)), vec3(0.0)), vec3(2.2));
+    float mrLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float mrRef = max(diffuseColor.r, mrLum * 1.45);
+    float mrRel = clamp(mrRef / 0.14, 0.20, 2.2);
+    float mrEdge = max(0.0, mrRel - 1.45) * 0.14;
+    vec3 mrRecoloredLinear = clamp(uPaintColor * mrRel + vec3(mrEdge), vec3(0.0), vec3(1.8));
+    diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrMask);
+  }
+}`
+        : `#include <map_fragment>
+{
+  // Direct linear-space blue paint mask (no HSV/swizzle math — avoids hue wrap & pink/magenta artifacts on all GPUs)
+  vec3 mrSq = sqrt(max(diffuseColor.rgb, vec3(0.0)));
+  float mrInvB = 1.0 / max(mrSq.b, 0.001);
+  float mrBlueVsR = (mrSq.b - mrSq.r) * mrInvB;
+  float mrBlueVsG = (mrSq.b - mrSq.g) * mrInvB;
+  float mrMaskBR = smoothstep(0.16, 0.30, mrBlueVsR);
+  float mrMaskBG = smoothstep(-0.04, 0.14, mrBlueVsG);
+  float mrMaskVal = smoothstep(0.14, 0.24, mrSq.b);
+  float mrMask = clamp(mrMaskBR * mrMaskBG * mrMaskVal, 0.0, 1.0) * uRecolorStrength;
+  if (mrMask > 0.001) {
+    // Preserve Hyper3D baked shading, scratches & AO by scaling exact linear target paint RGB
+    float mrLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float mrRef = max(diffuseColor.b, mrLum * 1.45);
+    float mrRel = clamp(mrRef / 0.16, 0.18, 2.2);
+    float mrEdge = max(0.0, mrRel - 1.45) * 0.14;
+    vec3 mrRecoloredLinear = clamp(uPaintColor * mrRel + vec3(mrEdge), vec3(0.0), vec3(1.8));
     diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrMask);
   }
 }`,
@@ -2264,11 +2334,13 @@ export function attachCustomGlbCarModel(
     yaw?: number;
     emissiveIntensity?: number;
     recolorBlueTo?: string | number;
+    recolorSource?: 'blue' | 'red';
   },
 ): void {
   const targetLength = options?.targetLength ?? 5.2;
   const yaw = options?.yaw ?? CUSTOM_BOSS_GLB_YAW;
   const emissiveIntensity = options?.emissiveIntensity ?? 1.5;
+  const recolorSource = options?.recolorSource ?? 'blue';
 
   const paintUniform =
     options?.recolorBlueTo !== undefined
@@ -2325,7 +2397,7 @@ export function attachCustomGlbCarModel(
               mat.emissiveIntensity = Math.max(mat.emissiveIntensity, emissiveIntensity);
             }
             if (paintUniform) {
-              applySelectiveBluePaintShader(mat, paintUniform, strengthUniform);
+              applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, recolorSource);
             }
             mat.needsUpdate = true;
             glbStandardMats.push({
@@ -2361,14 +2433,14 @@ export function attachCustomGlbCarModel(
     const finalHeight = size.y * scale + 0.02;
     rig.hpBarGroup.position.y = Math.max(rig.hpBarGroup.position.y, finalHeight + 0.85);
 
-    // Hide procedural chassis meshes (including interior cockpit) while preserving FX, lights, flames, and garage weapon mount
+    // Hide all procedural chassis meshes (including interior cockpit and any roof turret) while preserving FX & lights
     const keepInBody = new Set<THREE.Object3D>([
       ...rig.nitroFlames,
       ...rig.jumpJets,
       ...rig.headlightLights,
     ]);
     for (const child of rig.bodyGroup.children) {
-      if (keepInBody.has(child) || child.userData.preserveOnGlbSwap) continue;
+      if (keepInBody.has(child)) continue;
       // Preserve headlightBeams group (contains additive light cones & pools)
       if (
         child instanceof THREE.Group &&

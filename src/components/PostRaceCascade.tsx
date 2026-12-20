@@ -85,7 +85,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
   };
   const nextLockedPlanet = PLANETS.find((p) => !saveState.unlockedPlanets.includes(p.id));
   const nextLockedCar = CAR_CATALOG.find(
-    (c) => !saveState.unlockedCars.includes(c.id) && saveState.cash >= c.price,
+    (c) => !saveState.unlockedCars.includes(c.id) && !c.unlockBossPlanetId && saveState.cash >= c.price,
   );
   const currentPlanetCfg = PLANETS.find((p) => p.id === hud.planetId);
   const curWorldId: CareerWorldId = currentPlanetCfg?.worldId ?? 'terra_prime';

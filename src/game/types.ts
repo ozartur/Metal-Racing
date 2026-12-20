@@ -6,6 +6,7 @@ export type CarId =
   | 'battle_trak'
   | 'air_blade'
   | 'havoc_titan'
+  | 'omega_archon'
   | 'spec_chopper'
   | 'spec_police_chopper'
   | 'spec_lunar_dropship'
@@ -279,6 +280,8 @@ export interface CarSpec {
   name: string;
   tagline: string;
   category?: 'racer' | 'special';
+  isBossCar?: boolean;
+  unlockBossPlanetId?: PlanetId;
   showcaseZoom?: number;
   price: number;
   baseSpeed: number;
@@ -394,6 +397,26 @@ export const CAR_CATALOG: CarSpec[] = [
     maxHp: 175,
     hoverHeight: 0,
     defaultFrontWeapon: 'scatter',
+  },
+  {
+    id: 'omega_archon',
+    name: 'Omega-Archon',
+    tagline: 'Final Boss hyper-behemoth forged in the Kronos-V voidgate with sovereign plasma armor',
+    category: 'racer',
+    isBossCar: true,
+    unlockBossPlanetId: 'kronos_omega_sovereign',
+    showcaseZoom: 7.4,
+    price: 0,
+    baseSpeed: 10,
+    baseAccel: 10,
+    baseHandling: 10,
+    baseArmor: 10,
+    maxSpeed: 76,
+    accelForce: 62,
+    turnRate: 3.2,
+    maxHp: 210,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'laser',
   },
   {
     id: 'spec_chopper',
@@ -2533,9 +2556,9 @@ export const PLANETS: PlanetConfig[] = [
     order: 33,
     isBossDuel: true,
     bossName: 'OMEGA-ARCHON',
-    bossCarId: 'havoc_titan',
+    bossCarId: 'omega_archon',
     bossPaintId: 'gold',
-    bossRewardCarId: 'havoc_titan',
+    bossRewardCarId: 'omega_archon',
     bossRewardWeaponId: 'laser',
     gravityScale: 1.5,
     laps: 4,

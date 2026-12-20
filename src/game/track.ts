@@ -6834,24 +6834,52 @@ export class RaceTrack {
     return { overGap: false, gap: null, safeLateralSign: 0 };
   }
 
-  public getSafeRespawnPoint(t: number): { sample: TrackSample; lateral: number } {
+  public getSafeRespawnPoint(t: number): {
+    sample: TrackSample;
+    lateral: number;
+    onShortcut: boolean;
+    shortcutId: string | null;
+  } {
     const tw = ((t % 1) + 1) % 1;
-    // Step slightly ahead of any collapsing deck or full gap so respawn puts the car cleanly back on solid road
+    // Check if the car died inside a blocked main-road segment (e.g. collapsed orbital station on Kronos-V finale)
+    for (let bi = 0; bi < this.blockedMainSegments.length; bi++) {
+      const b = this.blockedMainSegments[bi];
+      if (tw >= b.tStart - 0.008 && tw <= b.tEnd + 0.008) {
+        const sc = this.shortcuts.find((s) => s.id === b.detourId && s.unlocked !== false);
+        if (sc && sc.samples.length > 0) {
+          const span = Math.max(0.001, sc.tExit - sc.tEntry);
+          const u = THREE.MathUtils.clamp((tw - sc.tEntry) / span, 0.14, 0.82);
+          const idx = Math.min(
+            Math.max(0, sc.samples.length - 4),
+            Math.max(Math.min(3, sc.samples.length - 1), Math.round(u * (sc.samples.length - 1))),
+          );
+          return {
+            sample: sc.samples[idx],
+            lateral: 0,
+            onShortcut: true,
+            shortcutId: sc.id,
+          };
+        }
+      }
+    }
+
+    // Step slightly ahead of any collapsing deck, blocked segment, or full gap so respawn puts the car cleanly back on solid road
     let safeT = tw;
-    for (let attempt = 0; attempt < 10; attempt++) {
+    for (let attempt = 0; attempt < 16; attempt++) {
       const s = this.getSampleAtT(safeT);
       const gapCheck = this.isPointOverPermanentGap(safeT, 0, s.halfWidth);
       const overCol = this.collapsingSpecs.some((c) => safeT >= c.tStart - 0.004 && safeT <= c.tEnd + 0.004);
-      if (!overCol && gapCheck.gap === null) {
-        return { sample: s, lateral: 0 };
+      const inBlocked = this.blockedMainSegments.some((b) => safeT >= b.tStart - 0.008 && safeT <= b.tEnd + 0.008);
+      if (!overCol && !inBlocked && gapCheck.gap === null) {
+        return { sample: s, lateral: 0, onShortcut: false, shortcutId: null };
       }
-      if (gapCheck.gap && gapCheck.gap.kind !== 'full' && !overCol) {
+      if (gapCheck.gap && gapCheck.gap.kind !== 'full' && !overCol && !inBlocked) {
         const safeLat = gapCheck.safeLateralSign * Math.min(s.halfWidth * 0.56, 6.2);
-        return { sample: s, lateral: safeLat };
+        return { sample: s, lateral: safeLat, onShortcut: false, shortcutId: null };
       }
       safeT = (safeT + 0.012) % 1;
     }
-    return { sample: this.getSampleAtT(safeT), lateral: 0 };
+    return { sample: this.getSampleAtT(safeT), lateral: 0, onShortcut: false, shortcutId: null };
   }
 
   private projectPointCoarse(x: number, z: number): {

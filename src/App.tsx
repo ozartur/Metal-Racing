@@ -217,6 +217,15 @@ function loadSaveState(): SaveState {
     const safeSelectedPlanet: PlanetId = mergedLaunchedWorlds.includes(selectedWorld)
       ? parsedSelectedPlanet
       : 'chem_vi';
+    const finalUnlockedCars = [...mergedUnlockedCars];
+    for (const p of PLANETS) {
+      if (!p.isBossDuel || !p.bossRewardCarId) continue;
+      if (mergedBosses.includes(p.id) || (mergedProgress[p.id]?.wins ?? 0) > 0) {
+        if (!finalUnlockedCars.includes(p.bossRewardCarId)) {
+          finalUnlockedCars.push(p.bossRewardCarId);
+        }
+      }
+    }
     return {
       ...DEFAULT_SAVE,
       ...parsed,
@@ -230,7 +239,7 @@ function loadSaveState(): SaveState {
       bestTimes: parsed.bestTimes && typeof parsed.bestTimes === 'object' ? parsed.bestTimes : {},
       claimedRewards: Array.isArray(parsed.claimedRewards) ? parsed.claimedRewards : [],
       launchedWorlds: mergedLaunchedWorlds,
-      unlockedCars: mergedUnlockedCars,
+      unlockedCars: finalUnlockedCars,
       unlockedPlanets: cleanedUnlockedPlanets,
       unlockedPaints:
         Array.isArray(parsed.unlockedPaints) && parsed.unlockedPaints.length > 0
@@ -490,10 +499,18 @@ export default function App() {
         }
 
         if (finishedCfg.isBossDuel) {
+          const rewardParts: string[] = [];
+          if (finishedCfg.bossRewardCarId) {
+            rewardParts.push(getCarInfo(finishedCfg.bossRewardCarId, saveState.language).name);
+          }
+          if (finishedCfg.bossRewardWeaponId) {
+            rewardParts.push(getFrontWeaponInfo(finishedCfg.bossRewardWeaponId, saveState.language).name);
+          }
+          const rewardLabel = rewardParts.join(' + ');
           bossRewardText =
             saveState.language === 'uk'
-              ? 'Трофей Боса: Havoc Titan + Іонний лазер X-90'
-              : 'Boss Trophy: Havoc Titan + X-90 Ion Laser';
+              ? `Трофей Боса: ${rewardLabel}`
+              : `Boss Trophy: ${rewardLabel}`;
           pushToast(
             saveState.language === 'uk' ? 'БОСА ПЕРЕМОЖЕНО!' : 'BOSS DEFEATED!',
             bossRewardText,
@@ -808,6 +825,7 @@ export default function App() {
     const toastT = getLocale(saveState.language).toasts;
     const carInfo = getCarInfo(carId, saveState.language);
     const alreadyOwned = saveState.unlockedCars.includes(carId);
+    if (!alreadyOwned && car.unlockBossPlanetId) return;
     if (alreadyOwned && saveState.selectedCar !== carId) {
       pushToast(toastT.chassisSelected, `${carInfo.name} — ${toastT.readyForCombat}`, 'emerald');
     } else if (!alreadyOwned && saveState.cash >= car.price) {
@@ -834,7 +852,7 @@ export default function App() {
         engineRef.current?.syncSaveState(updated);
         return updated;
       }
-      if (prev.cash < car.price) return prev;
+      if (car.unlockBossPlanetId || prev.cash < car.price) return prev;
       const updated: SaveState = {
         ...prev,
         cash: prev.cash - car.price,

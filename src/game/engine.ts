@@ -1453,6 +1453,7 @@ export class RockRacingEngine {
       const spec = CAR_CATALOG.find((c) => c.id === rc.carId) ?? CAR_CATALOG[1];
       const paint = PAINT_OPTIONS[rc.paintIdx % PAINT_OPTIONS.length];
       const isKronosFinalBoss = this.planet.id === 'kronos_omega_sovereign' && Boolean(rc.isBoss);
+      const needsInlineBossGlb = isKronosFinalBoss && spec.id !== 'omega_archon';
       const rig = buildCombatCar(
         spec.id,
         paint,
@@ -1460,7 +1461,7 @@ export class RockRacingEngine {
         this.isSoftwareGl,
         true,
         Boolean(rc.isBoss),
-        isKronosFinalBoss,
+        needsInlineBossGlb,
       );
       rig.setHeadlightMode?.(isLowVis);
       if (rc.isBoss) rig.setNemesis(true);
@@ -1471,7 +1472,7 @@ export class RockRacingEngine {
       rig.root.rotation.y = heading;
       rig.updateHpBar(1);
       this.scene.add(rig.root);
-      if (isKronosFinalBoss) {
+      if (needsInlineBossGlb) {
         attachCustomGlbCarModel(
           rig,
           '/3d/base_basic_pbr.glb',
@@ -2247,10 +2248,11 @@ export class RockRacingEngine {
         r.hp = r.maxHp;
         r.nitroEngaged = false;
         r.wasBoostHeld = false;
-        r.onShortcut = false;
+        r.onShortcut = safe.onShortcut;
         r.abyssFallTriggered = false;
-        r.aiShortcutId = null;
-        r.aiShortcutTimer = 0;
+        r.aiShortcutId = safe.shortcutId;
+        r.aiShortcutTimer = safe.shortcutId ? 2.5 : 0;
+        r.wallHitCooldown = 0.6;
         r.rockets = r.maxRockets;
         r.mines = r.maxMines;
         r.shieldTimer = 2.4;
@@ -2412,6 +2414,28 @@ export class RockRacingEngine {
         tz = safeTarget.z;
         forceJumpBoost = safeTarget.forceBoost;
       } else {
+        // Mandatory detour lock: when main road is sealed (e.g. collapsed Orbital Space Station after E),
+        // AI & Boss must always take the open detour branch instead of slamming into the blockade!
+        let forcedDetourId: string | null = null;
+        for (let bi = 0; bi < this.track.blockedMainSegments.length; bi++) {
+          const blk = this.track.blockedMainSegments[bi];
+          const distToBlk = (blk.tStart - proj.t + 1) % 1;
+          const nearBlk =
+            distToBlk <= 0.07 ||
+            (proj.t >= blk.tStart - 0.025 && proj.t <= blk.tEnd + 0.008);
+          if (nearBlk) {
+            forcedDetourId = blk.detourId;
+            r.aiShortcutId = blk.detourId;
+            r.aiShortcutTimer = 1.5;
+            break;
+          }
+        }
+
+        // Keep AI committed to whichever shortcut it is already physically driving on
+        if (proj.onShortcut && proj.shortcutId) {
+          r.aiShortcutId = proj.shortcutId;
+        }
+
         if (r.aiShortcutTimer > 0) r.aiShortcutTimer -= dt;
         if (!r.isPlayer && !r.aiShortcutId && r.aiShortcutTimer <= 0) {
           for (let si = 0; si < this.track.shortcuts.length; si++) {
@@ -2432,27 +2456,41 @@ export class RockRacingEngine {
         const activeSc = r.aiShortcutId
           ? this.track.shortcuts.find((sc) => sc.id === r.aiShortcutId && sc.unlocked !== false) ?? null
           : null;
-        if (activeSc && (proj.t > activeSc.tExit + 0.008 || proj.t < activeSc.tEntry - 0.03)) {
+        if (
+          activeSc &&
+          !proj.onShortcut &&
+          forcedDetourId !== activeSc.id &&
+          (proj.t > activeSc.tExit + 0.008 || proj.t < activeSc.tEntry - 0.04)
+        ) {
           r.aiShortcutId = null;
         }
 
-        if (activeSc && r.aiShortcutId) {
+        const followSc = r.aiShortcutId ? activeSc : null;
+        if (followSc && followSc.samples.length > 0) {
           let bestIdx = 0;
           let bestDistSq = Infinity;
-          for (let k = 0; k < activeSc.samples.length; k++) {
-            const s = activeSc.samples[k];
+          for (let k = 0; k < followSc.samples.length; k++) {
+            const s = followSc.samples[k];
             const d2 = (s.x - r.x) * (s.x - r.x) + (s.z - r.z) * (s.z - r.z);
             if (d2 < bestDistSq) {
               bestDistSq = d2;
               bestIdx = k;
             }
           }
-          if (bestIdx >= activeSc.samples.length - 3) {
-            const exitSample = this.track.getSampleAtT((activeSc.tExit + 0.015) % 1);
+          if (!proj.onShortcut && bestIdx < 4) {
+            // Aim cleanly through the open entry mouth first rather than cutting sideways through the guardrail
+            const entryIdx = Math.min(followSc.samples.length - 1, Math.max(2, bestIdx + 2));
+            tx = followSc.samples[entryIdx].x;
+            tz = followSc.samples[entryIdx].z;
+          } else if (bestIdx >= followSc.samples.length - 3) {
+            const exitSample = this.track.getSampleAtT((followSc.tExit + 0.015) % 1);
             tx = exitSample.x;
             tz = exitSample.z;
+            if (proj.t > followSc.tExit - 0.004 && !proj.onShortcut) {
+              r.aiShortcutId = null;
+            }
           } else {
-            const scSample = activeSc.samples[Math.min(activeSc.samples.length - 1, bestIdx + 3)];
+            const scSample = followSc.samples[Math.min(followSc.samples.length - 1, bestIdx + 4)];
             tx = scSample.x;
             tz = scSample.z;
           }
@@ -2558,22 +2596,6 @@ export class RockRacingEngine {
             if (distToObs < 0.042 || distToObs > 0.992) {
               const safeSide = -obs.side;
               targetLat = safeSide * Math.min(targetSample.halfWidth - 2.1, targetSample.halfWidth * 0.64);
-              break;
-            }
-          }
-
-          // Stage 33 prototype: if main road is sealed by the collapsed Orbital Space Station, AI reroutes through it!
-          for (let bi = 0; bi < this.track.blockedMainSegments.length; bi++) {
-            const blk = this.track.blockedMainSegments[bi];
-            const distToBlk = (blk.tStart - proj.t + 1) % 1;
-            const nearBlk = distToBlk <= 0.05 || (proj.t >= blk.tStart - 0.015 && proj.t <= blk.tEnd + 0.008);
-            if (nearBlk) {
-              const sc = this.track.shortcuts.find((s) => s.id === blk.detourId);
-              if (sc && sc.samples.length > 0) {
-                const pickIdx = Math.min(sc.samples.length - 1, Math.max(2, Math.floor(sc.samples.length * 0.25)));
-                tx = sc.samples[pickIdx].x;
-                tz = sc.samples[pickIdx].z;
-              }
               break;
             }
           }
@@ -3068,17 +3090,50 @@ export class RockRacingEngine {
       this.triggerCallout(tHud.bridgeCollapsed, undefined, 'red');
     }
 
-    // Stage 33 prototype: softly deflect anyone entering the sealed main road onto the fallen Space Station detour!
+    // Stage 33 prototype: cleanly guide anyone entering the sealed main road onto the fallen Space Station detour
+    // without ever shoving cars sideways through closed guardrail meshes!
     if (!proj.onShortcut && r.respawnTimer <= 0) {
       const blocked = this.track.getBlockedMainSegmentAtT(proj.t);
       if (blocked) {
-        const pushDir = blocked.redirectSide;
-        r.x += proj.sample.nx * pushDir * 3.8;
-        r.z += proj.sample.nz * pushDir * 3.8;
-        r.vx = r.vx * 0.72 + proj.sample.nx * pushDir * 18;
-        r.vz = r.vz * 0.72 + proj.sample.nz * pushDir * 18;
+        const sc = this.track.shortcuts.find((s) => s.id === blocked.detourId && s.unlocked !== false);
+        const mouthOpen = this.track.isShortcutMouthOpen(proj.t, blocked.redirectSide);
+        if (mouthOpen && sc && sc.samples.length > 0) {
+          // Near the open mouth: gently guide toward the detour entrance direction
+          const targetIdx = Math.min(sc.samples.length - 1, 3);
+          const dx = sc.samples[targetIdx].x - r.x;
+          const dz = sc.samples[targetIdx].z - r.z;
+          const dLen = Math.hypot(dx, dz) || 1;
+          r.vx = r.vx * 0.8 + (dx / dLen) * 14;
+          r.vz = r.vz * 0.8 + (dz / dLen) * 14;
+          if (!r.isPlayer) {
+            r.aiShortcutId = sc.id;
+            r.aiShortcutTimer = 2.0;
+          }
+        } else if (sc && sc.samples.length > 0 && proj.t > blocked.tStart + 0.008 && proj.t < blocked.tEnd - 0.008) {
+          // Deeply behind the sealed gate where guardrails are closed: place cleanly on the matching detour deck sample
+          const span = Math.max(0.001, sc.tExit - sc.tEntry);
+          const u = THREE.MathUtils.clamp((proj.t - sc.tEntry) / span, 0.14, 0.82);
+          const idx = Math.min(
+            Math.max(0, sc.samples.length - 4),
+            Math.max(Math.min(3, sc.samples.length - 1), Math.round(u * (sc.samples.length - 1))),
+          );
+          const dest = sc.samples[idx];
+          r.x = dest.x;
+          r.z = dest.z;
+          r.y = dest.y + r.spec.hoverHeight + 0.2;
+          r.vx = dest.tx * Math.max(18, speed * 0.7);
+          r.vz = dest.tz * Math.max(18, speed * 0.7);
+          r.heading = Math.atan2(dest.tx, dest.tz);
+          r.onShortcut = true;
+          r.aiShortcutId = sc.id;
+          r.aiShortcutTimer = 2.0;
+        } else {
+          // Right against the blockade wall: bounce cleanly backwards along road tangent (never into side guardrail)
+          r.vx = -proj.sample.tx * 12;
+          r.vz = -proj.sample.tz * 12;
+        }
         if (r.isPlayer) {
-          this.spawnSparks(r.x, r.y + 0.6, r.z, -proj.sample.tx * 8, -proj.sample.tz * 8, 10, 0.9);
+          this.spawnSparks(r.x, r.y + 0.6, r.z, -proj.sample.tx * 8, -proj.sample.tz * 8, 8, 0.85);
           const uk = this.saveState.language === 'uk';
           this.triggerCallout(
             uk ? 'ПРОХІД ПЕРЕКРИТО СТАНЦІЄЮ!' : 'ROAD BLOCKED BY STATION!',
@@ -6183,7 +6238,10 @@ export class RockRacingEngine {
 
             // Nitro Ramming Damage + Hull Flash
             if (aNitroRam && b.ramHitCooldown <= 0 && b.shieldTimer <= 0) {
-              const ramDmg = a.spec.id === 'battle_trak' || a.spec.id === 'havoc_titan' ? 18 : 12;
+              const ramDmg =
+                a.spec.id === 'battle_trak' || a.spec.id === 'havoc_titan' || a.spec.id === 'omega_archon'
+                  ? 18
+                  : 12;
               b.ramHitCooldown = 0.55;
               b.damageFlashTimer = 0.24;
               b.damageFlashRed = true;
@@ -6199,7 +6257,10 @@ export class RockRacingEngine {
               }
             }
             if (bNitroRam && a.ramHitCooldown <= 0 && a.shieldTimer <= 0) {
-              const ramDmg = b.spec.id === 'battle_trak' || b.spec.id === 'havoc_titan' ? 18 : 12;
+              const ramDmg =
+                b.spec.id === 'battle_trak' || b.spec.id === 'havoc_titan' || b.spec.id === 'omega_archon'
+                  ? 18
+                  : 12;
               a.ramHitCooldown = 0.55;
               a.damageFlashTimer = 0.24;
               a.damageFlashRed = true;

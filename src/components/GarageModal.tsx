@@ -46,6 +46,7 @@ import {
   UpgradeConfig,
   UpgradeLevels,
 } from '../game/types';
+import { isCustomGlbCar } from '../game/models';
 import { CarShowcase3D, HullFinish } from './CarShowcase3D';
 
 interface GarageModalProps {
@@ -224,22 +225,24 @@ export const GarageModal: React.FC<GarageModalProps> = ({
 
       {/* === DIEGETIC CALLOUT LEADER PINS AROUND 3D VEHICLE (DESKTOP) === */}
       <div className="hidden xl:block absolute inset-0 z-10 pointer-events-none">
-        <div className="absolute top-[24%] left-[44%] flex items-center gap-2">
-          <svg width="58" height="28" viewBox="0 0 58 28" className="overflow-visible">
-            <polyline
-              points="58,26 32,6 0,6"
-              fill="none"
-              stroke="#00f0ff"
-              strokeWidth="1.25"
-              strokeOpacity="0.7"
-            />
-            <circle cx="58" cy="26" r="3" fill="#00f0ff" />
-          </svg>
-          <div className="cyber-chamfer-sm bg-slate-950/80 border border-cyan-400/40 px-2.5 py-1 text-[10px] font-mono-tabular">
-            <div className="text-cyan-300 font-bold uppercase tracking-wider">{t.roofMount}</div>
-            <div className="text-white font-semibold">{previewFront.name}</div>
+        {!isCustomGlbCar(inspectCarId) && (
+          <div className="absolute top-[24%] left-[44%] flex items-center gap-2">
+            <svg width="58" height="28" viewBox="0 0 58 28" className="overflow-visible">
+              <polyline
+                points="58,26 32,6 0,6"
+                fill="none"
+                stroke="#00f0ff"
+                strokeWidth="1.25"
+                strokeOpacity="0.7"
+              />
+              <circle cx="58" cy="26" r="3" fill="#00f0ff" />
+            </svg>
+            <div className="cyber-chamfer-sm bg-slate-950/80 border border-cyan-400/40 px-2.5 py-1 text-[10px] font-mono-tabular">
+              <div className="text-cyan-300 font-bold uppercase tracking-wider">{t.roofMount}</div>
+              <div className="text-white font-semibold">{previewFront.name}</div>
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="absolute bottom-[25%] right-[31%] flex items-center gap-2">
           <div className="cyber-chamfer-sm bg-slate-950/80 border border-amber-400/40 px-2.5 py-1 text-[10px] font-mono-tabular text-right">
@@ -417,6 +420,10 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     const equipped = saveState.selectedCar === car.id;
                     const inspecting = inspectCarId === car.id;
                     const isSpec = car.category === 'special';
+                    const isBossLocked = !owned && Boolean(car.unlockBossPlanetId);
+                    const bossPlanetInfo = car.unlockBossPlanetId
+                      ? getPlanetInfo(car.unlockBossPlanetId, lang)
+                      : null;
                     return (
                       <div
                         key={car.id}
@@ -442,6 +449,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                             <span className="font-display font-bold text-sm text-white uppercase truncate">
                               {carInfo.name}
                             </span>
+                            {car.isBossCar && (
+                              <span className="shrink-0 px-1.5 py-0.5 bg-rose-500/20 border border-rose-400/50 text-rose-300 font-mono-tabular text-[9px] font-bold uppercase tracking-wider">
+                                {lang === 'uk' ? 'БОС' : 'BOSS'}
+                              </span>
+                            )}
                             {isSpec && (
                               <span className="shrink-0 px-1.5 py-0.5 bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-mono-tabular text-[9px] font-bold uppercase tracking-wider">
                                 {t.specialBadge}
@@ -456,6 +468,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                             <span className="font-mono-tabular text-[10px] font-bold text-sky-300 shrink-0">
                               {t.owned}
                             </span>
+                          ) : isBossLocked ? (
+                            <span className="font-mono-tabular text-[10px] font-bold text-rose-300 flex items-center gap-1 shrink-0">
+                              <Lock className="w-3 h-3" />
+                              {lang === 'uk' ? 'ТРОФЕЙ' : 'TROPHY'}
+                            </span>
                           ) : (
                             <span className="font-mono-tabular text-[11px] font-bold text-amber-300 flex items-center gap-1 shrink-0">
                               <Lock className="w-3 h-3" />${car.price.toLocaleString()}
@@ -464,7 +481,18 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         </div>
                         <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{carInfo.tagline}</p>
 
-                        {!owned && (
+                        {!owned && isBossLocked && (
+                          <div className="mt-2 w-full py-1.5 px-2.5 cyber-btn-slant bg-rose-500/15 border border-rose-400/35 text-rose-200 font-mono-tabular text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5">
+                            <Lock className="w-3 h-3 shrink-0 text-rose-300" />
+                            <span className="truncate">
+                              {lang === 'uk'
+                                ? `ПЕРЕМОЖИ БОСА · ${bossPlanetInfo?.name ?? ''}`
+                                : `DEFEAT BOSS · ${bossPlanetInfo?.name ?? ''}`}
+                            </span>
+                          </div>
+                        )}
+
+                        {!owned && !isBossLocked && (
                           <button
                             type="button"
                             onClick={(e) => {

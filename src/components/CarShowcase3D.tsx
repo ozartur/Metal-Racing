@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildCombatCar, CombatCarRig } from '../game/models';
+import { buildCombatCar, CombatCarRig, isCustomGlbCar } from '../game/models';
 import { createProceduralTextures } from '../game/textures';
 import { CAR_CATALOG, CarId, FrontWeaponId, PAINT_OPTIONS, PaintId } from '../game/types';
 
@@ -26,6 +26,7 @@ const ROOF_Y_BY_CAR: Partial<Record<CarId, number>> = {
   battle_trak: 1.72,
   air_blade: 1.08,
   havoc_titan: 1.88,
+  omega_archon: 1.9,
 };
 
 function buildRoofWeaponPreview(weaponId: FrontWeaponId): THREE.Group {
@@ -352,10 +353,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       }
       rig.primaryMat.needsUpdate = true;
 
-      if (weaponIdRef.current && !spec.id.startsWith('spec_')) {
+      if (weaponIdRef.current && !spec.id.startsWith('spec_') && !isCustomGlbCar(spec.id)) {
         const wGroup = buildRoofWeaponPreview(weaponIdRef.current);
         wGroup.position.set(0, ROOF_Y_BY_CAR[spec.id] ?? 1.45, 0.15);
-        wGroup.userData.preserveOnGlbSwap = true;
         rig.bodyGroup.add(wGroup);
         weaponMount = wGroup;
       }
