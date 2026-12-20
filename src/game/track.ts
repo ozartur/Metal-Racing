@@ -47,6 +47,13 @@ import { CollapsingSegmentSpec } from './collapsingTrack';
 import { ProceduralTextures } from './textures';
 import { PlanetConfig, PlanetId } from './types';
 
+export const MAJOR_COLLAPSE_IDS = new Set<string>([
+  'boss_rc_overpass',
+  'luna_boss_rc2',
+  'mars_boss_rc2',
+  'kronos_omega_sovereign_rc2',
+]);
+
 export interface TrackSample {
   t: number;
   x: number;
@@ -3157,6 +3164,12 @@ function getRouteChangerDefs(planetId: PlanetId): Array<{
       { id: 'luna_rc_overpass', kind: 'overpass', tEntry: 0.7, tExit: 0.79, side: -1 },
     ];
   }
+  if (planetId === 'luna_citadel_boss') {
+    return [
+      { id: 'luna_boss_rc1', kind: 'hangar', tEntry: 0.29, tExit: 0.36, side: -1, outerOffset: 24, midOffset: 34 },
+      { id: 'luna_boss_rc2', kind: 'overpass', tEntry: 0.62, tExit: 0.7, side: 1, outerOffset: 24, midOffset: 34 },
+    ];
+  }
   // Ares IV — mathematically verified disjoint route changers with clean rock medians
   if (planetId === 'new_mojave') {
     return [
@@ -3603,6 +3616,7 @@ export class RaceTrack {
     redirectSide: -1 | 1;
   }> = [];
   public shortcutMinimapPaths: string[] = [];
+  private shortcutMeshGroups = new Map<string, THREE.Group>();
   public totalLength = 0;
 
   public minimapPath = '';
@@ -3882,11 +3896,20 @@ export class RaceTrack {
       });
   }
 
+  public revealShortcutMesh(id: string): void {
+    const grp = this.shortcutMeshGroups.get(id);
+    if (grp) grp.visible = true;
+  }
+
   public unlockRouteChangerBranch(id: string): ShortcutBranch | null {
     const sc = this.shortcuts.find((item) => item.id === id);
     if (!sc) return null;
+    const isMajorCollapse = MAJOR_COLLAPSE_IDS.has(id);
     if (sc.unlocked !== true) {
       sc.unlocked = true;
+      if (!isMajorCollapse) {
+        this.revealShortcutMesh(id);
+      }
       this.refreshShortcutMinimapPaths();
 
       // Register launch ramp physics inside breached hangar or collapsed overpass bypass
@@ -3903,9 +3926,9 @@ export class RaceTrack {
           mesh: new THREE.Group(),
         });
       }
-      // Prototype dynamic main-road collapse on final track (Stage 33 kronos_omega_sovereign):
-      // Crashing the Orbital Space Station blocks the normal road and forces driving through the fallen station deck!
-      if (id === 'kronos_omega_sovereign_rc2') {
+      // Permanent dynamic main-road collapse across all 4 boss planets (Terra skyscraper,
+      // Luna-IX orbital solar relay, Ares IV volcanic basalt cliff, Kronos-V orbital station):
+      if (isMajorCollapse) {
         if (!this.blockedMainSegments.some((b) => b.id === id)) {
           this.blockedMainSegments.push({
             id,
@@ -5742,6 +5765,11 @@ export class RaceTrack {
     for (let bIdx = 0; bIdx < this.shortcuts.length; bIdx++) {
       const sc = this.shortcuts[bIdx];
       const scN = sc.samples.length;
+      const isMajorCollapse = MAJOR_COLLAPSE_IDS.has(sc.id);
+      const scGroup = new THREE.Group();
+      scGroup.visible = !isMajorCollapse || sc.unlocked !== false;
+      this.shortcutMeshGroups.set(sc.id, scGroup);
+      this.group.add(scGroup);
       const roadVerts: number[] = [];
       const roadUvs: number[] = [];
       const roadIdx: number[] = [];
@@ -5815,7 +5843,7 @@ export class RaceTrack {
       gGeo.setIndex(railIdx);
       gGeo.computeVertexNormals();
       const gMesh = new THREE.Mesh(gGeo, scRailMat);
-      this.group.add(rMesh, cMesh, gMesh);
+      scGroup.add(rMesh, cMesh, gMesh);
 
       // Glowing Cyan Shortcut Entry Arch near entry mouth for static shortcuts (Route Changers own their portals)
       if (!sc.isRouteChanger) {
@@ -5836,7 +5864,7 @@ export class RaceTrack {
         const glowBar = new THREE.Mesh(new THREE.BoxGeometry(hw * 1.8, 0.34, 0.95), portalMat);
         glowBar.position.set(0, 6.2, 0);
         gate.add(beam, glowBar);
-        this.group.add(gate);
+        scGroup.add(gate);
         this.registerOccluder(gate, sGate.x, sGate.y, sGate.y + 6.8, sGate.z, hw + 2.5);
       }
 
@@ -5855,7 +5883,7 @@ export class RaceTrack {
       boostMesh.rotation.order = 'YXZ';
       boostMesh.rotation.set(-Math.PI / 2, Math.atan2(sBoost.tx, sBoost.tz) + Math.PI, 0);
       boostMesh.position.set(sBoost.x, sBoost.y + 0.14, sBoost.z);
-      this.group.add(boostMesh);
+      scGroup.add(boostMesh);
       this.boostPads.push({
         t: sBoost.t,
         x: sBoost.x,
@@ -5870,7 +5898,7 @@ export class RaceTrack {
       const pKind: TrackPickup['kind'] = bIdx === 0 ? 'nitro' : 'cash';
       const pMesh = buildPickupMesh(pKind);
       pMesh.position.set(sPick.x, sPick.y + 0.05, sPick.z);
-      this.group.add(pMesh);
+      scGroup.add(pMesh);
       this.pickups.push({
         kind: pKind,
         x: sPick.x,
@@ -5887,7 +5915,7 @@ export class RaceTrack {
       const bMesh = buildExplosiveBarrelCluster();
       bMesh.position.set(bx, sBar.y + 0.05, bz);
       bMesh.rotation.y = Math.atan2(sBar.tx, sBar.tz);
-      this.group.add(bMesh);
+      scGroup.add(bMesh);
       this.destructibles.push({ x: bx, y: sBar.y, z: bz, mesh: bMesh, respawnTimer: 0 });
     }
   }

@@ -469,6 +469,16 @@ export class RockRacingEngine {
   private strikePoints = 0;
   private chopperReadyNotified = false;
   private activeChopper: ActiveChopper | null = null;
+  private doomedChopper: {
+    rcId: string;
+    detonated: boolean;
+    attackerId: string;
+    hoverX: number;
+    hoverY: number;
+    hoverZ: number;
+    blastX: number;
+    blastZ: number;
+  } | null = null;
   private chopperCutsceneToggle = false;
   private hostileChopperTimer = 0;
   private hostileChopperSpawned = false;
@@ -961,8 +971,36 @@ export class RockRacingEngine {
           this.addStrikePoints(18);
         }
 
-        // Handle 50% helicopter takedown result!
-        if (info?.chopperResult === 'destroyed' && this.activeChopper) {
+        // Handle helicopter takedown result:
+        // On major boss collapses, keep the chopper visibly in frame and detonate it mid-cutscene!
+        let framedChopperPos: THREE.Vector3 | undefined;
+        if (info?.chopperResult === 'destroyed' && this.activeChopper && rc.isMajorCollapse) {
+          const ch = this.activeChopper;
+          const hoverX = rc.blastX + (ch.x - rc.blastX) * 0.25;
+          const hoverZ = rc.blastZ + (ch.z - rc.blastZ) * 0.25;
+          const hoverY = rc.blastY + 24;
+          const dx = hoverX - rc.blastX;
+          const dz = hoverZ - rc.blastZ;
+          const dLen = Math.hypot(dx, dz) || 1;
+          const finalHoverX = dLen < 12 ? rc.blastX + (dx / dLen) * 16 : hoverX;
+          const finalHoverZ = dLen < 12 ? rc.blastZ + (dz / dLen) * 16 : hoverZ;
+          this.doomedChopper = {
+            rcId: rc.id,
+            detonated: false,
+            attackerId,
+            hoverX: finalHoverX,
+            hoverY,
+            hoverZ: finalHoverZ,
+            blastX: rc.blastX,
+            blastZ: rc.blastZ,
+          };
+          framedChopperPos = new THREE.Vector3(finalHoverX, hoverY, finalHoverZ);
+          this.triggerCallout(
+            uk ? 'ВЕРТОЛІТ У ЗОНІ ОБВАЛУ!' : 'CHOPPER CAUGHT IN COLLAPSE!',
+            uk ? 'Конструкція затягує вертоліт у вибух!' : 'Falling structure dragging chopper down!',
+            'gold',
+          );
+        } else if (info?.chopperResult === 'destroyed' && this.activeChopper) {
           const cx = this.activeChopper.x;
           const cy = this.activeChopper.y;
           const cz = this.activeChopper.z;
@@ -986,6 +1024,24 @@ export class RockRacingEngine {
             uk ? 'Уламки пройшли поруч — шанс був 50%' : 'Debris narrowly missed (50% roll)',
             'cyan',
           );
+        } else if (rc.isBuildingCollapse) {
+          this.triggerCallout(
+            uk ? '13-ПОВЕРХІВКУ ЗНЕСЕНО!' : '13-STORY SKYSCRAPER TOPPLED!',
+            uk ? 'Основну трасу перекрито — їдь по впалому будинку!' : 'Main road sealed — drive across the fallen skyscraper!',
+            'gold',
+          );
+        } else if (rc.isLunarCollapse) {
+          this.triggerCallout(
+            uk ? 'ОРБІТАЛЬНУ ВЕЖУ ЗНЕСЕНО!' : 'ORBITAL RELAY TOPPLED!',
+            uk ? 'Трасу перекрито — їдь по сонячному мосту!' : 'Main road sealed — cross the fallen solar relay!',
+            'gold',
+          );
+        } else if (rc.isMarsCollapse) {
+          this.triggerCallout(
+            uk ? 'ВУЛКАНІЧНУ СКЕЛЮ ОБВАЛЕНО!' : 'VOLCANIC CLIFF COLLAPSED!',
+            uk ? 'Трасу засипано — об’їжджай по базальтовому мосту!' : 'Main road buried — drive across the magma cliff bridge!',
+            'gold',
+          );
         } else if (rc.isStationCollapse) {
           this.triggerCallout(
             uk ? 'ОРБІТАЛЬНА СТАНЦІЯ ВПАЛА!' : 'ORBITAL STATION COLLAPSED!',
@@ -1002,14 +1058,111 @@ export class RockRacingEngine {
           this.finishCamTimer <= 0 &&
           !this.cinematic.isActive
         ) {
+          const isMajor = Boolean(rc.isMajorCollapse);
+          const collapseCaption = framedChopperPos
+            ? uk
+              ? 'ОБВАЛ ЗНИЩУЄ ВЕРТОЛІТ І ВІДКРИВАЄ НОВИЙ ШЛЯХ!'
+              : 'COLLAPSE TAKES DOWN THE CHOPPER & OPENS A SHORTCUT!'
+            : rc.isBuildingCollapse
+            ? uk
+              ? 'ХМАРОЧОС ПАДАЄ НА ТРАСУ — ВІДКРИТО НОВИЙ ШЛЯХ!'
+              : 'SKYSCRAPER COLLAPSING — NEW SHORTCUT FORMED!'
+            : rc.isLunarCollapse
+            ? uk
+              ? 'СОНЯЧНА ВЕЖА ПАДАЄ — НОВИЙ МІСТ НА ТРАСІ!'
+              : 'SOLAR RELAY TOPPLING — NEW BRIDGE FORMED!'
+            : rc.isMarsCollapse
+            ? uk
+              ? 'БАЗАЛЬТОВА СКЕЛЯ ОБВАЛЮЄТЬСЯ — НОВИЙ ПРОЇЗД!'
+              : 'BASALT CLIFF COLLAPSING — NEW DETOUR FORMED!'
+            : rc.isStationCollapse
+            ? uk
+              ? 'СТАНЦІЯ ПЕРЕКРИЛА ТРАСУ — ОБ’ЇЗД ЧЕРЕЗ ВІДСІК!'
+              : 'STATION BLOCKED ROAD — DETOUR THROUGH HULL!'
+            : tHud.routeChangerCaption;
+
+          const structureHeight = rc.isBuildingCollapse
+            ? 82
+            : rc.isLunarCollapse
+            ? 76
+            : rc.isMarsCollapse
+            ? 78
+            : 42;
+
           this.cinematic.playRouteChangerBlast(
             new THREE.Vector3(rc.blastX, rc.blastY, rc.blastZ),
             new THREE.Vector3(rc.approachTx, 0, rc.approachTz),
-            rc.isStationCollapse
-              ? uk
-                ? 'СТАНЦІЯ ПЕРЕКРИЛА ТРАСУ — ОБ’ЇЗД ЧЕРЕЗ ВІДСІК!'
-                : 'STATION BLOCKED ROAD — DETOUR THROUGH HULL!'
-              : tHud.routeChangerCaption,
+            collapseCaption,
+            () => {
+              // Safety net: ensure doomed chopper always detonates even if camera skipped mid-fall
+              if (this.doomedChopper && !this.doomedChopper.detonated && this.activeChopper) {
+                const cx = this.activeChopper.x;
+                const cy = this.activeChopper.y;
+                const cz = this.activeChopper.z;
+                const aid = this.doomedChopper.attackerId;
+                this.doomedChopper.detonated = true;
+                this.spawnExplosion(cx, cy, cz, 78, 2.8, 'car');
+                this.spawnSparks(cx, cy, cz, 0, 0, 48, 2.0);
+                soundEngine.playDemolitionBlast();
+                this.clearActiveChopper();
+                if (aid === 'player') {
+                  this.cash += 650;
+                  this.raceEarnings += 650;
+                  this.addStrikePoints(45);
+                }
+              }
+            },
+            isMajor
+              ? {
+                  isMajorCollapse: true,
+                  side: rc.side,
+                  structureHeight,
+                  chopperPos: framedChopperPos,
+                }
+              : undefined,
+          );
+        }
+      },
+      onCollapseStage: (rc, stage, x, y, z) => {
+        if (stage === 'blast') {
+          soundEngine.playDemolitionBlast();
+          this.spawnExplosion(x, y, z, 52, 2.2, 'car');
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.85);
+        } else {
+          soundEngine.playDemolitionBlast();
+          this.spawnExplosion(x, y, z, 72, 2.75, 'car');
+          this.spawnSparks(x, y, z, 0, 0, 42, 1.8);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 1.0);
+        }
+
+        // Detonate doomed helicopter right inside the collapse cutscene on the second blast (or impact)!
+        if (
+          this.doomedChopper &&
+          this.doomedChopper.rcId === rc.id &&
+          !this.doomedChopper.detonated &&
+          this.activeChopper &&
+          (stage === 'impact' || (stage === 'blast' && (rc.collapseStageMask ?? 0) >= 2))
+        ) {
+          const cx = this.activeChopper.x;
+          const cy = this.activeChopper.y;
+          const cz = this.activeChopper.z;
+          const aid = this.doomedChopper.attackerId;
+          const uk = this.saveState.language === 'uk';
+          this.doomedChopper.detonated = true;
+          soundEngine.playDemolitionBlast();
+          this.spawnExplosion(cx, cy, cz, 78, 2.8, 'car');
+          this.spawnSparks(cx, cy, cz, 0, 0, 48, 2.0);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 1.0);
+          this.clearActiveChopper();
+          if (aid === 'player') {
+            this.cash += 650;
+            this.raceEarnings += 650;
+            this.addStrikePoints(45);
+          }
+          this.triggerCallout(
+            uk ? 'ВЕРТОЛІТ ЗБИТО ОБВАЛОМ! +$650' : 'CHOPPER CRUSHED BY COLLAPSE! +$650',
+            uk ? 'Пряме влучання обвалом у кат-сцені!' : 'Direct mid-air collapse takedown!',
+            'gold',
           );
         }
       },
@@ -1063,6 +1216,7 @@ export class RockRacingEngine {
   }
 
   private clearActiveChopper(): void {
+    this.doomedChopper = null;
     if (this.activeChopper) {
       this.scene.remove(this.activeChopper.rig.root);
       disposeObject3D(this.activeChopper.rig.root);
@@ -2065,7 +2219,7 @@ export class RockRacingEngine {
     this.updateProjectiles(simDt);
     this.updateTraps(simDt);
     this.clusterBombs.update(simDt, this.racers);
-    this.routeChangers?.update(simDt, this.elapsed, this.racers, this.getRouteChangerCallbacks());
+    this.routeChangers?.update(simDt, this.elapsed, this.racers, this.getRouteChangerCallbacks(), dt);
 
     const player = this.racers[0];
     const hasOngoingThreat =
@@ -2369,7 +2523,20 @@ export class RockRacingEngine {
       r.repulseTimer = 0;
     }
 
-    if (r.isPlayer && !r.finished && !isAlliedChopperAutopilot) {
+    const isMajorCollapseHold = r.isPlayer && !r.finished && this.cinematic.isActive && this.cinematic.isMajorCollapse;
+    if (isMajorCollapseHold) {
+      accelIn = 0;
+      steerIn = 0;
+      driftHeld = false;
+      boostHeld = false;
+      r.spinTimer = 0;
+      r.repulseTimer = 0;
+      const brakeDamp = Math.pow(0.06, dt);
+      r.vx *= brakeDamp;
+      r.vz *= brakeDamp;
+    }
+
+    if (r.isPlayer && !r.finished && !isAlliedChopperAutopilot && !isMajorCollapseHold) {
       accelIn =
         (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
         (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0) || this.virtualThrottle;
@@ -3150,11 +3317,39 @@ export class RockRacingEngine {
         if (r.isPlayer) {
           this.spawnSparks(r.x, r.y + 0.6, r.z, -proj.sample.tx * 8, -proj.sample.tz * 8, 8, 0.85);
           const uk = this.saveState.language === 'uk';
-          this.triggerCallout(
-            uk ? 'ПРОХІД ПЕРЕКРИТО СТАНЦІЄЮ!' : 'ROAD BLOCKED BY STATION!',
-            uk ? 'Тримайся об’їзду через відсік станції!' : 'Take the station hull detour!',
-            'red',
-          );
+          const blockTitle =
+            blocked.id === 'boss_rc_overpass'
+              ? uk
+                ? 'ДОРОГУ ЗАВАЛЕНО БУДИНКОМ!'
+                : 'ROAD BLOCKED BY SKYSCRAPER!'
+              : blocked.id === 'luna_boss_rc2'
+              ? uk
+                ? 'ТРАСУ ПЕРЕКРИТО ВЕЖЕЮ!'
+                : 'ROAD BLOCKED BY SOLAR RELAY!'
+              : blocked.id === 'mars_boss_rc2'
+              ? uk
+                ? 'ТРАСУ ЗАСИПАНО СКЕЛЕЮ!'
+                : 'ROAD BURIED BY BASALT CLIFF!'
+              : uk
+              ? 'ПРОХІД ПЕРЕКРИТО СТАНЦІЄЮ!'
+              : 'ROAD BLOCKED BY STATION!';
+          const blockSub =
+            blocked.id === 'boss_rc_overpass'
+              ? uk
+                ? 'Повертай на міст із впалого хмарочоса!'
+                : 'Turn onto the fallen skyscraper bridge!'
+              : blocked.id === 'luna_boss_rc2'
+              ? uk
+                ? 'Тримайся об’їзду по сонячному мосту!'
+                : 'Take the fallen solar relay bridge!'
+              : blocked.id === 'mars_boss_rc2'
+              ? uk
+                ? 'Звертай на базальтовий міст над лавою!'
+                : 'Take the basalt magma cliff bridge!'
+              : uk
+              ? 'Тримайся об’їзду через відсік станції!'
+              : 'Take the station hull detour!';
+          this.triggerCallout(blockTitle, blockSub, 'red');
         }
       }
     }
@@ -4131,6 +4326,8 @@ export class RockRacingEngine {
         }
       }
 
+      const prevPx = p.x;
+      const prevPz = p.z;
       p.x += p.vx * dt;
       p.z += p.vz * dt;
       const proj = this.track.projectDrivingSurface(p.x, p.z);
@@ -4189,8 +4386,16 @@ export class RockRacingEngine {
       let hit = false;
       for (const r of this.racers) {
         if (r.id === p.ownerId || r.respawnTimer > 0 || r.shieldTimer > 0) continue;
-        const hitRadius = p.aerial ? 3.3 : 2.8;
-        if (Math.hypot(r.x - p.x, r.z - p.z) < hitRadius && Math.abs(r.y + 0.9 - p.y) < 3.0) {
+        const hitRadius = p.aerial ? 3.6 : 3.2;
+        const segDx = p.x - prevPx;
+        const segDz = p.z - prevPz;
+        const segLenSq = segDx * segDx + segDz * segDz;
+        let u = segLenSq > 0.0001 ? ((r.x - prevPx) * segDx + (r.z - prevPz) * segDz) / segLenSq : 1;
+        if (u < 0) u = 0;
+        else if (u > 1) u = 1;
+        const cx = prevPx + segDx * u;
+        const cz = prevPz + segDz * u;
+        if (Math.hypot(r.x - cx, r.z - cz) < hitRadius && Math.abs(r.y + 0.9 - p.y) < 3.8) {
           hit = true;
           this.applyDamage(
             r,
@@ -4631,7 +4836,7 @@ export class RockRacingEngine {
 
   private isAlliedAutopilotActive(): boolean {
     if (!this.cinematic.isActive) return false;
-    if (this.cinematic.mode === 'route_changer') return true;
+    if (this.cinematic.mode === 'route_changer') return !this.cinematic.isMajorCollapse;
     return (
       !!this.activeChopper?.friendly &&
       (this.cinematic.mode === 'threat_intro' ||
@@ -4801,6 +5006,24 @@ export class RockRacingEngine {
     if (ch.muzzleTimer > 0) {
       ch.muzzleTimer -= dt;
       if (ch.muzzleTimer <= 0) ch.rig.muzzleFlash.visible = false;
+    }
+
+    // Hold doomed chopper dramatically beside the collapsing landmark so it explodes visibly in the cutscene!
+    if (this.doomedChopper) {
+      const dc = this.doomedChopper;
+      const realHoldDt = this.cinematic.isActive ? dt / Math.max(0.15, this.cinematic.timeScale) : dt;
+      const holdK = 1 - Math.exp(-5.0 * realHoldDt);
+      ch.x = THREE.MathUtils.lerp(ch.x, dc.hoverX, holdK);
+      ch.y = THREE.MathUtils.lerp(ch.y, dc.hoverY + Math.sin(this.elapsed * 9) * 1.1, holdK);
+      ch.z = THREE.MathUtils.lerp(ch.z, dc.hoverZ, holdK);
+      ch.yaw = Math.atan2(dc.blastX - ch.x, dc.blastZ - ch.z);
+      ch.rig.bodyGroup.rotation.x = 0.22 + Math.sin(this.elapsed * 14) * 0.12;
+      ch.rig.bodyGroup.rotation.z = Math.cos(this.elapsed * 17) * 0.34;
+      ch.rig.laserBeam.visible = false;
+      ch.rig.root.position.set(ch.x, ch.y, ch.z);
+      ch.rig.root.rotation.y = ch.yaw;
+      soundEngine.updateChopperAudio(true, 32, ch.rig.isHelicopter !== false, true);
+      return;
     }
 
     const target = this.racers.find((r) => r.id === ch.targetId);

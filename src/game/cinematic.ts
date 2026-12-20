@@ -44,6 +44,12 @@ export class CinematicDirector {
   private wreckPos = new THREE.Vector3();
   private wreckOrbitStart = 0;
   private artilleryRoadDir = new THREE.Vector3(0, 0, 1);
+  public isMajorCollapse = false;
+  private majorCollapseStartCam = new THREE.Vector3();
+  private majorCollapseSide: -1 | 1 = 1;
+  private majorCollapseHeight = 28;
+  private majorCollapseChopperPos = new THREE.Vector3();
+  private majorCollapseHasChopper = false;
   private victoryCaptions: [string, string, string] = ['', '', ''];
   private victoryCutIdx = -1;
   private onComplete: (() => void) | null = null;
@@ -261,6 +267,12 @@ export class CinematicDirector {
     approachDir: THREE.Vector3,
     caption: string,
     onComplete?: (() => void) | null,
+    options?: {
+      isMajorCollapse?: boolean;
+      side?: -1 | 1;
+      structureHeight?: number;
+      chopperPos?: THREE.Vector3;
+    },
   ): void {
     this.isActive = true;
     this.showLetterbox = true;
@@ -274,11 +286,20 @@ export class CinematicDirector {
       this.artilleryRoadDir.set(0, 0, 1);
     }
     this.artilleryRoadDir.normalize();
+    this.isMajorCollapse = Boolean(options?.isMajorCollapse);
+    this.majorCollapseSide = options?.side ?? 1;
+    this.majorCollapseHeight = options?.structureHeight ?? 28;
+    this.majorCollapseHasChopper = Boolean(options?.chopperPos);
+    if (options?.chopperPos) {
+      this.majorCollapseChopperPos.copy(options.chopperPos);
+    }
+    this.majorCollapseStartCam.copy(this.camera.position);
     this.caption = caption;
     this.tone = 'amber';
-    this.timer = 1.5;
-    this.duration = 1.5;
-    this.timeScale = 0.36;
+    const dur = this.isMajorCollapse ? (this.majorCollapseHasChopper ? 4.55 : 4.05) : 1.5;
+    this.timer = dur;
+    this.duration = dur;
+    this.timeScale = this.isMajorCollapse ? 0.25 : 0.36;
     this.onComplete = onComplete ?? null;
     this.onStateChange?.();
   }
@@ -290,6 +311,8 @@ export class CinematicDirector {
     this.mode = null;
     this.caption = '';
     this.timeScale = 1.0;
+    this.isMajorCollapse = false;
+    this.majorCollapseHasChopper = false;
     this.threatObject = null;
     this.getThreatAimTarget = null;
     this.victoryCutIdx = -1;
@@ -476,24 +499,114 @@ export class CinematicDirector {
     } else if (this.mode === 'route_changer') {
       _sideVec.set(-this.artilleryRoadDir.z, 0, this.artilleryRoadDir.x).normalize();
       const player = this.getPlayer();
-      const camSide = player
-        ? Math.sign((player.x - this.wreckPos.x) * _sideVec.x + (player.z - this.wreckPos.z) * _sideVec.z) || 1
-        : 1;
-      const sweep = (progress - 0.5) * 6.5;
-      _desiredCam
-        .copy(this.wreckPos)
-        .addScaledVector(this.artilleryRoadDir, -19.5 + progress * 3.5)
-        .addScaledVector(_sideVec, camSide * (11.5 + sweep))
-        .add(new THREE.Vector3(0, 7.2 + progress * 2.2, 0));
-      const floorY = this.getTerrainHeight(_desiredCam.x, _desiredCam.z);
-      if (_desiredCam.y < floorY + 2.8) _desiredCam.y = floorY + 2.8;
+      if (this.isMajorCollapse && player) {
+        // 3-beat forward-zoom collapse cutscene:
+        // Beat 1 (0 -> 0.22): Camera shoots forward from the player toward the towering building/station
+        // Beat 2 (0.22 -> 0.74): Wide dramatic establishing shot watching the collapse, blockade & new road appear
+        // Beat 3 (0.74 -> 1.00): Camera glides cleanly back behind the player pointing onto the new shortcut!
+        const sideSign = -this.majorCollapseSide; // stand on open outer angle framing the fallen side clearly
+        const backDist = this.majorCollapseHasChopper ? 66 : 58;
+        const heroCamX = this.wreckPos.x - this.artilleryRoadDir.x * backDist + _sideVec.x * sideSign * (this.majorCollapseHasChopper ? 34 : 30);
+        const heroCamZ = this.wreckPos.z - this.artilleryRoadDir.z * backDist + _sideVec.z * sideSign * (this.majorCollapseHasChopper ? 34 : 30);
+        const heroFloorY = this.getTerrainHeight(heroCamX, heroCamZ);
+        const heroCamY = Math.max(heroFloorY + 8, this.wreckPos.y + (this.majorCollapseHasChopper ? 22 : 18));
 
-      _desiredLook.set(this.wreckPos.x, this.wreckPos.y + 3.2, this.wreckPos.z);
-      const damp = 1 - Math.exp(-9.5 * rawDt);
-      this.camera.position.lerp(_desiredCam, damp);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 44, 7, rawDt);
-      this.camera.updateProjectionMatrix();
-      this.camera.lookAt(_desiredLook);
+        const returnCamX = player.x - Math.sin(player.heading) * 10.5;
+        const returnCamZ = player.z - Math.cos(player.heading) * 10.5;
+        const returnFloorY = this.getTerrainHeight(returnCamX, returnCamZ);
+        const returnCamY = Math.max(returnFloorY + 2.8, player.y + 4.4);
+
+        const lookTallY = this.wreckPos.y + this.majorCollapseHeight * 0.28;
+        const lookImpactY = this.wreckPos.y + 3.5;
+
+        if (progress < 0.22) {
+          const u = progress / 0.22;
+          const s = u * u * (3 - 2 * u);
+          _desiredCam.set(
+            THREE.MathUtils.lerp(this.majorCollapseStartCam.x, heroCamX, s),
+            THREE.MathUtils.lerp(this.majorCollapseStartCam.y, heroCamY, s),
+            THREE.MathUtils.lerp(this.majorCollapseStartCam.z, heroCamZ, s),
+          );
+          const targetLookX = this.majorCollapseHasChopper
+            ? THREE.MathUtils.lerp(this.wreckPos.x, this.majorCollapseChopperPos.x, 0.35 * s)
+            : this.wreckPos.x;
+          const targetLookY = this.majorCollapseHasChopper
+            ? THREE.MathUtils.lerp(this.wreckPos.y + 8, Math.max(lookTallY, (lookTallY + this.majorCollapseChopperPos.y) * 0.5), s)
+            : THREE.MathUtils.lerp(this.wreckPos.y + 8, lookTallY, s);
+          const targetLookZ = this.majorCollapseHasChopper
+            ? THREE.MathUtils.lerp(this.wreckPos.z, this.majorCollapseChopperPos.z, 0.35 * s)
+            : this.wreckPos.z;
+          _desiredLook.set(targetLookX, targetLookY, targetLookZ);
+          this.camera.position.copy(_desiredCam);
+          this.camera.fov = THREE.MathUtils.lerp(56, this.majorCollapseHasChopper ? 52 : 48, s);
+        } else if (progress < 0.74) {
+          const u = (progress - 0.22) / 0.52;
+          const drift = Math.sin(u * Math.PI) * 8.5;
+          const shake = u >= 0.45 && u <= 0.64 ? (1 - Math.abs(u - 0.52) / 0.12) * 1.4 : 0;
+          const chopperBlastShake =
+            this.majorCollapseHasChopper && u >= 0.02 && u <= 0.28
+              ? (1 - Math.abs(u - 0.12) / 0.16) * 1.65
+              : 0;
+          const totalShake = Math.max(shake, chopperBlastShake);
+          _desiredCam.set(
+            heroCamX + this.artilleryRoadDir.x * (u * 14) + _sideVec.x * sideSign * drift + (Math.random() - 0.5) * totalShake,
+            heroCamY + Math.sin(u * Math.PI) * 4.5 + (Math.random() - 0.5) * totalShake,
+            heroCamZ + this.artilleryRoadDir.z * (u * 14) + _sideVec.z * sideSign * drift + (Math.random() - 0.5) * totalShake,
+          );
+          // Pan gently down with the collapsing skyscraper/tower/cliff/station — biasing up toward the exploding chopper during the mid-fall blast beat!
+          let lookX = this.wreckPos.x + this.artilleryRoadDir.x * (u * 14);
+          let lookY = THREE.MathUtils.lerp(lookTallY, lookImpactY, THREE.MathUtils.clamp(u * 1.35, 0, 1));
+          let lookZ = this.wreckPos.z + this.artilleryRoadDir.z * (u * 14);
+          if (this.majorCollapseHasChopper && u <= 0.65) {
+            const w = Math.sin(Math.min(1, u / 0.65) * Math.PI);
+            const chopBias = 0.42 * w;
+            lookX = THREE.MathUtils.lerp(lookX, this.majorCollapseChopperPos.x, chopBias);
+            lookY = THREE.MathUtils.lerp(lookY, this.majorCollapseChopperPos.y, chopBias);
+            lookZ = THREE.MathUtils.lerp(lookZ, this.majorCollapseChopperPos.z, chopBias);
+          }
+          _desiredLook.set(lookX, lookY, lookZ);
+          const damp = 1 - Math.exp(-8.5 * rawDt);
+          this.camera.position.lerp(_desiredCam, damp);
+          this.camera.fov = THREE.MathUtils.damp(this.camera.fov, this.majorCollapseHasChopper ? 54 : 50, 6, rawDt);
+        } else {
+          const u = (progress - 0.74) / 0.26;
+          const s = u * u * (3 - 2 * u);
+          _desiredCam.set(
+            THREE.MathUtils.lerp(heroCamX + this.artilleryRoadDir.x * 14, returnCamX, s),
+            THREE.MathUtils.lerp(heroCamY, returnCamY, s),
+            THREE.MathUtils.lerp(heroCamZ + this.artilleryRoadDir.z * 14, returnCamZ, s),
+          );
+          _desiredLook.set(
+            THREE.MathUtils.lerp(this.wreckPos.x + this.artilleryRoadDir.x * 14, player.x + Math.sin(player.heading) * 28, s),
+            THREE.MathUtils.lerp(lookImpactY, player.y + 1.8, s),
+            THREE.MathUtils.lerp(this.wreckPos.z + this.artilleryRoadDir.z * 14, player.z + Math.cos(player.heading) * 28, s),
+          );
+          const damp = 1 - Math.exp(-10.5 * rawDt);
+          this.camera.position.lerp(_desiredCam, damp);
+          this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 58, 7, rawDt);
+        }
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(_desiredLook);
+      } else {
+        const camSide = player
+          ? Math.sign((player.x - this.wreckPos.x) * _sideVec.x + (player.z - this.wreckPos.z) * _sideVec.z) || 1
+          : 1;
+        const sweep = (progress - 0.5) * 6.5;
+        _desiredCam
+          .copy(this.wreckPos)
+          .addScaledVector(this.artilleryRoadDir, -19.5 + progress * 3.5)
+          .addScaledVector(_sideVec, camSide * (11.5 + sweep))
+          .add(new THREE.Vector3(0, 7.2 + progress * 2.2, 0));
+        const floorY = this.getTerrainHeight(_desiredCam.x, _desiredCam.z);
+        if (_desiredCam.y < floorY + 2.8) _desiredCam.y = floorY + 2.8;
+
+        _desiredLook.set(this.wreckPos.x, this.wreckPos.y + 3.2, this.wreckPos.z);
+        const damp = 1 - Math.exp(-9.5 * rawDt);
+        this.camera.position.lerp(_desiredCam, damp);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 44, 7, rawDt);
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(_desiredLook);
+      }
     } else if (this.mode === 'victory') {
       const player = this.getPlayer();
       if (player) {
@@ -580,6 +693,8 @@ export class CinematicDirector {
       this.mode = null;
       this.caption = '';
       this.timeScale = 1.0;
+      this.isMajorCollapse = false;
+      this.majorCollapseHasChopper = false;
       this.threatObject = null;
       this.getThreatAimTarget = null;
       this.victoryCutIdx = -1;

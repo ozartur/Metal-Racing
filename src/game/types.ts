@@ -3691,7 +3691,7 @@ export interface HudSnapshot {
   routeChangerPrompt?: {
     kind: 'hangar' | 'overpass';
     dist: number;
-    targetKind?: 'vehicle' | 'chopper' | 'station';
+    targetKind?: 'vehicle' | 'chopper' | 'station' | 'building' | 'lunar_tower' | 'mars_cliff';
   } | null;
   cinematic: {
     active: boolean;

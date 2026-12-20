@@ -3669,7 +3669,7 @@ export function buildShoulderProp(
 
 const sharedBuildingMatCache = new Map<string, THREE.Material[]>();
 
-function attachGlbToRig(
+export function attachGlbToRig(
   root: THREE.Object3D,
   targetGroup: THREE.Group,
   glbUrl: string,
