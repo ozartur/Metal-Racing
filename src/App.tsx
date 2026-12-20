@@ -10,6 +10,7 @@ import { PilotSettingsModal } from './components/PilotSettingsModal';
 import { PostRaceCascade } from './components/PostRaceCascade';
 import { RaceBriefingScreen } from './components/RaceBriefingScreen';
 import { LOADING_SPLASH_IMAGES, RaceLoadingScreen } from './components/RaceLoadingScreen';
+import { TitleIntroOverlay } from './components/TitleIntroOverlay';
 import { TitleScreen } from './components/TitleScreen';
 import { soundEngine } from './game/audio';
 import { RockRacingEngine } from './game/engine';
@@ -667,6 +668,14 @@ export default function App() {
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
         return;
       }
+      if (activeScreen === 'title' && hud.titleIntro?.active) {
+        if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
+          e.preventDefault();
+          soundEngine.unlock();
+          engineRef.current?.skipTitleIntro();
+          return;
+        }
+      }
       if (e.code === 'Enter') {
         if (activeScreen === 'title') {
           e.preventDefault();
@@ -692,7 +701,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeScreen, handleGoBack, handleStartRace, loadingRace, navigateTo]);
+  }, [activeScreen, handleGoBack, handleStartRace, hud.titleIntro?.active, loadingRace, navigateTo]);
 
   const handlePause = () => {
     engineRef.current?.setPhase('paused');
@@ -1085,8 +1094,20 @@ export default function App() {
     <main className="relative w-screen h-screen overflow-hidden bg-slate-950">
       <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
 
+      {/* OPENING NFS-STYLE 3D INTRO TEASER */}
+      {activeScreen === 'title' && hud.phase === 'title' && hud.titleIntro?.active && (
+        <TitleIntroOverlay
+          intro={hud.titleIntro}
+          language={saveState.language}
+          onSkip={() => {
+            soundEngine.unlock();
+            engineRef.current?.skipTitleIntro();
+          }}
+        />
+      )}
+
       {/* LEVEL 1: TITLE SCREEN / ATTRACT MODE */}
-      {activeScreen === 'title' && hud.phase === 'title' && (
+      {activeScreen === 'title' && hud.phase === 'title' && !hud.titleIntro?.active && (
         <TitleScreen
           saveState={saveState}
           muted={muted}

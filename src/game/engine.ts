@@ -29,6 +29,8 @@ import { ThreatAttackMode, ThreatDirector } from './threatDirector';
 import { RouteChangerCallbacks, RouteChangerSystem } from './routeChanger';
 import { TrafficEventsDirector } from './trafficEvents';
 import { createProceduralTextures, ProceduralTextures } from './textures';
+import { isDesktopShowcaseViewport, TitleHeroShowcase } from './titleShowcase';
+import { TitleIntroSnapshot, TitleIntroTeaser } from './titleIntroTeaser';
 import { OccluderProp, RaceTrack } from './track';
 import {
   AnnouncerCallout,
@@ -485,6 +487,16 @@ export class RockRacingEngine {
   private impactCutsceneCooldown = 0;
   private lastExplosiveHitAt = -10;
   private routeChangers: RouteChangerSystem | null = null;
+  private titleShowcase: TitleHeroShowcase | null = null;
+  private titleIntro: TitleIntroTeaser | null = null;
+  private titleIntroSnap: TitleIntroSnapshot = {
+    active: false,
+    sceneIndex: 0,
+    progress: 0,
+    blackAlpha: 1,
+    titleText: '',
+    subtitleText: '',
+  };
   private callout: AnnouncerCallout | null = null;
   private calloutTimer = 0;
   private calloutId = 1;
@@ -743,6 +755,30 @@ export class RockRacingEngine {
 
     this.loadPlanetScene(this.planet);
 
+    this.titleIntro = new TitleIntroTeaser(
+      this.scene.environment,
+      this.textures,
+      this.isSoftwareGl,
+      w / h,
+    );
+    this.titleIntroSnap = {
+      active: true,
+      sceneIndex: 0,
+      progress: 0,
+      blackAlpha: 1,
+      titleText: this.saveState.language === 'uk' ? 'TERRA PRIME · 02:40' : 'TERRA PRIME · 02:40',
+      subtitleText: this.saveState.language === 'uk' ? 'Сектор Apex Citadel' : 'Apex Citadel Sector',
+    };
+
+    if (isDesktopShowcaseViewport()) {
+      this.titleShowcase = new TitleHeroShowcase(
+        this.scene.environment,
+        this.textures,
+        this.isSoftwareGl,
+        w / h,
+      );
+    }
+
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -764,6 +800,19 @@ export class RockRacingEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.titleIntro?.resize(w / h);
+    if (isDesktopShowcaseViewport()) {
+      if (!this.titleShowcase) {
+        this.titleShowcase = new TitleHeroShowcase(
+          this.scene.environment,
+          this.textures,
+          this.isSoftwareGl,
+          w / h,
+        );
+      } else {
+        this.titleShowcase.resize(w / h);
+      }
+    }
   };
 
   private handleBlur = (): void => {
@@ -1725,7 +1774,7 @@ export class RockRacingEngine {
   public syncSaveState(save: SaveState): void {
     const selectedChanged = save.selectedPlanet !== this.saveState.selectedPlanet;
     const planetChanged =
-      selectedChanged || (this.phase !== 'title' && save.selectedPlanet !== this.planet.id);
+      this.phase !== 'title' && (selectedChanged || save.selectedPlanet !== this.planet.id);
     const carChanged = save.selectedCar !== this.saveState.selectedCar;
     this.saveState = save;
     this.cash = save.cash;
@@ -1878,13 +1927,31 @@ export class RockRacingEngine {
       this.clearActiveChopper();
       this.clearStage2Threats();
       this.resetAllOccluders();
-      if (prevPhase === 'playing' || prevPhase === 'raceFinish' || prevPhase === 'paused') {
-        const titleBackdrop = PLANETS.find((p) => p.id === 'terra_apex_boss');
-        if (titleBackdrop && this.planet.id !== titleBackdrop.id) {
-          this.loadPlanetScene(titleBackdrop);
-        }
+      const titleBackdrop = PLANETS.find((p) => p.id === 'terra_apex_boss');
+      if (titleBackdrop && this.planet.id !== titleBackdrop.id) {
+        this.loadPlanetScene(titleBackdrop);
+      }
+      if (prevPhase !== 'title') {
+        this.titleIntro?.skip();
+        this.titleIntroSnap = { ...this.titleIntroSnap, active: false, progress: 1, blackAlpha: 0 };
+        this.titleShowcase?.resetEntrance(true);
       }
     }
+    this.emitHud();
+  }
+
+  public skipTitleIntro(): void {
+    if (!this.titleIntro?.active) return;
+    this.titleIntro.skip();
+    this.titleIntroSnap = {
+      active: false,
+      sceneIndex: 4,
+      progress: 1,
+      blackAlpha: 0,
+      titleText: '',
+      subtitleText: '',
+    };
+    this.titleShowcase?.resetEntrance(true);
     this.emitHud();
   }
 
@@ -2071,7 +2138,26 @@ export class RockRacingEngine {
       const dt = Math.min(rawDt, 0.05);
 
       this.update(dt);
-      this.renderer.render(this.scene, this.camera);
+      const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
+      if (introActive && this.titleIntro) {
+        const renderedIntro = this.titleIntro.render(this.renderer);
+        if (!renderedIntro) {
+          this.renderer.render(this.scene, this.camera);
+        }
+      } else {
+        const showHeroTrio =
+          this.phase === 'title' && Boolean(this.titleShowcase) && isDesktopShowcaseViewport();
+        if (showHeroTrio && this.titleShowcase) {
+          this.renderer.autoClear = false;
+          this.renderer.clear();
+          this.renderer.render(this.scene, this.camera);
+          this.renderer.clearDepth();
+          this.renderer.render(this.titleShowcase.scene, this.titleShowcase.camera);
+          this.renderer.autoClear = true;
+        } else {
+          this.renderer.render(this.scene, this.camera);
+        }
+      }
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -2140,9 +2226,27 @@ export class RockRacingEngine {
 
     if (this.phase === 'title') {
       this.racers[0]?.rig.setCameraView('third');
-      const ang = this.elapsed * 0.11;
-      this.camera.position.set(Math.cos(ang) * 218, 114, Math.sin(ang) * 218);
-      this.camera.lookAt(0, 10, 0);
+      if (this.titleIntro?.active) {
+        this.titleIntroSnap = this.titleIntro.update(
+          dt,
+          this.camera,
+          this.saveState.language,
+          () => {
+            this.titleShowcase?.resetEntrance(true);
+            this.emitHud();
+          },
+        );
+        this.hudEmitAccum += dt;
+        if (this.hudEmitAccum >= 0.032) {
+          this.hudEmitAccum = 0;
+          this.emitHud();
+        }
+        return;
+      }
+      const ang = this.elapsed * 0.085;
+      this.camera.position.set(Math.cos(ang) * 196, 92, Math.sin(ang) * 196);
+      this.camera.lookAt(0, 18, 0);
+      this.titleShowcase?.update(dt, this.elapsed, true);
       return;
     }
 
@@ -7232,6 +7336,7 @@ export class RockRacingEngine {
         tone: this.cinematic.tone,
         autopilot: this.isAlliedAutopilotActive(),
       },
+      titleIntro: this.titleIntroSnap,
       standings: sorted.map((r, idx) => ({
         name: r.name,
         isPlayer: r.isPlayer,
@@ -7259,6 +7364,10 @@ export class RockRacingEngine {
     soundEngine.stopMusic();
     soundEngine.updateEngine(false, 0, false, false);
     this.clearTrackEntities();
+    this.titleShowcase?.dispose();
+    this.titleShowcase = null;
+    this.titleIntro?.dispose();
+    this.titleIntro = null;
     this.clusterBombs?.dispose();
     this.textures.dispose();
     this.particleGeo.dispose();

@@ -3710,5 +3710,13 @@ export interface HudSnapshot {
     tone: 'amber' | 'red' | 'cyan';
     autopilot?: boolean;
   };
+  titleIntro?: {
+    active: boolean;
+    sceneIndex: number;
+    progress: number;
+    blackAlpha: number;
+    titleText: string;
+    subtitleText: string;
+  };
   standings: StandingRow[];
 }

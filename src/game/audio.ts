@@ -958,6 +958,10 @@ class RockAudioEngine {
     return ir;
   }
 
+  public isUnlocked(): boolean {
+    return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
   public unlock(): void {
     if (this.initialized) {
       if (this.ctx && this.ctx.state === 'suspended') {
