@@ -2244,6 +2244,10 @@ function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
   return promise;
 }
 
+export function whenGlbAssetsReady(urls: string[]): Promise<void> {
+  return Promise.all(urls.map((u) => loadGlbSceneOnce(u).catch(() => null))).then(() => undefined);
+}
+
 function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture | null> {
   const cacheKey = urls.join('|');
   const existing = glbEmissiveCache.get(cacheKey);
@@ -3710,8 +3714,12 @@ export function attachGlbToRig(
         mesh.castShadow = !options.shareMaterials;
         mesh.receiveShadow = true;
 
+        if (options.shareMaterials) {
+          mesh.userData.sharedMaterial = true;
+        }
+
         if (cachedMats && cachedMats.length > 0) {
-          mesh.material = cachedMats.length === 1 ? cachedMats[0] : cachedMats;
+          mesh.material = Array.isArray(mesh.material) ? cachedMats : cachedMats[0];
           return;
         }
 

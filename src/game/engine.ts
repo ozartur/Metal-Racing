@@ -755,20 +755,33 @@ export class RockRacingEngine {
 
     this.loadPlanetScene(this.planet);
 
-    this.titleIntro = new TitleIntroTeaser(
-      this.scene.environment,
-      this.textures,
-      this.isSoftwareGl,
-      w / h,
-    );
-    this.titleIntroSnap = {
-      active: true,
-      sceneIndex: 0,
-      progress: 0,
-      blackAlpha: 1,
-      titleText: this.saveState.language === 'uk' ? 'TERRA PRIME · 02:40' : 'TERRA PRIME · 02:40',
-      subtitleText: this.saveState.language === 'uk' ? 'Сектор Apex Citadel' : 'Apex Citadel Sector',
-    };
+    try {
+      this.titleIntro = new TitleIntroTeaser(
+        this.scene.environment,
+        this.textures,
+        this.isSoftwareGl,
+        w / h,
+      );
+      this.titleIntroSnap = {
+        active: true,
+        sceneIndex: 0,
+        progress: 0,
+        blackAlpha: 0.45,
+        titleText: 'TERRA PRIME · 02:40',
+        subtitleText: this.saveState.language === 'uk' ? 'Сектор Apex Citadel' : 'Apex Citadel Sector',
+      };
+    } catch (err) {
+      console.error('[Metal Racing] Failed to initialize TitleIntroTeaser:', err);
+      this.titleIntro = null;
+      this.titleIntroSnap = {
+        active: false,
+        sceneIndex: 4,
+        progress: 1,
+        blackAlpha: 0,
+        titleText: '',
+        subtitleText: '',
+      };
+    }
 
     if (isDesktopShowcaseViewport()) {
       this.titleShowcase = new TitleHeroShowcase(
@@ -2149,11 +2162,14 @@ export class RockRacingEngine {
           this.phase === 'title' && Boolean(this.titleShowcase) && isDesktopShowcaseViewport();
         if (showHeroTrio && this.titleShowcase) {
           this.renderer.autoClear = false;
-          this.renderer.clear();
-          this.renderer.render(this.scene, this.camera);
-          this.renderer.clearDepth();
-          this.renderer.render(this.titleShowcase.scene, this.titleShowcase.camera);
-          this.renderer.autoClear = true;
+          try {
+            this.renderer.clear();
+            this.renderer.render(this.scene, this.camera);
+            this.renderer.clearDepth();
+            this.renderer.render(this.titleShowcase.scene, this.titleShowcase.camera);
+          } finally {
+            this.renderer.autoClear = true;
+          }
         } else {
           this.renderer.render(this.scene, this.camera);
         }
@@ -7375,9 +7391,11 @@ export class RockRacingEngine {
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const m = obj as THREE.Mesh;
-        m.geometry?.dispose();
-        if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-        else m.material?.dispose();
+        if (!m.userData.sharedGeometry) m.geometry?.dispose();
+        if (!m.userData.sharedMaterial) {
+          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+          else m.material?.dispose();
+        }
       }
     });
 

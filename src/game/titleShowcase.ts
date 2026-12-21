@@ -269,9 +269,11 @@ export class TitleHeroShowcase {
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const m = obj as THREE.Mesh;
-        m.geometry?.dispose();
-        if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-        else m.material?.dispose();
+        if (!m.userData.sharedGeometry) m.geometry?.dispose();
+        if (!m.userData.sharedMaterial) {
+          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+          else m.material?.dispose();
+        }
       }
     });
   }

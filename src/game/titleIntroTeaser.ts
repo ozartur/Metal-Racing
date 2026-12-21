@@ -7,6 +7,7 @@ import {
   ChopperRig,
   CombatCarRig,
   PursuitInterceptorRig,
+  whenGlbAssetsReady,
 } from './models';
 import { ProceduralTextures } from './textures';
 import { soundEngine } from './audio';
@@ -37,15 +38,27 @@ const OMEGA_PAINT: PaintOption = {
   price: 0,
 };
 
+const INTRO_GLB_URLS = [
+  '/3d/home_13_night/base_basic_pbr.glb',
+  '/3d/home_7_night/base_basic_pbr.glb',
+  '/3d/home_15_office/base_basic_pbr.glb',
+  '/3d/v8_interceptor/base_basic_pbr.glb',
+  '/3d/police_interceptor_spec/base_basic_pbr.glb',
+  '/3d/police_gunship_spec/base_basic_pbr.glb',
+  '/3d/gunship_spec/base_basic_pbr.glb',
+  '/3d/base_basic_pbr.glb',
+];
+
 // Scene durations (seconds) — total 18.8s NFS-style teaser short film
 const SCENE_DURATIONS = [
-  3.8, // 0: Night City Rising (live Terra Prime skyscrapers 3-plane crane reveal)
-  4.2, // 1: Street Pursuit (V8 Interceptor vs Police Interceptor down GLB canyon highway)
-  4.0, // 2: Aerial Lockdown (Police Gunship + distant Attack Gunship sweeping past towers)
-  3.8, // 3: Enter Omega-Archon (heroic low-angle reveal against towering skyline)
+  3.8, // 0: Night City Rising (live Terra Prime real GLB skyscrapers 3-plane crane reveal)
+  4.2, // 1: Street Pursuit (real GLB V8 Interceptor vs Police Interceptor down GLB canyon highway)
+  4.0, // 2: Aerial Lockdown (real GLB Police Gunship + Attack Gunship sweeping past GLB towers)
+  3.8, // 3: Enter Omega-Archon (heroic low-angle real GLB reveal against towering GLB skyline)
   3.0, // 4: Final Pullback into live Menu backdrop
 ];
 const TOTAL_DURATION = SCENE_DURATIONS.reduce((a, b) => a + b, 0);
+const MAX_ASSET_WAIT_SEC = 10.0;
 
 const SCENE_CAPTIONS: Record<Language, { title: string; sub: string }[]> = {
   uk: [
@@ -73,7 +86,7 @@ function spawnCityBuilding(
   height: number,
   maxWidth: number,
   yaw = 0,
-  emissive = 1.45,
+  emissive = 1.5,
 ): void {
   const holder = new THREE.Group();
   holder.position.set(x, y, z);
@@ -105,7 +118,7 @@ function spawnCityBuilding(
 function createRoadDashStrip(length: number): THREE.Group {
   const g = new THREE.Group();
   const roadMat = new THREE.MeshStandardMaterial({
-    color: 0x0f141e,
+    color: 0x111726,
     roughness: 0.42,
     metalness: 0.25,
   });
@@ -113,7 +126,7 @@ function createRoadDashStrip(length: number): THREE.Group {
   road.rotation.x = -Math.PI / 2;
   g.add(road);
 
-  const curbMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.3 });
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0x243248, roughness: 0.5, metalness: 0.3 });
   const leftCurb = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, length), curbMat);
   leftCurb.position.set(-11.8, 0.22, 0);
   const rightCurb = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, length), curbMat);
@@ -156,35 +169,67 @@ function createRoadDashStrip(length: number): THREE.Group {
   return g;
 }
 
-function addCleanNightLighting(scene: THREE.Scene): void {
-  scene.background = new THREE.Color(0x070a14);
-  scene.fog = new THREE.FogExp2(0x070a14, 0.0085);
+function createSoftOvalShadowTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 160;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(1, h / w);
+    const r = w * 0.48;
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    grad.addColorStop(0.0, 'rgba(0, 0, 0, 0.52)');
+    grad.addColorStop(0.45, 'rgba(0, 0, 0, 0.28)');
+    grad.addColorStop(0.78, 'rgba(0, 0, 0, 0.08)');
+    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
-  const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.92);
+function addCleanNightLighting(scene: THREE.Scene): void {
+  scene.background = new THREE.Color(0x0a1020);
+  scene.fog = new THREE.FogExp2(0x0a1020, 0.0062);
+
+  const hemi = new THREE.HemisphereLight(0xa8c8ff, 0x151e34, 1.15);
   scene.add(hemi);
 
-  const key = new THREE.DirectionalLight(0xe2e8f0, 1.85);
+  const key = new THREE.DirectionalLight(0xf1f5f9, 2.1);
   key.position.set(-14, 24, 22);
   scene.add(key);
 
-  const rim = new THREE.DirectionalLight(0x60a5fa, 1.3);
+  const rim = new THREE.DirectionalLight(0x60a5fa, 1.45);
   rim.position.set(18, 14, -18);
   scene.add(rim);
 
-  const warm = new THREE.DirectionalLight(0xfde68a, 0.55);
+  const warm = new THREE.DirectionalLight(0xfde68a, 0.6);
   warm.position.set(-20, 6, -12);
   scene.add(warm);
 }
 
 /**
  * NFS-style real-time 3D intro teaser built on 3-plane cinematic triangle staging
- * using the game's actual GLB skyscrapers, cars, and helicopters.
- * Smoothly dips to black between shots and hands off directly to the main menu.
+ * using 100% of the game's actual GitHub GLB skyscrapers, cars, and helicopters.
+ * Holds smoothly on live Scene 0 until all real GLB assets are decoded, then
+ * dips smoothly between shots and hands off directly to the main menu.
  */
 export class TitleIntroTeaser {
   public active = true;
 
   private elapsed = 0;
+  private waitElapsed = 0;
+  private assetsReady = false;
   private lastSceneIdx = -1;
   private soundTriggers = new Set<number>();
   private disposed = false;
@@ -208,6 +253,7 @@ export class TitleIntroTeaser {
   // Omega reveal actors (Scene 3)
   private omegaHero: CombatCarRig;
   private omegaBgChopper: ChopperRig;
+  private omegaShadowTex: THREE.CanvasTexture;
 
   constructor(
     environmentTex: THREE.Texture | null,
@@ -217,30 +263,37 @@ export class TitleIntroTeaser {
   ) {
     this.camera = new THREE.PerspectiveCamera(38, Math.max(0.8, aspect), 0.5, 420);
 
-    // ─── SCENE 1: Street Pursuit (3-plane canyon highway chase) ───
+    // Track real GLB decode completion so Scenes 1-3 never cut in before models appear
+    void whenGlbAssetsReady(INTRO_GLB_URLS).then(() => {
+      if (!this.disposed) this.assetsReady = true;
+    });
+
+    // ─── SCENE 1: Street Pursuit (3-plane real GLB skyscraper canyon highway chase) ───
     this.chaseScene = new THREE.Scene();
     if (environmentTex) this.chaseScene.environment = environmentTex;
     addCleanNightLighting(this.chaseScene);
 
-    this.chaseRoad = createRoadDashStrip(190);
+    this.chaseRoad = createRoadDashStrip(220);
     this.chaseScene.add(this.chaseRoad);
 
-    // Flanking real GLB skyscrapers arranged on repeating depth planes
-    const canyonRowZ = [-65, -35, -5, 25, 55];
+    // 6 real GLB skyscrapers flanking the highway cleanly on alternating depth planes
+    const canyonRowZ = [-56, -8, 40];
     for (let i = 0; i < canyonRowZ.length; i++) {
       const z = canyonRowZ[i];
       const leftG = new THREE.Group();
+      leftG.position.set(-25, 0, z);
       this.chaseScene.add(leftG);
-      spawnCityBuilding(leftG, i % 2 === 0 ? '13' : '15', -22, 0, z, 52 + (i % 3) * 14, 20, 0, 1.35);
+      spawnCityBuilding(leftG, i === 1 ? '15' : '13', 0, 0, 0, 56 + i * 10, 21, 0, 1.45);
       this.chaseBuildings.push(leftG);
 
       const rightG = new THREE.Group();
+      rightG.position.set(25, 0, z - 16);
       this.chaseScene.add(rightG);
-      spawnCityBuilding(rightG, i % 2 === 0 ? '7' : '13', 23, 0, z - 12, 46 + (i % 2) * 18, 20, Math.PI, 1.35);
+      spawnCityBuilding(rightG, i === 1 ? '13' : '7', 0, 0, 0, 50 + (i % 2) * 18, 21, Math.PI, 1.45);
       this.chaseBuildings.push(rightG);
     }
 
-    // Hero fleeing V8 Interceptor (midground right third)
+    // Hero fleeing V8 Interceptor (real GLB, midground right third)
     this.chaseV8 = buildCombatCar('marauder', V8_PAINT, textures, isSoftwareGl, false, false);
     this.chaseV8.hpBarGroup.visible = false;
     this.chaseV8.nitroFlames.forEach((f) => { f.visible = false; });
@@ -250,7 +303,7 @@ export class TitleIntroTeaser {
     this.chaseV8.root.rotation.y = 0.04;
     this.chaseScene.add(this.chaseV8.root);
 
-    // Pursuing Police Interceptor (left-rear midground flank, clean blinking internal strobes)
+    // Pursuing Police Interceptor (real GLB, left-rear midground flank, clean internal strobes)
     this.chaseCop = buildPursuitInterceptorRig(false);
     this.chaseCop.hpBarGroup.visible = false;
     if (this.chaseCop.strobeLight) this.chaseCop.strobeLight.visible = false;
@@ -258,19 +311,19 @@ export class TitleIntroTeaser {
     this.chaseCop.root.rotation.y = 0.07;
     this.chaseScene.add(this.chaseCop.root);
 
-    // ─── SCENE 2: Aerial Lockdown (3-plane skyscraper triangle flyby) ───
+    // ─── SCENE 2: Aerial Lockdown (3-plane real GLB skyscraper triangle flyby) ───
     this.aerialScene = new THREE.Scene();
     if (environmentTex) this.aerialScene.environment = environmentTex;
     addCleanNightLighting(this.aerialScene);
 
     // Foreground right framing tower (Plane 1)
-    spawnCityBuilding(this.aerialScene, '13', 18, -22, 16, 68, 22, -0.25, 1.2);
+    spawnCityBuilding(this.aerialScene, '13', 20, -24, 16, 68, 22, -0.25, 1.35);
     // Midground left skyscraper (Plane 2)
-    spawnCityBuilding(this.aerialScene, '7', -22, -26, -12, 62, 22, 0.18, 1.4);
+    spawnCityBuilding(this.aerialScene, '7', -22, -26, -12, 62, 22, 0.18, 1.5);
     // Background distant skyline (Plane 3)
-    spawnCityBuilding(this.aerialScene, '15', -6, -34, -58, 84, 28, 0.08, 1.35);
-    spawnCityBuilding(this.aerialScene, '13', 28, -32, -68, 92, 24, -0.1, 1.3);
-    spawnCityBuilding(this.aerialScene, '13', -38, -32, -74, 80, 24, 0.22, 1.25);
+    spawnCityBuilding(this.aerialScene, '15', -5, -34, -56, 84, 28, 0.08, 1.45);
+    spawnCityBuilding(this.aerialScene, '13', 28, -32, -66, 92, 24, -0.1, 1.4);
+    spawnCityBuilding(this.aerialScene, '7', -38, -32, -70, 78, 24, 0.22, 1.35);
 
     this.aerialPolice = buildAttackChopper(false, true);
     this.aerialPolice.laserBeam.visible = false;
@@ -285,23 +338,39 @@ export class TitleIntroTeaser {
     this.aerialGunship.root.scale.setScalar(0.85);
     this.aerialScene.add(this.aerialGunship.root);
 
-    // ─── SCENE 3: Enter Omega-Archon (heroic low-angle skyline reveal) ───
+    // ─── SCENE 3: Enter Omega-Archon (heroic low-angle real GLB skyline reveal) ───
     this.omegaScene = new THREE.Scene();
     if (environmentTex) this.omegaScene.environment = environmentTex;
     addCleanNightLighting(this.omegaScene);
 
     // Dark wet highway edge grounding Omega-Archon
     const stageDeck = new THREE.Mesh(
-      new THREE.PlaneGeometry(60, 80),
-      new THREE.MeshStandardMaterial({ color: 0x0a0e18, roughness: 0.36, metalness: 0.32 }),
+      new THREE.PlaneGeometry(70, 90),
+      new THREE.MeshStandardMaterial({ color: 0x0b101d, roughness: 0.36, metalness: 0.32 }),
     );
     stageDeck.rotation.x = -Math.PI / 2;
     this.omegaScene.add(stageDeck);
 
-    // 3-plane skyscrapers behind Omega-Archon
-    spawnCityBuilding(this.omegaScene, '15', -21, -2, -16, 56, 24, 0.2, 1.25);
-    spawnCityBuilding(this.omegaScene, '13', 24, -4, -36, 74, 22, -0.18, 1.4);
-    spawnCityBuilding(this.omegaScene, '7', -4, -6, -56, 62, 24, 0.05, 1.35);
+    // Soft feathered oval ground shadow beneath Omega-Archon
+    this.omegaShadowTex = createSoftOvalShadowTexture();
+    const ovalShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.5, 6.8),
+      new THREE.MeshBasicMaterial({
+        map: this.omegaShadowTex,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      }),
+    );
+    ovalShadow.rotation.x = -Math.PI / 2;
+    ovalShadow.position.set(1.3, 0.02, 0);
+    ovalShadow.rotation.z = -0.52;
+    this.omegaScene.add(ovalShadow);
+
+    // 3-plane real GLB skyscrapers behind Omega-Archon
+    spawnCityBuilding(this.omegaScene, '15', -21, -2, -16, 56, 24, 0.2, 1.35);
+    spawnCityBuilding(this.omegaScene, '13', 24, -4, -36, 74, 22, -0.18, 1.5);
+    spawnCityBuilding(this.omegaScene, '7', -4, -6, -56, 62, 24, 0.05, 1.45);
 
     this.omegaHero = buildCombatCar('omega_archon', OMEGA_PAINT, textures, isSoftwareGl, false, false);
     this.omegaHero.hpBarGroup.visible = false;
@@ -347,18 +416,30 @@ export class TitleIntroTeaser {
   }
 
   private computeBlackAlpha(idx: number, localT: number, localDur: number): number {
-    // Crisp Hollywood dip-to-black cuts between every scene
-    const fadeInDur = idx === 0 ? 0.95 : 0.45;
-    const fadeOutDur = idx === SCENE_DURATIONS.length - 1 ? 0.5 : 0.48;
+    // Soft start on Scene 0 (never traps the viewport solid black on boot!)
+    if (idx === 0) {
+      const fadeIn = localT < 0.55 ? 0.45 * (1 - localT / 0.55) : 0;
+      const fadeOut =
+        this.assetsReady || this.waitElapsed >= MAX_ASSET_WAIT_SEC
+          ? localT > localDur - 0.42
+            ? ((localT - (localDur - 0.42)) / 0.42) * 0.94
+            : 0
+          : 0;
+      const c = THREE.MathUtils.clamp(Math.max(fadeIn, fadeOut), 0, 0.94);
+      return c * c * (3 - 2 * c);
+    }
+
+    // Crisp Hollywood dip-to-black cuts between Scenes 1..4
+    const fadeInDur = 0.38;
+    const fadeOutDur = idx === SCENE_DURATIONS.length - 1 ? 0.45 : 0.38;
     let alpha = 0;
     if (localT < fadeInDur) {
       alpha = 1 - localT / fadeInDur;
     } else if (localT > localDur - fadeOutDur) {
       alpha = (localT - (localDur - fadeOutDur)) / fadeOutDur;
     }
-    // Smoothstep curve for velvety fades
     const c = THREE.MathUtils.clamp(alpha, 0, 1);
-    return c * c * (3 - 2 * c);
+    return Math.min(0.94, c * c * (3 - 2 * c));
   }
 
   public update(
@@ -378,7 +459,18 @@ export class TitleIntroTeaser {
       };
     }
 
-    this.elapsed += dt;
+    // Keep Scene 0 gracefully orbiting the live Terra Prime city until real GLBs finish decoding
+    const holdAtEndOfScene0 =
+      this.elapsed >= SCENE_DURATIONS[0] - 0.55 &&
+      !this.assetsReady &&
+      this.waitElapsed < MAX_ASSET_WAIT_SEC;
+
+    if (holdAtEndOfScene0) {
+      this.waitElapsed += dt;
+    } else {
+      this.elapsed += dt;
+    }
+
     if (this.elapsed >= TOTAL_DURATION) {
       this.active = false;
       onFinish?.();
@@ -411,22 +503,24 @@ export class TitleIntroTeaser {
       }
     }
 
-    const redOn = Math.floor(this.elapsed * 7.5) % 2 === 0;
+    const redOn = Math.floor((this.elapsed + this.waitElapsed) * 7.5) % 2 === 0;
 
     if (idx === 0) {
-      // Scene 0: Live Terra Prime skyscrapers — low-angle rising crane through 3-plane tower canyon
-      const ang = THREE.MathUtils.lerp(-0.42, -0.04, u);
-      const r = THREE.MathUtils.lerp(132, 168, u);
-      const y = THREE.MathUtils.lerp(32, 68, u);
+      // Scene 0: Live Terra Prime real GLB skyscrapers — low-angle rising crane through tower canyon
+      const drift = holdAtEndOfScene0 ? Math.sin(this.waitElapsed * 0.45) * 0.08 : 0;
+      const ang = THREE.MathUtils.lerp(-0.42, -0.04, u) + drift;
+      const r = THREE.MathUtils.lerp(118, 152, u);
+      const y = THREE.MathUtils.lerp(34, 62, u);
       liveCamera.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
-      liveCamera.lookAt(0, THREE.MathUtils.lerp(42, 26, u), 0);
+      liveCamera.lookAt(0, THREE.MathUtils.lerp(34, 24, u), 0);
+      liveCamera.updateProjectionMatrix();
     } else if (idx === 1) {
-      // Scene 1: High-Speed Street Pursuit (low tracking camera + looping skyscrapers)
+      // Scene 1: High-Speed Street Pursuit (low tracking camera + evenly wrapped real GLB skyscrapers)
       const speed = 38;
       this.chaseRoad.position.z = ((this.elapsed * speed) % 8.5) - 4.25;
       for (const b of this.chaseBuildings) {
         b.position.z -= speed * dt;
-        if (b.position.z < -85) b.position.z += 150;
+        if (b.position.z < -80) b.position.z += 144;
       }
 
       // Spin wheels fast
@@ -443,21 +537,21 @@ export class TitleIntroTeaser {
       this.chaseCop.root.position.x = -2.2 + Math.sin(localT * 1.45 - 0.55) * 0.85;
       this.chaseCop.root.rotation.y = Math.cos(localT * 1.45 - 0.55) * 0.07;
 
-      // Dramatic front-3/4 low rolling camera (3-plane: Police car -> V8 -> Towering city)
+      // Dramatic front-3/4 low rolling camera (3-plane: Police car -> V8 -> Towering GLB city)
       this.camera.fov = 38;
       this.camera.position.set(
-        THREE.MathUtils.lerp(5.8, 3.6, u),
-        THREE.MathUtils.lerp(1.75, 2.35, u),
-        THREE.MathUtils.lerp(18.5, 16.0, u),
+        THREE.MathUtils.lerp(5.6, 3.4, u),
+        THREE.MathUtils.lerp(1.8, 2.4, u),
+        THREE.MathUtils.lerp(18.8, 16.2, u),
       );
       this.camera.lookAt(
-        THREE.MathUtils.lerp(0.2, -0.4, u),
+        THREE.MathUtils.lerp(0.1, -0.3, u),
         1.15,
         THREE.MathUtils.lerp(1.5, -1.5, u),
       );
       this.camera.updateProjectionMatrix();
     } else if (idx === 2) {
-      // Scene 2: Aerial Lockdown — 3-plane canyon flyby
+      // Scene 2: Aerial Lockdown — 3-plane real GLB skyscraper canyon flyby
       this.aerialPolice.mainRotor.rotation.y += dt * 26;
       this.aerialPolice.tailRotor.rotation.x += dt * 36;
       this.aerialGunship.mainRotor.rotation.y += dt * 24;
@@ -488,12 +582,12 @@ export class TitleIntroTeaser {
       this.camera.fov = 38;
       this.camera.position.set(
         THREE.MathUtils.lerp(-2.5, 4.2, u),
-        THREE.MathUtils.lerp(-2.2, 0.6, u),
-        THREE.MathUtils.lerp(18.5, 16.5, u),
+        THREE.MathUtils.lerp(-1.8, 0.8, u),
+        THREE.MathUtils.lerp(19.0, 17.0, u),
       );
       this.camera.lookAt(
-        THREE.MathUtils.lerp(-3.5, 1.0, u),
-        THREE.MathUtils.lerp(3.2, 2.2, u),
+        THREE.MathUtils.lerp(-3.2, 1.0, u),
+        THREE.MathUtils.lerp(3.0, 2.2, u),
         -4.5,
       );
       this.camera.updateProjectionMatrix();
@@ -523,10 +617,11 @@ export class TitleIntroTeaser {
     } else {
       // Scene 4: Smooth settle onto the live Terra Prime main menu orbit shot
       const ang = THREE.MathUtils.lerp(-0.18, 0.0, u);
-      const r = THREE.MathUtils.lerp(178, 196, u);
-      const y = THREE.MathUtils.lerp(76, 92, u);
+      const r = THREE.MathUtils.lerp(166, 196, u);
+      const y = THREE.MathUtils.lerp(68, 92, u);
       liveCamera.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
       liveCamera.lookAt(0, 18, 0);
+      liveCamera.updateProjectionMatrix();
     }
 
     const cap = SCENE_CAPTIONS[language][idx] ?? { title: '', sub: '' };
@@ -556,19 +651,22 @@ export class TitleIntroTeaser {
       renderer.render(this.omegaScene, this.camera);
       return true;
     }
-    // Scenes 0 & 4 render the live Terra Prime city directly via main scene/camera
+    // Scenes 0 & 4 render the live Terra Prime real GLB city directly via main scene/camera
     return false;
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.omegaShadowTex.dispose();
     const disposeScene = (sc: THREE.Scene) => {
       sc.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
           if (!m.userData.sharedGeometry) m.geometry?.dispose();
-          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-          else m.material?.dispose();
+          if (!m.userData.sharedMaterial) {
+            if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+            else m.material?.dispose();
+          }
         }
       });
     };

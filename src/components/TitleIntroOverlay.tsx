@@ -27,12 +27,27 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
     >
       {/* Dip-to-black film transition layer */}
       <div
-        className="absolute inset-0 bg-black pointer-events-none"
+        className="absolute inset-0 z-10 bg-black pointer-events-none"
         style={{ opacity: intro.blackAlpha }}
       />
 
+      {/* Center hero title flash on final reveal shot */}
+      {isTitleCard && (
+        <div
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center pointer-events-none px-6"
+          style={{ opacity: captionOpacity }}
+        >
+          <div className="text-[11px] sm:text-xs font-display tracking-[0.42em] uppercase text-cyan-300/90 mb-2">
+            {isUk ? 'Міжпланетний бойовий чемпіонат' : 'Interplanetary Combat Championship'}
+          </div>
+          <h1 className="font-display text-5xl sm:text-7xl lg:text-8xl font-black italic tracking-tight text-white">
+            METAL <span className="text-amber-400">RACING</span>
+          </h1>
+        </div>
+      )}
+
       {/* Top cinema letterbox bar */}
-      <div className="absolute top-0 inset-x-0 h-[9vh] min-h-[44px] max-h-[82px] bg-black flex items-center justify-end px-4 sm:px-7">
+      <div className="absolute top-0 inset-x-0 z-30 h-[9vh] min-h-[44px] max-h-[82px] bg-black flex items-center justify-end px-4 sm:px-7">
         <button
           type="button"
           onClick={(e) => {
@@ -49,23 +64,8 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
         </button>
       </div>
 
-      {/* Center hero title flash on final reveal shot */}
-      {isTitleCard && (
-        <div
-          className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-6"
-          style={{ opacity: captionOpacity }}
-        >
-          <div className="text-[11px] sm:text-xs font-display tracking-[0.42em] uppercase text-cyan-300/90 mb-2">
-            {isUk ? 'Міжпланетний бойовий чемпіонат' : 'Interplanetary Combat Championship'}
-          </div>
-          <h1 className="font-display text-5xl sm:text-7xl lg:text-8xl font-black italic tracking-tight text-white">
-            METAL <span className="text-amber-400">RACING</span>
-          </h1>
-        </div>
-      )}
-
       {/* Bottom cinema letterbox bar with scene caption + hairline progress */}
-      <div className="absolute bottom-0 inset-x-0 h-[10vh] min-h-[52px] max-h-[92px] bg-black flex flex-col items-center justify-center px-6">
+      <div className="absolute bottom-0 inset-x-0 z-30 h-[10vh] min-h-[52px] max-h-[92px] bg-black flex flex-col items-center justify-center px-6">
         {!isTitleCard && (
           <div
             className="text-center transition-opacity duration-200"
@@ -84,7 +84,7 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
       </div>
 
       {/* Thin bottom teaser progress hairline */}
-      <div className="absolute bottom-0 inset-x-0 h-[2px] bg-slate-900 pointer-events-none">
+      <div className="absolute bottom-0 inset-x-0 z-40 h-[2px] bg-slate-900 pointer-events-none">
         <div
           className="h-full bg-amber-400"
           style={{ width: `${Math.round(intro.progress * 1000) / 10}%` }}
