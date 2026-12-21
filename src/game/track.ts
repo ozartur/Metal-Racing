@@ -127,7 +127,7 @@ export interface BoostPad {
   z: number;
   tx: number;
   tz: number;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
 }
 
 export interface RepulsorStrip {
@@ -136,7 +136,7 @@ export interface RepulsorStrip {
   z: number;
   tx: number;
   tz: number;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
 }
 
 export interface OilHazard {
@@ -3637,11 +3637,41 @@ export class RaceTrack {
   private maxZ = 240;
 
   private ownedTextures: THREE.Texture[] = [];
+  private sharedDisposableGeos: THREE.BufferGeometry[] = [];
+  private sharedDisposableMats: THREE.Material[] = [];
   private ventRotors: THREE.Group[] = [];
   private blinkingBeacons: THREE.Mesh[] = [];
   private generatorCores: THREE.Mesh[] = [];
   private animatedBoostTexture: THREE.Texture | null = null;
   private animatedBoostMat: THREE.MeshBasicMaterial | null = null;
+  private boostPhaseMats: THREE.MeshStandardMaterial[] = [];
+  private repulsorPhaseMats: THREE.MeshStandardMaterial[] = [];
+  private rampPhaseMats: THREE.MeshStandardMaterial[] = [];
+  private boostGlowMat: THREE.MeshBasicMaterial | null = null;
+  private repulsorGlowMat: THREE.MeshBasicMaterial | null = null;
+  private rampLipGlowMat: THREE.MeshBasicMaterial | null = null;
+  private chevronAssets: {
+    boostBladeGeo: THREE.BufferGeometry;
+    boostCradleGeo: THREE.BufferGeometry;
+    boostGlowGeo: THREE.BufferGeometry;
+    repBladeGeo: THREE.BufferGeometry;
+    repCradleGeo: THREE.BufferGeometry;
+    repGlowGeo: THREE.BufferGeometry;
+    rampBladeGeo: THREE.BufferGeometry;
+    rampCradleGeo: THREE.BufferGeometry;
+    gapBladeGeo: THREE.BufferGeometry;
+    gapCradleGeo: THREE.BufferGeometry;
+    housingMat: THREE.MeshStandardMaterial;
+    tabMat: THREE.MeshStandardMaterial;
+    tabGeo: THREE.BufferGeometry;
+    tabPipBoostGeo: THREE.BufferGeometry;
+    tabPipBoostMat: THREE.MeshBasicMaterial;
+    tabPipRepMat: THREE.MeshBasicMaterial;
+    glowPlaneMat: THREE.MeshBasicMaterial;
+    repGlowPlaneMat: THREE.MeshBasicMaterial;
+    rampLipHaloGeo: THREE.BufferGeometry;
+    rampLipHaloMat: THREE.MeshBasicMaterial;
+  } | null = null;
   private cloudLayer: THREE.Group | null = null;
   private weatherParticles: THREE.Points | null = null;
   private weatherKind: 'none' | 'blizzard' | 'sandstorm' = 'none';
@@ -3968,13 +3998,378 @@ export class RaceTrack {
     return null;
   }
 
+  private static makeSculptedChevronGeometry(
+    width: number,
+    length: number,
+    thickness: number,
+    height: number,
+  ): THREE.ExtrudeGeometry {
+    const hw = width * 0.5;
+    const hl = length * 0.5;
+    const bevel = Math.min(0.009, height * 0.45);
+    // Drawn in XY pointing strictly toward +Y (tip at +hl, swept wings at -hl)
+    const s = new THREE.Shape();
+    s.moveTo(0, hl);
+    s.lineTo(hw, -hl + thickness * 0.62);
+    s.lineTo(hw - thickness * 0.64, -hl);
+    s.lineTo(0, hl - thickness * 1.18);
+    s.lineTo(-(hw - thickness * 0.64), -hl);
+    s.lineTo(-hw, -hl + thickness * 0.62);
+    s.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(s, {
+      depth: height,
+      bevelEnabled: true,
+      bevelThickness: bevel,
+      bevelSize: 0.022,
+      bevelSegments: 2,
+      curveSegments: 1,
+    });
+    // rotateX(+PI/2): +Y tip -> +Z (forward along track), +Z depth -> -Y
+    geo.rotateX(Math.PI / 2);
+    // Shift up so bottom sits flat at y = 0 and chamfered top sits at y = height + bevel*2
+    geo.translate(0, height + bevel, 0);
+    return geo;
+  }
+
+  private static makeFeatheredGlowTexture(
+    innerColor: string,
+    midColor: string,
+    outerColor: string,
+  ): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 128, 256);
+      ctx.save();
+      ctx.translate(64, 128);
+      ctx.scale(1, 2);
+      const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, 62);
+      grad.addColorStop(0, innerColor);
+      grad.addColorStop(0.42, midColor);
+      grad.addColorStop(0.76, outerColor);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 62, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private ensureRoadElementAssets() {
+    if (this.chevronAssets) return this.chevronAssets;
+
+    const regGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      this.sharedDisposableGeos.push(g);
+      return g;
+    };
+    const regMat = <T extends THREE.Material>(m: T): T => {
+      this.sharedDisposableMats.push(m);
+      return m;
+    };
+
+    const boostBladeGeo = regGeo(RaceTrack.makeSculptedChevronGeometry(3.25, 1.48, 0.44, 0.02));
+    const boostCradleGeo = regGeo(RaceTrack.makeSculptedChevronGeometry(3.48, 1.66, 0.58, 0.013));
+    const boostGlowGeo = regGeo(new THREE.PlaneGeometry(5.6, 10.6));
+    boostGlowGeo.rotateX(-Math.PI / 2);
+
+    const repBladeGeo = regGeo(RaceTrack.makeSculptedChevronGeometry(3.05, 1.32, 0.42, 0.022));
+    const repCradleGeo = regGeo(RaceTrack.makeSculptedChevronGeometry(3.28, 1.5, 0.56, 0.014));
+    const repGlowGeo = regGeo(new THREE.PlaneGeometry(5.2, 7.8));
+    repGlowGeo.rotateX(-Math.PI / 2);
+
+    const rampBladeGeo = regGeo(RaceTrack.makeSculptedChevronGeometry(2.85, 1.34, 0.38, 0.018));
+    const rampCradleGeo = regGeo(RaceTrack.makeSculptedChevronGeometry(3.06, 1.5, 0.5, 0.011));
+    const gapBladeGeo = regGeo(RaceTrack.makeSculptedChevronGeometry(2.2, 1.18, 0.34, 0.018));
+    const gapCradleGeo = regGeo(RaceTrack.makeSculptedChevronGeometry(2.38, 1.32, 0.46, 0.011));
+
+    const tabGeo = regGeo(new THREE.BoxGeometry(0.14, 0.028, 0.86));
+    const tabPipBoostGeo = regGeo(new THREE.BoxGeometry(0.055, 0.016, 0.56));
+
+    const housingMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x0d131d,
+        roughness: 0.34,
+        metalness: 0.86,
+        envMapIntensity: 1.25,
+      }),
+    );
+    const tabMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.38,
+        metalness: 0.82,
+        envMapIntensity: 1.2,
+      }),
+    );
+
+    // 4-phase sequential LED blade materials (shared across all pads/strips/ramps)
+    this.boostPhaseMats = [0, 1, 2, 3].map(() =>
+      regMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x0c4a6e,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 1.4,
+          roughness: 0.16,
+          metalness: 0.35,
+          envMapIntensity: 1.3,
+        }),
+      ),
+    );
+    this.repulsorPhaseMats = [0, 1, 2, 3].map(() =>
+      regMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x4c0519,
+          emissive: 0xf43f5e,
+          emissiveIntensity: 1.45,
+          roughness: 0.18,
+          metalness: 0.32,
+          envMapIntensity: 1.25,
+        }),
+      ),
+    );
+    this.rampPhaseMats = [0, 1, 2, 3].map(() =>
+      regMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x451a03,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 1.35,
+          roughness: 0.18,
+          metalness: 0.38,
+          envMapIntensity: 1.25,
+        }),
+      ),
+    );
+
+    const boostGlowTex = RaceTrack.makeFeatheredGlowTexture(
+      'rgba(56, 189, 248, 0.72)',
+      'rgba(14, 165, 233, 0.34)',
+      'rgba(2, 132, 199, 0.08)',
+    );
+    const repGlowTex = RaceTrack.makeFeatheredGlowTexture(
+      'rgba(251, 113, 133, 0.78)',
+      'rgba(244, 63, 94, 0.38)',
+      'rgba(159, 18, 57, 0.09)',
+    );
+    const rampHaloTex = RaceTrack.makeFeatheredGlowTexture(
+      'rgba(254, 240, 138, 0.85)',
+      'rgba(245, 158, 11, 0.38)',
+      'rgba(180, 83, 9, 0.07)',
+    );
+    this.ownedTextures.push(boostGlowTex, repGlowTex, rampHaloTex);
+
+    const glowPlaneMat = regMat(
+      new THREE.MeshBasicMaterial({
+        map: boostGlowTex,
+        transparent: true,
+        opacity: 0.36,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+    );
+    const repGlowPlaneMat = regMat(
+      new THREE.MeshBasicMaterial({
+        map: repGlowTex,
+        transparent: true,
+        opacity: 0.4,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+    );
+    const rampLipHaloMat = regMat(
+      new THREE.MeshBasicMaterial({
+        map: rampHaloTex,
+        transparent: true,
+        opacity: 0.56,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.boostGlowMat = glowPlaneMat;
+    this.repulsorGlowMat = repGlowPlaneMat;
+    this.rampLipGlowMat = rampLipHaloMat;
+
+    const tabPipBoostMat = regMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    const tabPipRepMat = regMat(new THREE.MeshBasicMaterial({ color: 0xfb7185 }));
+    const rampLipHaloGeo = regGeo(new THREE.PlaneGeometry(1, 0.95));
+    rampLipHaloGeo.rotateX(-Math.PI / 2);
+
+    this.chevronAssets = {
+      boostBladeGeo,
+      boostCradleGeo,
+      boostGlowGeo,
+      repBladeGeo,
+      repCradleGeo,
+      repGlowGeo,
+      rampBladeGeo,
+      rampCradleGeo,
+      gapBladeGeo,
+      gapCradleGeo,
+      housingMat,
+      tabMat,
+      tabGeo,
+      tabPipBoostGeo,
+      tabPipBoostMat,
+      tabPipRepMat,
+      glowPlaneMat,
+      repGlowPlaneMat,
+      rampLipHaloGeo,
+      rampLipHaloMat,
+    };
+    return this.chevronAssets;
+  }
+
+  private buildBoostChevronAssembly(scaleX = 1, scaleZ = 1): THREE.Group {
+    const a = this.ensureRoadElementAssets();
+    const g = new THREE.Group();
+
+    const markShared = (m: THREE.Mesh) => {
+      m.userData.sharedGeometry = true;
+      m.userData.sharedMaterial = true;
+      return m;
+    };
+
+    // Soft feathered additive glow pool (zero hard rectangle border)
+    const glow = markShared(new THREE.Mesh(a.boostGlowGeo, a.glowPlaneMat));
+    glow.position.set(0, 0.015, 0);
+    glow.scale.set(scaleX, 1, scaleZ);
+    g.add(glow);
+
+    // 4 sculpted beveled chevrons pointing strictly toward +Z (FORWARD)
+    const zPositions = [-2.85, -0.95, 0.95, 2.85];
+    for (let i = 0; i < 4; i++) {
+      const z = zPositions[i] * scaleZ;
+      const cradle = markShared(new THREE.Mesh(a.boostCradleGeo, a.housingMat));
+      cradle.position.set(0, 0.008, z);
+      cradle.scale.set(scaleX, 1, scaleZ);
+      const blade = markShared(new THREE.Mesh(a.boostBladeGeo, this.boostPhaseMats[i]));
+      blade.position.set(0, 0.021, z);
+      blade.scale.set(scaleX, 1, scaleZ);
+      g.add(cradle, blade);
+    }
+
+    // Ultra-low-profile brushed titanium corner anchor tabs (no blocky side walls)
+    const xTab = 2.08 * scaleX;
+    const zEnds = [-3.05 * scaleZ, 3.05 * scaleZ];
+    for (const sx of [-xTab, xTab]) {
+      for (const sz of zEnds) {
+        const tab = markShared(new THREE.Mesh(a.tabGeo, a.tabMat));
+        tab.position.set(sx, 0.014, sz);
+        const pip = markShared(new THREE.Mesh(a.tabPipBoostGeo, a.tabPipBoostMat));
+        pip.position.set(sx, 0.028, sz);
+        g.add(tab, pip);
+      }
+    }
+    return g;
+  }
+
+  private buildRepulsorChevronAssembly(): THREE.Group {
+    const a = this.ensureRoadElementAssets();
+    const g = new THREE.Group();
+
+    const markShared = (m: THREE.Mesh) => {
+      m.userData.sharedGeometry = true;
+      m.userData.sharedMaterial = true;
+      return m;
+    };
+
+    // Soft feathered crimson asphalt glow pool (zero opaque maroon rectangle)
+    const glow = markShared(new THREE.Mesh(a.repGlowGeo, a.repGlowPlaneMat));
+    glow.position.set(0, 0.016, 0);
+    g.add(glow);
+
+    // 4 sculpted beveled chevrons rotated 180 deg so tips point strictly toward -Z (BACKWARD)
+    // matching physical knockback (-rs.tx, -rs.tz)
+    const zPositions = [-2.18, -0.72, 0.72, 2.18];
+    for (let i = 0; i < 4; i++) {
+      const z = zPositions[i];
+      const cradle = markShared(new THREE.Mesh(a.repCradleGeo, a.housingMat));
+      cradle.rotation.y = Math.PI;
+      cradle.position.set(0, 0.009, z);
+      const blade = markShared(new THREE.Mesh(a.repBladeGeo, this.repulsorPhaseMats[i]));
+      blade.rotation.y = Math.PI;
+      blade.position.set(0, 0.022, z);
+      g.add(cradle, blade);
+    }
+
+    // Minimal recessed titanium wing anchors with crimson caution micro-pips
+    for (const sx of [-1.96, 1.96]) {
+      for (const sz of [-2.15, 2.15]) {
+        const tab = markShared(new THREE.Mesh(a.tabGeo, a.tabMat));
+        tab.position.set(sx, 0.014, sz);
+        const pip = markShared(new THREE.Mesh(a.tabPipBoostGeo, a.tabPipRepMat));
+        pip.position.set(sx, 0.028, sz);
+        g.add(tab, pip);
+      }
+    }
+    return g;
+  }
+
   public updateEnvironment(dt: number, elapsed: number): void {
-    // 1. Scroll boost pad chevrons forward & pulse glow
+    // 1. Scroll boost pad UV forward (+Z) — subtracting offset.y moves canvas-top (v=1, +Z) forward!
     if (this.animatedBoostTexture) {
-      this.animatedBoostTexture.offset.y = (this.animatedBoostTexture.offset.y + dt * 2.4) % 1;
+      this.animatedBoostTexture.offset.y = (this.animatedBoostTexture.offset.y - dt * 2.4 + 1) % 1;
     }
     if (this.animatedBoostMat) {
       this.animatedBoostMat.opacity = 0.84 + Math.sin(elapsed * 8) * 0.14;
+    }
+
+    // 1b. Sequential 3D chevron LED wave pulses (directions mathematically verified):
+    // - Boost pads: idx 0 -> 3 (-Z -> +Z FORWARD, matching forward acceleration)
+    for (let i = 0; i < this.boostPhaseMats.length; i++) {
+      const wave = 0.5 + 0.5 * Math.sin(elapsed * 8.2 - i * 1.18);
+      const peak = wave * wave * wave;
+      const mat = this.boostPhaseMats[i];
+      mat.emissiveIntensity = 0.36 + peak * 2.45;
+      mat.emissive.setRGB(
+        0.04 + peak * 0.72,
+        0.48 + peak * 0.48,
+        0.82 + peak * 0.18,
+      );
+    }
+    // - Repulsor strips: idx 3 -> 0 (+Z -> -Z BACKWARD, matching backward knockback)
+    for (let i = 0; i < this.repulsorPhaseMats.length; i++) {
+      const wave = 0.5 + 0.5 * Math.sin(elapsed * 8.8 + i * 1.25);
+      const peak = wave * wave * wave;
+      const mat = this.repulsorPhaseMats[i];
+      mat.emissiveIntensity = 0.34 + peak * 2.65;
+      mat.emissive.setRGB(
+        0.72 + peak * 0.28,
+        0.07 + peak * 0.36,
+        0.18 + peak * 0.22,
+      );
+    }
+    // - Ramp launch chevrons: idx 0 -> 3 (-Z -> +Z up slope toward launch lip)
+    for (let i = 0; i < this.rampPhaseMats.length; i++) {
+      const wave = 0.5 + 0.5 * Math.sin(elapsed * 7.6 - i * 1.15);
+      const peak = wave * wave;
+      const mat = this.rampPhaseMats[i];
+      mat.emissiveIntensity = 0.38 + peak * 2.15;
+      mat.emissive.setRGB(
+        0.78 + peak * 0.22,
+        0.44 + peak * 0.46,
+        0.04 + peak * 0.42,
+      );
+    }
+    if (this.boostGlowMat) {
+      this.boostGlowMat.opacity = 0.30 + Math.sin(elapsed * 4.6) * 0.06;
+    }
+    if (this.repulsorGlowMat) {
+      this.repulsorGlowMat.opacity = 0.34 + Math.sin(elapsed * 6.8) * 0.08;
+    }
+    if (this.rampLipGlowMat) {
+      this.rampLipGlowMat.opacity = 0.46 + Math.sin(elapsed * 5.2) * 0.1;
     }
 
     // 2. Spin industrial ventilation shaft turbine rotors
@@ -5682,30 +6077,113 @@ export class RaceTrack {
         const lipW = rs.halfWidth * 1.96;
         const lipGeo = new THREE.ExtrudeGeometry(lipShape, {
           depth: lipW,
-          bevelEnabled: false,
+          bevelEnabled: true,
+          bevelThickness: 0.05,
+          bevelSize: 0.04,
+          bevelSegments: 2,
         });
         lipGeo.rotateY(-Math.PI / 2);
         lipGeo.translate(lipW * 0.5, 0, 0);
 
+        const chevronAssets = this.ensureRoadElementAssets();
+        const gapSteelMat = new THREE.MeshStandardMaterial({
+          color: 0x1a2230,
+          roughness: 0.34,
+          metalness: 0.78,
+          envMapIntensity: 1.35,
+        });
+        const gapGuardMat = new THREE.MeshStandardMaterial({
+          color: 0x0f1520,
+          roughness: 0.38,
+          metalness: 0.85,
+          envMapIntensity: 1.3,
+        });
+        const gapLipBarMat = new THREE.MeshStandardMaterial({
+          color: 0x451a03,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 2.0,
+          roughness: 0.2,
+          metalness: 0.3,
+        });
+
         const lipGroup = new THREE.Group();
-        const lipMesh = new THREE.Mesh(lipGeo, warnMat);
+        const lipMesh = new THREE.Mesh(lipGeo, gapSteelMat);
         lipMesh.castShadow = true;
+        lipMesh.receiveShadow = true;
         lipGroup.add(lipMesh);
 
+        // Brushed steel surface deck sloping up toward +Z launch lip
+        const gapSlopeAngle = Math.atan2(1.95, 8.0);
+        const gapSlopeLen = Math.hypot(8.0, 1.95);
+        const gapDeckGeo = new THREE.PlaneGeometry(lipW - 0.16, gapSlopeLen);
+        gapDeckGeo.rotateX(-Math.PI / 2);
+        gapDeckGeo.rotateY(Math.PI);
+        const gapDeck = new THREE.Mesh(gapDeckGeo, gapSteelMat);
+        gapDeck.position.set(0, 1.0, 0);
+        gapDeck.rotation.x = -gapSlopeAngle;
+        gapDeck.receiveShadow = true;
+        lipGroup.add(gapDeck);
+
+        // Sleek tapered low-profile steel edge curbs (replacing flat yellow blocks)
+        const curbShape = new THREE.Shape();
+        curbShape.moveTo(-4.0, 0);
+        curbShape.lineTo(4.0, 0);
+        curbShape.lineTo(4.0, 2.08);
+        curbShape.lineTo(-4.0, 0.16);
+        curbShape.closePath();
+        const curbGeo = new THREE.ExtrudeGeometry(curbShape, {
+          depth: 0.22,
+          bevelEnabled: true,
+          bevelThickness: 0.025,
+          bevelSize: 0.02,
+          bevelSegments: 2,
+        });
+        curbGeo.rotateY(-Math.PI / 2);
+        curbGeo.translate(0.11, 0, 0);
+        [-lipW * 0.5, lipW * 0.5].forEach((cx) => {
+          const curb = new THREE.Mesh(curbGeo, gapGuardMat);
+          curb.position.set(cx, 0, 0);
+          lipGroup.add(curb);
+        });
+
+        // Slim recessed launch-lip LED bar + soft feathered additive halo
         const glowLip = new THREE.Mesh(
-          new THREE.BoxGeometry(lipW + 0.3, 0.28, 0.55),
-          new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+          new THREE.BoxGeometry(lipW + 0.1, 0.08, 0.2),
+          gapLipBarMat,
         );
-        glowLip.position.set(0, 2.02, 3.92);
+        glowLip.position.set(0, 2.01, 3.94);
         lipGroup.add(glowLip);
 
-        // Twin glowing launch arrows on the deck so the jump reads clearly from far away
-        const arrowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-        [-lipW * 0.28, 0, lipW * 0.28].forEach((ax) => {
-          const bar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.14, 3.4), arrowMat);
-          bar.position.set(ax, 1.05, 0.35);
-          bar.rotation.x = -0.24;
-          lipGroup.add(bar);
+        const lipHalo = new THREE.Mesh(chevronAssets.rampLipHaloGeo, chevronAssets.rampLipHaloMat);
+        lipHalo.userData.sharedGeometry = true;
+        lipHalo.userData.sharedMaterial = true;
+        lipHalo.scale.set(lipW + 0.4, 1, 1);
+        lipHalo.position.set(0, 2.05, 3.85);
+        lipHalo.rotation.x = -gapSlopeAngle;
+        lipGroup.add(lipHalo);
+
+        // 3 lanes of sequential animated beveled chevrons pointing strictly up & forward (+Z)
+        const laneXs = [-lipW * 0.28, 0, lipW * 0.28];
+        const cosG = Math.cos(gapSlopeAngle);
+        const sinG = Math.sin(gapSlopeAngle);
+        const sPositions = [-2.55, -0.85, 0.85, 2.55];
+        laneXs.forEach((ax) => {
+          for (let i = 0; i < 4; i++) {
+            const dist = sPositions[i];
+            const cz = dist * cosG;
+            const cy = 0.99 + dist * sinG + 0.032;
+            const cradle = new THREE.Mesh(chevronAssets.gapCradleGeo, chevronAssets.housingMat);
+            cradle.userData.sharedGeometry = true;
+            cradle.userData.sharedMaterial = true;
+            cradle.position.set(ax, cy, cz);
+            cradle.rotation.x = -gapSlopeAngle;
+            const blade = new THREE.Mesh(chevronAssets.gapBladeGeo, this.rampPhaseMats[i]);
+            blade.userData.sharedGeometry = true;
+            blade.userData.sharedMaterial = true;
+            blade.position.set(ax, cy + 0.011, cz);
+            blade.rotation.x = -gapSlopeAngle;
+            lipGroup.add(cradle, blade);
+          }
         });
 
         lipGroup.position.set(rs.x, rs.y + 0.02, rs.z);
@@ -5892,19 +6370,14 @@ export class RaceTrack {
 
       // Shortcut reward pad + pickup + barrel inside the branch
       const sBoost = sc.samples[Math.floor(scN * 0.45)];
-      const boostMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.2, 8.2),
-        new THREE.MeshBasicMaterial({
-          map: this.animatedBoostTexture ?? textures.boostChevron,
-          transparent: true,
-          opacity: 0.96,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-        }),
-      );
+      const boostMesh = this.buildBoostChevronAssembly(0.92, 0.92);
       boostMesh.rotation.order = 'YXZ';
-      boostMesh.rotation.set(-Math.PI / 2, Math.atan2(sBoost.tx, sBoost.tz) + Math.PI, 0);
-      boostMesh.position.set(sBoost.x, sBoost.y + 0.14, sBoost.z);
+      boostMesh.rotation.set(
+        -Math.asin(THREE.MathUtils.clamp(sBoost.ty, -0.5, 0.5)),
+        Math.atan2(sBoost.tx, sBoost.tz),
+        -sBoost.bankAngle,
+      );
+      boostMesh.position.set(sBoost.x, sBoost.y + 0.085, sBoost.z);
       scGroup.add(boostMesh);
       this.boostPads.push({
         t: sBoost.t,
@@ -6127,18 +6600,36 @@ export class RaceTrack {
   private buildFeatures(planet: PlanetConfig, textures: ProceduralTextures): void {
     const layout = getFeatureLayout(planet.id);
 
-    // 1. Multi-Part Launch Jump Ramps with Hydraulic Shock Struts & Directional LEDs
+    // 1. Sleek Brushed Carbon-Steel Launch Ramps with Tapered Curbs, Hydraulics & Sequential LED Launch Chevrons
+    const chevronAssets = this.ensureRoadElementAssets();
     const rampMat = new THREE.MeshStandardMaterial({
-      color: planet.accentHex,
+      color: 0x1e2634,
       map: textures.metalPanel,
       bumpMap: textures.metalBump,
-      bumpScale: 0.04,
-      roughness: 0.36,
-      metalness: 0.65,
+      bumpScale: 0.035,
+      roughness: 0.34,
+      metalness: 0.78,
+      envMapIntensity: 1.35,
     });
-    const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.8 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.9 });
-    const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.45 });
+    const darkSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x0e141f,
+      roughness: 0.38,
+      metalness: 0.86,
+      envMapIntensity: 1.3,
+    });
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe4ee,
+      roughness: 0.16,
+      metalness: 0.94,
+      envMapIntensity: 1.4,
+    });
+    const rampLipLedMat = new THREE.MeshStandardMaterial({
+      color: 0x451a03,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 2.05,
+      roughness: 0.2,
+      metalness: 0.3,
+    });
 
     const rampShape = new THREE.Shape();
     rampShape.moveTo(-4.4, 0);
@@ -6149,22 +6640,63 @@ export class RaceTrack {
     const rampGeo = new THREE.ExtrudeGeometry(rampShape, {
       depth: 9.4,
       bevelEnabled: true,
-      bevelThickness: 0.08,
-      bevelSize: 0.06,
+      bevelThickness: 0.06,
+      bevelSize: 0.05,
       bevelSegments: 2,
     });
     rampGeo.rotateY(-Math.PI / 2);
     rampGeo.translate(4.7, 0, 0);
 
-    const deckGeo = new THREE.PlaneGeometry(9.0, 9.0);
+    // Tapered low-profile chamfered steel edge guard matching the exact ramp slope (no chunky yellow blocks)
+    const guardShape = new THREE.Shape();
+    guardShape.moveTo(-4.4, 0);
+    guardShape.lineTo(4.4, 0);
+    guardShape.lineTo(4.4, 2.08);
+    guardShape.lineTo(-4.4, 0.15);
+    guardShape.closePath();
+    const guardGeo = new THREE.ExtrudeGeometry(guardShape, {
+      depth: 0.2,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.02,
+      bevelSegments: 2,
+    });
+    guardGeo.rotateY(-Math.PI / 2);
+    guardGeo.translate(0.1, 0, 0);
+
+    const slopeAngle = Math.atan2(1.95, 8.8);
+    const slopeLen = Math.hypot(8.8, 1.95);
+    const deckGeo = new THREE.PlaneGeometry(9.05, slopeLen);
     deckGeo.rotateX(-Math.PI / 2);
     deckGeo.rotateY(Math.PI);
-    const deckMat = new THREE.MeshBasicMaterial({
+    // PBR brushed steel grip deck (responds to sky, streetlamps & car headlights)
+    const deckMat = new THREE.MeshStandardMaterial({
       map: textures.rampDeck,
+      bumpMap: textures.metalBump,
+      bumpScale: 0.025,
+      roughness: 0.36,
+      metalness: 0.72,
+      envMapIntensity: 1.35,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     });
-    const slopeAngle = Math.atan2(1.95, 8.8);
+
+    const railLedGeo = new THREE.BoxGeometry(0.055, 0.05, slopeLen - 0.55);
+    const cylGeo = new THREE.CylinderGeometry(0.14, 0.18, 1.4, 10);
+    const rodGeo = new THREE.CylinderGeometry(0.08, 0.08, 1.62, 10);
+    const lipBarGeo = new THREE.BoxGeometry(9.2, 0.08, 0.18);
+    const cosS = Math.cos(slopeAngle);
+    const sinS = Math.sin(slopeAngle);
+    const rampChevronDists = [-2.85, -0.95, 0.95, 2.85];
+
+    this.sharedDisposableGeos.push(rampGeo, guardGeo, deckGeo, railLedGeo, cylGeo, rodGeo, lipBarGeo);
+    this.sharedDisposableMats.push(rampMat, darkSteelMat, chromeMat, rampLipLedMat, deckMat);
+
+    const markShared = (m: THREE.Mesh) => {
+      m.userData.sharedGeometry = true;
+      m.userData.sharedMaterial = true;
+      return m;
+    };
 
     layout.ramps.forEach(({ t, lat }) => {
       const s = this.getSampleAtT(t);
@@ -6176,39 +6708,59 @@ export class RaceTrack {
       const rz = s.z + s.nz * cLat;
 
       const rg = new THREE.Group();
-      const mesh = new THREE.Mesh(rampGeo, rampMat);
+      const mesh = markShared(new THREE.Mesh(rampGeo, rampMat));
       mesh.castShadow = true;
+      mesh.receiveShadow = true;
       rg.add(mesh);
 
-      const deck = new THREE.Mesh(deckGeo, deckMat);
-      deck.position.set(0, 1.04, 0);
+      const deck = markShared(new THREE.Mesh(deckGeo, deckMat));
+      deck.position.set(0, 1.03, 0);
       deck.rotation.x = -slopeAngle;
+      deck.receiveShadow = true;
       rg.add(deck);
 
-      // Side hazard guard rails & dual hydraulic shock struts + glowing directional lip
-      [-4.85, 4.85].forEach((sx) => {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 8.8), hazMat);
-        rail.position.set(sx, 1.06, 0);
-        rail.rotation.x = -slopeAngle;
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.45, 8), darkSteelMat);
-        cyl.position.set(sx, 0.72, 3.6);
-        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.65, 8), chromeMat);
-        rod.position.set(sx, 1.15, 3.6);
-        const lightRail = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12, 0.14, 8.5),
-          new THREE.MeshBasicMaterial({ color: 0xfef08a }),
-        );
-        lightRail.position.set(sx * 0.96, 1.32, 0);
-        lightRail.rotation.x = -slopeAngle;
-        rg.add(rail, cyl, rod, lightRail);
+      // Flush animated sculpted chevrons ascending toward +Z launch lip
+      for (let i = 0; i < 4; i++) {
+        const dist = rampChevronDists[i];
+        const cz = dist * cosS;
+        const cy = 1.03 + dist * sinS + 0.025;
+        const cradle = markShared(new THREE.Mesh(chevronAssets.rampCradleGeo, chevronAssets.housingMat));
+        cradle.position.set(0, cy, cz);
+        cradle.rotation.x = -slopeAngle;
+        const blade = markShared(new THREE.Mesh(chevronAssets.rampBladeGeo, this.rampPhaseMats[i]));
+        blade.position.set(0, cy + 0.011, cz);
+        blade.rotation.x = -slopeAngle;
+        rg.add(cradle, blade);
+      }
+
+      // Tapered steel edge guards, slim recessed amber LED guide strips & hydraulic actuators
+      [-4.76, 4.76].forEach((sx) => {
+        const guard = markShared(new THREE.Mesh(guardGeo, darkSteelMat));
+        guard.position.set(sx, 0, 0);
+        guard.castShadow = true;
+
+        const ledStrip = markShared(new THREE.Mesh(railLedGeo, rampLipLedMat));
+        ledStrip.position.set(sx * 0.96, 1.15, 0);
+        ledStrip.rotation.x = -slopeAngle;
+
+        const cyl = markShared(new THREE.Mesh(cylGeo, darkSteelMat));
+        cyl.position.set(sx * 0.94, 0.72, 3.65);
+        const rod = markShared(new THREE.Mesh(rodGeo, chromeMat));
+        rod.position.set(sx * 0.94, 1.16, 3.65);
+
+        rg.add(guard, ledStrip, cyl, rod);
       });
 
-      const edge = new THREE.Mesh(
-        new THREE.BoxGeometry(9.6, 0.26, 0.48),
-        new THREE.MeshBasicMaterial({ color: 0xfef08a }),
-      );
-      edge.position.set(0, 2.02, 4.34);
+      // Slim machined launch-lip LED bar + soft feathered additive glow strip
+      const edge = markShared(new THREE.Mesh(lipBarGeo, rampLipLedMat));
+      edge.position.set(0, 2.01, 4.34);
       rg.add(edge);
+
+      const lipHalo = markShared(new THREE.Mesh(chevronAssets.rampLipHaloGeo, chevronAssets.rampLipHaloMat));
+      lipHalo.scale.set(9.4, 1, 1);
+      lipHalo.position.set(0, 2.05, 4.24);
+      lipHalo.rotation.x = -slopeAngle;
+      rg.add(lipHalo);
 
       rg.position.set(rx, ry + 0.02, rz);
       rg.rotation.order = 'YXZ';
@@ -6219,26 +6771,7 @@ export class RaceTrack {
       this.ramps.push({ t, x: rx, y: ry, z: rz, tx: s.tx, tz: s.tz, mesh: rg });
     });
 
-    // 2. Animated Speed Boost Pads with Beveled Armored Housing & Pulsing Neon Side Rails
-    const boostTex = textures.boostChevron.clone();
-    boostTex.needsUpdate = true;
-    this.ownedTextures.push(boostTex);
-    this.animatedBoostTexture = boostTex;
-
-    const boostPadGeo = new THREE.PlaneGeometry(4.6, 9.0);
-    boostPadGeo.rotateX(-Math.PI / 2);
-    boostPadGeo.rotateY(Math.PI);
-
-    const boostMat = new THREE.MeshBasicMaterial({
-      map: boostTex,
-      transparent: true,
-      opacity: 0.96,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
-    this.animatedBoostMat = boostMat;
-    const boostRailMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-
+    // 2. Sculpted Flush Boost Chevron Arrays (+Z FORWARD) — dark wet asphalt shows cleanly between blades
     layout.boosts.forEach(({ t, lat }) => {
       const s = this.getSampleAtT(t);
       const cLat = THREE.MathUtils.clamp(lat, -s.halfWidth + 2.4, s.halfWidth - 2.4);
@@ -6251,42 +6784,16 @@ export class RaceTrack {
       const rotX = -Math.asin(THREE.MathUtils.clamp(s.ty, -0.5, 0.5));
       const rotZ = -s.bankAngle;
 
-      const pad = new THREE.Mesh(boostPadGeo, boostMat);
+      const pad = this.buildBoostChevronAssembly(1, 1);
       pad.rotation.order = 'YXZ';
       pad.rotation.set(rotX, rotY, rotZ);
-      pad.position.set(bx, by + 0.12, bz);
+      pad.position.set(bx, by + 0.065, bz);
       this.group.add(pad);
-
-      // Armored frame & side emitter rails surrounding the boost strip
-      const frame = new THREE.Group();
-      frame.rotation.order = 'YXZ';
-      frame.rotation.set(rotX, rotY, rotZ);
-      frame.position.set(bx, by + 0.06, bz);
-      [-2.42, 2.42].forEach((sx) => {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 9.2), darkSteelMat);
-        rail.position.set(sx, 0.08, 0);
-        const neon = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 8.8), boostRailMat);
-        neon.position.set(sx, 0.14, 0);
-        frame.add(rail, neon);
-      });
-      this.group.add(frame);
 
       this.boostPads.push({ t, x: bx, y: by, z: bz, tx: s.tx, tz: s.tz, mesh: pad });
     });
 
-    // 3. Repulsor Knockback Hazard Strips
-    const repPadGeo = new THREE.PlaneGeometry(4.4, 6.2);
-    repPadGeo.rotateX(-Math.PI / 2);
-    repPadGeo.rotateY(Math.PI);
-
-    const repMat = new THREE.MeshBasicMaterial({
-      map: textures.repulsorPad,
-      transparent: true,
-      opacity: 0.96,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
-
+    // 3. Sculpted Flush Repulsor Reverse-Chevron Arrays (-Z BACKWARD, sequential warning pulse backward)
     layout.repulsors.forEach(({ t, lat }) => {
       const s = this.getSampleAtT(t);
       const cLat = THREE.MathUtils.clamp(lat, -s.halfWidth + 2.4, s.halfWidth - 2.4);
@@ -6295,12 +6802,14 @@ export class RaceTrack {
       const ry = s.y + bankY;
       const rz = s.z + s.nz * cLat;
 
-      const strip = new THREE.Mesh(repPadGeo, repMat);
+      const strip = this.buildRepulsorChevronAssembly();
       strip.rotation.order = 'YXZ';
-      strip.rotation.y = Math.atan2(s.tx, s.tz);
-      strip.rotation.x = -Math.asin(THREE.MathUtils.clamp(s.ty, -0.5, 0.5));
-      strip.rotation.z = -s.bankAngle;
-      strip.position.set(rx, ry + 0.11, rz);
+      strip.rotation.set(
+        -Math.asin(THREE.MathUtils.clamp(s.ty, -0.5, 0.5)),
+        Math.atan2(s.tx, s.tz),
+        -s.bankAngle,
+      );
+      strip.position.set(rx, ry + 0.065, rz);
       this.group.add(strip);
       this.repulsorStrips.push({ x: rx, y: ry, z: rz, tx: s.tx, tz: s.tz, mesh: strip });
     });
@@ -7292,6 +7801,10 @@ export class RaceTrack {
     });
 
     mats.forEach((mat) => mat.dispose());
+    this.sharedDisposableMats.forEach((mat) => mat.dispose());
+    this.sharedDisposableMats = [];
+    this.sharedDisposableGeos.forEach((geo) => geo.dispose());
+    this.sharedDisposableGeos = [];
     this.ownedTextures.forEach((tex) => tex.dispose());
     this.ownedTextures = [];
   }

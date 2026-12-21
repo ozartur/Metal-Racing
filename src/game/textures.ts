@@ -457,26 +457,76 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   ventGrate.colorSpace = THREE.SRGBColorSpace;
   ventGrate.anisotropy = maxAnisotropy;
 
-  // 6. Jump Ramp Steel Deck Texture (arrows pointing forward toward y=0)
-  const [rampCanvas, rmCtx] = makeCanvas(256, 256);
-  rmCtx.fillStyle = '#1e293b';
-  rmCtx.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 32) {
-    rmCtx.fillStyle = (y / 32) % 2 === 0 ? '#facc15' : '#090d16';
-    rmCtx.fillRect(0, y, 24, 32);
-    rmCtx.fillRect(232, y, 24, 32);
+  // 6. Jump Ramp Brushed Carbon-Steel Grip Deck Texture (subtle directional markings toward y=0 / +Z forward)
+  const [rampCanvas, rmCtx] = makeCanvas(512, 512);
+  rmCtx.fillStyle = '#181e29';
+  rmCtx.fillRect(0, 0, 512, 512);
+  // Fine brushed steel grain along travel direction
+  for (let i = 0; i < 650; i++) {
+    const gx = Math.random() * 512;
+    const gy = Math.random() * 512;
+    const alpha = 0.03 + Math.random() * 0.06;
+    rmCtx.fillStyle = i % 2 === 0 ? `rgba(226, 232, 240, ${alpha})` : `rgba(8, 12, 20, ${alpha * 1.4})`;
+    rmCtx.fillRect(gx, gy, 1.5, 18 + Math.random() * 44);
   }
-  rmCtx.strokeStyle = '#fbbf24';
-  rmCtx.lineWidth = 14;
-  rmCtx.lineCap = 'round';
-  rmCtx.lineJoin = 'round';
-  for (let y = 56; y <= 216; y += 68) {
+  // Welded transverse steel plate seams & anti-slip tread ribs
+  for (let y = 0; y < 512; y += 32) {
+    rmCtx.fillStyle = y % 128 === 0 ? 'rgba(6, 10, 16, 0.72)' : 'rgba(10, 15, 24, 0.48)';
+    rmCtx.fillRect(0, y, 512, y % 128 === 0 ? 4 : 2);
+    rmCtx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+    rmCtx.fillRect(0, y + (y % 128 === 0 ? 4 : 2), 512, 1.5);
+  }
+  // Recessed grip diamond perforation grid along the tire tracks
+  rmCtx.fillStyle = 'rgba(7, 10, 16, 0.42)';
+  for (let y = 12; y < 512; y += 24) {
+    for (let x = 36; x < 476; x += 24) {
+      if (x > 168 && x < 344) continue; // Keep center channel sleek for 3D LED chevrons
+      rmCtx.fillRect(x, y, 6, 4);
+    }
+  }
+  // Anodized dark-titanium chamfered flank strips with restrained weathered amber hazard ticks
+  rmCtx.fillStyle = '#0e131b';
+  rmCtx.fillRect(0, 0, 26, 512);
+  rmCtx.fillRect(486, 0, 26, 512);
+  for (let y = 0; y < 512; y += 48) {
+    rmCtx.fillStyle = 'rgba(217, 119, 6, 0.58)';
     rmCtx.beginPath();
-    rmCtx.moveTo(52, y + 26);
-    rmCtx.lineTo(128, y - 22);
-    rmCtx.lineTo(204, y + 26);
+    rmCtx.moveTo(4, y + 18);
+    rmCtx.lineTo(20, y + 2);
+    rmCtx.lineTo(20, y + 16);
+    rmCtx.lineTo(4, y + 32);
+    rmCtx.closePath();
+    rmCtx.fill();
+    rmCtx.beginPath();
+    rmCtx.moveTo(492, y + 18);
+    rmCtx.lineTo(508, y + 2);
+    rmCtx.lineTo(508, y + 16);
+    rmCtx.lineTo(492, y + 32);
+    rmCtx.closePath();
+    rmCtx.fill();
+  }
+  // Subtle machined recessed center channel & faint forward stencil ticks
+  rmCtx.fillStyle = 'rgba(10, 14, 22, 0.62)';
+  rmCtx.fillRect(156, 0, 200, 512);
+  rmCtx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+  rmCtx.lineWidth = 2;
+  rmCtx.strokeRect(156, -2, 200, 516);
+  // Subtle forward hairline stencil marks toward y=0 (+Z)
+  rmCtx.strokeStyle = 'rgba(245, 158, 11, 0.22)';
+  rmCtx.lineWidth = 5;
+  rmCtx.lineCap = 'square';
+  rmCtx.lineJoin = 'miter';
+  for (let y = 64; y <= 460; y += 128) {
+    rmCtx.beginPath();
+    rmCtx.moveTo(186, y + 32);
+    rmCtx.lineTo(256, y - 24);
+    rmCtx.lineTo(326, y + 32);
     rmCtx.stroke();
   }
+  // Faint rubber tire scuff marks along wheel lines
+  rmCtx.fillStyle = 'rgba(4, 6, 10, 0.22)';
+  rmCtx.fillRect(72, 0, 58, 512);
+  rmCtx.fillRect(382, 0, 58, 512);
   const rampDeck = new THREE.CanvasTexture(rampCanvas);
   rampDeck.colorSpace = THREE.SRGBColorSpace;
   rampDeck.anisotropy = maxAnisotropy;
