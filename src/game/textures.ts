@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export interface ProceduralTextures {
   trackRoad: THREE.CanvasTexture;
+  trackRoadDay: THREE.CanvasTexture;
   trackRoadBump: THREE.CanvasTexture;
   trackRoadRoughness: THREE.CanvasTexture;
   curbStripe: THREE.CanvasTexture;
@@ -19,6 +20,8 @@ export interface ProceduralTextures {
   repulsorPad: THREE.CanvasTexture;
   scoreboardBanner: THREE.CanvasTexture;
   skyDome: THREE.CanvasTexture;
+  skyDomeDay: THREE.CanvasTexture;
+  skyDomeDusk: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   particleSoft: THREE.CanvasTexture;
   crackedDeck: THREE.CanvasTexture;
@@ -34,105 +37,256 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
 }
 
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextures {
-  // 1. Gritty Weathered Track Asphalt + Tire Skid Marks + Expansion Seams + Bump/Roughness
-  const [roadCanvas, rCtx] = makeCanvas(512, 512);
-  const [roadBumpCanvas, rbCtx] = makeCanvas(512, 512);
-  const [roadRoughCanvas, rrCtx] = makeCanvas(512, 512);
+  // 1. Dark Rain-Slicked Wet Asphalt (1024x1024) + Puddle Roughness Map + Micro-Grain Bump Map
+  const [roadCanvas, rCtx] = makeCanvas(1024, 1024);
+  const [roadBumpCanvas, rbCtx] = makeCanvas(1024, 1024);
+  const [roadRoughCanvas, rrCtx] = makeCanvas(1024, 1024);
 
-  rCtx.fillStyle = '#20242d';
-  rCtx.fillRect(0, 0, 512, 512);
-  rbCtx.fillStyle = '#888888';
-  rbCtx.fillRect(0, 0, 512, 512);
-  rrCtx.fillStyle = '#d8d8d8';
-  rrCtx.fillRect(0, 0, 512, 512);
+  // Deep charcoal wet asphalt base (NOT washed-out grey!)
+  rCtx.fillStyle = '#11151d';
+  rCtx.fillRect(0, 0, 1024, 1024);
+  rbCtx.fillStyle = '#808080';
+  rbCtx.fillRect(0, 0, 1024, 1024);
+  // Damp-rough base (~0.62) so puddles (~0.04-0.12) pop like liquid glass
+  rrCtx.fillStyle = '#a8a8a8';
+  rrCtx.fillRect(0, 0, 1024, 1024);
 
-  for (let i = 0; i < 14000; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const s = 1 + (i % 2);
-    const shade = 22 + Math.floor(Math.random() * 38);
-    rCtx.fillStyle = `rgb(${shade}, ${shade + 2}, ${shade + 7})`;
-    rCtx.fillRect(x, y, s, s);
+  // Drier rough patches on shoulders & between wheel tracks
+  for (let i = 0; i < 42; i++) {
+    const px = ((i * 197) % 1024);
+    const py = ((i * 293) % 1024);
+    const rx = 65 + (i % 5) * 32;
+    const ry = 95 + (i % 4) * 55;
+    const dryGrad = rrCtx.createRadialGradient(px, py, 8, px, py, Math.max(rx, ry));
+    dryGrad.addColorStop(0.0, 'rgba(232, 232, 232, 0.72)');
+    dryGrad.addColorStop(1.0, 'rgba(168, 168, 168, 0.0)');
+    rrCtx.fillStyle = dryGrad;
+    rrCtx.beginPath();
+    rrCtx.ellipse(px, py, rx, ry, (i % 6) * 0.25, 0, Math.PI * 2);
+    rrCtx.fill();
+  }
 
-    const b = 105 + Math.floor(Math.random() * 65);
+  // Dense mineral asphalt aggregate + micro-bump grain
+  for (let i = 0; i < 36000; i++) {
+    const x = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+    const y = (Math.sin(i * 78.233) * 43758.5453) % 1;
+    const ux = Math.abs(x) * 1024;
+    const uy = Math.abs(y) * 1024;
+    const s = i % 5 === 0 ? 2 : 1;
+    const shade = 12 + Math.floor(Math.abs(Math.sin(i * 3.17)) * 34);
+    rCtx.fillStyle = `rgb(${shade}, ${shade + 2}, ${shade + 6})`;
+    rCtx.fillRect(ux, uy, s, s);
+
+    const b = 96 + Math.floor(Math.abs(Math.cos(i * 2.71)) * 88);
     rbCtx.fillStyle = `rgb(${b},${b},${b})`;
-    rbCtx.fillRect(x, y, s, s);
+    rbCtx.fillRect(ux, uy, s, s);
   }
 
-  // Darkened racing groove rubber & drift skid arcs
-  rCtx.fillStyle = 'rgba(8, 10, 14, 0.42)';
-  rCtx.fillRect(96, 0, 56, 512);
-  rCtx.fillRect(360, 0, 56, 512);
+  // Darkened wet racing grooves & slick wheel ruts (mirror sheen streaks!)
+  const grooves = [196, 310, 714, 828];
+  for (const gx of grooves) {
+    const aGrad = rCtx.createLinearGradient(gx - 54, 0, gx + 54, 0);
+    aGrad.addColorStop(0.0, 'rgba(5, 7, 12, 0.0)');
+    aGrad.addColorStop(0.5, 'rgba(4, 6, 10, 0.56)');
+    aGrad.addColorStop(1.0, 'rgba(5, 7, 12, 0.0)');
+    rCtx.fillStyle = aGrad;
+    rCtx.fillRect(gx - 54, 0, 108, 1024);
 
-  // Diagonal drift skid streaks in racing grooves
-  rCtx.strokeStyle = 'rgba(5, 7, 10, 0.34)';
-  rCtx.lineWidth = 7;
-  for (let k = 0; k < 6; k++) {
-    const y0 = k * 86;
+    const rGrad = rrCtx.createLinearGradient(gx - 48, 0, gx + 48, 0);
+    rGrad.addColorStop(0.0, 'rgba(20, 20, 20, 0.0)');
+    rGrad.addColorStop(0.5, 'rgba(18, 18, 18, 0.88)');
+    rGrad.addColorStop(1.0, 'rgba(20, 20, 20, 0.0)');
+    rrCtx.fillStyle = rGrad;
+    rrCtx.fillRect(gx - 48, 0, 96, 1024);
+  }
+
+  // Mirror-smooth organic rain puddles (near-zero roughness + flatter bump inside puddle!)
+  const puddles = [
+    { x: 185, y: 170, rx: 120, ry: 210 },
+    { x: 520, y: 310, rx: 145, ry: 195 },
+    { x: 830, y: 460, rx: 115, ry: 220 },
+    { x: 245, y: 690, rx: 135, ry: 205 },
+    { x: 740, y: 830, rx: 130, ry: 180 },
+    { x: 470, y: 920, rx: 125, ry: 140 },
+    { x: 110, y: 440, rx: 85, ry: 155 },
+    { x: 910, y: 180, rx: 88, ry: 160 },
+  ];
+  for (const pd of puddles) {
+    // Slightly darker wet tint
+    const dg = rCtx.createRadialGradient(pd.x, pd.y, 12, pd.x, pd.y, Math.max(pd.rx, pd.ry));
+    dg.addColorStop(0.0, 'rgba(4, 7, 13, 0.42)');
+    dg.addColorStop(0.65, 'rgba(6, 10, 18, 0.18)');
+    dg.addColorStop(1.0, 'rgba(6, 10, 18, 0.0)');
+    rCtx.save();
+    rCtx.translate(pd.x, pd.y);
+    rCtx.scale(pd.rx / Math.max(pd.rx, pd.ry), pd.ry / Math.max(pd.rx, pd.ry));
+    rCtx.fillStyle = dg;
     rCtx.beginPath();
-    rCtx.moveTo(92 + (k % 2) * 14, y0);
-    rCtx.quadraticCurveTo(132, y0 + 40, 110, y0 + 78);
-    rCtx.stroke();
+    rCtx.arc(0, 0, Math.max(pd.rx, pd.ry), 0, Math.PI * 2);
+    rCtx.fill();
+    rCtx.restore();
 
-    rCtx.beginPath();
-    rCtx.moveTo(356 + (k % 2) * 14, y0 + 12);
-    rCtx.quadraticCurveTo(398, y0 + 46, 372, y0 + 82);
-    rCtx.stroke();
+    // Near-black mirror roughness inside puddle
+    const rg = rrCtx.createRadialGradient(pd.x, pd.y, 10, pd.x, pd.y, Math.max(pd.rx, pd.ry));
+    rg.addColorStop(0.0, 'rgba(8, 8, 8, 0.96)');
+    rg.addColorStop(0.55, 'rgba(22, 22, 22, 0.86)');
+    rg.addColorStop(0.82, 'rgba(68, 68, 68, 0.42)');
+    rg.addColorStop(1.0, 'rgba(120, 120, 120, 0.0)');
+    rrCtx.save();
+    rrCtx.translate(pd.x, pd.y);
+    rrCtx.scale(pd.rx / Math.max(pd.rx, pd.ry), pd.ry / Math.max(pd.rx, pd.ry));
+    rrCtx.fillStyle = rg;
+    rrCtx.beginPath();
+    rrCtx.arc(0, 0, Math.max(pd.rx, pd.ry), 0, Math.PI * 2);
+    rrCtx.fill();
+    rrCtx.restore();
+
+    // Smooth water surface inside puddle (neutralizes grain bump)
+    const bg = rbCtx.createRadialGradient(pd.x, pd.y, 10, pd.x, pd.y, Math.max(pd.rx, pd.ry));
+    bg.addColorStop(0.0, 'rgba(128, 128, 128, 0.95)');
+    bg.addColorStop(0.75, 'rgba(128, 128, 128, 0.55)');
+    bg.addColorStop(1.0, 'rgba(128, 128, 128, 0.0)');
+    rbCtx.save();
+    rbCtx.translate(pd.x, pd.y);
+    rbCtx.scale(pd.rx / Math.max(pd.rx, pd.ry), pd.ry / Math.max(pd.rx, pd.ry));
+    rbCtx.fillStyle = bg;
+    rbCtx.beginPath();
+    rbCtx.arc(0, 0, Math.max(pd.rx, pd.ry), 0, Math.PI * 2);
+    rbCtx.fill();
+    rbCtx.restore();
   }
 
-  // Polished tire paths (lower roughness -> subtle specular sheen)
-  rrCtx.fillStyle = 'rgba(120, 120, 120, 0.55)';
-  rrCtx.fillRect(96, 0, 56, 512);
-  rrCtx.fillRect(360, 0, 56, 512);
-
-  // Concrete/steel road plate expansion seams & bolt lines
-  rCtx.fillStyle = 'rgba(8, 10, 16, 0.58)';
-  rbCtx.fillStyle = '#282828';
-  for (let y = 0; y < 512; y += 128) {
-    rCtx.fillRect(0, y, 512, 4);
-    rbCtx.fillRect(0, y, 512, 5);
-    rCtx.fillStyle = 'rgba(148, 163, 184, 0.14)';
-    rCtx.fillRect(0, y + 4, 512, 2);
-    rCtx.fillStyle = 'rgba(8, 10, 16, 0.58)';
+  // Subtle tar-sealed cracks & expansion joints
+  rCtx.fillStyle = 'rgba(4, 6, 10, 0.65)';
+  rbCtx.fillStyle = '#242424';
+  rrCtx.fillStyle = 'rgba(28, 28, 28, 0.6)';
+  for (let y = 0; y < 1024; y += 256) {
+    rCtx.fillRect(0, y, 1024, 5);
+    rbCtx.fillRect(0, y, 1024, 6);
+    rrCtx.fillRect(0, y, 1024, 6);
   }
-
-  // Subtle cracks
-  rCtx.strokeStyle = 'rgba(10, 12, 18, 0.45)';
-  rCtx.lineWidth = 1.5;
-  rbCtx.strokeStyle = '#303030';
-  rbCtx.lineWidth = 2;
-  for (let c = 0; c < 8; c++) {
-    let cx = 40 + ((c * 61) % 430);
-    let cy = (c * 73) % 480;
+  rCtx.strokeStyle = 'rgba(5, 7, 12, 0.72)';
+  rCtx.lineWidth = 3;
+  rbCtx.strokeStyle = '#2a2a2a';
+  rbCtx.lineWidth = 3.5;
+  rrCtx.strokeStyle = 'rgba(30, 30, 30, 0.75)';
+  rrCtx.lineWidth = 4;
+  for (let c = 0; c < 14; c++) {
+    let cx = 60 + ((c * 131) % 900);
+    let cy = (c * 149) % 940;
     rCtx.beginPath();
     rbCtx.beginPath();
+    rrCtx.beginPath();
     rCtx.moveTo(cx, cy);
     rbCtx.moveTo(cx, cy);
-    for (let seg = 0; seg < 4; seg++) {
-      cx += (Math.sin(c * 3 + seg) * 18);
-      cy += 12;
+    rrCtx.moveTo(cx, cy);
+    for (let seg = 0; seg < 6; seg++) {
+      cx += Math.sin(c * 2.9 + seg * 1.4) * 32;
+      cy += 24;
       rCtx.lineTo(cx, cy);
       rbCtx.lineTo(cx, cy);
+      rrCtx.lineTo(cx, cy);
     }
     rCtx.stroke();
     rbCtx.stroke();
+    rrCtx.stroke();
   }
 
-  // Crisp edge boundary stripes (double weathered racing lines)
-  rCtx.fillStyle = 'rgba(226, 232, 240, 0.62)';
-  rCtx.fillRect(16, 0, 8, 512);
-  rCtx.fillRect(512 - 24, 0, 8, 512);
-  rCtx.fillStyle = 'rgba(248, 250, 252, 0.25)';
-  rCtx.fillRect(30, 0, 3, 512);
-  rCtx.fillRect(512 - 33, 0, 3, 512);
-
-  // Note: lane divider dashes are rendered dynamically in 3D geometry per sector (2, 3, or 4 lanes)
+  // Weathered realistic edge boundary stripes (slightly scuffed, never sterile neon)
+  rCtx.fillStyle = 'rgba(218, 224, 232, 0.76)';
+  rCtx.fillRect(28, 0, 14, 1024);
+  rCtx.fillRect(1024 - 42, 0, 14, 1024);
+  rCtx.fillStyle = 'rgba(245, 158, 11, 0.22)';
+  rCtx.fillRect(50, 0, 5, 1024);
+  rCtx.fillRect(1024 - 55, 0, 5, 1024);
+  // Subtle grime scuffs along edge stripes
+  rCtx.fillStyle = 'rgba(15, 20, 28, 0.45)';
+  for (let i = 0; i < 90; i++) {
+    const sy = (i * 113) % 1024;
+    rCtx.fillRect(26, sy, 18, 4 + (i % 7));
+    rCtx.fillRect(1024 - 44, (sy + 41) % 1024, 18, 4 + (i % 6));
+  }
 
   const trackRoad = new THREE.CanvasTexture(roadCanvas);
   trackRoad.colorSpace = THREE.SRGBColorSpace;
   trackRoad.wrapS = THREE.ClampToEdgeWrapping;
   trackRoad.wrapT = THREE.RepeatWrapping;
   trackRoad.anisotropy = maxAnisotropy;
+
+  // 1b. Crisp Dry Sunlit Daylight Asphalt (1024x1024 — realistic slate-grey tarmac with tire wear, no night puddles)
+  const [roadDayCanvas, rdCtx] = makeCanvas(1024, 1024);
+  rdCtx.fillStyle = '#48515e';
+  rdCtx.fillRect(0, 0, 1024, 1024);
+
+  // Fine mineral daylight aggregate
+  for (let i = 0; i < 36000; i++) {
+    const x = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+    const y = (Math.sin(i * 78.233) * 43758.5453) % 1;
+    const ux = Math.abs(x) * 1024;
+    const uy = Math.abs(y) * 1024;
+    const s = i % 5 === 0 ? 2 : 1;
+    const shade = 56 + Math.floor(Math.abs(Math.sin(i * 3.17)) * 42);
+    rdCtx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 10})`;
+    rdCtx.fillRect(ux, uy, s, s);
+  }
+
+  // Subtle sunlit dusty shoulder & darker rubberized racing grooves
+  for (const gx of grooves) {
+    const gGrad = rdCtx.createLinearGradient(gx - 56, 0, gx + 56, 0);
+    gGrad.addColorStop(0.0, 'rgba(32, 36, 44, 0.0)');
+    gGrad.addColorStop(0.5, 'rgba(30, 34, 42, 0.34)');
+    gGrad.addColorStop(1.0, 'rgba(32, 36, 44, 0.0)');
+    rdCtx.fillStyle = gGrad;
+    rdCtx.fillRect(gx - 56, 0, 112, 1024);
+  }
+  const shL = rdCtx.createLinearGradient(0, 0, 130, 0);
+  shL.addColorStop(0.0, 'rgba(148, 158, 172, 0.28)');
+  shL.addColorStop(1.0, 'rgba(148, 158, 172, 0.0)');
+  rdCtx.fillStyle = shL;
+  rdCtx.fillRect(0, 0, 130, 1024);
+  const shR = rdCtx.createLinearGradient(1024, 0, 1024 - 130, 0);
+  shR.addColorStop(0.0, 'rgba(148, 158, 172, 0.28)');
+  shR.addColorStop(1.0, 'rgba(148, 158, 172, 0.0)');
+  rdCtx.fillStyle = shR;
+  rdCtx.fillRect(1024 - 130, 0, 130, 1024);
+
+  // Subtle expansion joints & weathered tar seams
+  rdCtx.fillStyle = 'rgba(28, 32, 38, 0.38)';
+  for (let y = 0; y < 1024; y += 256) {
+    rdCtx.fillRect(0, y, 1024, 4);
+  }
+  rdCtx.strokeStyle = 'rgba(32, 36, 42, 0.42)';
+  rdCtx.lineWidth = 2.5;
+  for (let c = 0; c < 14; c++) {
+    let cx = 60 + ((c * 131) % 900);
+    let cy = (c * 149) % 940;
+    rdCtx.beginPath();
+    rdCtx.moveTo(cx, cy);
+    for (let seg = 0; seg < 6; seg++) {
+      cx += Math.sin(c * 2.9 + seg * 1.4) * 32;
+      cy += 24;
+      rdCtx.lineTo(cx, cy);
+    }
+    rdCtx.stroke();
+  }
+
+  // Crisp sunlit lane edge markings + dashed center racing line
+  rdCtx.fillStyle = 'rgba(242, 246, 250, 0.90)';
+  rdCtx.fillRect(28, 0, 14, 1024);
+  rdCtx.fillRect(1024 - 42, 0, 14, 1024);
+  rdCtx.fillStyle = 'rgba(251, 191, 36, 0.55)';
+  rdCtx.fillRect(50, 0, 5, 1024);
+  rdCtx.fillRect(1024 - 55, 0, 5, 1024);
+  rdCtx.fillStyle = 'rgba(248, 250, 252, 0.46)';
+  for (let y = 24; y < 1024; y += 128) {
+    rdCtx.fillRect(506, y, 12, 62);
+  }
+
+  const trackRoadDay = new THREE.CanvasTexture(roadDayCanvas);
+  trackRoadDay.colorSpace = THREE.SRGBColorSpace;
+  trackRoadDay.wrapS = THREE.ClampToEdgeWrapping;
+  trackRoadDay.wrapT = THREE.RepeatWrapping;
+  trackRoadDay.anisotropy = maxAnisotropy;
 
   const trackRoadBump = new THREE.CanvasTexture(roadBumpCanvas);
   trackRoadBump.wrapS = THREE.ClampToEdgeWrapping;
@@ -144,12 +298,12 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   trackRoadRoughness.wrapT = THREE.RepeatWrapping;
   trackRoadRoughness.anisotropy = maxAnisotropy;
 
-  // 2. 3D Raised Rumble-Curb Texture (high-contrast industrial chevrons + scuff marks)
+  // 2. Weathered Concrete Rumble-Curb Texture (muted realistic slate + scuffed off-white blocks)
   const [curbCanvas, cbCtx] = makeCanvas(256, 256);
-  cbCtx.fillStyle = '#181b22';
+  cbCtx.fillStyle = '#1b1f28';
   cbCtx.fillRect(0, 0, 256, 256);
   for (let y = -128; y < 384; y += 64) {
-    cbCtx.fillStyle = '#f8fafc';
+    cbCtx.fillStyle = '#9aa4b2';
     cbCtx.beginPath();
     cbCtx.moveTo(0, y);
     cbCtx.lineTo(256, y + 32);
@@ -158,12 +312,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     cbCtx.closePath();
     cbCtx.fill();
   }
-  cbCtx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-  for (let i = 0; i < 600; i++) {
-    cbCtx.fillRect(Math.random() * 256, Math.random() * 256, 3, 2);
+  // Road salt, grime & tire scuffs
+  for (let i = 0; i < 1200; i++) {
+    cbCtx.fillStyle = i % 3 === 0 ? 'rgba(8, 12, 18, 0.35)' : 'rgba(100, 116, 139, 0.22)';
+    cbCtx.fillRect(Math.random() * 256, Math.random() * 256, 4, 2);
   }
-  cbCtx.fillStyle = 'rgba(255, 255, 255, 0.4)';
-  cbCtx.fillRect(0, 0, 14, 256);
+  cbCtx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+  cbCtx.fillRect(0, 0, 22, 256);
   const curbStripe = new THREE.CanvasTexture(curbCanvas);
   curbStripe.colorSpace = THREE.SRGBColorSpace;
   curbStripe.wrapS = THREE.ClampToEdgeWrapping;
@@ -194,24 +349,35 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   hazardStripe.wrapT = THREE.RepeatWrapping;
   hazardStripe.anisotropy = maxAnisotropy;
 
-  // 4. Corrugated Steel Guardrail + Industrial Brushed/Rusted Metal Plate + Bump
+  // 4. Weathered Galvanized Steel W-Beam Guardrail (dark rust streaks + grime + amber reflectors)
   const [barCanvas, brCtx] = makeCanvas(256, 128);
   const barGrad = brCtx.createLinearGradient(0, 0, 0, 128);
-  barGrad.addColorStop(0, '#64748b');
-  barGrad.addColorStop(0.25, '#cbd5e1');
-  barGrad.addColorStop(0.5, '#334155');
-  barGrad.addColorStop(0.75, '#94a3b8');
-  barGrad.addColorStop(1, '#1e293b');
+  barGrad.addColorStop(0.0, '#2b3340');
+  barGrad.addColorStop(0.22, '#6c7788');
+  barGrad.addColorStop(0.5, '#1e2530');
+  barGrad.addColorStop(0.76, '#586374');
+  barGrad.addColorStop(1.0, '#141922');
   brCtx.fillStyle = barGrad;
   brCtx.fillRect(0, 0, 256, 128);
-  brCtx.fillStyle = '#0f172a';
-  brCtx.fillRect(0, 0, 5, 128);
-  brCtx.fillRect(126, 0, 5, 128);
-  for (let x = 20; x < 256; x += 64) {
-    brCtx.fillStyle = '#e2e8f0';
-    brCtx.fillRect(x, 22, 7, 7);
-    brCtx.fillRect(x, 96, 7, 7);
+  // Splash grime near bottom & light rust patches
+  for (let i = 0; i < 420; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 128;
+    brCtx.fillStyle = i % 4 === 0 ? 'rgba(124, 52, 24, 0.28)' : 'rgba(10, 14, 22, 0.34)';
+    brCtx.fillRect(x, y, 5 + Math.random() * 14, 2 + Math.random() * 3);
   }
+  brCtx.fillStyle = '#0d111a';
+  brCtx.fillRect(0, 0, 6, 128);
+  brCtx.fillRect(125, 0, 6, 128);
+  for (let x = 22; x < 256; x += 64) {
+    brCtx.fillStyle = '#94a3b8';
+    brCtx.fillRect(x, 22, 6, 6);
+    brCtx.fillRect(x, 96, 6, 6);
+  }
+  // Small amber roadside reflector strips along rail center
+  brCtx.fillStyle = '#f59e0b';
+  brCtx.fillRect(58, 56, 12, 16);
+  brCtx.fillRect(186, 56, 12, 16);
   const barrierSide = new THREE.CanvasTexture(barCanvas);
   barrierSide.colorSpace = THREE.SRGBColorSpace;
   barrierSide.wrapS = THREE.RepeatWrapping;
@@ -315,22 +481,27 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   rampDeck.colorSpace = THREE.SRGBColorSpace;
   rampDeck.anisotropy = maxAnisotropy;
 
-  // 7. Sharp Curve Warning Chevron Sign Texture
+  // 7. Weathered Sharp Curve Warning Chevron Sign Texture
   const [signCanvas, sgCtx] = makeCanvas(256, 128);
-  sgCtx.fillStyle = '#0f172a';
+  sgCtx.fillStyle = '#12161f';
   sgCtx.fillRect(0, 0, 256, 128);
-  sgCtx.strokeStyle = '#facc15';
-  sgCtx.lineWidth = 10;
-  sgCtx.strokeRect(6, 6, 244, 116);
-  sgCtx.lineWidth = 18;
+  sgCtx.strokeStyle = '#ca9a1c';
+  sgCtx.lineWidth = 8;
+  sgCtx.strokeRect(8, 8, 240, 112);
+  sgCtx.lineWidth = 16;
   sgCtx.lineCap = 'round';
   sgCtx.lineJoin = 'round';
-  for (let x = 58; x <= 198; x += 64) {
+  for (let x = 60; x <= 196; x += 64) {
     sgCtx.beginPath();
-    sgCtx.moveTo(x - 22, 28);
-    sgCtx.lineTo(x + 18, 64);
-    sgCtx.lineTo(x - 22, 100);
+    sgCtx.moveTo(x - 20, 30);
+    sgCtx.lineTo(x + 16, 64);
+    sgCtx.lineTo(x - 20, 98);
     sgCtx.stroke();
+  }
+  // Subtle grime & chipped corners
+  for (let i = 0; i < 240; i++) {
+    sgCtx.fillStyle = i % 5 === 0 ? 'rgba(120, 53, 15, 0.25)' : 'rgba(10, 14, 22, 0.32)';
+    sgCtx.fillRect(Math.random() * 256, Math.random() * 128, 3 + Math.random() * 6, 2 + Math.random() * 3);
   }
   const cornerSign = new THREE.CanvasTexture(signCanvas);
   cornerSign.colorSpace = THREE.SRGBColorSpace;
@@ -474,39 +645,170 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   scoreboardBanner.colorSpace = THREE.SRGBColorSpace;
   scoreboardBanner.anisotropy = maxAnisotropy;
 
-  // 13. 3D Atmospheric Sky Dome Texture (Starfield + Nebula Clouds + Horizon Glow)
+  // 13. Dramatic Overcast Storm Sky Dome Texture (rich layered clouds + silver-blue horizon breaks)
   const [skyCanvas, skCtx] = makeCanvas(1024, 512);
   const skyGrad = skCtx.createLinearGradient(0, 0, 0, 512);
-  skyGrad.addColorStop(0.0, '#070a14');
-  skyGrad.addColorStop(0.45, '#1e293b');
-  skyGrad.addColorStop(0.72, '#64748b');
-  skyGrad.addColorStop(1.0, '#0f172a');
+  skyGrad.addColorStop(0.0, '#050811');
+  skyGrad.addColorStop(0.28, '#101829');
+  skyGrad.addColorStop(0.52, '#2a384e');
+  skyGrad.addColorStop(0.68, '#5b6f8a');
+  skyGrad.addColorStop(0.76, '#39465c');
+  skyGrad.addColorStop(1.0, '#090e1a');
   skCtx.fillStyle = skyGrad;
   skCtx.fillRect(0, 0, 1024, 512);
 
-  // Soft atmospheric cloud wisps
-  for (let i = 0; i < 42; i++) {
-    const cx = Math.random() * 1024;
-    const cy = 120 + Math.random() * 200;
-    const rad = 55 + Math.random() * 110;
-    const cg = skCtx.createRadialGradient(cx, cy, 4, cx, cy, rad);
-    cg.addColorStop(0, 'rgba(255,255,255,0.12)');
-    cg.addColorStop(1, 'rgba(255,255,255,0)');
-    skCtx.fillStyle = cg;
-    skCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+  // Subtle luminous silver-blue breaks behind storm clouds near horizon
+  for (let b = 0; b < 9; b++) {
+    const bx = ((b * 127) % 1024);
+    const by = 275 + (b % 3) * 24;
+    const rad = 110 + (b % 4) * 45;
+    const bg = skCtx.createRadialGradient(bx, by, 10, bx, by, rad);
+    bg.addColorStop(0.0, 'rgba(205, 224, 248, 0.34)');
+    bg.addColorStop(0.5, 'rgba(130, 160, 200, 0.14)');
+    bg.addColorStop(1.0, 'rgba(30, 42, 62, 0.0)');
+    skCtx.fillStyle = bg;
+    skCtx.fillRect(bx - rad, by - rad, rad * 2, rad * 2);
   }
-  // Upper stars
-  for (let s = 0; s < 320; s++) {
+
+  // Layered dark storm cloud strata (no hard edges — replaces flat 3D oval pancakes!)
+  for (let i = 0; i < 85; i++) {
+    const cx = Math.abs(Math.sin(i * 19.31)) * 1024;
+    const cy = 65 + Math.abs(Math.cos(i * 7.13)) * 270;
+    const rw = 80 + (i % 6) * 32;
+    const rh = 20 + (i % 4) * 14;
+    const dark = i % 3 !== 0;
+    const cg = skCtx.createRadialGradient(cx, cy, 4, cx, cy, rw);
+    if (dark) {
+      cg.addColorStop(0.0, 'rgba(10, 15, 28, 0.42)');
+      cg.addColorStop(0.6, 'rgba(18, 25, 42, 0.18)');
+      cg.addColorStop(1.0, 'rgba(18, 25, 42, 0.0)');
+    } else {
+      cg.addColorStop(0.0, 'rgba(210, 225, 245, 0.22)');
+      cg.addColorStop(0.55, 'rgba(155, 178, 208, 0.08)');
+      cg.addColorStop(1.0, 'rgba(155, 178, 208, 0.0)');
+    }
+    skCtx.save();
+    skCtx.translate(cx, cy);
+    skCtx.scale(1, rh / rw);
+    skCtx.fillStyle = cg;
+    skCtx.beginPath();
+    skCtx.arc(0, 0, rw, 0, Math.PI * 2);
+    skCtx.fill();
+    skCtx.restore();
+  }
+
+  // Faint crisp stars peeking through upper breaks
+  for (let s = 0; s < 210; s++) {
     const sx = Math.random() * 1024;
-    const sy = Math.random() * 220;
-    const alpha = 0.25 + Math.random() * 0.65;
-    skCtx.fillStyle = `rgba(248, 250, 252, ${alpha})`;
-    skCtx.fillRect(sx, sy, s % 7 === 0 ? 2 : 1, s % 7 === 0 ? 2 : 1);
+    const sy = Math.random() * 170;
+    const alpha = 0.18 + Math.random() * 0.45;
+    skCtx.fillStyle = `rgba(232, 242, 255, ${alpha})`;
+    skCtx.fillRect(sx, sy, s % 9 === 0 ? 2 : 1, s % 9 === 0 ? 2 : 1);
   }
   const skyDome = new THREE.CanvasTexture(skyCanvas);
   skyDome.colorSpace = THREE.SRGBColorSpace;
   skyDome.wrapS = THREE.RepeatWrapping;
   skyDome.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 13b. Crisp Sunlit Daylight Sky Dome (azure zenith, radiant horizon, sunlit fluffy cumulus clouds, ZERO stars)
+  const [skyDayCanvas, sdCtx] = makeCanvas(1024, 512);
+  const sdGrad = sdCtx.createLinearGradient(0, 0, 0, 512);
+  sdGrad.addColorStop(0.0, '#1e64b8');
+  sdGrad.addColorStop(0.26, '#3b8ad9');
+  sdGrad.addColorStop(0.46, '#7cbcf2');
+  sdGrad.addColorStop(0.62, '#c8e4fc');
+  sdGrad.addColorStop(0.71, '#e8f4fe');
+  sdGrad.addColorStop(0.79, '#b8d7f0');
+  sdGrad.addColorStop(1.0, '#6a98bf');
+  sdCtx.fillStyle = sdGrad;
+  sdCtx.fillRect(0, 0, 1024, 512);
+
+  // Soft sunlit glow near the solar azimuth
+  const sunGlow = sdCtx.createRadialGradient(260, 260, 18, 260, 260, 240);
+  sunGlow.addColorStop(0.0, 'rgba(255, 250, 232, 0.78)');
+  sunGlow.addColorStop(0.35, 'rgba(255, 242, 208, 0.34)');
+  sunGlow.addColorStop(1.0, 'rgba(255, 240, 200, 0.0)');
+  sdCtx.fillStyle = sunGlow;
+  sdCtx.fillRect(0, 0, 1024, 512);
+
+  // Layered bright sunlit cumulus & wispy cirrus clouds (warm white crowns, soft sky-blue undersides)
+  for (let i = 0; i < 64; i++) {
+    const cx = Math.abs(Math.sin(i * 15.73)) * 1024;
+    const cy = 92 + Math.abs(Math.cos(i * 8.41)) * 225;
+    const rw = 58 + (i % 6) * 28;
+    const rh = 16 + (i % 4) * 11;
+    const cg = sdCtx.createRadialGradient(cx, cy - rh * 0.25, 4, cx, cy, rw);
+    if (i % 3 === 0) {
+      cg.addColorStop(0.0, 'rgba(255, 255, 255, 0.62)');
+      cg.addColorStop(0.55, 'rgba(240, 247, 255, 0.30)');
+      cg.addColorStop(1.0, 'rgba(220, 236, 252, 0.0)');
+    } else {
+      cg.addColorStop(0.0, 'rgba(252, 254, 255, 0.44)');
+      cg.addColorStop(0.6, 'rgba(205, 224, 246, 0.16)');
+      cg.addColorStop(1.0, 'rgba(186, 214, 244, 0.0)');
+    }
+    sdCtx.save();
+    sdCtx.translate(cx, cy);
+    sdCtx.scale(1, rh / rw);
+    sdCtx.fillStyle = cg;
+    sdCtx.beginPath();
+    sdCtx.arc(0, 0, rw, 0, Math.PI * 2);
+    sdCtx.fill();
+    sdCtx.restore();
+  }
+  const skyDomeDay = new THREE.CanvasTexture(skyDayCanvas);
+  skyDomeDay.colorSpace = THREE.SRGBColorSpace;
+  skyDomeDay.wrapS = THREE.RepeatWrapping;
+  skyDomeDay.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 13c. Golden-Hour / Blue-Hour Dusk Sky Dome (royal indigo zenith -> coral/amber sunset horizon)
+  const [skyDuskCanvas, sduCtx] = makeCanvas(1024, 512);
+  const sduGrad = sduCtx.createLinearGradient(0, 0, 0, 512);
+  sduGrad.addColorStop(0.0, '#162447');
+  sduGrad.addColorStop(0.28, '#2b3f70');
+  sduGrad.addColorStop(0.48, '#6e5282');
+  sduGrad.addColorStop(0.62, '#c86f58');
+  sduGrad.addColorStop(0.70, '#f5a962');
+  sduGrad.addColorStop(0.78, '#7a525e');
+  sduGrad.addColorStop(1.0, '#1d2238');
+  sduCtx.fillStyle = sduGrad;
+  sduCtx.fillRect(0, 0, 1024, 512);
+
+  const duskSunGlow = sduCtx.createRadialGradient(260, 336, 16, 260, 336, 250);
+  duskSunGlow.addColorStop(0.0, 'rgba(255, 224, 150, 0.72)');
+  duskSunGlow.addColorStop(0.45, 'rgba(251, 146, 60, 0.28)');
+  duskSunGlow.addColorStop(1.0, 'rgba(244, 114, 182, 0.0)');
+  sduCtx.fillStyle = duskSunGlow;
+  sduCtx.fillRect(0, 0, 1024, 512);
+
+  for (let i = 0; i < 48; i++) {
+    const cx = Math.abs(Math.sin(i * 17.13)) * 1024;
+    const cy = 120 + Math.abs(Math.cos(i * 6.91)) * 210;
+    const rw = 74 + (i % 5) * 32;
+    const rh = 14 + (i % 4) * 9;
+    const cg = sduCtx.createRadialGradient(cx, cy, 4, cx, cy, rw);
+    if (i % 2 === 0) {
+      cg.addColorStop(0.0, 'rgba(253, 186, 116, 0.34)');
+      cg.addColorStop(0.6, 'rgba(192, 112, 118, 0.14)');
+      cg.addColorStop(1.0, 'rgba(100, 72, 110, 0.0)');
+    } else {
+      cg.addColorStop(0.0, 'rgba(42, 48, 86, 0.30)');
+      cg.addColorStop(0.65, 'rgba(62, 54, 96, 0.12)');
+      cg.addColorStop(1.0, 'rgba(42, 48, 86, 0.0)');
+    }
+    sduCtx.save();
+    sduCtx.translate(cx, cy);
+    sduCtx.scale(1, rh / rw);
+    sduCtx.fillStyle = cg;
+    sduCtx.beginPath();
+    sduCtx.arc(0, 0, rw, 0, Math.PI * 2);
+    sduCtx.fill();
+    sduCtx.restore();
+  }
+  const skyDomeDusk = new THREE.CanvasTexture(skyDuskCanvas);
+  skyDomeDusk.colorSpace = THREE.SRGBColorSpace;
+  skyDomeDusk.wrapS = THREE.RepeatWrapping;
+  skyDomeDusk.wrapT = THREE.ClampToEdgeWrapping;
 
   // 14. Soft Radial Contact Shadow
   const [shCanvas, shCtx] = makeCanvas(128, 128);
@@ -599,6 +901,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
 
   return {
     trackRoad,
+    trackRoadDay,
     trackRoadBump,
     trackRoadRoughness,
     curbStripe,
@@ -616,12 +919,15 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     repulsorPad,
     scoreboardBanner,
     skyDome,
+    skyDomeDay,
+    skyDomeDusk,
     contactShadow,
     particleSoft,
     crackedDeck,
     crackedDeckEmissive,
     dispose: () => {
       trackRoad.dispose();
+      trackRoadDay.dispose();
       trackRoadBump.dispose();
       trackRoadRoughness.dispose();
       curbStripe.dispose();
@@ -639,6 +945,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       repulsorPad.dispose();
       scoreboardBanner.dispose();
       skyDome.dispose();
+      skyDomeDay.dispose();
+      skyDomeDusk.dispose();
       contactShadow.dispose();
       particleSoft.dispose();
       crackedDeck.dispose();

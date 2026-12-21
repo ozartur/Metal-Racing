@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
 import { CinematicDirector } from './cinematic';
 import { ClusterBombSystem } from './clusterBomb';
@@ -390,6 +389,11 @@ export class RockRacingEngine {
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
+  private lampLightPool: THREE.PointLight[] = [];
+  private lampPoolSlotIdx: number[] = [-1, -1, -1, -1];
+  private baseSunIntensity = 2.15;
+  private _lampColorTmp = new THREE.Color();
+  private _rimTargetColor = new THREE.Color();
   private textures: ProceduralTextures;
   private isSoftwareGl: boolean;
 
@@ -541,7 +545,7 @@ export class RockRacingEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -556,19 +560,79 @@ export class RockRacingEngine {
 
     this.scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    // Cinematic outdoor automotive environment map: crisp sky & specular light strips above,
+    // deep dark charcoal ground below so cars & night choppers keep rich shadow contrast!
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x0c1424);
+    const groundCard = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.MeshBasicMaterial({ color: 0x090d14 }),
+    );
+    groundCard.rotation.x = -Math.PI / 2;
+    groundCard.position.y = -6;
+    envScene.add(groundCard);
+
+    const horizonBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(28, 28, 9, 24, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x2f4b78, side: THREE.BackSide }),
+    );
+    horizonBand.position.y = 1.5;
+    envScene.add(horizonBand);
+
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(28, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
+      new THREE.MeshBasicMaterial({ color: 0x4b6e9e, side: THREE.BackSide }),
+    );
+    envScene.add(skyDome);
+
+    const stripGeo = new THREE.PlaneGeometry(24, 3.2);
+    const keyStrip = new THREE.Mesh(stripGeo, new THREE.MeshBasicMaterial({ color: 0xfff3dc }));
+    keyStrip.position.set(12, 16, 10);
+    keyStrip.lookAt(0, 0, 0);
+    envScene.add(keyStrip);
+
+    const rimStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(22, 2.4),
+      new THREE.MeshBasicMaterial({ color: 0x99ccff }),
+    );
+    rimStrip.position.set(-14, 11, -12);
+    rimStrip.lookAt(0, 0, 0);
+    envScene.add(rimStrip);
+
+    const zenithStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(18, 4.5),
+      new THREE.MeshBasicMaterial({ color: 0xdbeafe }),
+    );
+    zenithStrip.position.set(0, 22, 0);
+    zenithStrip.rotation.x = Math.PI / 2;
+    envScene.add(zenithStrip);
+
+    this.scene.environment = pmrem.fromScene(envScene, 0.035).texture;
+    this.scene.environmentIntensity = 0.72;
+    groundCard.geometry.dispose();
+    (groundCard.material as THREE.Material).dispose();
+    horizonBand.geometry.dispose();
+    (horizonBand.material as THREE.Material).dispose();
+    skyDome.geometry.dispose();
+    (skyDome.material as THREE.Material).dispose();
+    stripGeo.dispose();
+    (keyStrip.material as THREE.Material).dispose();
+    rimStrip.geometry.dispose();
+    (rimStrip.material as THREE.Material).dispose();
+    zenithStrip.geometry.dispose();
+    (zenithStrip.material as THREE.Material).dispose();
     pmrem.dispose();
 
     // Elevated wide isometric chase camera showing multi-tier track & distant horizon skybox
     this.camera = new THREE.PerspectiveCamera(34, w / h, 0.5, 4800);
     this.camera.position.set(44, 48, -110);
 
-    const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x262936, 0.9);
+    const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x161c28, 0.52);
     this.scene.add(hemi);
     this.hemiLight = hemi;
 
-    const sun = new THREE.DirectionalLight(0xffe7c7, 1.92);
-    sun.position.set(55, 85, 45);
+    const sun = new THREE.DirectionalLight(0xffe7c7, 2.15);
+    sun.position.set(58, 54, 38);
     sun.castShadow = !this.isSoftwareGl;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
@@ -585,10 +649,19 @@ export class RockRacingEngine {
     this.scene.add(sun.target);
     this.sunLight = sun;
 
-    const rim = new THREE.DirectionalLight(0x60a5fa, 0.55);
-    rim.position.set(-60, 32, -60);
+    const rim = new THREE.DirectionalLight(0x60a5fa, 0.72);
+    rim.position.set(-60, 28, -56);
     this.scene.add(rim);
     this.rimLight = rim;
+
+    // Reusable pool of dynamic physical PointLights for nearest streetlamps (zero GC, zero shader churn)
+    const lampPoolSize = this.isSoftwareGl ? 2 : 4;
+    for (let i = 0; i < lampPoolSize; i++) {
+      const pl = new THREE.PointLight(0xffffff, 0, 42, 1.55);
+      pl.position.set(0, -500, 0);
+      this.scene.add(pl);
+      this.lampLightPool.push(pl);
+    }
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(maxAniso);
@@ -1392,53 +1465,71 @@ export class RockRacingEngine {
     if (planet.biomeTheme === 'kronos') {
       if (tod === 'night') {
         this.hemiLight.color.setHex(0xc4b5fd);
-        this.hemiLight.groundColor.setHex(0x1f103d);
-        this.hemiLight.intensity = wx === 'fog' ? 0.78 : 0.72;
+        this.hemiLight.groundColor.setHex(0x120926);
+        this.hemiLight.intensity = wx === 'fog' ? 0.48 : 0.42;
         this.sunLight.color.setHex(planet.envBiome === 'kronos_rings' ? 0xbae6fd : 0xfde68a);
-        this.sunLight.intensity = 1.05;
+        this.sunLight.intensity = 1.15;
         this.rimLight.color.setHex(planet.accentHex);
-        this.rimLight.intensity = 1.15;
+        this.rimLight.intensity = 1.2;
+        this.scene.environmentIntensity = 0.36;
+        this.renderer.toneMappingExposure = 0.96;
       } else if (tod === 'dusk') {
         this.hemiLight.color.setHex(0xd8b4fe);
-        this.hemiLight.groundColor.setHex(0x2a1440);
-        this.hemiLight.intensity = 0.88;
+        this.hemiLight.groundColor.setHex(0x1c0d2c);
+        this.hemiLight.intensity = 0.52;
         this.sunLight.color.setHex(0xfcd34d);
-        this.sunLight.intensity = 1.55;
+        this.sunLight.intensity = 1.75;
         this.rimLight.color.setHex(0x38bdf8);
-        this.rimLight.intensity = 0.95;
+        this.rimLight.intensity = 1.0;
+        this.scene.environmentIntensity = 0.54;
+        this.renderer.toneMappingExposure = 0.97;
       } else {
         this.hemiLight.color.setHex(0xe0e7ff);
-        this.hemiLight.groundColor.setHex(0x2e1a4a);
-        this.hemiLight.intensity = 1.0;
+        this.hemiLight.groundColor.setHex(0x1e1133);
+        this.hemiLight.intensity = 0.58;
         this.sunLight.color.setHex(planet.envBiome === 'kronos_rings' ? 0xe0f2fe : 0xfef08a);
-        this.sunLight.intensity = 1.85;
+        this.sunLight.intensity = 2.05;
         this.rimLight.color.setHex(0xc084fc);
-        this.rimLight.intensity = 0.88;
+        this.rimLight.intensity = 0.9;
+        this.scene.environmentIntensity = 0.68;
+        this.renderer.toneMappingExposure = 0.98;
       }
     } else if (tod === 'night') {
-      this.hemiLight.color.setHex(planet.envBiome === 'snow' ? 0x60a5fa : 0x475569);
-      this.hemiLight.groundColor.setHex(0x0b0f1a);
-      this.hemiLight.intensity = wx === 'fog' ? 0.52 : 0.44;
-      this.sunLight.color.setHex(planet.envBiome === 'snow' ? 0x93c5fd : 0xc7d2fe);
-      this.sunLight.intensity = 0.52;
+      this.hemiLight.color.setHex(planet.envBiome === 'snow' ? 0x6b9ad4 : 0x4b5c78);
+      this.hemiLight.groundColor.setHex(0x060910);
+      this.hemiLight.intensity = wx === 'fog' ? 0.34 : 0.28;
+      this.sunLight.color.setHex(planet.envBiome === 'snow' ? 0xb4d0f8 : 0xc7d2fe);
+      this.sunLight.intensity = 0.88;
       this.rimLight.color.setHex(planet.accentHex);
-      this.rimLight.intensity = 0.72;
+      this.rimLight.intensity = 1.05;
+      this.scene.environmentIntensity = 0.28;
+      this.renderer.toneMappingExposure = 0.94;
     } else if (tod === 'dusk') {
-      this.hemiLight.color.setHex(wx === 'sandstorm' ? 0xf59e0b : 0xa5b4fc);
-      this.hemiLight.groundColor.setHex(0x1f1924);
-      this.hemiLight.intensity = 0.72;
-      this.sunLight.color.setHex(wx === 'sandstorm' ? 0xfb923c : 0xfed7aa);
-      this.sunLight.intensity = 1.38;
-      this.rimLight.color.setHex(0x38bdf8);
-      this.rimLight.intensity = 0.62;
-    } else {
-      this.hemiLight.color.setHex(planet.envBiome === 'snow' ? 0xe0f2fe : 0xcbd5e1);
-      this.hemiLight.groundColor.setHex(planet.envBiome === 'desert' ? 0x5c3d1f : 0x262936);
-      this.hemiLight.intensity = wx === 'blizzard' ? 0.85 : 0.92;
-      this.sunLight.color.setHex(planet.envBiome === 'desert' ? 0xfff0c2 : 0xffe7c7);
-      this.sunLight.intensity = wx === 'blizzard' ? 1.55 : 1.92;
+      this.hemiLight.color.setHex(wx === 'sandstorm' ? 0xf59e0b : 0x89a0c8);
+      this.hemiLight.groundColor.setHex(0x0c1018);
+      this.hemiLight.intensity = 0.38;
+      this.sunLight.color.setHex(wx === 'sandstorm' ? 0xfb923c : 0xffdfbe);
+      this.sunLight.intensity = 1.88;
       this.rimLight.color.setHex(0x60a5fa);
-      this.rimLight.intensity = 0.55;
+      this.rimLight.intensity = 0.96;
+      this.scene.environmentIntensity = 0.52;
+      this.renderer.toneMappingExposure = 0.95;
+    } else {
+      const isSnowDay = planet.envBiome === 'snow';
+      this.hemiLight.color.setHex(isSnowDay ? 0xcce4fa : 0xcbd5e1);
+      this.hemiLight.groundColor.setHex(planet.envBiome === 'desert' ? 0x3b2612 : 0x161c28);
+      this.hemiLight.intensity = isSnowDay ? (wx === 'blizzard' ? 0.42 : 0.45) : 0.5;
+      this.sunLight.color.setHex(planet.envBiome === 'desert' ? 0xfff0c2 : 0xfff0d8);
+      this.sunLight.intensity = wx === 'blizzard' ? 1.82 : 2.18;
+      this.rimLight.color.setHex(isSnowDay ? 0x7dd3fc : 0x60a5fa);
+      this.rimLight.intensity = isSnowDay ? 0.72 : 0.64;
+      this.scene.environmentIntensity = isSnowDay ? 0.64 : 0.72;
+      this.renderer.toneMappingExposure = isSnowDay ? 0.92 : 0.96;
+    }
+    this.baseSunIntensity = this.sunLight.intensity;
+    for (let i = 0; i < this.lampLightPool.length; i++) {
+      this.lampLightPool[i].intensity = 0;
+      this.lampPoolSlotIdx[i] = -1;
     }
 
     this.track = new RaceTrack(planet, this.textures);
@@ -5369,7 +5460,7 @@ export class RockRacingEngine {
       }
       if (ch.rig.policeLight) {
         ch.rig.policeLight.color.setHex(strobeRed ? 0xff2244 : 0x3b82f6);
-        ch.rig.policeLight.intensity = ch.phase === 'retreat' ? 4 : 14;
+        ch.rig.policeLight.intensity = ch.phase === 'retreat' ? 1.5 : 4.2;
       }
       if (ch.rig.searchCone) {
         ch.rig.searchCone.visible = ch.phase !== 'retreat' && !!target;
@@ -6791,7 +6882,7 @@ export class RockRacingEngine {
       player.rig.setCameraView('third');
       this.updateOccluders(dt);
       _sunTarget.set(player.x, player.y, player.z);
-      this.sunLight.position.set(player.x + 55, player.y + 85, player.z + 45);
+      this.sunLight.position.set(player.x + 58, player.y + 54, player.z + 38);
       this.sunLight.target.position.copy(_sunTarget);
       return;
     }
@@ -7004,8 +7095,9 @@ export class RockRacingEngine {
 
       this.updateOccluders(dt);
       _sunTarget.set(player.x, player.y, player.z);
-      this.sunLight.position.set(player.x + 55, player.y + 85, player.z + 45);
+      this.sunLight.position.set(player.x + 58, player.y + 54, player.z + 38);
       this.sunLight.target.position.copy(_sunTarget);
+      this.updateDynamicLighting(dt, player);
       return;
     }
 
@@ -7053,8 +7145,134 @@ export class RockRacingEngine {
     this.updateOccluders(dt);
 
     _sunTarget.set(player.x, player.y, player.z);
-    this.sunLight.position.set(player.x + 55, player.y + 85, player.z + 45);
+    this.sunLight.position.set(player.x + 58, player.y + 54, player.z + 38);
     this.sunLight.target.position.copy(_sunTarget);
+    this.updateDynamicLighting(dt, player);
+  }
+
+  private updateDynamicLighting(dt: number, player: RacerState): void {
+    const tod = this.planet.timeOfDay ?? 'day';
+    const wx = this.planet.weather ?? 'clear';
+    const isNight = tod === 'night';
+    const isDusk = tod === 'dusk';
+    const isLowVis = isNight || isDusk || wx === 'fog' || wx === 'sandstorm';
+    const envBiome = this.planet.envBiome ?? 'industrial';
+
+    // 1. Dynamic pooled streetlamp PointLights sweeping over car clearcoat, guardrails & wet tarmac
+    const lamps = this.track?.streetLampLights;
+    const pool = this.lampLightPool;
+    if (lamps && lamps.length > 0 && isLowVis && pool.length > 0) {
+      // Bias slightly ahead of car so oncoming lamps light hood & windshield first
+      const fwdX = Math.sin(player.heading);
+      const fwdZ = Math.cos(player.heading);
+      const focusX = player.x + fwdX * 11;
+      const focusZ = player.z + fwdZ * 11;
+      const maxRange = 58;
+      const maxRangeSq = maxRange * maxRange;
+      const peakIntensity = isNight ? 42 : isDusk ? 22 : 26;
+
+      // Track top-N nearest lamps with fixed arrays (zero heap allocation!)
+      const bestIdx = [-1, -1, -1, -1];
+      const bestDistSq = [maxRangeSq, maxRangeSq, maxRangeSq, maxRangeSq];
+      for (let i = 0; i < lamps.length; i++) {
+        const l = lamps[i];
+        const dx = l.x - focusX;
+        const dz = l.z - focusZ;
+        const dy = (l.y - 6.0) - player.y;
+        const dSq = dx * dx + dz * dz + dy * dy * 1.6;
+        if (dSq >= bestDistSq[pool.length - 1]) continue;
+
+        for (let k = 0; k < pool.length; k++) {
+          if (dSq < bestDistSq[k]) {
+            for (let m = pool.length - 1; m > k; m--) {
+              bestDistSq[m] = bestDistSq[m - 1];
+              bestIdx[m] = bestIdx[m - 1];
+            }
+            bestDistSq[k] = dSq;
+            bestIdx[k] = i;
+            break;
+          }
+        }
+      }
+
+      // Sticky slot assignment: keep each active lamp pinned to its own PointLight until it leaves range
+      const claimed = [false, false, false, false];
+      const slotUsed = [false, false, false, false];
+      for (let s = 0; s < pool.length; s++) {
+        const curIdx = this.lampPoolSlotIdx[s];
+        if (curIdx === -1) continue;
+        for (let b = 0; b < pool.length; b++) {
+          if (!claimed[b] && bestIdx[b] === curIdx) {
+            claimed[b] = true;
+            slotUsed[s] = true;
+            break;
+          }
+        }
+        if (!slotUsed[s]) {
+          this.lampPoolSlotIdx[s] = -1;
+        }
+      }
+      for (let b = 0; b < pool.length; b++) {
+        if (claimed[b] || bestIdx[b] === -1) continue;
+        for (let s = 0; s < pool.length; s++) {
+          if (!slotUsed[s]) {
+            this.lampPoolSlotIdx[s] = bestIdx[b];
+            slotUsed[s] = true;
+            break;
+          }
+        }
+      }
+
+      for (let s = 0; s < pool.length; s++) {
+        const pl = pool[s];
+        const li = this.lampPoolSlotIdx[s];
+        if (li === -1) {
+          pl.intensity = 0;
+          continue;
+        }
+        const lamp = lamps[li];
+        const dx = lamp.x - focusX;
+        const dz = lamp.z - focusZ;
+        const dy = (lamp.y - 6.0) - player.y;
+        const dist = Math.sqrt(dx * dx + dz * dz + dy * dy * 1.6);
+        const norm = Math.max(0, 1 - dist / maxRange);
+        const falloff = norm * norm * (3 - 2 * norm); // smoothstep 0..1..0 with zero popping!
+        pl.position.set(lamp.x, lamp.y - 0.5, lamp.z);
+        this._lampColorTmp.setHex(lamp.color);
+        pl.color.copy(this._lampColorTmp);
+        pl.intensity = peakIntensity * falloff;
+      }
+    } else {
+      for (let k = 0; k < pool.length; k++) {
+        pool[k].intensity = 0;
+        this.lampPoolSlotIdx[k] = -1;
+      }
+    }
+
+    // 2. Smooth multi-district rim-light cross-fade for night city atmosphere
+    if (envBiome === 'city' && isNight) {
+      const t = ((player.lastT % 1) + 1) % 1;
+      const distHex = t < 0.28 ? 0x38bdf8 : t < 0.52 ? 0xffa040 : t < 0.76 ? 0x2dd4bf : 0xe879f9;
+      this._rimTargetColor.setHex(distHex);
+      this.rimLight.color.lerp(this._rimTargetColor, 1 - Math.exp(-2.8 * dt));
+    }
+
+    // 3. Dynamic grazing-angle sun specular response across car clearcoat panels
+    if (!isNight) {
+      const camToCarX = player.x - this.camera.position.x;
+      const camToCarZ = player.z - this.camera.position.z;
+      const len = Math.hypot(camToCarX, camToCarZ) || 1;
+      // Dot against sun horizontal vector (58, 38) normalized
+      const sunDot = (camToCarX * 0.836 + camToCarZ * 0.548) / len;
+      // Gentle boost when looking toward the sun at grazing angles (vivid fender/windshield glints!)
+      const grazeFactor = 0.94 + Math.max(0, sunDot) * 0.24;
+      this.sunLight.intensity = THREE.MathUtils.damp(
+        this.sunLight.intensity,
+        this.baseSunIntensity * grazeFactor,
+        5.0,
+        dt,
+      );
+    }
   }
 
   private updateDebris(dt: number): void {

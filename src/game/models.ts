@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { CameraMode, CarId, FrontWeaponId, PaintOption, PlanetBiomeTheme, PlanetId, RearWeaponId } from './types';
 import { ProceduralTextures } from './textures';
 
@@ -1527,6 +1528,27 @@ function buildCockpitInterior(
 }
 
 let cachedBeamConeTex: THREE.CanvasTexture | null = null;
+let cachedSoftHaloTex: THREE.CanvasTexture | null = null;
+function getSoftGlowHaloTexture(): THREE.CanvasTexture {
+  if (cachedSoftHaloTex) return cachedSoftHaloTex;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+  g.addColorStop(0.0, 'rgba(255,255,255,0.95)');
+  g.addColorStop(0.22, 'rgba(255,255,255,0.52)');
+  g.addColorStop(0.55, 'rgba(255,255,255,0.14)');
+  g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedSoftHaloTex = tex;
+  return tex;
+}
+
 function getBeamConeFadeTexture(): THREE.CanvasTexture {
   if (cachedBeamConeTex) return cachedBeamConeTex;
   const w = 32;
@@ -1739,42 +1761,22 @@ export function buildCombatCar(
   const headlightBeams = new THREE.Group();
   headlightBeams.visible = false;
 
-  const beamConeTex = getBeamConeFadeTexture();
   const beamPoolTex = getBeamPoolFadeTexture();
+  const softHaloTex = getSoftGlowHaloTexture();
 
-  const frontBeamLen = 16.5;
-  const rearBeamLen = frontBeamLen / 3; // 3x shorter red rear taillight glow
+  const frontBeamLen = 20.0;
+  const rearBeamLen = 8.2; // Elongated glossy wet-asphalt red brake streak
 
   const beamConeMat = new THREE.MeshBasicMaterial({
-    color: 0xfff6cc,
-    map: beamConeTex,
+    color: 0xeef6ff,
+    map: softHaloTex,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.52,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
   });
   const beamPoolMat = new THREE.MeshBasicMaterial({
-    color: 0xfff2b2,
-    map: beamPoolTex,
-    transparent: true,
-    opacity: 0.36,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
-  const tailConeMat = new THREE.MeshBasicMaterial({
-    color: 0xff1e2d,
-    map: beamConeTex,
-    transparent: true,
-    opacity: 0.26,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
-  const tailPoolMat = new THREE.MeshBasicMaterial({
-    color: 0xff1a2b,
+    color: 0xf4f8ff,
     map: beamPoolTex,
     transparent: true,
     opacity: 0.34,
@@ -1783,62 +1785,92 @@ export function buildCombatCar(
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
-
-  // Forward headlights point strictly along +Z (rotateX(-Math.PI/2) maps cone base -Y -> +Z)
-  const frontConeGeo = new THREE.ConeGeometry(1.95, frontBeamLen, 16, 1, true);
-  frontConeGeo.translate(0, -frontBeamLen * 0.5, 0);
-  frontConeGeo.rotateX(-Math.PI / 2);
-  [-hlX, hlX].forEach((x) => {
-    const cone = new THREE.Mesh(frontConeGeo, beamConeMat);
-    cone.position.set(x, hlY - 0.04, hlZ + 0.06);
-    cone.rotation.x = 0.05;
-    headlightBeams.add(cone);
+  const tailConeMat = new THREE.MeshBasicMaterial({
+    color: 0xff2233,
+    map: softHaloTex,
+    transparent: true,
+    opacity: 0.58,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const tailPoolMat = new THREE.MeshBasicMaterial({
+    color: 0xff1a2b,
+    map: beamPoolTex,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
   });
 
-  // Forward soft feathered dual-beam road pool (+Z)
-  const frontPoolGeo = new THREE.PlaneGeometry(6.6, frontBeamLen);
+  // Soft headlight lens glow halos (replaces harsh triangular side cones!)
+  [-hlX, hlX].forEach((x) => {
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: softHaloTex,
+        color: 0xeef6ff,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    halo.position.set(x, hlY, hlZ + 0.14);
+    halo.scale.set(1.55, 1.05, 1);
+    headlightBeams.add(halo);
+  });
+
+  // Forward soft feathered wet-asphalt dual-beam reflection pool (+Z)
+  const frontPoolGeo = new THREE.PlaneGeometry(7.2, frontBeamLen);
   frontPoolGeo.rotateX(-Math.PI / 2);
   const frontPoolMesh = new THREE.Mesh(frontPoolGeo, beamPoolMat);
-  frontPoolMesh.position.set(0, 0.07, hlZ + frontBeamLen * 0.5 - 0.4);
+  frontPoolMesh.position.set(0, 0.06, hlZ + frontBeamLen * 0.5 - 0.5);
   headlightBeams.add(frontPoolMesh);
 
-  // Rear red taillights point strictly along -Z (rotateX(+Math.PI/2) maps cone base -Y -> -Z), 3x shorter
-  const rearConeGeo = new THREE.ConeGeometry(0.92, rearBeamLen, 14, 1, true);
-  rearConeGeo.translate(0, -rearBeamLen * 0.5, 0);
-  rearConeGeo.rotateX(Math.PI / 2);
+  // Soft red taillight lens glow halos (replaces harsh triangular red cones!)
   [-hlX, hlX].forEach((x) => {
-    const tCone = new THREE.Mesh(rearConeGeo, tailConeMat);
-    tCone.position.set(x, tlY - 0.04, tlZ - 0.06);
-    tCone.rotation.x = -0.07;
-    headlightBeams.add(tCone);
+    const tHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: softHaloTex,
+        color: 0xff2030,
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    tHalo.position.set(x, tlY, tlZ - 0.14);
+    tHalo.scale.set(1.25, 0.78, 1);
+    headlightBeams.add(tHalo);
   });
 
-  // Rear soft red road glow pool (-Z, rotated PI around Y so bright edge hugs rear bumper)
-  const rearPoolGeo = new THREE.PlaneGeometry(3.6, rearBeamLen);
+  // Rear elongated crimson wet-road reflection smear (-Z)
+  const rearPoolGeo = new THREE.PlaneGeometry(4.2, rearBeamLen);
   rearPoolGeo.rotateX(-Math.PI / 2);
   const rearPoolMesh = new THREE.Mesh(rearPoolGeo, tailPoolMat);
   rearPoolMesh.rotation.y = Math.PI;
-  rearPoolMesh.position.set(0, 0.07, tlZ - rearBeamLen * 0.5 + 0.25);
+  rearPoolMesh.position.set(0, 0.06, tlZ - rearBeamLen * 0.5 + 0.25);
   headlightBeams.add(rearPoolMesh);
 
   bodyGroup.add(headlightBeams);
 
   if (enableHeadlights) {
-    const beamLight = new THREE.PointLight(0xfff3b0, 3.6, 26, 1.6);
-    beamLight.position.set(0, hlY + 0.25, hlZ + 2.2);
+    const beamLight = new THREE.PointLight(0xeef6ff, 4.2, 34, 1.45);
+    beamLight.position.set(0, hlY + 0.25, hlZ + 3.4);
     bodyGroup.add(beamLight);
     headlightLights.push(beamLight);
   }
 
   const setHeadlightMode = (lowVis: boolean) => {
     headlightBeams.visible = lowVis;
-    beamConeMat.opacity = lowVis ? 0.28 : 0.0;
-    beamPoolMat.opacity = lowVis ? 0.36 : 0.0;
-    tailConeMat.opacity = lowVis ? 0.26 : 0.0;
-    tailPoolMat.opacity = lowVis ? 0.34 : 0.0;
+    beamConeMat.opacity = lowVis ? 0.58 : 0.0;
+    beamPoolMat.opacity = lowVis ? 0.42 : 0.0;
+    tailConeMat.opacity = lowVis ? 0.62 : 0.0;
+    tailPoolMat.opacity = lowVis ? 0.40 : 0.0;
     if (lowVis) {
-      mats.headlightMat.emissive.setHex(0xfffbeb);
-      mats.headlightMat.emissiveIntensity = 3.2;
+      mats.headlightMat.emissive.setHex(0xf8fbff);
+      mats.headlightMat.emissiveIntensity = 3.4;
       mats.taillightMat.emissive.setHex(0xff1a2b);
       mats.taillightMat.emissiveIntensity = 3.6;
     } else {
@@ -1846,9 +1878,9 @@ export function buildCombatCar(
       mats.taillightMat.emissiveIntensity = 1.8;
     }
     headlightLights.forEach((l) => {
-      l.intensity = lowVis ? 14.5 : 3.6;
-      l.distance = lowVis ? 46 : 26;
-      l.decay = lowVis ? 1.25 : 1.6;
+      l.intensity = lowVis ? 22.0 : 3.2;
+      l.distance = lowVis ? 58 : 26;
+      l.decay = lowVis ? 1.32 : 1.6;
     });
   };
 
@@ -1904,13 +1936,25 @@ export function buildCombatCar(
   hpBarGroup.position.set(0, 2.95, 0);
   hpBarGroup.visible = showWorldHpBar;
   const hpBg = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.3, 0.28),
-    new THREE.MeshBasicMaterial({ color: 0x090d16, side: THREE.DoubleSide }),
+    new THREE.PlaneGeometry(2.1, 0.2),
+    new THREE.MeshBasicMaterial({
+      color: 0x090d16,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
   );
-  const hpFillMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide });
-  const hpFillGeo = new THREE.PlaneGeometry(2.14, 0.16);
+  const hpFillMat = new THREE.MeshBasicMaterial({
+    color: 0x22c55e,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const hpFillGeo = new THREE.PlaneGeometry(1.96, 0.12);
   const hpFillMesh = new THREE.Mesh(hpFillGeo, hpFillMat);
-  hpFillMesh.position.z = 0.02;
+  hpFillMesh.position.z = 0.04;
+  hpFillMesh.renderOrder = 2;
   hpBarGroup.add(hpBg, hpFillMesh);
 
   // Floating 3D Crimson Nemesis Reticle above HP bar
@@ -2226,7 +2270,10 @@ const CUSTOM_BOSS_GLB_YAW = 0;
 
 const glbSceneCache = new Map<string, Promise<THREE.Group | null>>();
 const glbEmissiveCache = new Map<string, Promise<THREE.Texture | null>>();
+const sharedDracoLoader = new DRACOLoader();
+sharedDracoLoader.setDecoderPath('/draco/');
 const sharedGltfLoader = new GLTFLoader();
+sharedGltfLoader.setDRACOLoader(sharedDracoLoader);
 const sharedTexLoader = new THREE.TextureLoader();
 
 function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
@@ -2312,9 +2359,9 @@ uniform float uRecolorStrength;`,
   if (mrMask > 0.001) {
     float mrLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
     float mrRef = max(diffuseColor.r, mrLum * 1.45);
-    float mrRel = clamp(mrRef / 0.14, 0.20, 2.2);
-    float mrEdge = max(0.0, mrRel - 1.45) * 0.14;
-    vec3 mrRecoloredLinear = clamp(uPaintColor * mrRel + vec3(mrEdge), vec3(0.0), vec3(1.8));
+    float mrRel = clamp(mrRef / 0.17, 0.18, 1.85);
+    float mrEdge = max(0.0, mrRel - 1.35) * 0.10;
+    vec3 mrRecoloredLinear = clamp(uPaintColor * mrRel + vec3(mrEdge), vec3(0.0), vec3(1.18));
     diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrMask);
   }
 }`
@@ -2333,9 +2380,9 @@ uniform float uRecolorStrength;`,
     // Preserve Hyper3D baked shading, scratches & AO by scaling exact linear target paint RGB
     float mrLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
     float mrRef = max(diffuseColor.b, mrLum * 1.45);
-    float mrRel = clamp(mrRef / 0.16, 0.18, 2.2);
-    float mrEdge = max(0.0, mrRel - 1.45) * 0.14;
-    vec3 mrRecoloredLinear = clamp(uPaintColor * mrRel + vec3(mrEdge), vec3(0.0), vec3(1.8));
+    float mrRel = clamp(mrRef / 0.18, 0.18, 1.85);
+    float mrEdge = max(0.0, mrRel - 1.35) * 0.10;
+    vec3 mrRecoloredLinear = clamp(uPaintColor * mrRel + vec3(mrEdge), vec3(0.0), vec3(1.18));
     diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrMask);
   }
 }`,
@@ -2405,14 +2452,42 @@ export function attachCustomGlbCarModel(
         mesh.receiveShadow = true;
         const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const clonedMats = srcMats.map((m) => {
-          const mat = m.clone();
-          if (mat instanceof THREE.MeshStandardMaterial) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            const mat =
+              m instanceof THREE.MeshPhysicalMaterial
+                ? m.clone()
+                : new THREE.MeshPhysicalMaterial({
+                    name: m.name,
+                    color: m.color.clone(),
+                    map: m.map,
+                    normalMap: m.normalMap,
+                    normalScale: m.normalScale.clone(),
+                    roughnessMap: m.roughnessMap,
+                    metalnessMap: m.metalnessMap,
+                    aoMap: m.aoMap,
+                    aoMapIntensity: m.aoMapIntensity,
+                    emissive: m.emissive.clone(),
+                    emissiveMap: m.emissiveMap,
+                    emissiveIntensity: m.emissiveIntensity,
+                    roughness: m.roughness,
+                    metalness: m.metalness,
+                    transparent: m.transparent,
+                    opacity: m.opacity,
+                    alphaTest: m.alphaTest,
+                    side: m.side,
+                  });
+            mat.clearcoat = 0.76;
+            mat.clearcoatRoughness = 0.16;
+            mat.envMapIntensity = 1.45;
+            if (!mat.roughnessMap) {
+              mat.roughness = Math.min(0.84, mat.roughness * 0.88);
+            }
             if (emissiveTex && !mat.emissiveMap) {
               mat.emissiveMap = emissiveTex;
               mat.emissive.setHex(0xffffff);
-              mat.emissiveIntensity = emissiveIntensity;
+              mat.emissiveIntensity = Math.min(emissiveIntensity, 1.15);
             } else if (mat.emissiveMap) {
-              mat.emissiveIntensity = Math.max(mat.emissiveIntensity, emissiveIntensity);
+              mat.emissiveIntensity = Math.max(mat.emissiveIntensity, Math.min(emissiveIntensity, 1.15));
             }
             if (paintUniform) {
               applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, recolorSource);
@@ -2423,8 +2498,9 @@ export function attachCustomGlbCarModel(
               baseEmissive: mat.emissive.clone(),
               baseIntensity: mat.emissiveIntensity,
             });
+            return mat;
           }
-          return mat;
+          return m.clone();
         });
         mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
       }
@@ -3629,20 +3705,21 @@ export function buildShoulderProp(
 
   if (kind === 'sign') {
     [-0.95, 0.95].forEach((lx) => {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 2.8, 6), darkMat);
-      leg.position.set(lx, 1.4, 0);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 2.5, 6), darkMat);
+      leg.position.set(lx, 1.25, 0);
       g.add(leg);
     });
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.5, 0.2), darkMat);
-    frame.position.y = 2.4;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.25, 0.16), darkMat);
+    frame.position.y = 2.15;
     const board = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.75, 1.28),
+      new THREE.PlaneGeometry(2.42, 1.1),
       new THREE.MeshBasicMaterial({ map: textures.cornerSign }),
     );
-    board.position.set(0, 2.4, 0.11);
-    const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), glowMat);
-    strobe.position.set(0, 3.3, 0);
+    board.position.set(0, 2.15, 0.09);
+    const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), glowMat);
+    strobe.position.set(0, 2.9, 0);
     g.add(frame, board, strobe);
+    g.scale.setScalar(0.84);
     return g;
   }
 
@@ -3671,7 +3748,7 @@ export function buildShoulderProp(
 }
 
 
-const sharedBuildingMatCache = new Map<string, THREE.Material[]>();
+const sharedBuildingMatCache = new Map<string, (THREE.Material | THREE.Material[])[]>();
 
 export function attachGlbToRig(
   root: THREE.Object3D,
@@ -3687,13 +3764,15 @@ export function attachGlbToRig(
     offsetY?: number;
     yaw?: number;
     emissiveIntensity?: number;
+    alphaCutout?: number;
+    disableReceiveShadow?: boolean;
     hideObjects?: THREE.Object3D[];
     shareMaterials?: boolean;
     onPlaced?: (bounds: { minY: number; maxY: number; minZ: number; maxZ: number }) => void;
   },
 ): void {
   const emissiveIntensity = options.emissiveIntensity ?? 1.35;
-  const matCacheKey = `${glbUrl}|${emissiveUrls.join(',')}|${emissiveIntensity}`;
+  const matCacheKey = `${glbUrl}|${emissiveUrls.join(',')}|${emissiveIntensity}|${options.alphaCutout ?? ''}`;
 
   void Promise.all([
     loadGlbSceneOnce(glbUrl),
@@ -3704,22 +3783,24 @@ export function attachGlbToRig(
     const cloned = sourceScene.clone(true);
     cloned.rotation.y = options.yaw ?? 0;
 
-    let cachedMats = options.shareMaterials ? sharedBuildingMatCache.get(matCacheKey) : undefined;
-    const builtMats: THREE.Material[] = [];
+    const cachedMats = options.shareMaterials ? sharedBuildingMatCache.get(matCacheKey) : undefined;
+    const builtMats: (THREE.Material | THREE.Material[])[] = [];
+    let meshIdx = 0;
 
     cloned.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
+        const idx = meshIdx++;
         mesh.userData.sharedGeometry = true;
         mesh.castShadow = !options.shareMaterials;
-        mesh.receiveShadow = true;
+        mesh.receiveShadow = !options.disableReceiveShadow;
 
         if (options.shareMaterials) {
           mesh.userData.sharedMaterial = true;
         }
 
-        if (cachedMats && cachedMats.length > 0) {
-          mesh.material = Array.isArray(mesh.material) ? cachedMats : cachedMats[0];
+        if (cachedMats && cachedMats[idx] !== undefined) {
+          mesh.material = cachedMats[idx];
           return;
         }
 
@@ -3727,19 +3808,31 @@ export function attachGlbToRig(
         const clonedMats = srcMats.map((m) => {
           const mat = m.clone();
           if (mat instanceof THREE.MeshStandardMaterial) {
+            const clampedEmissive = !options.shareMaterials ? Math.min(emissiveIntensity, 1.05) : emissiveIntensity;
             if (emissiveTex && !mat.emissiveMap) {
               mat.emissiveMap = emissiveTex;
               mat.emissive.setHex(0xffffff);
-              mat.emissiveIntensity = emissiveIntensity;
-            } else if (mat.emissiveMap) {
-              mat.emissiveIntensity = Math.max(mat.emissiveIntensity, emissiveIntensity);
+              mat.emissiveIntensity = clampedEmissive;
+            } else if (mat.emissiveMap && emissiveIntensity > 0) {
+              mat.emissiveIntensity = Math.max(mat.emissiveIntensity, clampedEmissive);
+            }
+            if (!options.shareMaterials) {
+              mat.envMapIntensity = 0.72;
+              mat.roughness = Math.max(mat.roughness, 0.32);
+            }
+            if (options.alphaCutout !== undefined && (mat.transparent || mat.alphaTest > 0)) {
+              mat.alphaTest = options.alphaCutout;
+              mat.transparent = false;
+              mat.depthWrite = true;
+              mat.side = THREE.DoubleSide;
             }
             mat.needsUpdate = true;
           }
           return mat;
         });
-        builtMats.push(...clonedMats);
-        mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+        const assigned = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+        builtMats[idx] = assigned;
+        mesh.material = assigned;
       }
     });
 
@@ -4015,14 +4108,15 @@ export function buildAttackChopper(
       new THREE.MeshBasicMaterial({
         color: 0xdbeafe,
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.10,
         side: THREE.DoubleSide,
         depthWrite: false,
+        blending: THREE.AdditiveBlending,
       }),
     );
     searchCone.position.set(0, -0.65, 2.74);
 
-    policeLight = new THREE.PointLight(0x3b82f6, 12, 65, 1.4);
+    policeLight = new THREE.PointLight(0x3b82f6, 4.2, 38, 1.8);
     policeLight.position.set(0, -1.2, 1.8);
 
     bodyGroup.add(lightBarRack, redPod, bluePod, chinRed, chinBlue, searchHousing, searchLens, searchCone, policeLight);
@@ -4226,7 +4320,7 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
       }),
     );
     searchCone.position.set(0, -0.65, 3.0);
-    policeLight = new THREE.PointLight(0x3b82f6, 12, 65, 1.4);
+    policeLight = new THREE.PointLight(0x3b82f6, 4.2, 38, 1.8);
     policeLight.position.set(0, -1.2, 2.0);
     bodyGroup.add(barRack, redPod, bluePod, searchCone, policeLight);
   }
@@ -6130,50 +6224,123 @@ export function buildSkyscraperRig(
   return { group, height: totalH + upperH + 10, beacon };
 }
 
-export function buildPineTreeRig(snowy: boolean, scale: number, variant: number): THREE.Group {
+export interface PineTreePartTemplate {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  localMatrix: THREE.Matrix4;
+  isLeaves: boolean;
+}
+
+let pineTreeTemplatePromise: Promise<PineTreePartTemplate[] | null> | null = null;
+const pineFallbackTrunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.95 });
+const pineFallbackLeafMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.86, flatShading: true });
+const pineFallbackSnowLeafMat = new THREE.MeshStandardMaterial({ color: 0x1e403a, roughness: 0.86, flatShading: true });
+const pineFallbackSnowMat = new THREE.MeshStandardMaterial({ color: 0xe2f2ff, roughness: 0.72, flatShading: true });
+const pineFallbackGeos = {
+  trunk: new THREE.CylinderGeometry(0.42, 0.68, 3.8, 7),
+  tiers: [
+    { r: 3.4, h: 4.8, y: 4.6, geo: new THREE.ConeGeometry(3.4, 4.8, 7), cap: null as THREE.BufferGeometry | null },
+    { r: 2.75, h: 4.4, y: 7.4, geo: new THREE.ConeGeometry(2.75, 4.4, 7), cap: new THREE.ConeGeometry(2.75 * 0.78, 4.4 * 0.56, 7) },
+    { r: 2.0, h: 3.8, y: 9.8, geo: new THREE.ConeGeometry(2.0, 3.8, 7), cap: new THREE.ConeGeometry(2.0 * 0.78, 3.8 * 0.56, 7) },
+    { r: 1.2, h: 2.8, y: 11.8, geo: new THREE.ConeGeometry(1.2, 2.8, 7), cap: new THREE.ConeGeometry(1.2 * 0.78, 2.8 * 0.56, 7) },
+  ],
+};
+
+export function loadPineTreeTemplate(): Promise<PineTreePartTemplate[] | null> {
+  if (pineTreeTemplatePromise) return pineTreeTemplatePromise;
+  const glbUrl = '/3d/tree_small/pine_tree-v1.glb';
+  pineTreeTemplatePromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const targetHeight = 14.5;
+    const maxHorizWidth = 10.5;
+    const offsetY = -0.25;
+    const horizMax = Math.max(size.x, size.z, 0.001);
+    const scale = Math.min(targetHeight / Math.max(size.y, 0.001), maxHorizWidth / horizMax);
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * scale, -box.min.y * scale + offsetY, -center.z * scale),
+      new THREE.Quaternion(),
+      new THREE.Vector3(scale, scale, scale),
+    );
+
+    const parts: PineTreePartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      const matName = (mat.name || '').toLowerCase();
+      const isLeaves = matName.includes('leaves') || (mat instanceof THREE.MeshStandardMaterial && (mat.transparent || mat.alphaTest > 0));
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        if (isLeaves) {
+          mat.alphaTest = 0.18;
+          mat.transparent = false;
+          mat.depthWrite = true;
+          mat.side = THREE.DoubleSide;
+          if (mat.map) {
+            mat.map.wrapS = THREE.ClampToEdgeWrapping;
+            mat.map.wrapT = THREE.ClampToEdgeWrapping;
+            mat.map.anisotropy = 4;
+            mat.map.needsUpdate = true;
+          }
+        }
+        mat.needsUpdate = true;
+      }
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix,
+        isLeaves,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  return pineTreeTemplatePromise;
+}
+
+export function buildPineTreeFallbackGroup(snowy: boolean, scale: number, variant: number): THREE.Group {
   const group = new THREE.Group();
-  const hideOnGlb: THREE.Object3D[] = [];
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.95 });
-  const leafHex = snowy
-    ? variant % 2 === 0 ? 0x1e403a : 0x1b3a34
-    : variant % 3 === 0 ? 0x14532d : variant % 3 === 1 ? 0x166534 : 0x1f4d2e;
-  const leafMat = new THREE.MeshStandardMaterial({
-    color: leafHex,
-    roughness: 0.86,
-    flatShading: true,
-  });
+  const leafMat = snowy ? pineFallbackSnowLeafMat : pineFallbackLeafMat;
 
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 3.8, 7), trunkMat);
+  const trunk = new THREE.Mesh(pineFallbackGeos.trunk, pineFallbackTrunkMat);
   trunk.position.y = 1.9;
+  trunk.userData.sharedGeometry = true;
+  trunk.userData.sharedMaterial = true;
   group.add(trunk);
-  hideOnGlb.push(trunk);
 
-  const tiers = [
-    { r: 3.4, h: 4.8, y: 4.6 },
-    { r: 2.75, h: 4.4, y: 7.4 },
-    { r: 2.0, h: 3.8, y: 9.8 },
-    { r: 1.2, h: 2.8, y: 11.8 },
-  ];
-  const snowMat = new THREE.MeshStandardMaterial({
-    color: 0xe2f2ff,
-    roughness: 0.72,
-    flatShading: true,
-  });
-  tiers.forEach((t, idx) => {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(t.r, t.h, 7), leafMat);
+  pineFallbackGeos.tiers.forEach((t, idx) => {
+    const cone = new THREE.Mesh(t.geo, leafMat);
     cone.position.y = t.y;
     cone.rotation.y = idx * 0.45 + variant;
+    cone.userData.sharedGeometry = true;
+    cone.userData.sharedMaterial = true;
     group.add(cone);
-    hideOnGlb.push(cone);
 
-    if (snowy && idx >= 1) {
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(t.r * 0.78, t.h * 0.56, 7), snowMat);
+    if (snowy && t.cap) {
+      const cap = new THREE.Mesh(t.cap, pineFallbackSnowMat);
       cap.position.y = t.y + t.h * 0.24;
       cap.rotation.y = idx * 0.45 + variant;
+      cap.userData.sharedGeometry = true;
+      cap.userData.sharedMaterial = true;
       group.add(cap);
-      hideOnGlb.push(cap);
     }
   });
+
+  group.scale.setScalar(scale);
+  return group;
+}
+
+export function buildPineTreeRig(snowy: boolean, scale: number, variant: number): THREE.Group {
+  const group = buildPineTreeFallbackGroup(snowy, 1, variant);
+  const hideOnGlb = [...group.children];
 
   attachGlbToRig(group, group, '/3d/tree_small/pine_tree-v1.glb', [], {
     targetHeight: 14.5,
@@ -6181,6 +6348,8 @@ export function buildPineTreeRig(snowy: boolean, scale: number, variant: number)
     offsetY: -0.25,
     yaw: 0,
     emissiveIntensity: 0,
+    alphaCutout: 0.18,
+    disableReceiveShadow: true,
     shareMaterials: true,
     hideObjects: hideOnGlb,
   });
@@ -6292,53 +6461,151 @@ export function buildCliffMonolithRig(
   return group;
 }
 
+let sharedLampMistTex: THREE.CanvasTexture | null = null;
+function getLampMistCurtainTexture(): THREE.CanvasTexture {
+  if (sharedLampMistTex) return sharedLampMistTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(128, 256);
+  for (let y = 0; y < 256; y++) {
+    const v = y / 255; // 0=top at luminaire, 1=bottom near road
+    // Soft bell width expands gently downward, fades smoothly both horizontally & vertically
+    const halfWidth = 0.09 + v * 0.40;
+    const vertFade = Math.pow(1 - v, 1.45) * (0.35 + 0.65 * Math.min(1, v * 5.0));
+    for (let x = 0; x < 128; x++) {
+      const u = Math.abs(x / 127 - 0.5) / Math.max(halfWidth, 0.01);
+      const horizFade = u >= 1 ? 0 : Math.pow(1 - u * u, 2.2);
+      const a = Math.max(0, Math.min(1, horizFade * vertFade));
+      const idx = (y * 128 + x) * 4;
+      img.data[idx] = 255;
+      img.data[idx + 1] = 255;
+      img.data[idx + 2] = 255;
+      img.data[idx + 3] = Math.round(a * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  sharedLampMistTex = new THREE.CanvasTexture(c);
+  return sharedLampMistTex;
+}
+
+const sharedLampPoleMat = new THREE.MeshStandardMaterial({
+  color: 0x161e2b,
+  roughness: 0.38,
+  metalness: 0.86,
+});
+const sharedLampPlinthMat = new THREE.MeshStandardMaterial({
+  color: 0x262d38,
+  roughness: 0.88,
+  metalness: 0.1,
+});
+const sharedLampHousingMat = new THREE.MeshStandardMaterial({
+  color: 0x0f1520,
+  roughness: 0.42,
+  metalness: 0.84,
+});
+const sharedLampPoleGeo = new THREE.CylinderGeometry(0.10, 0.18, 9.2, 8);
+const sharedLampBaseGeo = new THREE.CylinderGeometry(0.30, 0.42, 0.9, 8);
+const sharedLampCollarGeo = new THREE.CylinderGeometry(0.19, 0.22, 0.35, 8);
+const sharedLampArmGeo = new THREE.BoxGeometry(0.15, 0.16, 4.35);
+const sharedLampHeadGeo = new THREE.BoxGeometry(0.84, 0.22, 1.48);
+const sharedLampRimGeo = new THREE.BoxGeometry(0.92, 0.08, 1.56);
+const sharedLampLensGeo = new THREE.BoxGeometry(0.64, 0.08, 1.18);
+const sharedLampCurtainGeo = new THREE.PlaneGeometry(11.0, 9.6);
+const sharedLampPoolGeo = new THREE.PlaneGeometry(16.5, 22.0);
+const sharedLampStreakGeo = new THREE.PlaneGeometry(4.8, 28.0);
+
 export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: boolean): THREE.Group {
   const group = new THREE.Group();
-  const poleMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.48,
-    metalness: 0.78,
-  });
 
-  // Pole faces +Z (oriented toward track center using lookAt)
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.9, 6), poleMat);
+  // Architectural highway luminaire facing +Z (oriented toward track center using lookAt)
+  const base = new THREE.Mesh(sharedLampBaseGeo, sharedLampPlinthMat);
   base.position.y = 0.45;
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 8.6, 6), poleMat);
-  mast.position.y = 4.6;
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 3.8), poleMat);
-  arm.position.set(0, 8.9, 1.8);
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.26, 1.4), poleMat);
-  head.position.set(0, 8.75, 3.5);
+  const collar = new THREE.Mesh(sharedLampCollarGeo, sharedLampPoleMat);
+  collar.position.y = 0.98;
+  const mast = new THREE.Mesh(sharedLampPoleGeo, sharedLampPoleMat);
+  mast.position.y = 5.05;
+  const arm = new THREE.Mesh(sharedLampArmGeo, sharedLampPoleMat);
+  arm.position.set(0, 9.5, 2.05);
+  arm.rotation.x = -0.07;
+  const head = new THREE.Mesh(sharedLampHeadGeo, sharedLampHousingMat);
+  head.position.set(0, 9.68, 4.05);
+  const rim = new THREE.Mesh(sharedLampRimGeo, sharedLampPoleMat);
+  rim.position.set(0, 9.58, 4.05);
+
+  const lensColor = new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.55);
   const bulb = new THREE.Mesh(
-    new THREE.BoxGeometry(0.76, 0.16, 1.1),
-    new THREE.MeshBasicMaterial({ color: colorHex }),
+    sharedLampLensGeo,
+    new THREE.MeshBasicMaterial({ color: lensColor }),
   );
-  bulb.position.set(0, 8.6, 3.5);
-  group.add(base, mast, arm, head, bulb);
+  bulb.position.set(0, 9.54, 4.05);
+  [base, collar, mast, arm, head, rim].forEach((m) => {
+    m.userData.sharedGeometry = true;
+    m.userData.sharedMaterial = true;
+  });
+  bulb.userData.sharedGeometry = true;
+  group.add(base, collar, mast, arm, head, rim, bulb);
 
   if (isNight || isFoggy) {
-    // Volumetric light shaft cone
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(4.8, 8.6, 10, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: colorHex,
+    const haloTex = getSoftGlowHaloTexture();
+    const mistTex = getLampMistCurtainTexture();
+
+    // Inner bright optical core halo + wide soft colored atmospheric bloom
+    const coreHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        color: lensColor,
         transparent: true,
-        opacity: isFoggy ? 0.16 : 0.095,
+        opacity: isFoggy ? 0.85 : 0.72,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
       }),
     );
-    cone.position.set(0, 4.35, 3.5);
-    group.add(cone);
+    coreHalo.position.set(0, 9.35, 4.05);
+    coreHalo.scale.set(isFoggy ? 5.2 : 3.8, isFoggy ? 3.8 : 2.9, 1);
 
-    // Glowing light pool disc directly on the asphalt surface
-    const pool = new THREE.Mesh(
-      new THREE.CircleGeometry(6.8, 16),
-      new THREE.MeshBasicMaterial({
+    const outerHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: haloTex,
         color: colorHex,
         transparent: true,
-        opacity: isFoggy ? 0.28 : 0.22,
+        opacity: isFoggy ? 0.58 : 0.42,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    outerHalo.position.set(0, 9.2, 4.05);
+    outerHalo.scale.set(isFoggy ? 12.5 : 9.4, isFoggy ? 9.2 : 6.8, 1);
+    group.add(coreHalo, outerHalo);
+
+    // Crossed soft feathered volumetric mist curtains (zero harsh hard-edged cone!)
+    const mistMat = new THREE.MeshBasicMaterial({
+      map: mistTex,
+      color: colorHex,
+      transparent: true,
+      opacity: isFoggy ? 0.22 : 0.13,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const curtainA = new THREE.Mesh(sharedLampCurtainGeo, mistMat);
+    curtainA.position.set(0, 4.85, 4.55);
+    curtainA.rotation.x = 0.09;
+    const curtainB = new THREE.Mesh(sharedLampCurtainGeo, mistMat);
+    curtainB.position.set(0, 4.85, 4.55);
+    curtainB.rotation.y = Math.PI * 0.5;
+    curtainB.rotation.z = -0.09;
+    group.add(curtainA, curtainB);
+
+    // Wide soft asphalt spill pool + elongated wet-road specular streak along the lane
+    const pool = new THREE.Mesh(
+      sharedLampPoolGeo,
+      new THREE.MeshBasicMaterial({
+        map: haloTex,
+        color: colorHex,
+        transparent: true,
+        opacity: isFoggy ? 0.36 : 0.30,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         polygonOffset: true,
@@ -6346,8 +6613,25 @@ export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: 
       }),
     );
     pool.rotation.x = -Math.PI / 2;
-    pool.position.set(0, 0.18, 4.2);
-    group.add(pool);
+    pool.position.set(0, 0.07, 5.2);
+
+    const streak = new THREE.Mesh(
+      sharedLampStreakGeo,
+      new THREE.MeshBasicMaterial({
+        map: haloTex,
+        color: lensColor,
+        transparent: true,
+        opacity: isFoggy ? 0.26 : 0.22,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      }),
+    );
+    streak.rotation.x = -Math.PI / 2;
+    streak.rotation.z = Math.PI / 2;
+    streak.position.set(0, 0.08, 6.0);
+    group.add(pool, streak);
   }
 
   return group;
@@ -6355,28 +6639,50 @@ export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: 
 
 export function buildForestLanternRig(colorHex: number): THREE.Group {
   const group = new THREE.Group();
+  const haloTex = getSoftGlowHaloTexture();
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.9 });
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 4.4, 6), woodMat);
-  post.position.y = 2.2;
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 1.4), woodMat);
-  arm.position.set(0, 4.2, 0.6);
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x1e242e, roughness: 0.5, metalness: 0.78 });
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 4.6, 6), woodMat);
+  post.position.y = 2.3;
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 1.5), woodMat);
+  arm.position.set(0, 4.35, 0.65);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.35, 6), ironMat);
+  cap.position.set(0, 4.18, 1.25);
   const glass = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.45, 0),
-    new THREE.MeshBasicMaterial({ color: colorHex }),
+    new THREE.OctahedronGeometry(0.36, 0),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.4) }),
   );
-  glass.position.set(0, 3.7, 1.2);
-  const halo = new THREE.Mesh(
-    new THREE.SphereGeometry(1.65, 10, 8),
-    new THREE.MeshBasicMaterial({
+  glass.position.set(0, 3.82, 1.25);
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: haloTex,
       color: colorHex,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.65,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
   );
-  halo.position.set(0, 3.7, 1.2);
-  group.add(post, arm, glass, halo);
+  halo.position.set(0, 3.82, 1.25);
+  halo.scale.set(5.4, 5.4, 1);
+
+  const groundPool = new THREE.Mesh(
+    new THREE.PlaneGeometry(11.0, 11.0),
+    new THREE.MeshBasicMaterial({
+      map: haloTex,
+      color: colorHex,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    }),
+  );
+  groundPool.rotation.x = -Math.PI / 2;
+  groundPool.position.set(0, 0.07, 2.2);
+
+  group.add(post, arm, cap, glass, halo, groundPool);
   return group;
 }
 

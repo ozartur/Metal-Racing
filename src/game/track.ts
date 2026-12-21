@@ -34,7 +34,7 @@ import {
   buildOrbitalCargoShuttleRig,
   buildOverheadTrussArch,
   buildPickupMesh,
-  buildPineTreeRig,
+  buildPineTreeFallbackGroup,
   buildPowerGenerator,
   buildShoulderProp,
   buildSkyscraperRig,
@@ -42,6 +42,7 @@ import {
   buildStreetLampRig,
   buildThermalHazardMesh,
   buildVentilationShaft,
+  loadPineTreeTemplate,
 } from './models';
 import { CollapsingSegmentSpec } from './collapsingTrack';
 import { ProceduralTextures } from './textures';
@@ -68,6 +69,14 @@ export interface TrackSample {
   bankAngle: number;
   halfWidth: number;
   lanes: 2 | 3 | 4;
+}
+
+export interface StreetLampLightData {
+  x: number;
+  y: number;
+  z: number;
+  color: number;
+  t: number;
 }
 
 export type RoadGapKind = 'left' | 'right' | 'center' | 'full';
@@ -3620,6 +3629,8 @@ export class RaceTrack {
   public totalLength = 0;
 
   public minimapPath = '';
+  public streetLampLights: StreetLampLightData[] = [];
+  private disposed = false;
   private minX = -240;
   private maxX = 240;
   private minZ = -240;
@@ -4800,24 +4811,8 @@ export class RaceTrack {
       moon.position.set(270, 165, -320);
       this.group.add(moon);
 
-      // 3. Drifting Volumetric Cloud Ring Band (only in atmospheres, omitted in lunar vacuum)
+      // 3. Soft Layered Horizon Cloud Mist (replaces flat oval pancake dodecahedrons!)
       const cloudGroup = new THREE.Group();
-      const cloudMat = new THREE.MeshBasicMaterial({
-        color: isFrost ? 0xe0f2fe : isVolcano ? 0xfca5a5 : 0xfdba74,
-        transparent: true,
-        opacity: 0.16,
-        depthWrite: false,
-        fog: false,
-      });
-      for (let c = 0; c < 18; c++) {
-        const a = (c / 18) * Math.PI * 2;
-        const dist = 340 + (c % 3) * 28;
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(22 + (c % 4) * 7, 1), cloudMat);
-        puff.scale.set(2.4, 0.38, 1.3);
-        puff.position.set(Math.cos(a) * dist, 95 + (c % 5) * 14, Math.sin(a) * dist);
-        puff.rotation.y = -a;
-        cloudGroup.add(puff);
-      }
       this.cloudLayer = cloudGroup;
       this.group.add(cloudGroup);
     }
@@ -5332,19 +5327,36 @@ export class RaceTrack {
     roadGeo.setIndex(roadIndices);
     roadGeo.computeVertexNormals();
 
+    const isWetTrack =
+      planet.timeOfDay === 'night' ||
+      planet.timeOfDay === 'dusk' ||
+      planet.weather === 'fog' ||
+      planet.weather === 'blizzard' ||
+      planet.envBiome === 'snow' ||
+      planet.envBiome === 'forest' ||
+      planet.envBiome === 'city' ||
+      planet.id === 'drakonis' ||
+      planet.id === 'cryo_spire';
+
     const roadMesh = new THREE.Mesh(
       roadGeo,
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         map: roadTex,
         bumpMap: roadBumpTex,
-        bumpScale: 0.045,
+        bumpScale: isWetTrack ? 0.065 : 0.045,
         roughnessMap: roadRoughTex,
-        color: planet.id === 'drakonis' || planet.id === 'cryo_spire' ? 0xdbeafe : 0xffffff,
-        roughness: planet.id === 'drakonis' || planet.id === 'cryo_spire' ? 0.56 : 0.92,
-        metalness: 0.1,
+        clearcoatRoughnessMap: isWetTrack ? roadRoughTex : undefined,
+        color: isWetTrack ? 0x8e9bad : 0xf2f4f7,
+        roughness: isWetTrack ? 0.66 : 0.88,
+        metalness: isWetTrack ? 0.22 : 0.08,
+        clearcoat: isWetTrack ? 1.0 : 0.20,
+        clearcoatRoughness: isWetTrack ? 0.14 : 0.56,
+        envMapIntensity: isWetTrack ? 1.8 : 0.95,
       }),
     );
     roadMesh.receiveShadow = true;
+    roadMesh.matrixAutoUpdate = false;
+    roadMesh.updateMatrix();
     this.group.add(roadMesh);
 
     const curbGeo = new THREE.BufferGeometry();
@@ -5357,12 +5369,14 @@ export class RaceTrack {
       curbGeo,
       new THREE.MeshStandardMaterial({
         map: curbTex,
-        color: planet.accentHex,
-        roughness: 0.55,
-        metalness: 0.18,
+        color: planet.biomeTheme === 'kronos' ? planet.accentHex : 0xb8c4d4,
+        roughness: isWetTrack ? 0.38 : 0.62,
+        metalness: 0.22,
       }),
     );
     curbMesh.receiveShadow = true;
+    curbMesh.matrixAutoUpdate = false;
+    curbMesh.updateMatrix();
     this.group.add(curbMesh);
 
     const railGeo = new THREE.BufferGeometry();
@@ -5376,14 +5390,17 @@ export class RaceTrack {
       new THREE.MeshStandardMaterial({
         map: railTex,
         bumpMap: textures.metalBump,
-        bumpScale: 0.03,
-        roughness: 0.36,
-        metalness: 0.8,
+        bumpScale: 0.045,
+        roughness: 0.42,
+        metalness: 0.85,
+        envMapIntensity: 1.4,
         side: THREE.DoubleSide,
       }),
     );
     railMesh.castShadow = true;
     railMesh.receiveShadow = true;
+    railMesh.matrixAutoUpdate = false;
+    railMesh.updateMatrix();
     this.group.add(railMesh);
 
     const neonGeo = new THREE.BufferGeometry();
@@ -5735,24 +5752,29 @@ export class RaceTrack {
   }
 
   private buildShortcuts(planet: PlanetConfig, textures: ProceduralTextures): void {
-    const scRoadMat = new THREE.MeshStandardMaterial({
+    const scRoadMat = new THREE.MeshPhysicalMaterial({
       map: textures.trackRoad,
       bumpMap: textures.trackRoadBump,
-      bumpScale: 0.04,
-      color: planet.id === 'drakonis' || planet.id === 'cryo_spire' ? 0xcffafe : 0xd1d5db,
-      roughness: 0.88,
-      metalness: 0.12,
+      bumpScale: 0.06,
+      roughnessMap: textures.trackRoadRoughness,
+      clearcoatRoughnessMap: textures.trackRoadRoughness,
+      color: 0xd8e2f0,
+      roughness: 0.68,
+      metalness: 0.24,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 2.2,
     });
     const scCurbMat = new THREE.MeshStandardMaterial({
       map: textures.curbStripe,
-      color: 0x22d3ee,
-      roughness: 0.5,
+      color: planet.biomeTheme === 'kronos' ? 0x22d3ee : 0xb8c4d4,
+      roughness: 0.42,
       metalness: 0.25,
     });
     const scRailMat = new THREE.MeshStandardMaterial({
       map: textures.barrierSide,
-      roughness: 0.4,
-      metalness: 0.78,
+      roughness: 0.42,
+      metalness: 0.84,
       side: THREE.DoubleSide,
     });
     const portalMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
@@ -6388,20 +6410,15 @@ export class RaceTrack {
 
     const envBiome = planet.envBiome ?? 'industrial';
     const isNight = planet.timeOfDay === 'night';
+    const isDusk = planet.timeOfDay === 'dusk';
     const isFoggy = planet.weather === 'fog' || planet.weather === 'sandstorm';
-    const useStreetLights = isNight || isFoggy;
+    const useStreetLights = isNight || isDusk || isFoggy;
 
     if (useStreetLights) {
-      // Highway Streetlamps / Forest Lanterns lining both curbs with volumetric cones & asphalt light pools!
-      const lampStep = envBiome === 'city' ? 20 : 28;
-      const lampColor =
-        envBiome === 'forest'
-          ? 0xfbbf24
-          : envBiome === 'snow'
-          ? 0x7dd3fc
-          : envBiome === 'city'
-          ? planet.accentHex
-          : 0xfde68a;
+      // Highway Streetlamps / Forest Lanterns lining both curbs with real pooled dynamic lights & optical halos!
+      const lampStep = envBiome === 'city' ? 18 : 26;
+      // 4-district cinematic night-city lighting progression: Cobalt -> Sodium Amber -> Cyber Teal -> Violet
+      const cityDistricts = [0x38bdf8, 0xffa040, 0x2dd4bf, 0xe879f9];
 
       for (let i = 0; i < this.samples.length; i += lampStep) {
         const s = this.samples[i];
@@ -6413,13 +6430,41 @@ export class RaceTrack {
         const ly = s.y + Math.sin(s.bankAngle) * dist * side;
         const lz = s.z + s.nz * dist * side;
 
+        let lampColor: number;
+        if (envBiome === 'city' && isNight) {
+          const districtIdx = s.t < 0.28 ? 0 : s.t < 0.52 ? 1 : s.t < 0.76 ? 2 : 3;
+          lampColor = cityDistricts[districtIdx];
+        } else if (envBiome === 'forest') {
+          lampColor = (i / lampStep) % 2 === 0 ? 0xfbbf24 : 0xfde68a;
+        } else if (envBiome === 'snow') {
+          lampColor = (i / lampStep) % 2 === 0 ? 0x7dd3fc : 0xdbeafe;
+        } else if (envBiome === 'city') {
+          lampColor = (i / lampStep) % 2 === 0 ? 0xffa64d : 0x38bdf8;
+        } else {
+          lampColor = isNight ? 0xffad5a : 0xfde68a;
+        }
+
         const lamp =
           envBiome === 'forest'
             ? buildForestLanternRig(lampColor)
-            : buildStreetLampRig(lampColor, isNight, isFoggy);
+            : buildStreetLampRig(lampColor, isNight || isDusk, isFoggy);
         lamp.position.set(lx, ly - 0.1, lz);
         lamp.lookAt(s.x, s.y, s.z);
         this.group.add(lamp);
+
+        // Record actual luminaire head position (arm extends ~4.0m toward road center)
+        const armInset = envBiome === 'forest' ? 1.2 : 4.0;
+        const armHeight = envBiome === 'forest' ? 3.8 : 8.9;
+        const hx = lx - s.nx * armInset * side;
+        const hy = ly + armHeight;
+        const hz = lz - s.nz * armInset * side;
+        this.streetLampLights.push({
+          x: hx,
+          y: hy,
+          z: hz,
+          color: lampColor,
+          t: s.t,
+        });
       }
     }
 
@@ -6513,14 +6558,29 @@ export class RaceTrack {
       ? Math.round(92 * Math.min(1.55, this.worldScale * 0.45))
       : isLuna || isVolcano
       ? Math.round((isCity ? 88 : 112) * Math.min(1.6, this.worldScale * 0.85))
-      : isForest || isDesert
+      : isForest
+      ? 220
+      : isDesert
       ? 132
+      : isFrost
+      ? 190
       : isCity
       ? 78
       : 104;
     let placed = 0;
     let attempts = 0;
-    const maxAttempts = isKronos || isLuna || isVolcano ? 2800 : 1400;
+    const pineTreePlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      scale: number;
+      snowy: boolean;
+      variant: number;
+    }> = [];
+    const pineFallbackHolder = new THREE.Group();
+    this.group.add(pineFallbackHolder);
+    const maxAttempts = isKronos || isLuna || isVolcano || isForest || isFrost ? 3200 : 1400;
     while (placed < targetCount && attempts < maxAttempts) {
       attempts++;
       const angle = (attempts * 2.39996) % (Math.PI * 2);
@@ -6773,7 +6833,15 @@ export class RaceTrack {
         if (placed % 5 === 0) {
           prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, 0.65, placed);
         } else {
-          prop = buildPineTreeRig(false, 0.95 + (placed % 4) * 0.22, placed);
+          const treeScale = 0.95 + (placed % 4) * 0.22;
+          const rotY = placed * 0.9;
+          pineTreePlacements.push({ x: px, y: baseY, z: pz, rotY, scale: treeScale, snowy: false, variant: placed });
+          const fb = buildPineTreeFallbackGroup(false, treeScale, placed);
+          fb.position.set(px, baseY, pz);
+          fb.rotation.y = rotY;
+          pineFallbackHolder.add(fb);
+          placed++;
+          continue;
         }
       } else if (isDesert) {
         if (placed % 3 === 0) {
@@ -6801,7 +6869,15 @@ export class RaceTrack {
             prop.add(spire);
           });
         } else {
-          prop = buildPineTreeRig(true, 1.0 + (placed % 4) * 0.2, placed);
+          const treeScale = 1.0 + (placed % 4) * 0.2;
+          const rotY = placed * 0.9;
+          pineTreePlacements.push({ x: px, y: baseY, z: pz, rotY, scale: treeScale, snowy: true, variant: placed });
+          const fb = buildPineTreeFallbackGroup(true, treeScale, placed);
+          fb.position.set(px, baseY, pz);
+          fb.rotation.y = rotY;
+          pineFallbackHolder.add(fb);
+          placed++;
+          continue;
         }
       } else {
         prop = new THREE.Group();
@@ -6829,6 +6905,116 @@ export class RaceTrack {
       this.group.add(prop);
       this.registerOccluder(prop, px, baseY, baseY + propHeight, pz, propRadius);
       placed++;
+    }
+
+    // Scenic Alpine Roadside Pine Groves: frame BOTH sides of snow & forest tracks
+    // with dense staggered evergreen clusters climbing up the slopes (0 extra draw calls!)
+    if (isFrost || isForest) {
+      const sampleStep = Math.max(8, Math.floor(this.samples.length / 68));
+      let groveIdx = 0;
+      for (let si = 6; si < this.samples.length - 6; si += sampleStep) {
+        const s = this.samples[si];
+        // Skip tight start-line arch clearance
+        if (s.t < 0.025 || s.t > 0.975) continue;
+        // Alternate single/double/triple groves on left & right shoulders
+        for (const side of [-1, 1] as const) {
+          groveIdx++;
+          const jitter = Math.sin(si * 12.9898 + side * 78.233) * 43758.5453;
+          const rand01 = jitter - Math.floor(jitter);
+          if (rand01 < 0.14) continue; // organic clearings so vistas open up to mountain peaks
+
+          const clusterCount = rand01 > 0.68 ? 3 : rand01 > 0.36 ? 2 : 1;
+          for (let ci = 0; ci < clusterCount; ci++) {
+            const h2 = Math.sin((groveIdx * 7 + ci * 13) * 41.31) * 19423.17;
+            const r2 = h2 - Math.floor(h2);
+            const h3 = Math.sin((groveIdx * 11 + ci * 29) * 17.73) * 28411.91;
+            const r3 = h3 - Math.floor(h3);
+
+            const lateralOffset = s.halfWidth + 7.5 + ci * 6.8 + r2 * 10.5;
+            const alongShift = (r3 - 0.5) * 12.0;
+            const px = s.x + s.nx * side * lateralOffset + s.tx * alongShift;
+            const pz = s.z + s.nz * side * lateralOffset + s.tz * alongShift;
+
+            const proj = this.projectDrivingSurface(px, pz);
+            const minRoadClear = proj.sample.halfWidth + 6.4;
+            if (proj.distSq < minRoadClear * minRoadClear) continue;
+
+            const baseY = this.getTerrainFloorAt(px, pz, proj) - 0.85;
+            // Towering hero trees further up the slope, sleek framing pines near the guardrail
+            const treeScale = 0.82 + ci * 0.16 + r2 * 0.58;
+            const rotY = r3 * Math.PI * 2;
+            const variant = groveIdx * 3 + ci;
+
+            pineTreePlacements.push({
+              x: px,
+              y: baseY,
+              z: pz,
+              rotY,
+              scale: treeScale,
+              snowy: isFrost,
+              variant,
+            });
+            const fb = buildPineTreeFallbackGroup(isFrost, treeScale, variant);
+            fb.position.set(px, baseY, pz);
+            fb.rotation.y = rotY;
+            pineFallbackHolder.add(fb);
+          }
+        }
+      }
+    }
+
+    if (pineTreePlacements.length > 0) {
+      void loadPineTreeTemplate().then((parts) => {
+        if (!parts || this.disposed) return;
+        const count = pineTreePlacements.length;
+        const instGroup = new THREE.Group();
+        instGroup.name = 'instanced_pine_trees';
+        const treeMat = new THREE.Matrix4();
+        const partMat = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+        const upAxis = new THREE.Vector3(0, 1, 0);
+        const tint = new THREE.Color();
+
+        for (const part of parts) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          inst.castShadow = false;
+          inst.receiveShadow = false;
+          inst.frustumCulled = true;
+          inst.matrixAutoUpdate = false;
+          inst.userData.sharedGeometry = true;
+          inst.userData.sharedMaterial = true;
+
+          for (let i = 0; i < count; i++) {
+            const p = pineTreePlacements[i];
+            pos.set(p.x, p.y, p.z);
+            quat.setFromAxisAngle(upAxis, p.rotY);
+            scl.setScalar(p.scale);
+            treeMat.compose(pos, quat, scl);
+            partMat.multiplyMatrices(treeMat, part.localMatrix);
+            inst.setMatrixAt(i, partMat);
+
+            if (part.isLeaves) {
+              const v = (p.variant % 5) * 0.04;
+              if (p.snowy) {
+                tint.setRGB(0.86 + v, 0.94 + v * 0.5, 1.04);
+              } else {
+                tint.setRGB(0.88 + v, 0.96 + v * 0.4, 0.88 + v * 0.4);
+              }
+              inst.setColorAt(i, tint);
+            }
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.updateMatrix();
+          instGroup.add(inst);
+        }
+
+        this.group.remove(pineFallbackHolder);
+        this.group.add(instGroup);
+      });
     }
   }
 
@@ -7080,16 +7266,17 @@ export class RaceTrack {
   }
 
   public dispose(): void {
+    this.disposed = true;
     const mats = new Set<THREE.Material>();
-    const collect = (m: THREE.Material | THREE.Material[] | null | undefined) => {
-      if (!m) return;
+    const collect = (m: THREE.Material | THREE.Material[] | null | undefined, isShared?: boolean) => {
+      if (!m || isShared) return;
       if (Array.isArray(m)) m.forEach((x) => mats.add(x));
       else mats.add(m);
     };
 
     for (const occ of this.occluders) {
       for (const entry of occ.entries) {
-        collect(entry.opaqueMat);
+        collect(entry.opaqueMat, !!entry.mesh.userData.sharedMaterial);
         collect(entry.fadeMat);
       }
     }
@@ -7097,8 +7284,10 @@ export class RaceTrack {
     this.group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const m = obj as THREE.Mesh;
-        m.geometry?.dispose();
-        collect(m.material);
+        if (!m.userData.sharedGeometry) {
+          m.geometry?.dispose();
+        }
+        collect(m.material, !!m.userData.sharedMaterial);
       }
     });
 
