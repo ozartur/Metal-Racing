@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import { buildHazardBeaconLampAAA, buildTireBarrierStackAAA } from './realisticProps';
+import {
+  buildBrakingMarkerSignAAA,
+  buildCurveChevronSignAAA,
+  buildRoadsideWarningSignAAA,
+  getDelineatorResources,
+} from './realisticSigns';
 import {
   buildCactusRig,
   buildCliffMonolithRig,
@@ -3641,6 +3648,16 @@ export class RaceTrack {
   private sharedDisposableMats: THREE.Material[] = [];
   private ventRotors: THREE.Group[] = [];
   private blinkingBeacons: THREE.Mesh[] = [];
+  private hazardStrobes: Array<{
+    coreMat: THREE.MeshBasicMaterial;
+    lensMat: THREE.MeshPhysicalMaterial;
+    phase: number;
+    isAmber: boolean;
+  }> = [];
+  private railReflectorUniforms: {
+    uPlayerPos: { value: THREE.Vector3 };
+    uPlayerFwd: { value: THREE.Vector2 };
+  } | null = null;
   private generatorCores: THREE.Mesh[] = [];
   private animatedBoostTexture: THREE.Texture | null = null;
   private animatedBoostMat: THREE.MeshBasicMaterial | null = null;
@@ -4316,7 +4333,24 @@ export class RaceTrack {
     return g;
   }
 
-  public updateEnvironment(dt: number, elapsed: number): void {
+  public updateEnvironment(
+    dt: number,
+    elapsed: number,
+    playerX?: number,
+    playerY?: number,
+    playerZ?: number,
+    playerFx?: number,
+    playerFz?: number,
+  ): void {
+    // 0. Update headlight-responsive highway guardrail retro-reflectors (real cats-eye falloff)
+    if (this.railReflectorUniforms && playerX !== undefined && playerY !== undefined && playerZ !== undefined) {
+      this.railReflectorUniforms.uPlayerPos.value.set(playerX, playerY, playerZ);
+      if (playerFx !== undefined && playerFz !== undefined) {
+        const fl = Math.hypot(playerFx, playerFz) || 1;
+        this.railReflectorUniforms.uPlayerFwd.value.set(playerFx / fl, playerFz / fl);
+      }
+    }
+
     // 1. Scroll boost pad UV forward (+Z) — subtracting offset.y moves canvas-top (v=1, +Z) forward!
     if (this.animatedBoostTexture) {
       this.animatedBoostTexture.offset.y = (this.animatedBoostTexture.offset.y - dt * 2.4 + 1) % 1;
@@ -4382,6 +4416,23 @@ export class RaceTrack {
       const b = this.blinkingBeacons[i];
       const pulse = Math.sin(elapsed * 4.5 + i * 1.3) > 0.15;
       b.visible = pulse;
+    }
+
+    // 3b. Realistic caged industrial xenon warning strobes (double-flash cadence; housing stays solid!)
+    for (let i = 0; i < this.hazardStrobes.length; i++) {
+      const hs = this.hazardStrobes[i];
+      const cycle = ((elapsed * 1.15 + hs.phase) % 1.0 + 1.0) % 1.0;
+      const flash1 = Math.exp(-Math.pow((cycle - 0.10) / 0.042, 2));
+      const flash2 = Math.exp(-Math.pow((cycle - 0.25) / 0.045, 2));
+      const flash = Math.min(1.0, flash1 + flash2 * 0.85);
+      hs.coreMat.opacity = 0.22 + flash * 0.78;
+      if (hs.isAmber) {
+        hs.coreMat.color.setRGB(1.0, 0.72 + flash * 0.24, 0.15 + flash * 0.6);
+        hs.lensMat.emissiveIntensity = 0.28 + flash * 2.9;
+      } else {
+        hs.coreMat.color.setRGB(1.0, 0.16 + flash * 0.56, 0.14 + flash * 0.42);
+        hs.lensMat.emissiveIntensity = 0.26 + flash * 3.1;
+      }
     }
 
     // 4. Throb power generator plasma cores
@@ -5895,9 +5946,69 @@ export class RaceTrack {
     const posts = new THREE.InstancedMesh(postGeo, postMat, postCount);
     posts.castShadow = true;
 
-    const beaconGeo = new THREE.BoxGeometry(0.62, 0.28, 0.62);
-    const beaconMat = new THREE.MeshBasicMaterial({ color: planet.accentHex });
-    const beacons = new THREE.InstancedMesh(beaconGeo, beaconMat, Math.ceil(postCount / 2));
+    // Sleek angled highway guardrail retro-reflector caps (replace chunky glowing firefly cubes)
+    const capGeo = new THREE.BoxGeometry(0.32, 0.14, 0.26);
+    const capMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2530,
+      roughness: 0.48,
+      metalness: 0.82,
+    });
+    const maxCaps = Math.ceil(postCount / 2);
+    const railCaps = new THREE.InstancedMesh(capGeo, capMat, maxCaps);
+    railCaps.castShadow = false;
+
+    const reflectorGeo = new THREE.BoxGeometry(0.24, 0.085, 0.29);
+    const railReflectorUniforms = {
+      uPlayerPos: { value: new THREE.Vector3(0, 0, 0) },
+      uPlayerFwd: { value: new THREE.Vector2(0, 1) },
+    };
+    this.railReflectorUniforms = railReflectorUniforms;
+    const reflectorMat = new THREE.ShaderMaterial({
+      uniforms: railReflectorUniforms,
+      vertexShader: /* glsl */ `
+        attribute vec3 aReflectColor;
+        varying vec3 vReflectColor;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        void main() {
+          vReflectColor = aReflectColor;
+          vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uPlayerPos;
+        uniform vec2 uPlayerFwd;
+        varying vec3 vReflectColor;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        void main() {
+          vec3 toPost = vWorldPos - uPlayerPos;
+          float dist = length(toPost);
+          vec2 dirXZ = normalize(toPost.xz + vec2(0.0001));
+          float inFront = smoothstep(-0.15, 0.62, dot(dirXZ, normalize(uPlayerFwd + vec2(0.0001))));
+          // Real highway retro-reflector falloff: dark matte from far away, flares bright inside headlight cone
+          float range = 1.0 - smoothstep(10.0, 78.0, dist);
+          float closeBoost = 1.0 - smoothstep(2.0, 34.0, dist);
+          float flare = range * inFront * (0.95 + closeBoost * 1.15);
+          // Subtle base glass sheen so caps read crisply as real hardware even unlit
+          vec3 baseGlass = vReflectColor * 0.14;
+          vec3 litColor = vReflectColor * (flare * 1.65) + vec3(1.0) * (pow(max(flare, 0.0), 2.6) * 0.42);
+          gl_FragColor = vec4(baseGlass + litColor, 1.0);
+        }
+      `,
+      toneMapped: true,
+    });
+    const reflectColors = new Float32Array(maxCaps * 3);
+    reflectorGeo.setAttribute('aReflectColor', new THREE.InstancedBufferAttribute(reflectColors, 3));
+    const railReflectors = new THREE.InstancedMesh(reflectorGeo, reflectorMat, maxCaps);
+    this.sharedDisposableGeos.push(capGeo, reflectorGeo);
+    this.sharedDisposableMats.push(capMat, reflectorMat);
+
+    const rightRefColor = new THREE.Color(0xeef4fb); // White/silver right highway edge reflector
+    const leftRefColor = new THREE.Color(0xffae19);  // Amber left highway edge reflector
 
     let pIdx = 0;
     let bIdx = 0;
@@ -5921,10 +6032,21 @@ export class RaceTrack {
         dummy.updateMatrix();
         if (pIdx < postCount) posts.setMatrixAt(pIdx++, dummy.matrix);
 
-        if ((i / postStep) % 2 === 0 && bIdx < Math.ceil(postCount / 2)) {
+        if ((i / postStep) % 2 === 0 && bIdx < maxCaps) {
           dummy.position.set(px, py + 1.66, pz);
+          dummy.rotation.set(0, yaw, 0);
           dummy.updateMatrix();
-          beacons.setMatrixAt(bIdx++, dummy.matrix);
+          railCaps.setMatrixAt(bIdx, dummy.matrix);
+
+          dummy.position.set(px - s.nx * 0.08 * side, py + 1.665, pz - s.nz * 0.08 * side);
+          dummy.updateMatrix();
+          railReflectors.setMatrixAt(bIdx, dummy.matrix);
+
+          const c = side > 0 ? rightRefColor : leftRefColor;
+          reflectColors[bIdx * 3] = c.r;
+          reflectColors[bIdx * 3 + 1] = c.g;
+          reflectColors[bIdx * 3 + 2] = c.b;
+          bIdx++;
         }
       });
     }
@@ -5932,10 +6054,15 @@ export class RaceTrack {
     posts.instanceMatrix.needsUpdate = true;
     posts.computeBoundingSphere();
 
-    beacons.count = bIdx;
-    beacons.instanceMatrix.needsUpdate = true;
-    beacons.computeBoundingSphere();
-    this.group.add(posts, beacons);
+    railCaps.count = bIdx;
+    railCaps.instanceMatrix.needsUpdate = true;
+    railCaps.computeBoundingSphere();
+
+    railReflectors.count = bIdx;
+    railReflectors.instanceMatrix.needsUpdate = true;
+    (reflectorGeo.attributes.aReflectColor as THREE.BufferAttribute).needsUpdate = true;
+    railReflectors.computeBoundingSphere();
+    this.group.add(posts, railCaps, railReflectors);
 
     // Recessed Road Ventilation Grates & Industrial Drainage Manholes (Instanced)
     const grateGeo = new THREE.PlaneGeometry(3.2, 2.2);
@@ -6044,14 +6171,25 @@ export class RaceTrack {
           }
         }
 
-        // Flanking blinking red hazard beacons
-        [latRange[0], latRange[1]].forEach((edgeLat) => {
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.45, 6), warnMat);
-          post.position.set(-edgeLat, 0.72, -dir * 0.4);
-          const light = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 6), beaconRedMat);
-          light.position.set(-edgeLat, 1.56, -dir * 0.4);
-          this.blinkingBeacons.push(light);
-          gGroup.add(post, light);
+        // Flanking realistic caged industrial red strobe hazard beacons at road gap lips
+        [latRange[0], latRange[1]].forEach((edgeLat, bIdx) => {
+          const flange = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.24, 0.28, 0.08, 8),
+            concreteMat,
+          );
+          flange.position.set(-edgeLat, 0.04, -dir * 0.4);
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.115, 1.38, 8), warnMat);
+          post.position.set(-edgeLat, 0.73, -dir * 0.4);
+          const lamp = buildHazardBeaconLampAAA('red');
+          lamp.group.position.set(-edgeLat, 1.42, -dir * 0.4);
+          lamp.group.scale.setScalar(1.25);
+          this.hazardStrobes.push({
+            coreMat: lamp.coreMat,
+            lensMat: lamp.lensMat,
+            phase: (s.t * 3.1 + bIdx * 0.5) % 1,
+            isAmber: false,
+          });
+          gGroup.add(flange, post, lamp.group);
         });
 
         this.group.add(gGroup);
@@ -6210,22 +6348,32 @@ export class RaceTrack {
       }
     }
 
-    // 2. Flanking warning beacons at every Collapsing Bridge Deck entry
+    // 2. Flanking realistic caged xenon strobe warning pylons at every Collapsing Bridge Deck entry
     for (const cs of this.collapsingSpecs) {
       const s = this.getSampleAtT(cs.tStart);
-      [-s.halfWidth - 0.5, s.halfWidth + 0.5].forEach((lat) => {
+      [-s.halfWidth - 0.5, s.halfWidth + 0.5].forEach((lat, bIdx) => {
         const px = s.x + s.nx * lat;
         const py = s.y + Math.sin(s.bankAngle) * lat;
         const pz = s.z + s.nz * lat;
-        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.2, 0.45), warnMat);
-        pylon.position.set(px, py + 1.1, pz);
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.38, 2.05, 0.38), warnMat);
+        pylon.position.set(px, py + 1.025, pz);
         pylon.rotation.y = Math.atan2(s.tx, s.tz);
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 6), beaconRedMat);
-        bulb.position.set(px, py + 2.35, pz);
-        this.blinkingBeacons.push(bulb);
-        this.group.add(pylon, bulb);
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.56), concreteMat);
+        base.position.set(px, py + 0.07, pz);
+        base.rotation.y = Math.atan2(s.tx, s.tz);
+        const lamp = buildHazardBeaconLampAAA('amber');
+        lamp.group.position.set(px, py + 2.05, pz);
+        lamp.group.scale.setScalar(1.35);
+        this.hazardStrobes.push({
+          coreMat: lamp.coreMat,
+          lensMat: lamp.lensMat,
+          phase: (cs.tStart * 4.3 + bIdx * 0.5) % 1,
+          isAmber: true,
+        });
+        this.group.add(base, pylon, lamp.group);
       });
     }
+    void beaconRedMat;
     void planet;
   }
 
@@ -6482,57 +6630,154 @@ export class RaceTrack {
   }
 
   private buildCornerChevronsAndShoulders(planet: PlanetConfig, textures: ProceduralTextures): void {
-    const signGeo = new THREE.BoxGeometry(3.4, 1.7, 0.22);
-    const signMat = new THREE.MeshStandardMaterial({
-      map: textures.cornerSign,
-      roughness: 0.35,
-      metalness: 0.2,
-    });
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6, metalness: 0.6 });
-    const tireMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 });
-    const stripeTireMat = new THREE.MeshStandardMaterial({ color: planet.accentHex, roughness: 0.65 });
+    const n = this.samples.length;
+    const isCornerAt = (idx: number) => Math.abs(this.samples[(idx + n) % n].bankAngle) >= 0.085;
+    const getBendRightDot = (idx: number) => {
+      const s0 = this.samples[(idx + n) % n];
+      const s1 = this.samples[(idx + 6 + n) % n];
+      return (s1.tx - s0.tx) * s0.nx + (s1.tz - s0.tz) * s0.nz;
+    };
 
-    for (let i = 0; i < this.samples.length; i += 14) {
+    // 1. Real-world curve alignment chevron boards (>>> / <<< always pointing INTO the turn)
+    let lastApproachIdx = -60;
+    for (let i = 0; i < n; i += 14) {
       const s = this.samples[i];
+      if (this.getStepGapInfo(s.t).gapKind === 'full') continue;
+
       if (Math.abs(s.bankAngle) >= 0.085) {
         const outerSide = (s.bankAngle > 0 ? 1 : -1) as -1 | 1;
         if (this.hasAnyShortcutMouth(s.t, outerSide)) continue;
+        const turnRight = getBendRightDot(i) >= 0;
         const edgeDist = s.halfWidth + 2.3;
         const sx = s.x + s.nx * edgeDist * outerSide;
         const sy = s.y + Math.sin(s.bankAngle) * edgeDist * outerSide;
         const sz = s.z + s.nz * edgeDist * outerSide;
 
-        const board = new THREE.Group();
-        const panel = new THREE.Mesh(signGeo, signMat);
-        panel.position.y = 2.5;
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 2.2, 6), postMat);
-        leg.position.y = 1.1;
-        board.add(panel, leg);
-
+        const board = buildCurveChevronSignAAA(turnRight);
         board.position.set(sx, sy, sz);
-        board.lookAt(s.x - s.tx * 12, sy + 2.2, s.z - s.tz * 12);
+        board.lookAt(s.x - s.tx * 12, sy, s.z - s.tz * 12);
         this.group.add(board);
 
         if (i % 28 === 0) {
-          const stack = new THREE.Group();
-          for (let t = 0; t < 3; t++) {
-            const tire = new THREE.Mesh(
-              new THREE.TorusGeometry(0.62, 0.28, 8, 12),
-              t === 1 ? stripeTireMat : tireMat,
-            );
-            tire.rotation.x = Math.PI / 2;
-            tire.position.y = 0.28 + t * 0.52;
-            stack.add(tire);
-          }
+          const stack = buildTireBarrierStackAAA(planet.accentHex);
+          const tireOffset = s.halfWidth + 2.28;
           stack.position.set(
-            s.x + s.nx * (s.halfWidth + 1.6) * outerSide,
-            sy + 0.15,
-            s.z + s.nz * (s.halfWidth + 1.6) * outerSide,
+            s.x + s.nx * tireOffset * outerSide + s.tx * 1.45,
+            sy + 0.02,
+            s.z + s.nz * tireOffset * outerSide + s.tz * 1.45,
           );
+          stack.rotation.order = 'YXZ';
+          stack.rotation.y = Math.atan2(s.tx, s.tz) + (i % 3) * 0.4;
+          stack.rotation.z = -s.bankAngle;
           this.group.add(stack);
+        }
+
+        // Entering a curve from a straight -> add MUTCD curve warning + FIA 150/100/50 braking markers
+        if (!isCornerAt(i - 14) && i - lastApproachIdx >= 52) {
+          lastApproachIdx = i;
+          const warnIdx = (i - 22 + n) % n;
+          const ws = this.samples[warnIdx];
+          if (
+            this.getStepGapInfo(ws.t).gapKind !== 'full' &&
+            !this.hasAnyShortcutMouth(ws.t, outerSide)
+          ) {
+            const wDist = ws.halfWidth + 2.45;
+            const wy = ws.y + Math.sin(ws.bankAngle) * wDist * outerSide;
+            const warnSign = buildRoadsideWarningSignAAA(turnRight ? 'curve_right' : 'curve_left');
+            warnSign.position.set(
+              ws.x + ws.nx * wDist * outerSide,
+              wy,
+              ws.z + ws.nz * wDist * outerSide,
+            );
+            warnSign.lookAt(ws.x - ws.tx * 14, wy, ws.z - ws.tz * 14);
+            this.group.add(warnSign);
+          }
+
+          // FIA / Le Mans braking countdown boards (150m / 100m / 50m) on outer shoulder
+          const brakeDefs: Array<{ offset: number; dist: 150 | 100 | 50 }> = [
+            { offset: 26, dist: 150 },
+            { offset: 17, dist: 100 },
+            { offset: 8, dist: 50 },
+          ];
+          for (const bd of brakeDefs) {
+            const bIdx = (i - bd.offset + n) % n;
+            const bs = this.samples[bIdx];
+            if (
+              this.getStepGapInfo(bs.t).gapKind === 'full' ||
+              this.hasAnyShortcutMouth(bs.t, outerSide)
+            ) {
+              continue;
+            }
+            const bDist = bs.halfWidth + 2.15;
+            const by = bs.y + Math.sin(bs.bankAngle) * bDist * outerSide;
+            const brakeBoard = buildBrakingMarkerSignAAA(bd.dist);
+            brakeBoard.position.set(
+              bs.x + bs.nx * bDist * outerSide,
+              by,
+              bs.z + bs.nz * bDist * outerSide,
+            );
+            brakeBoard.lookAt(bs.x - bs.tx * 12, by, bs.z - bs.tz * 12);
+            this.group.add(brakeBoard);
+          }
         }
       }
     }
+
+    // 2. Instanced Highway Edge Delineator Reflector Posts (crisp night speed cues, 3 draw calls total)
+    const delin = getDelineatorResources();
+    const delinStep = 14;
+    const maxDelin = Math.ceil(n / delinStep) * 2;
+    const postInst = new THREE.InstancedMesh(delin.postGeo, delin.postMat, maxDelin);
+    const whiteReflInst = new THREE.InstancedMesh(delin.reflGeo, delin.reflWhiteMat, maxDelin);
+    const amberReflInst = new THREE.InstancedMesh(delin.reflGeo, delin.reflAmberMat, maxDelin);
+    postInst.userData.sharedGeometry = true;
+    postInst.userData.sharedMaterial = true;
+    whiteReflInst.userData.sharedGeometry = true;
+    whiteReflInst.userData.sharedMaterial = true;
+    amberReflInst.userData.sharedGeometry = true;
+    amberReflInst.userData.sharedMaterial = true;
+
+    const dDummy = new THREE.Object3D();
+    let pCount = 0;
+    let wCount = 0;
+    let aCount = 0;
+    for (let i = 4; i < n; i += delinStep) {
+      const s = this.samples[i];
+      if (this.getStepGapInfo(s.t).gapKind === 'full') continue;
+      if (Math.abs(s.bankAngle) >= 0.085) continue; // curves already have chevron alignment boards
+      const yaw = Math.atan2(s.tx, s.tz);
+      ([-1, 1] as const).forEach((side) => {
+        if (this.hasAnyShortcutMouth(s.t, side)) return;
+        const dist = s.halfWidth + 1.88;
+        const px = s.x + s.nx * dist * side;
+        const py = s.y + Math.sin(s.bankAngle) * dist * side;
+        const pz = s.z + s.nz * dist * side;
+
+        dDummy.position.set(px, py + 0.56, pz);
+        dDummy.rotation.set(0, yaw, -s.bankAngle);
+        dDummy.scale.set(1, 1, 1);
+        dDummy.updateMatrix();
+        if (pCount < maxDelin) postInst.setMatrixAt(pCount++, dDummy.matrix);
+
+        dDummy.position.set(px - s.tx * 0.012, py + 0.88, pz - s.tz * 0.012);
+        dDummy.updateMatrix();
+        if (side > 0) {
+          if (wCount < maxDelin) whiteReflInst.setMatrixAt(wCount++, dDummy.matrix);
+        } else {
+          if (aCount < maxDelin) amberReflInst.setMatrixAt(aCount++, dDummy.matrix);
+        }
+      });
+    }
+    postInst.count = pCount;
+    postInst.instanceMatrix.needsUpdate = true;
+    postInst.computeBoundingSphere();
+    whiteReflInst.count = wCount;
+    whiteReflInst.instanceMatrix.needsUpdate = true;
+    whiteReflInst.computeBoundingSphere();
+    amberReflInst.count = aCount;
+    amberReflInst.instanceMatrix.needsUpdate = true;
+    amberReflInst.computeBoundingSphere();
+    this.group.add(postInst, whiteReflInst, amberReflInst);
 
     // Shoulder Micro-Props (fuel barrel pallets, Jersey barriers, hazard signs, wrecked car hulls)
     const propKinds: Array<'barrels' | 'jersey' | 'sign' | 'wreck'> = ['barrels', 'jersey', 'sign', 'wreck'];
@@ -6769,6 +7014,25 @@ export class RaceTrack {
       rg.rotation.z = -s.bankAngle;
       this.group.add(rg);
       this.ramps.push({ t, x: rx, y: ry, z: rz, tx: s.tx, tz: s.tz, mesh: rg });
+
+      // Real-life Jump Ahead warning sign on nearest outer shoulder before each ramp
+      const jSide = (cLat >= 0 ? 1 : -1) as -1 | 1;
+      const js = this.getSampleAtT((t - 0.018 + 1) % 1);
+      if (
+        this.getStepGapInfo(js.t).gapKind !== 'full' &&
+        !this.hasAnyShortcutMouth(js.t, jSide)
+      ) {
+        const jDist = js.halfWidth + 2.35;
+        const jy = js.y + Math.sin(js.bankAngle) * jDist * jSide;
+        const jumpSign = buildRoadsideWarningSignAAA('jump_ahead');
+        jumpSign.position.set(
+          js.x + js.nx * jDist * jSide,
+          jy,
+          js.z + js.nz * jDist * jSide,
+        );
+        jumpSign.lookAt(js.x - js.tx * 12, jy, js.z - js.tz * 12);
+        this.group.add(jumpSign);
+      }
     });
 
     // 2. Sculpted Flush Boost Chevron Arrays (+Z FORWARD) — dark wet asphalt shows cleanly between blades

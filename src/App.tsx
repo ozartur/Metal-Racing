@@ -34,6 +34,7 @@ import {
   FrontWeaponId,
   GamePhase,
   HudSnapshot,
+  HullFinish,
   inferLaunchedWorlds,
   Language,
   PAINT_OPTIONS,
@@ -69,7 +70,8 @@ const DEFAULT_SAVE: SaveState = {
   selectedPlanet: 'chem_vi',
   unlockedPlanets: ['chem_vi', 'drakonis', 'luna_crater', 'new_mojave'],
   selectedPaint: 'crimson',
-  unlockedPaints: ['crimson'],
+  unlockedPaints: ['crimson', 'obsidian'],
+  hullFinish: 'metallic',
   selectedFrontWeapon: 'plasma',
   unlockedFrontWeapons: ['plasma'],
   selectedRearWeapon: 'mine',
@@ -245,8 +247,12 @@ function loadSaveState(): SaveState {
       unlockedPlanets: cleanedUnlockedPlanets,
       unlockedPaints:
         Array.isArray(parsed.unlockedPaints) && parsed.unlockedPaints.length > 0
-          ? parsed.unlockedPaints
-          : ['crimson'],
+          ? Array.from(new Set([...parsed.unlockedPaints, 'obsidian']))
+          : ['crimson', 'obsidian'],
+      hullFinish:
+        parsed.hullFinish === 'gloss' || parsed.hullFinish === 'metallic' || parsed.hullFinish === 'matte'
+          ? parsed.hullFinish
+          : 'metallic',
       unlockedFrontWeapons:
         Array.isArray(parsed.unlockedFrontWeapons) && parsed.unlockedFrontWeapons.length > 0
           ? parsed.unlockedFrontWeapons
@@ -1018,6 +1024,15 @@ export default function App() {
     });
   };
 
+  const handleSelectHullFinish = (finish: HullFinish) => {
+    setSaveState((prev) => {
+      if ((prev.hullFinish ?? 'metallic') === finish) return prev;
+      const updated: SaveState = { ...prev, hullFinish: finish };
+      engineRef.current?.syncSaveState(updated);
+      return updated;
+    });
+  };
+
   const handleSelectOrBuyPlanet = (planetId: PlanetId) => {
     soundEngine.unlock();
     const pl = PLANETS.find((p) => p.id === planetId);
@@ -1241,6 +1256,7 @@ export default function App() {
           onSelectOrBuyFrontWeapon={handleSelectOrBuyFrontWeapon}
           onSelectOrBuyRearWeapon={handleSelectOrBuyRearWeapon}
           onSelectOrBuyPaint={handleSelectOrBuyPaint}
+          onSelectHullFinish={handleSelectHullFinish}
           onSelectOrBuyPlanet={handleSelectOrBuyPlanet}
           onClose={handleCloseGarage}
         />

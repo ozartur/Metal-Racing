@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { soundEngine } from './audio';
 import { CinematicDirector } from './cinematic';
+import { CinematicExplosionSystem } from './cinematicExplosion';
 import { ClusterBombSystem } from './clusterBomb';
 import { CollapsingTrackManager } from './collapsingTrack';
 import { getLocale } from './i18n';
@@ -52,6 +53,8 @@ import {
 
 const _camTarget = new THREE.Vector3();
 const _camLook = new THREE.Vector3();
+const _blastPos = new THREE.Vector3();
+const _expShake = new THREE.Vector3();
 const _sunTarget = new THREE.Vector3();
 const _fpEyePos = new THREE.Vector3();
 const _fpEyeLook = new THREE.Vector3();
@@ -404,6 +407,7 @@ export class RockRacingEngine {
   private projectiles: Projectile[] = [];
   private traps: PlacedTrap[] = [];
   private clusterBombs!: ClusterBombSystem;
+  private explosionVfx!: CinematicExplosionSystem;
   private cinematic!: CinematicDirector;
   private threatDirector!: ThreatDirector;
   private trafficEvents: TrafficEventsDirector | null = null;
@@ -751,6 +755,7 @@ export class RockRacingEngine {
     this.debrisMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.debrisMesh);
 
+    this.explosionVfx = new CinematicExplosionSystem(this.scene, this.isSoftwareGl);
     this.clusterBombs = new ClusterBombSystem(this.scene, {
       sampleGround: (x, z) => {
         const proj = this.track.projectDrivingSurface(x, z);
@@ -1666,6 +1671,7 @@ export class RockRacingEngine {
     const pSample = this.track.getSampleAtT(pT);
     const pLat = 3.6;
     const pRig = buildCombatCar(playerSpec.id, playerPaint, this.textures, this.isSoftwareGl, false, true);
+    pRig.setFinish?.(this.saveState.hullFinish ?? 'metallic');
     pRig.setHeadlightMode?.(isLowVis);
     const pHeading = Math.atan2(pSample.tx, pSample.tz);
     const pGroundY = pSample.y + Math.sin(pSample.bankAngle) * pLat + playerSpec.hoverHeight;
@@ -1899,6 +1905,7 @@ export class RockRacingEngine {
       const rearSpec = REAR_WEAPONS.find((w) => w.id === save.selectedRearWeapon) ?? REAR_WEAPONS[0];
       if (player) {
         player.rig.updatePaint(paint);
+        player.rig.setFinish?.(save.hullFinish ?? 'metallic');
         player.frontWeapon = frontSpec.id;
         player.rearWeapon = rearSpec.id;
         player.maxHp = player.spec.maxHp + (save.upgrades.armor - 1) * 24;
@@ -2177,23 +2184,31 @@ export class RockRacingEngine {
         soundEngine.playExplosion(scale);
       }
     }
-    for (let i = 0; i < count; i++) {
-      const isHot = i % 2 === 0;
-      this.spawnParticle(
-        x,
-        y + 0.8,
-        z,
-        (Math.random() - 0.5) * 26,
-        6 + Math.random() * 14,
-        (Math.random() - 0.5) * 26,
-        0.55 + Math.random() * 0.4,
-        1.0,
-        isHot ? 0.85 : 0.32,
-        isHot ? 0.22 : 0.08,
-      );
+    const player = this.racers[0];
+    const pDist = player ? Math.hypot(player.x - x, player.z - z) : 0;
+    const isNearPlayer = pDist < 95;
+    const vfxScale = bigKind === 'car' ? Math.max(1.25, scale * 0.92) : bigKind === 'barrel' ? Math.max(1.15, scale * 0.95) : scale * 0.72;
+    this.explosionVfx.triggerExplosion(_blastPos.set(x, y, z), vfxScale, isNearPlayer && this.phase === 'playing');
+    if (this.phase === 'playing' && isNearPlayer) {
+      const distFactor = Math.max(0.18, 1 - pDist / 95);
+      this.explosionVfx.addTrauma(THREE.MathUtils.clamp((bigKind ? 0.32 : 0.16) * distFactor, 0, 0.45));
     }
-    if (scale >= 1.1) {
-      this.spawnDebrisBurst(x, y, z, Math.round(14 * scale));
+    if (scale < 1.1) {
+      for (let i = 0; i < Math.min(count, 16); i++) {
+        const isHot = i % 2 === 0;
+        this.spawnParticle(
+          x,
+          y + 0.6,
+          z,
+          (Math.random() - 0.5) * 18,
+          4 + Math.random() * 10,
+          (Math.random() - 0.5) * 18,
+          0.35 + Math.random() * 0.25,
+          1.0,
+          isHot ? 0.85 : 0.32,
+          isHot ? 0.22 : 0.08,
+        );
+      }
     }
     if (this.phase === 'playing') {
       this.collapsingTrack?.damageNear(x, y, z, 9.5 * scale);
@@ -2309,10 +2324,20 @@ export class RockRacingEngine {
         : 1.0;
     const fxDt = dt * fxScale;
     this.updateParticles(fxDt);
+    this.explosionVfx.update(fxDt);
     this.updateDebris(fxDt);
     this.updateEmpWaves(fxDt);
     this.updateLaserBeams(fxDt);
-    this.track.updateEnvironment(dt, this.elapsed);
+    const pCar = this.racers[0];
+    this.track.updateEnvironment(
+      dt,
+      this.elapsed,
+      pCar?.x,
+      pCar?.y,
+      pCar?.z,
+      pCar ? Math.sin(pCar.heading) : undefined,
+      pCar ? Math.cos(pCar.heading) : undefined,
+    );
 
     this.track.pickups.forEach((pk) => {
       if (pk.respawnTimer > 0) {
@@ -3876,7 +3901,7 @@ export class RockRacingEngine {
     for (let i = 0; i < this.track.destructibles.length; i++) {
       const d = this.track.destructibles[i];
       if (d.respawnTimer > 0) continue;
-      if (Math.hypot(r.x - d.x, r.z - d.z) < 2.8 && Math.abs(r.y - d.y) < 2.6) {
+      if (Math.hypot(r.x - d.x, r.z - d.z) < 3.35 && Math.abs(r.y - d.y) < 2.6) {
         this.detonateBarrel(d, r.id);
       }
     }
@@ -4637,7 +4662,7 @@ export class RockRacingEngine {
       if (!hit) {
         for (const d of this.track.destructibles) {
           if (d.respawnTimer > 0) continue;
-          if (Math.hypot(d.x - p.x, d.z - p.z) < 2.6 && Math.abs(d.y + 0.9 - p.y) < 2.8) {
+          if (Math.hypot(d.x - p.x, d.z - p.z) < 3.1 && Math.abs(d.y + 0.9 - p.y) < 2.8) {
             hit = true;
             this.detonateBarrel(d, p.ownerId);
             break;
@@ -7013,6 +7038,8 @@ export class RockRacingEngine {
         } else {
           this.shakeIntensity = 0;
         }
+        this.explosionVfx.sampleCameraShake(dt, _expShake);
+        this.camera.position.add(_expShake);
 
         const targetChaseFov = 58 + (speed / 70) * 6.5 + boostFov * 0.8 + eased * 8.5;
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetChaseFov, 7.5, dt);
@@ -7086,6 +7113,8 @@ export class RockRacingEngine {
         } else {
           this.shakeIntensity = 0;
         }
+        this.explosionVfx.sampleCameraShake(dt, _expShake);
+        this.camera.position.add(_expShake);
 
         const targetFpFov = 58 + (speed / 70) * 6.5 + boostFov * 0.75 + eased * 5.0;
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFpFov, 8, dt);
@@ -7135,6 +7164,8 @@ export class RockRacingEngine {
     } else {
       this.shakeIntensity = 0;
     }
+    this.explosionVfx.sampleCameraShake(dt, _expShake);
+    this.camera.position.add(_expShake);
 
     // Dynamic FOV punch (+12° on Nitro/Mini-Turbo, +4° speed, +3° airborne)
     const targetFov = 34 + (speed / 70) * 4.5 + boostFov + (player.airborne ? 2.5 : 0);
@@ -7603,6 +7634,7 @@ export class RockRacingEngine {
     this.titleIntro?.dispose();
     this.titleIntro = null;
     this.clusterBombs?.dispose();
+    this.explosionVfx?.dispose();
     this.textures.dispose();
     this.particleGeo.dispose();
 

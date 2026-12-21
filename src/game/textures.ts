@@ -531,26 +531,28 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   rampDeck.colorSpace = THREE.SRGBColorSpace;
   rampDeck.anisotropy = maxAnisotropy;
 
-  // 7. Weathered Sharp Curve Warning Chevron Sign Texture
+  // 7. Weathered Sharp Curve Warning Chevron Sign Texture (realistic matte-black + safety-amber highway livery)
   const [signCanvas, sgCtx] = makeCanvas(256, 128);
-  sgCtx.fillStyle = '#12161f';
+  sgCtx.fillStyle = '#111419';
   sgCtx.fillRect(0, 0, 256, 128);
-  sgCtx.strokeStyle = '#ca9a1c';
-  sgCtx.lineWidth = 8;
-  sgCtx.strokeRect(8, 8, 240, 112);
-  sgCtx.lineWidth = 16;
-  sgCtx.lineCap = 'round';
-  sgCtx.lineJoin = 'round';
-  for (let x = 60; x <= 196; x += 64) {
+  sgCtx.strokeStyle = '#d99e08';
+  sgCtx.lineWidth = 6;
+  sgCtx.strokeRect(6, 6, 244, 116);
+  sgCtx.fillStyle = '#f2b20a';
+  [60, 128, 196].forEach((cx) => {
     sgCtx.beginPath();
-    sgCtx.moveTo(x - 20, 30);
-    sgCtx.lineTo(x + 16, 64);
-    sgCtx.lineTo(x - 20, 98);
-    sgCtx.stroke();
-  }
-  // Subtle grime & chipped corners
-  for (let i = 0; i < 240; i++) {
-    sgCtx.fillStyle = i % 5 === 0 ? 'rgba(120, 53, 15, 0.25)' : 'rgba(10, 14, 22, 0.32)';
+    sgCtx.moveTo(cx - 16, 24);
+    sgCtx.lineTo(cx + 4, 24);
+    sgCtx.lineTo(cx + 26, 64);
+    sgCtx.lineTo(cx + 4, 104);
+    sgCtx.lineTo(cx - 16, 104);
+    sgCtx.lineTo(cx + 6, 64);
+    sgCtx.closePath();
+    sgCtx.fill();
+  });
+  // Subtle road-spray grime & chipped corners
+  for (let i = 0; i < 160; i++) {
+    sgCtx.fillStyle = i % 5 === 0 ? 'rgba(120, 53, 15, 0.18)' : 'rgba(10, 14, 22, 0.34)';
     sgCtx.fillRect(Math.random() * 256, Math.random() * 128, 3 + Math.random() * 6, 2 + Math.random() * 3);
   }
   const cornerSign = new THREE.CanvasTexture(signCanvas);

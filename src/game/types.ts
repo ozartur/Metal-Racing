@@ -138,7 +138,9 @@ export type EnvironmentBiome =
 export type TimeOfDay = 'day' | 'dusk' | 'night';
 export type WeatherMode = 'clear' | 'fog' | 'blizzard' | 'sandstorm';
 export type CameraMode = 'third' | 'hood' | 'cockpit';
-export type PaintId = 'crimson' | 'cobalt' | 'inferno' | 'toxic' | 'gold';
+export type HullFinish = 'gloss' | 'metallic' | 'matte';
+
+export type PaintId = 'crimson' | 'cobalt' | 'inferno' | 'toxic' | 'gold' | 'obsidian';
 export type FrontWeaponId = 'plasma' | 'missile' | 'scatter' | 'laser';
 export type RearWeaponId = 'mine' | 'oil' | 'repulsor' | 'cluster';
 
@@ -2637,6 +2639,7 @@ export interface PaintOption {
 }
 
 export const PAINT_OPTIONS: PaintOption[] = [
+  { id: 'obsidian', name: 'Obsidian Black', primary: '#000000', accent: '#64748b', price: 0 },
   { id: 'crimson', name: 'Hellfire Red', primary: '#dc2626', accent: '#facc15', price: 0 },
   { id: 'cobalt', name: 'Electric Blue', primary: '#2563eb', accent: '#38bdf8', price: 320 },
   { id: 'inferno', name: 'Molten Orange', primary: '#ea580c', accent: '#fef08a', price: 480 },
@@ -3575,6 +3578,7 @@ export interface SaveState {
   unlockedPlanets: PlanetId[];
   selectedPaint: PaintId;
   unlockedPaints: PaintId[];
+  hullFinish?: HullFinish;
   selectedFrontWeapon: FrontWeaponId;
   unlockedFrontWeapons: FrontWeaponId[];
   selectedRearWeapon: RearWeaponId;

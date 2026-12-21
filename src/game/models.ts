@@ -1,8 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { CameraMode, CarId, FrontWeaponId, PaintOption, PlanetBiomeTheme, PlanetId, RearWeaponId } from './types';
+import { CameraMode, CarId, FrontWeaponId, HullFinish, PaintOption, PlanetBiomeTheme, PlanetId, RearWeaponId } from './types';
 import { ProceduralTextures } from './textures';
+import {
+  buildConcreteBarrierAAA,
+  buildExplosiveBarrelClusterAAA,
+  buildShoulderBarrelPalletAAA,
+} from './realisticProps';
+import { buildRoadsideWarningSignAAA, RoadSignVariant } from './realisticSigns';
 
 export interface CombatCarRig {
   root: THREE.Group;
@@ -32,6 +38,8 @@ export interface CombatCarRig {
     steerAngle: number,
   ) => void;
   updatePaint: (paint: PaintOption) => void;
+  setFinish?: (finish: HullFinish) => void;
+  getFinish?: () => HullFinish;
   updateHpBar: (ratio: number) => void;
   setDamageFlash: (strength: number, isRed?: boolean) => void;
   setFlameStyle: (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo') => void;
@@ -1884,21 +1892,37 @@ export function buildCombatCar(
     });
   };
 
-  // Nitro Flames attached directly to each car's exhaust tips
-  const flameGeo = new THREE.ConeGeometry(0.22, 1.38, 10);
+  // Nitro Flames attached directly to each car's exhaust tips (sleek additive afterburner plumes)
+  const flameGeo = new THREE.ConeGeometry(0.145, 0.96, 14, 1, true);
   flameGeo.rotateX(-Math.PI / 2);
+  const flameCoreGeo = new THREE.ConeGeometry(0.075, 0.54, 12, 1, true);
+  flameCoreGeo.rotateX(-Math.PI / 2);
   const flameMat = new THREE.MeshBasicMaterial({
-    color: carId === 'air_blade' ? 0x38bdf8 : 0xfb923c,
+    color: carId === 'air_blade' ? 0x38bdf8 : 0xff6b1a,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.72,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const flameCoreMat = new THREE.MeshBasicMaterial({
+    color: carId === 'air_blade' ? 0xe0f2fe : 0xfff3c4,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
   });
   const nitroFlames: THREE.Mesh[] = [];
   exhaustOffsets.forEach((off) => {
     const flame = new THREE.Mesh(flameGeo, flameMat);
-    flame.position.set(off.x, off.y, off.z - 0.58);
+    const core = new THREE.Mesh(flameCoreGeo, flameCoreMat);
+    core.position.z = 0.2;
+    flame.add(core);
+    flame.position.set(off.x, off.y, off.z - 0.44);
     if (carId === 'battle_trak') {
       flame.rotation.x = -Math.PI / 2;
-      flame.position.set(off.x, off.y + 0.6, off.z);
+      flame.position.set(off.x, off.y + 0.46, off.z);
     }
     flame.visible = false;
     bodyGroup.add(flame);
@@ -2063,6 +2087,39 @@ export function buildCombatCar(
     });
   }
 
+  let currentFinish: HullFinish = 'metallic';
+  const applyProceduralFinish = (finish: HullFinish) => {
+    currentFinish = finish;
+    if (finish === 'gloss') {
+      primaryMat.roughness = 0.09;
+      primaryMat.metalness = 0.16;
+      primaryMat.clearcoat = 1.0;
+      primaryMat.clearcoatRoughness = 0.04;
+      primaryMat.envMapIntensity = 1.2;
+      accentMat.roughness = 0.14;
+      accentMat.metalness = 0.35;
+    } else if (finish === 'matte') {
+      primaryMat.roughness = 0.9;
+      primaryMat.metalness = 0.04;
+      primaryMat.clearcoat = 0.0;
+      primaryMat.clearcoatRoughness = 1.0;
+      primaryMat.envMapIntensity = 0.45;
+      accentMat.roughness = 0.85;
+      accentMat.metalness = 0.08;
+    } else {
+      primaryMat.roughness = 0.24;
+      primaryMat.metalness = 0.84;
+      primaryMat.clearcoat = 0.82;
+      primaryMat.clearcoatRoughness = 0.16;
+      primaryMat.envMapIntensity = 1.3;
+      accentMat.roughness = 0.26;
+      accentMat.metalness = 0.82;
+    }
+    primaryMat.needsUpdate = true;
+    accentMat.needsUpdate = true;
+  };
+  applyProceduralFinish(currentFinish);
+
   const updatePaint = (newPaint: PaintOption) => {
     primaryMat.color.set(newPaint.primary);
     accentMat.color.set(newPaint.accent);
@@ -2165,6 +2222,8 @@ export function buildCombatCar(
     setCameraView,
     updateCockpitTelemetry,
     updatePaint,
+    setFinish: applyProceduralFinish,
+    getFinish: () => currentFinish,
     updateHpBar,
     setDamageFlash,
     setFlameStyle,
@@ -2179,7 +2238,7 @@ export function buildCombatCar(
       '/3d/dune_crusher/base_basic_pbr.glb',
       ['/3d/dune_crusher/texture_emissive.png'],
       {
-        targetLength: 5.0,
+        targetLength: 4.85,
         yaw: 0,
         emissiveIntensity: 1.4,
         recolorBlueTo: paint.primary,
@@ -2192,11 +2251,11 @@ export function buildCombatCar(
       '/3d/v8_interceptor/base_basic_pbr.glb',
       [],
       {
-        targetLength: 5.0,
+        targetLength: 5.15,
         yaw: 0,
         emissiveIntensity: 1.4,
         recolorBlueTo: paint.primary,
-        recolorSource: 'red',
+        recolorSource: 'blue',
       },
     );
   } else if (carId === 'battle_trak' && !skipCustomGlb) {
@@ -2205,7 +2264,7 @@ export function buildCombatCar(
       '/3d/iron_rhino/base_basic_pbr.glb',
       [],
       {
-        targetLength: 5.3,
+        targetLength: 6.15,
         yaw: 0,
         emissiveIntensity: 1.4,
         recolorBlueTo: paint.primary,
@@ -2218,7 +2277,7 @@ export function buildCombatCar(
       '/3d/hover_viper/base_basic_pbr.glb',
       ['/3d/hover_viper/texture_emissive.png'],
       {
-        targetLength: 5.0,
+        targetLength: 5.25,
         yaw: 0,
         emissiveIntensity: 1.55,
         recolorBlueTo: paint.primary,
@@ -2231,7 +2290,7 @@ export function buildCombatCar(
       '/3d/havoc_titan/base_basic_pbr.glb?v=2',
       ['/3d/havoc_titan/texture_emissive.png?v=2'],
       {
-        targetLength: 5.1,
+        targetLength: 5.85,
         yaw: 0,
         emissiveIntensity: 1.45,
         recolorBlueTo: paint.primary,
@@ -2244,7 +2303,7 @@ export function buildCombatCar(
       '/3d/base_basic_pbr.glb',
       ['/3d/texture_emissive.png', '/assets/aistudio/texture_emissive_67be0355.png'],
       {
-        targetLength: 5.2,
+        targetLength: 6.35,
         yaw: 0,
         emissiveIntensity: 1.85,
       },
@@ -2323,68 +2382,123 @@ function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture | null>
   return promise;
 }
 
+function finishToModeNumber(finish: HullFinish): number {
+  if (finish === 'matte') return 1.0;
+  if (finish === 'gloss') return 2.0;
+  return 0.0; // metallic
+}
+
+function applyFinishToPhysicalMat(mat: THREE.MeshPhysicalMaterial, finish: HullFinish): void {
+  if (finish === 'gloss') {
+    mat.clearcoat = 1.0;
+    mat.clearcoatRoughness = 0.04;
+    mat.envMapIntensity = 1.15;
+  } else if (finish === 'matte') {
+    mat.clearcoat = 0.0;
+    mat.clearcoatRoughness = 1.0;
+    mat.envMapIntensity = 0.42;
+  } else {
+    mat.clearcoat = 0.82;
+    mat.clearcoatRoughness = 0.16;
+    mat.envMapIntensity = 1.25;
+  }
+}
+
 function applySelectiveBluePaintShader(
   mat: THREE.MeshStandardMaterial,
   paintUniform: { value: THREE.Color },
   strengthUniform: { value: number },
+  finishUniform: { value: number },
   recolorSource: 'blue' | 'red' = 'blue',
 ): void {
-  mat.customProgramCacheKey = () => `mr_paint_recolor_v3_${recolorSource}`;
+  mat.customProgramCacheKey = () => `mr_paint_recolor_v4_${recolorSource}`;
   const isRed = recolorSource === 'red';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPaintColor = paintUniform;
     shader.uniforms.uRecolorStrength = strengthUniform;
+    shader.uniforms.uFinishMode = finishUniform;
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
       `#include <common>
 uniform vec3 uPaintColor;
-uniform float uRecolorStrength;`,
+uniform float uRecolorStrength;
+uniform float uFinishMode;`,
     );
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       isRed
         ? `#include <map_fragment>
+float mrPaintMask = 0.0;
 {
-  // Direct linear-space red body paint mask (leaves blue glass, chrome & tires untouched)
   vec3 mrSq = sqrt(max(diffuseColor.rgb, vec3(0.0)));
   float mrInvR = 1.0 / max(mrSq.r, 0.001);
   float mrRedVsB = (mrSq.r - mrSq.b) * mrInvR;
   float mrRedVsG = (mrSq.r - mrSq.g) * mrInvR;
-  float mrMaskRB = smoothstep(0.16, 0.30, mrRedVsB);
-  float mrMaskRG = smoothstep(0.12, 0.26, mrRedVsG);
-  float mrMaskVal = smoothstep(0.14, 0.24, mrSq.r);
-  float mrMask = clamp(mrMaskRB * mrMaskRG * mrMaskVal, 0.0, 1.0) * uRecolorStrength;
-  if (mrMask > 0.001) {
+  float mrMaskRB = smoothstep(0.14, 0.28, mrRedVsB);
+  float mrMaskRG = smoothstep(0.10, 0.24, mrRedVsG);
+  float mrMaskVal = smoothstep(0.12, 0.22, mrSq.r);
+  mrPaintMask = clamp(mrMaskRB * mrMaskRG * mrMaskVal, 0.0, 1.0) * uRecolorStrength;
+  if (mrPaintMask > 0.001) {
     float mrLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
     float mrRef = max(diffuseColor.r, mrLum * 1.45);
-    float mrRel = clamp(mrRef / 0.17, 0.18, 1.85);
-    float mrEdge = max(0.0, mrRel - 1.35) * 0.10;
-    vec3 mrRecoloredLinear = clamp(uPaintColor * mrRel + vec3(mrEdge), vec3(0.0), vec3(1.18));
-    diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrMask);
+    float mrRel = clamp(mrRef / 0.16, 0.18, 1.85);
+    float mrEdge = max(0.0, mrRel - 1.38) * 0.09;
+    float mrMaxPaint = max(uPaintColor.r, max(uPaintColor.g, uPaintColor.b));
+    float mrIsColor = smoothstep(0.004, 0.04, mrMaxPaint);
+    vec3 mrBaseTarget = mix(vec3(0.007), uPaintColor, mrIsColor);
+    float mrEdgeScale = mix(0.26, 1.0, mrIsColor);
+    vec3 mrRecoloredLinear = clamp(mrBaseTarget * mrRel + vec3(mrEdge * mrEdgeScale), vec3(0.0), vec3(1.18));
+    diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrPaintMask);
   }
 }`
         : `#include <map_fragment>
+float mrPaintMask = 0.0;
 {
-  // Direct linear-space blue paint mask (no HSV/swizzle math — avoids hue wrap & pink/magenta artifacts on all GPUs)
+  // Direct linear-space steel-blue body paint mask (catches full body panels, leaves neutral grey/chrome/rubber/rust untouched)
   vec3 mrSq = sqrt(max(diffuseColor.rgb, vec3(0.0)));
   float mrInvB = 1.0 / max(mrSq.b, 0.001);
   float mrBlueVsR = (mrSq.b - mrSq.r) * mrInvB;
   float mrBlueVsG = (mrSq.b - mrSq.g) * mrInvB;
-  float mrMaskBR = smoothstep(0.16, 0.30, mrBlueVsR);
-  float mrMaskBG = smoothstep(-0.04, 0.14, mrBlueVsG);
-  float mrMaskVal = smoothstep(0.14, 0.24, mrSq.b);
-  float mrMask = clamp(mrMaskBR * mrMaskBG * mrMaskVal, 0.0, 1.0) * uRecolorStrength;
-  if (mrMask > 0.001) {
-    // Preserve Hyper3D baked shading, scratches & AO by scaling exact linear target paint RGB
+  float mrMaskBR = smoothstep(0.08, 0.22, mrBlueVsR);
+  float mrMaskBG = smoothstep(-0.06, 0.10, mrBlueVsG);
+  float mrMaskVal = smoothstep(0.10, 0.20, mrSq.b);
+  mrPaintMask = clamp(mrMaskBR * mrMaskBG * mrMaskVal, 0.0, 1.0) * uRecolorStrength;
+  if (mrPaintMask > 0.001) {
+    // Preserve baked panel shading, scratches & AO while keeping rich target pigment (including true #000000 obsidian black)
     float mrLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
     float mrRef = max(diffuseColor.b, mrLum * 1.45);
-    float mrRel = clamp(mrRef / 0.18, 0.18, 1.85);
-    float mrEdge = max(0.0, mrRel - 1.35) * 0.10;
-    vec3 mrRecoloredLinear = clamp(uPaintColor * mrRel + vec3(mrEdge), vec3(0.0), vec3(1.18));
-    diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrMask);
+    float mrRel = clamp(mrRef / 0.17, 0.18, 1.85);
+    float mrEdge = max(0.0, mrRel - 1.38) * 0.09;
+    float mrMaxPaint = max(uPaintColor.r, max(uPaintColor.g, uPaintColor.b));
+    float mrIsColor = smoothstep(0.004, 0.04, mrMaxPaint);
+    vec3 mrBaseTarget = mix(vec3(0.007), uPaintColor, mrIsColor);
+    float mrEdgeScale = mix(0.26, 1.0, mrIsColor);
+    vec3 mrRecoloredLinear = clamp(mrBaseTarget * mrRel + vec3(mrEdge * mrEdgeScale), vec3(0.0), vec3(1.18));
+    diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrPaintMask);
   }
+}`,
+    );
+
+    // Override PBR roughness & metalness specifically on the painted body panels so Gloss / Metallic / Matte are unmistakably distinct
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+if (mrPaintMask > 0.001) {
+  float mrTargetRough = uFinishMode < 0.5 ? 0.24 : (uFinishMode < 1.5 ? 0.90 : 0.07);
+  float mrRoughSpread = uFinishMode < 0.5 ? 0.14 : (uFinishMode < 1.5 ? 0.06 : 0.04);
+  float mrRoughVar = (roughnessFactor - 0.55) * mrRoughSpread;
+  roughnessFactor = mix(roughnessFactor, clamp(mrTargetRough + mrRoughVar, 0.04, 0.98), mrPaintMask);
+}`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <metalnessmap_fragment>',
+      `#include <metalnessmap_fragment>
+if (mrPaintMask > 0.001) {
+  float mrTargetMetal = uFinishMode < 0.5 ? 0.84 : (uFinishMode < 1.5 ? 0.03 : 0.14);
+  metalnessFactor = mix(metalnessFactor, mrTargetMetal, mrPaintMask);
 }`,
     );
   };
@@ -2412,6 +2526,8 @@ export function attachCustomGlbCarModel(
       ? { value: new THREE.Color(options.recolorBlueTo) }
       : null;
   const strengthUniform = { value: paintUniform ? 1.0 : 0.0 };
+  const finishUniform = { value: finishToModeNumber(rig.getFinish?.() ?? 'metallic') };
+  const glbPhysicalMats: THREE.MeshPhysicalMaterial[] = [];
 
   // Wire updatePaint immediately so any paint change before async load resolves is still respected
   if (paintUniform) {
@@ -2421,6 +2537,31 @@ export function attachCustomGlbCarModel(
       paintUniform.value.set(newPaint.primary);
     };
   }
+
+  // Wire setFinish immediately so Gloss / Metallic / Matte apply both before and after GLB load
+  const origSetFinish = rig.setFinish;
+  let desiredFinish: HullFinish = rig.getFinish?.() ?? 'metallic';
+  rig.setFinish = (finish: HullFinish) => {
+    desiredFinish = finish;
+    origSetFinish?.(finish);
+    finishUniform.value = finishToModeNumber(finish);
+    for (const mat of glbPhysicalMats) {
+      applyFinishToPhysicalMat(mat, finish);
+      if (!paintUniform) {
+        if (finish === 'gloss') {
+          mat.roughness = 0.14;
+          mat.metalness = 0.28;
+        } else if (finish === 'matte') {
+          mat.roughness = 0.92;
+          mat.metalness = 0.06;
+        } else {
+          mat.roughness = 0.34;
+          mat.metalness = 0.72;
+        }
+      }
+      mat.needsUpdate = true;
+    }
+  };
 
   void Promise.all([
     loadGlbSceneOnce(glbUrl),
@@ -2476,9 +2617,7 @@ export function attachCustomGlbCarModel(
                     alphaTest: m.alphaTest,
                     side: m.side,
                   });
-            mat.clearcoat = 0.76;
-            mat.clearcoatRoughness = 0.16;
-            mat.envMapIntensity = 1.45;
+            applyFinishToPhysicalMat(mat, desiredFinish);
             if (!mat.roughnessMap) {
               mat.roughness = Math.min(0.84, mat.roughness * 0.88);
             }
@@ -2490,9 +2629,18 @@ export function attachCustomGlbCarModel(
               mat.emissiveIntensity = Math.max(mat.emissiveIntensity, Math.min(emissiveIntensity, 1.15));
             }
             if (paintUniform) {
-              applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, recolorSource);
+              applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, finishUniform, recolorSource);
+            } else {
+              if (desiredFinish === 'gloss') {
+                mat.roughness = 0.14;
+                mat.metalness = 0.28;
+              } else if (desiredFinish === 'matte') {
+                mat.roughness = 0.92;
+                mat.metalness = 0.06;
+              }
             }
             mat.needsUpdate = true;
+            glbPhysicalMats.push(mat);
             glbStandardMats.push({
               mat,
               baseEmissive: mat.emissive.clone(),
@@ -2932,40 +3080,7 @@ export function buildPickupMesh(kind: 'ammo' | 'repair' | 'cash' | 'nitro'): THR
 }
 
 export function buildExplosiveBarrelCluster(): THREE.Group {
-  const g = new THREE.Group();
-  const redMat = new THREE.MeshStandardMaterial({
-    color: 0xdc2626,
-    emissive: 0x7f1d1d,
-    emissiveIntensity: 0.35,
-    roughness: 0.38,
-    metalness: 0.45,
-  });
-  const bandMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.7 });
-
-  const offsets: Array<[number, number, number]> = [
-    [0, 0.78, 0],
-    [-0.68, 0.78, 0.42],
-    [0.68, 0.78, 0.42],
-  ];
-  offsets.forEach(([bx, by, bz]) => {
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1.52, 12), redMat);
-    drum.position.set(bx, by, bz);
-    drum.castShadow = true;
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.24, 12), bandMat);
-    band.position.set(bx, by + 0.16, bz);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.1, 12), darkMat);
-    cap.position.set(bx, by + 0.76, bz);
-    g.add(drum, band, cap);
-  });
-
-  const beacon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.22, 8, 8),
-    new THREE.MeshBasicMaterial({ color: 0xff5500 }),
-  );
-  beacon.position.set(0, 1.72, 0.15);
-  g.add(beacon);
-  return g;
+  return buildExplosiveBarrelClusterAAA();
 }
 
 export function buildThermalHazardMesh(accentHex: number): {
@@ -3639,6 +3754,8 @@ export function buildPowerGenerator(
   return { group, core };
 }
 
+let shoulderSignCounter = 0;
+
 export function buildShoulderProp(
   kind: 'barrels' | 'jersey' | 'sign' | 'wreck',
   accentHex: number,
@@ -3656,71 +3773,17 @@ export function buildShoulderProp(
   const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
 
   if (kind === 'barrels') {
-    const pallet = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.18, 2.2), darkMat);
-    pallet.position.y = 0.09;
-    g.add(pallet);
-    [
-      [-0.55, 0.75, -0.35, 0],
-      [0.55, 0.75, -0.35, 0],
-      [0.05, 0.55, 0.58, 0.28],
-    ].forEach(([bx, by, bz, tilt], i) => {
-      const drum = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.46, 0.46, 1.25, 12),
-        i === 1 ? hazMat : new THREE.MeshStandardMaterial({ color: i === 0 ? 0xb91c1c : 0x0369a1, roughness: 0.42, metalness: 0.45 }),
-      );
-      drum.position.set(bx, by, bz);
-      drum.rotation.z = tilt;
-      drum.castShadow = true;
-      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.04, 6, 12), darkMat);
-      rib.rotation.x = Math.PI / 2;
-      rib.position.y = 0.2;
-      drum.add(rib);
-      g.add(drum);
-    });
-    return g;
+    return buildShoulderBarrelPalletAAA();
   }
 
   if (kind === 'jersey') {
-    // Profiled concrete Jersey barrier (not a bare cube)
-    const shape = new THREE.Shape();
-    shape.moveTo(-0.48, 0);
-    shape.lineTo(0.48, 0);
-    shape.lineTo(0.32, 0.34);
-    shape.lineTo(0.18, 1.15);
-    shape.lineTo(-0.18, 1.15);
-    shape.lineTo(-0.32, 0.34);
-    shape.closePath();
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: 3.4, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 1 });
-    geo.rotateY(Math.PI / 2);
-    geo.translate(-1.7, 0, 0);
-    const block = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 }));
-    block.castShadow = true;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(3.42, 0.18, 0.42), hazMat);
-    cap.position.y = 1.18;
-    const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.24), glowMat);
-    beacon.position.set(1.4, 1.38, 0);
-    g.add(block, cap, beacon);
-    return g;
+    return buildConcreteBarrierAAA(true);
   }
 
   if (kind === 'sign') {
-    [-0.95, 0.95].forEach((lx) => {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 2.5, 6), darkMat);
-      leg.position.set(lx, 1.25, 0);
-      g.add(leg);
-    });
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.25, 0.16), darkMat);
-    frame.position.y = 2.15;
-    const board = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.42, 1.1),
-      new THREE.MeshBasicMaterial({ map: textures.cornerSign }),
-    );
-    board.position.set(0, 2.15, 0.09);
-    const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), glowMat);
-    strobe.position.set(0, 2.9, 0);
-    g.add(frame, board, strobe);
-    g.scale.setScalar(0.84);
-    return g;
+    const variants: RoadSignVariant[] = ['wet_road', 'curve_right', 'speed_90', 'curve_left'];
+    const pick = variants[Math.abs(shoulderSignCounter++) % variants.length];
+    return buildRoadsideWarningSignAAA(pick);
   }
 
   // 'wreck' — burned-out salvaged buggy hull on shoulder
@@ -4762,7 +4825,7 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
     '/3d/police_interceptor_spec/base_basic_pbr.glb',
     ['/3d/police_interceptor_spec/texture_emissive.png'],
     {
-      targetLength: 5.0,
+      targetLength: 5.35,
       offsetY: 0.02,
       yaw: 0,
       emissiveIntensity: 1.45,
@@ -4772,42 +4835,8 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
   return { root, redMat, blueMat };
 }
 
-export function buildRoadblockBarrierMesh(textures: ProceduralTextures): THREE.Group {
-  const g = new THREE.Group();
-  const shape = new THREE.Shape();
-  shape.moveTo(-0.48, 0);
-  shape.lineTo(0.48, 0);
-  shape.lineTo(0.32, 0.34);
-  shape.lineTo(0.18, 1.12);
-  shape.lineTo(-0.18, 1.12);
-  shape.lineTo(-0.32, 0.34);
-  shape.closePath();
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 3.4,
-    bevelEnabled: true,
-    bevelThickness: 0.04,
-    bevelSize: 0.04,
-    bevelSegments: 1,
-  });
-  geo.rotateY(Math.PI / 2);
-  geo.translate(-1.7, 0, 0);
-  const concrete = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 }));
-  concrete.castShadow = true;
-
-  const hazCap = new THREE.Mesh(
-    new THREE.BoxGeometry(3.44, 0.2, 0.44),
-    new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.45 }),
-  );
-  hazCap.position.y = 1.16;
-
-  const strobe = new THREE.Mesh(
-    new THREE.SphereGeometry(0.2, 8, 8),
-    new THREE.MeshBasicMaterial({ color: 0xf59e0b }),
-  );
-  strobe.position.set(1.25, 1.42, 0);
-
-  g.add(concrete, hazCap, strobe);
-  return g;
+export function buildRoadblockBarrierMesh(_textures: ProceduralTextures): THREE.Group {
+  return buildConcreteBarrierAAA(true);
 }
 
 export function buildSpikeStripMesh(width = 6.0): THREE.Group {
@@ -5387,6 +5416,8 @@ export function buildSemiTruckRig(textures: ProceduralTextures): SemiTruckRig {
     });
   });
 
+  // True highway 18-wheeler proportions (~14.8m long vs ~5.1-5.35m sedans)
+  root.scale.setScalar(1.26);
   return { root, hazardMats, reverseMats, beaconMat, wheels };
 }
 
@@ -5989,7 +6020,7 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
     '/3d/police_interceptor_spec/base_basic_pbr.glb',
     ['/3d/police_interceptor_spec/texture_emissive.png'],
     {
-      targetLength: 5.0,
+      targetLength: 5.35,
       offsetY: 0.02,
       yaw: 0,
       emissiveIntensity: 1.45,

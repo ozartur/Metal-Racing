@@ -175,6 +175,7 @@ export interface UiLocale {
     owned: string;
     inspectUnlock: string;
     hullCoating: string;
+    gloss: string;
     metallic: string;
     matte: string;
     perfTuning: string;
@@ -566,6 +567,7 @@ const EN_LOCALE: UiLocale = {
     owned: 'OWNED',
     inspectUnlock: 'Inspect & Unlock',
     hullCoating: 'Hull Coating',
+    gloss: 'gloss',
     metallic: 'metallic',
     matte: 'matte',
     perfTuning: 'Performance Tuning',
@@ -972,6 +974,7 @@ const UK_LOCALE: UiLocale = {
     owned: 'У ГАРАЖІ',
     inspectUnlock: 'Оглянути і купити',
     hullCoating: 'Фарбування корпусу',
+    gloss: 'глянець',
     metallic: 'металік',
     matte: 'матовий',
     perfTuning: 'Модернізація систем',
@@ -2160,6 +2163,7 @@ export function getUpgradeInfo(key: keyof UpgradeLevels, lang: Language) {
 }
 
 const PAINT_UK: Record<PaintId, string> = {
+  obsidian: 'Чорний обсидіан',
   crimson: 'Пекельно-червоний',
   cobalt: 'Електрик синій',
   inferno: 'Розпечений помаранч',

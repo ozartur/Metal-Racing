@@ -619,8 +619,8 @@ export class TrafficEventsDirector {
         const localZ = dx * tr.awayX + dz * tr.awayZ;
         const localX = dx * rightX + dz * rightZ;
 
-        // Semi-truck extends -6.0 (trailer rear) to +5.95 (cab bumper), half-width ~1.35
-        if (localZ > -6.95 && localZ < 6.85 && Math.abs(localX) < 2.28) {
+        // Semi-truck scaled 1.26x (~14.8m long, ~3.38m wide -> extends ~-7.55 to +7.50)
+        if (localZ > -8.6 && localZ < 8.5 && Math.abs(localX) < 2.65) {
           tr.hitCooldowns.set(r.id, 0.55);
           const speed = Math.hypot(r.vx, r.vz);
           const pushSignX = localX >= 0 ? 1 : -1;

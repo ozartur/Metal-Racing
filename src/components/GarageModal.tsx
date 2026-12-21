@@ -32,6 +32,7 @@ import {
   FRONT_WEAPONS,
   FrontWeaponId,
   FrontWeaponSpec,
+  HullFinish,
   PAINT_OPTIONS,
   PaintId,
   PaintOption,
@@ -47,7 +48,7 @@ import {
   UpgradeLevels,
 } from '../game/types';
 import { isCustomGlbCar } from '../game/models';
-import { CarShowcase3D, HullFinish } from './CarShowcase3D';
+import { CarShowcase3D } from './CarShowcase3D';
 
 interface GarageModalProps {
   saveState: SaveState;
@@ -56,6 +57,7 @@ interface GarageModalProps {
   onSelectOrBuyFrontWeapon: (weaponId: FrontWeaponId) => void;
   onSelectOrBuyRearWeapon: (weaponId: RearWeaponId) => void;
   onSelectOrBuyPaint: (paintId: PaintId) => void;
+  onSelectHullFinish?: (finish: HullFinish) => void;
   onSelectOrBuyPlanet: (planetId: PlanetId) => void;
   onClose: () => void;
 }
@@ -88,6 +90,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onSelectOrBuyFrontWeapon,
   onSelectOrBuyRearWeapon,
   onSelectOrBuyPaint,
+  onSelectHullFinish,
   onSelectOrBuyPlanet,
   onClose,
 }) => {
@@ -98,7 +101,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   const [previewFrontWeaponId, setPreviewFrontWeaponId] = useState<FrontWeaponId>(
     saveState.selectedFrontWeapon,
   );
-  const [hullFinish, setHullFinish] = useState<HullFinish>('metallic');
+  const [hullFinish, setHullFinish] = useState<HullFinish>(saveState.hullFinish ?? 'metallic');
   const [demoActive, setDemoActive] = useState(true);
   const [subModal, setSubModal] = useState<SubModalTarget | null>(null);
   const [mobilePanel, setMobilePanel] = useState<'controls' | 'telemetry' | 'hidden'>('controls');
@@ -249,7 +252,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             <div className="text-amber-300 font-bold uppercase tracking-wider">{t.chassisIntegrity}</div>
             <div className="text-white font-semibold">
               {inspectedCar.maxHp + (saveState.upgrades.armor - 1) * 24} HP ·{' '}
-              {(hullFinish === 'metallic' ? t.metallic : t.matte).toUpperCase()}
+              {(hullFinish === 'gloss' ? t.gloss : hullFinish === 'metallic' ? t.metallic : t.matte).toUpperCase()}
             </div>
           </div>
           <svg width="52" height="24" viewBox="0 0 52 24" className="overflow-visible">
@@ -526,7 +529,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     {t.hullCoating}
                   </span>
                   <div className="flex items-center gap-1">
-                    {(['metallic', 'matte'] as const).map((mode) => (
+                    {(['gloss', 'metallic', 'matte'] as const).map((mode) => (
                       <button
                         key={mode}
                         type="button"
@@ -534,24 +537,26 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                           soundEngine.unlock();
                           soundEngine.playUiClick();
                           setHullFinish(mode);
+                          onSelectHullFinish?.(mode);
                         }}
-                        className={`px-2 py-0.5 text-[10px] font-mono-tabular font-bold uppercase cyber-btn-slant cursor-pointer border ${
+                        className={`px-2 py-0.5 text-[10px] font-mono-tabular font-bold uppercase cyber-btn-slant cursor-pointer border transition-colors ${
                           hullFinish === mode
                             ? 'bg-cyan-400 text-slate-950 border-cyan-300'
                             : 'bg-slate-900 text-slate-400 border-white/15 hover:text-white'
                         }`}
                       >
-                        {mode === 'metallic' ? t.metallic : t.matte}
+                        {mode === 'gloss' ? t.gloss : mode === 'metallic' ? t.metallic : t.matte}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-6 gap-1.5">
                   {PAINT_OPTIONS.map((opt) => {
                     const owned = saveState.unlockedPaints.includes(opt.id);
-                    const selected = saveState.selectedPaint === opt.id;
+                    const selected = previewPaintId === opt.id;
                     const pName = getPaintName(opt.id, lang);
+                    const isPureBlack = opt.primary.toLowerCase() === '#000000';
                     return (
                       <button
                         key={opt.id}
@@ -574,11 +579,19 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         }}
                         className={`h-10 cyber-chamfer-sm border flex flex-col items-center justify-center cursor-pointer transition-transform ${
                           selected
-                            ? 'border-amber-400 scale-105'
+                            ? 'border-amber-400 scale-105 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                            : isPureBlack
+                            ? 'border-slate-500/80 hover:border-cyan-400'
                             : 'border-white/25 hover:border-cyan-400'
                         }`}
                         style={{
-                          background: `linear-gradient(135deg, ${opt.primary} 60%, ${opt.accent} 100%)`,
+                          background: isPureBlack
+                            ? hullFinish === 'gloss'
+                              ? 'linear-gradient(135deg, #000000 45%, #2b3445 55%, #000000 72%)'
+                              : hullFinish === 'metallic'
+                              ? 'linear-gradient(135deg, #000000 35%, #3f4b5e 65%, #05070b 100%)'
+                              : '#050507'
+                            : `linear-gradient(135deg, ${opt.primary} 60%, ${opt.accent} 100%)`,
                         }}
                       >
                         {selected ? (

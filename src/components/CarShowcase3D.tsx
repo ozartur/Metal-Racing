@@ -1,11 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { buildCombatCar, CombatCarRig, isCustomGlbCar } from '../game/models';
 import { createProceduralTextures } from '../game/textures';
-import { CAR_CATALOG, CarId, FrontWeaponId, PAINT_OPTIONS, PaintId } from '../game/types';
+import { CAR_CATALOG, CarId, FrontWeaponId, HullFinish, PAINT_OPTIONS, PaintId } from '../game/types';
 
-export type HullFinish = 'metallic' | 'matte';
+export type { HullFinish };
 
 interface CarShowcase3DProps {
   carId: CarId;
@@ -18,7 +18,9 @@ interface CarShowcase3DProps {
   className?: string;
 }
 
-const MAX_SHOWCASE_PARTICLES = 90;
+const MAX_SHOWCASE_PARTICLES = 72;
+const MIN_USER_DIST_OFFSET = -4.2;
+const MAX_USER_DIST_OFFSET = 6.0;
 
 const ROOF_Y_BY_CAR: Partial<Record<CarId, number>> = {
   dirt_devil: 1.48,
@@ -28,6 +30,174 @@ const ROOF_Y_BY_CAR: Partial<Record<CarId, number>> = {
   havoc_titan: 1.88,
   omega_archon: 1.9,
 };
+
+function createAutomotiveStudioEnv(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
+  // Matches src/game/engine.ts dark automotive PMREM studio so cars keep rich contrast & saturated paint
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x060911);
+
+  const disposables: Array<{ dispose: () => void }> = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  const groundCard = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(80, 80)),
+    track(new THREE.MeshBasicMaterial({ color: 0x05080f })),
+  );
+  groundCard.rotation.x = -Math.PI / 2;
+  groundCard.position.y = -6;
+  envScene.add(groundCard);
+
+  const horizonBand = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(28, 28, 7.5, 32, 1, true)),
+    track(new THREE.MeshBasicMaterial({ color: 0x1e2f4d, side: THREE.BackSide })),
+  );
+  horizonBand.position.y = 1.2;
+  envScene.add(horizonBand);
+
+  const skyDome = new THREE.Mesh(
+    track(new THREE.SphereGeometry(28, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.48)),
+    track(new THREE.MeshBasicMaterial({ color: 0x19253b, side: THREE.BackSide })),
+  );
+  envScene.add(skyDome);
+
+  // Crisp studio light strips for razor-sharp automotive clearcoat & metallic reflections
+  const keyStrip = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(24, 2.8)),
+    track(new THREE.MeshBasicMaterial({ color: 0xfff3dc })),
+  );
+  keyStrip.position.set(12, 15, 10);
+  keyStrip.lookAt(0, 0, 0);
+  envScene.add(keyStrip);
+
+  const rimStrip = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(22, 2.1)),
+    track(new THREE.MeshBasicMaterial({ color: 0x80ccff })),
+  );
+  rimStrip.position.set(-14, 10, -12);
+  rimStrip.lookAt(0, 0, 0);
+  envScene.add(rimStrip);
+
+  const accentStrip = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(14, 1.6)),
+    track(new THREE.MeshBasicMaterial({ color: 0xffb347 })),
+  );
+  accentStrip.position.set(14, 6.5, -13);
+  accentStrip.lookAt(0, 0, 0);
+  envScene.add(accentStrip);
+
+  const zenithStrip = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(18, 3.6)),
+    track(new THREE.MeshBasicMaterial({ color: 0xdbeafe })),
+  );
+  zenithStrip.position.set(0, 22, 0);
+  zenithStrip.rotation.x = Math.PI / 2;
+  envScene.add(zenithStrip);
+
+  const envRT = pmrem.fromScene(envScene, 0.032);
+  disposables.forEach((d) => d.dispose());
+  pmrem.dispose();
+  return envRT;
+}
+
+function createTurntableTextures(maxAniso: number): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const size = 1024;
+  const cx = size / 2;
+  const cy = size / 2;
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const ctx = albedoCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rctx = roughCanvas.getContext('2d')!;
+
+  // Deep matte-satin brushed slate deck base
+  const bgGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, cx);
+  bgGrad.addColorStop(0.0, '#131a27');
+  bgGrad.addColorStop(0.55, '#0c121c');
+  bgGrad.addColorStop(0.92, '#080c14');
+  bgGrad.addColorStop(1.0, '#05080f');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  rctx.fillStyle = '#8d8d8d';
+  rctx.fillRect(0, 0, size, size);
+
+  // Subtle concentric machined brushing grooves
+  for (let r = 64; r < cx - 8; r += 3) {
+    const shade = (Math.sin(r * 0.37) * 0.5 + 0.5) * 0.04;
+    ctx.strokeStyle = `rgba(148, 163, 184, ${shade.toFixed(3)})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const rTone = 118 + Math.round(Math.sin(r * 0.29) * 28);
+    rctx.strokeStyle = `rgb(${rTone},${rTone},${rTone})`;
+    rctx.lineWidth = 1.5;
+    rctx.beginPath();
+    rctx.arc(cx, cy, r, 0, Math.PI * 2);
+    rctx.stroke();
+  }
+
+  // Crisp precision radial calibration ticks
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (let i = 0; i < 72; i++) {
+    const major = i % 6 === 0;
+    const inner = major ? cx - 64 : cx - 44;
+    const outer = cx - 24;
+    ctx.strokeStyle = major ? 'rgba(255, 157, 0, 0.38)' : 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = major ? 2.5 : 1.25;
+    ctx.beginPath();
+    ctx.moveTo(inner, 0);
+    ctx.lineTo(outer, 0);
+    ctx.stroke();
+    ctx.rotate((Math.PI * 2) / 72);
+  }
+  ctx.restore();
+
+  // Inner technical ring & crosshair lines
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, cx * 0.72, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, cx * 0.91, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Darker brushed outer bezel track
+  rctx.strokeStyle = '#525252';
+  rctx.lineWidth = 18;
+  rctx.beginPath();
+  rctx.arc(cx, cy, cx * 0.91, 0, Math.PI * 2);
+  rctx.stroke();
+
+  const map = new THREE.CanvasTexture(albedoCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = maxAniso;
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.anisotropy = maxAniso;
+
+  return { map, roughnessMap };
+}
 
 function buildRoofWeaponPreview(weaponId: FrontWeaponId): THREE.Group {
   const group = new THREE.Group();
@@ -42,7 +212,6 @@ function buildRoofWeaponPreview(weaponId: FrontWeaponId): THREE.Group {
     roughness: 0.22,
   });
 
-  // Turret swivel base
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.14, 16), darkMetal);
   base.castShadow = true;
   group.add(base);
@@ -119,7 +288,6 @@ function buildRoofWeaponPreview(weaponId: FrontWeaponId): THREE.Group {
       group.add(ring);
     });
   } else {
-    // X-90 Ion Laser
     const laserCore = new THREE.MeshStandardMaterial({
       color: 0x00f0ff,
       emissive: 0x00f0ff,
@@ -162,6 +330,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   const highlightGunRef = useRef<boolean>(highlightRoofGun);
   const targetDistRef = useRef<number>(cameraZoom);
   const rebuildCarRef = useRef<(() => void) | null>(null);
+  const updatePaintRef = useRef<(() => void) | null>(null);
+  const updateFinishRef = useRef<(() => void) | null>(null);
 
   carIdRef.current = carId;
   paintIdRef.current = paintId;
@@ -173,7 +343,15 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
   useEffect(() => {
     rebuildCarRef.current?.();
-  }, [carId, paintId, frontWeaponId, finish]);
+  }, [carId, frontWeaponId]);
+
+  useEffect(() => {
+    updatePaintRef.current?.();
+  }, [paintId]);
+
+  useEffect(() => {
+    updateFinishRef.current?.();
+  }, [finish]);
 
   useEffect(() => {
     const container = hostRef.current;
@@ -191,12 +369,12 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
-      alpha: true,
+      alpha: false,
       powerPreference: 'high-performance',
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.24;
+    renderer.toneMappingExposure = 0.96;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -211,87 +389,143 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x060911);
-    scene.fog = new THREE.FogExp2(0x060911, 0.025);
+    scene.background = new THREE.Color(0x05080f);
+    scene.fog = new THREE.FogExp2(0x05080f, 0.022);
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // Match in-game calibrated automotive PMREM reflections (rich dark shadows, crisp softbox strips)
+    const envRT = createAutomotiveStudioEnv(renderer);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.72;
 
     const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 120);
-    camera.position.set(5.4, 2.75, 5.4);
+    const startDist = THREE.MathUtils.clamp(targetDistRef.current + MAX_USER_DIST_OFFSET, 4.8, 22.0);
+    camera.position.set(
+      Math.sin(0.65) * Math.cos(0.32) * startDist,
+      Math.sin(0.32) * startDist + 0.8,
+      Math.cos(0.65) * Math.cos(0.32) * startDist,
+    );
 
-    // 3-Point Studio Lighting Rig
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.95);
+    // Calibrated 3-Point Studio Rig matching in-game mood
+    const hemi = new THREE.HemisphereLight(0x7aa2d4, 0x090d14, 0.44);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.3);
-    keyLight.position.set(6, 10, 6);
+    const keyLight = new THREE.DirectionalLight(0xfff0d8, 2.08);
+    keyLight.position.set(6.5, 10.5, 6.5);
     keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.width = 1024;
-    keyLight.shadow.mapSize.height = 1024;
-    keyLight.shadow.camera.left = -4.5;
-    keyLight.shadow.camera.right = 4.5;
-    keyLight.shadow.camera.top = 4.5;
-    keyLight.shadow.camera.bottom = -4.5;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
+    keyLight.shadow.mapSize.width = isSoftwareGl ? 1024 : 2048;
+    keyLight.shadow.mapSize.height = isSoftwareGl ? 1024 : 2048;
+    keyLight.shadow.camera.left = -6.5;
+    keyLight.shadow.camera.right = 6.5;
+    keyLight.shadow.camera.top = 6.5;
+    keyLight.shadow.camera.bottom = -6.5;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x00f0ff, 1.25);
-    rimLight.position.set(-7, 4.5, -6);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.18);
+    rimLight.position.set(-8.5, 4.8, -7);
     scene.add(rimLight);
 
-    // Studio Turntable Platform with Tactical Hex Rings
+    // Subtle warm kicker outlines dark/black (#000000) car silhouettes cleanly
+    const kickerLight = new THREE.DirectionalLight(0xff9d00, 0.68);
+    kickerLight.position.set(8.5, 3.6, -8.5);
+    scene.add(kickerLight);
+
+    // Overhead & flank studio softboxes for authentic automotive clearcoat highlights (GPU only)
+    if (!isSoftwareGl) {
+      RectAreaLightUniformsLib.init();
+      const topSoftbox = new THREE.RectAreaLight(0xeef4ff, 2.2, 8.5, 2.8);
+      topSoftbox.position.set(0, 6.8, 1.2);
+      topSoftbox.lookAt(0, 0.8, 0);
+      scene.add(topSoftbox);
+
+      const sideStrip = new THREE.RectAreaLight(0x9bd6ff, 1.65, 9.0, 1.2);
+      sideStrip.position.set(-7.5, 2.8, 2.5);
+      sideStrip.lookAt(0, 0.9, 0);
+      scene.add(sideStrip);
+    }
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const textures = createProceduralTextures(maxAniso);
+    const turntableTex = createTurntableTextures(maxAniso);
+
+    // AAA Brushed Dark-Slate Turntable Platform (no washed-out white disc reflection)
     const turntableGroup = new THREE.Group();
+    const deckTopMat = new THREE.MeshStandardMaterial({
+      map: turntableTex.map,
+      roughnessMap: turntableTex.roughnessMap,
+      roughness: 0.72,
+      metalness: 0.42,
+      envMapIntensity: 0.55,
+    });
+    const deckSideMat = new THREE.MeshStandardMaterial({
+      color: 0x0b101b,
+      metalness: 0.78,
+      roughness: 0.42,
+      envMapIntensity: 0.55,
+    });
     const deck = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.45, 3.75, 0.34, 48),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.82, roughness: 0.25 }),
+      new THREE.CylinderGeometry(3.45, 3.78, 0.34, 64),
+      [deckSideMat, deckTopMat, deckSideMat],
     );
     deck.position.y = -0.17;
     deck.receiveShadow = true;
 
+    const bezelRing = new THREE.Mesh(
+      new THREE.TorusGeometry(3.47, 0.055, 10, 64),
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.88,
+        roughness: 0.28,
+        envMapIntensity: 0.65,
+      }),
+    );
+    bezelRing.rotation.x = Math.PI / 2;
+    bezelRing.position.y = 0.005;
+
     const rimRing = new THREE.Mesh(
-      new THREE.TorusGeometry(3.48, 0.045, 8, 48),
+      new THREE.TorusGeometry(3.42, 0.022, 8, 64),
       new THREE.MeshStandardMaterial({
         color: 0xff9d00,
-        emissive: 0xea580c,
-        emissiveIntensity: 1.65,
-        metalness: 0.85,
-        roughness: 0.22,
+        emissive: 0xff7b00,
+        emissiveIntensity: 1.9,
+        metalness: 0.4,
+        roughness: 0.25,
       }),
     );
     rimRing.rotation.x = Math.PI / 2;
-    rimRing.position.y = 0.01;
+    rimRing.position.y = 0.018;
 
     const outerCyanRing = new THREE.Mesh(
-      new THREE.TorusGeometry(4.2, 0.025, 6, 48),
+      new THREE.TorusGeometry(4.18, 0.018, 8, 64),
       new THREE.MeshStandardMaterial({
         color: 0x00f0ff,
-        emissive: 0x00f0ff,
-        emissiveIntensity: 1.1,
-        metalness: 0.7,
+        emissive: 0x00d8ff,
+        emissiveIntensity: 1.35,
+        metalness: 0.4,
         roughness: 0.25,
       }),
     );
     outerCyanRing.rotation.x = Math.PI / 2;
-    outerCyanRing.position.y = -0.3;
+    outerCyanRing.position.y = -0.31;
 
     const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(28, 36),
-      new THREE.MeshStandardMaterial({ color: 0x060a13, metalness: 0.4, roughness: 0.65 }),
+      new THREE.CircleGeometry(34, 48),
+      new THREE.MeshStandardMaterial({
+        color: 0x05080f,
+        metalness: 0.18,
+        roughness: 0.72,
+        envMapIntensity: 0.35,
+      }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.34;
     floor.receiveShadow = true;
 
-    turntableGroup.add(deck, rimRing, outerCyanRing, floor);
+    turntableGroup.add(deck, bezelRing, rimRing, outerCyanRing, floor);
     scene.add(turntableGroup);
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const textures = createProceduralTextures(maxAniso);
-
-    // Exhaust Particle System in Showroom
+    // Crisp Additive Exhaust Sparks/Glow in Showroom (zero muddy yellow bubbles)
     const pPos = new Float32Array(MAX_SHOWCASE_PARTICLES * 3);
     const pCol = new Float32Array(MAX_SHOWCASE_PARTICLES * 3);
     const particles = Array.from({ length: MAX_SHOWCASE_PARTICLES }, (_, i) => {
@@ -303,11 +537,12 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
     pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
     const pMat = new THREE.PointsMaterial({
-      size: 0.72,
+      size: 0.32,
       map: textures.particleSoft,
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const pPoints = new THREE.Points(pGeo, pMat);
@@ -341,17 +576,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       const spec = CAR_CATALOG.find((c) => c.id === carIdRef.current) ?? CAR_CATALOG[0];
       const rig = buildCombatCar(spec.id, paint, textures, isSoftwareGl, false, true);
 
-      // Apply Metallic vs Matte shader finish
-      if (finishRef.current === 'matte') {
-        rig.primaryMat.roughness = 0.78;
-        rig.primaryMat.metalness = 0.16;
-        rig.primaryMat.clearcoat = 0.05;
-      } else {
-        rig.primaryMat.roughness = 0.22;
-        rig.primaryMat.metalness = 0.74;
-        rig.primaryMat.clearcoat = 0.92;
-      }
-      rig.primaryMat.needsUpdate = true;
+      // Apply finish immediately (also propagates into async GLB materials once loaded)
+      rig.setFinish?.(finishRef.current);
 
       if (weaponIdRef.current && !spec.id.startsWith('spec_') && !isCustomGlbCar(spec.id)) {
         const wGroup = buildRoofWeaponPreview(weaponIdRef.current);
@@ -368,29 +594,43 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
           ? 1.65
           : 1.0;
       deck.scale.set(tScale, 1, tScale);
+      bezelRing.scale.set(tScale, tScale, 1);
       rimRing.scale.set(tScale, tScale, 1);
       outerCyanRing.scale.set(tScale, tScale, 1);
       carAnchor.add(rig.root);
       activeRig = rig;
     };
 
+    const applyPaintInPlace = () => {
+      if (!activeRig) return;
+      const paint = PAINT_OPTIONS.find((p) => p.id === paintIdRef.current) ?? PAINT_OPTIONS[0];
+      activeRig.updatePaint(paint);
+    };
+
+    const applyFinishInPlace = () => {
+      if (!activeRig) return;
+      activeRig.setFinish?.(finishRef.current);
+    };
+
     rebuildCarRef.current = mountCar;
+    updatePaintRef.current = applyPaintInPlace;
+    updateFinishRef.current = applyFinishInPlace;
     mountCar();
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // Orbit Drag Controls
+    // Orbit Drag Controls — default distance starts at MAX zoom-out allowed
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
     let targetYaw = 0.65;
     let currentYaw = 0.65;
-    let targetPitch = 0.32;
-    let currentPitch = 0.32;
-    let userDistOffset = 0;
-    let currentDist = targetDistRef.current;
+    let targetPitch = 0.3;
+    let currentPitch = 0.3;
+    let userDistOffset = MAX_USER_DIST_OFFSET;
+    let currentDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 22.0);
 
     const onPointerDown = (e: PointerEvent) => {
       dragging = true;
@@ -413,7 +653,11 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      userDistOffset = THREE.MathUtils.clamp(userDistOffset + e.deltaY * 0.005, -3.5, 6.0);
+      userDistOffset = THREE.MathUtils.clamp(
+        userDistOffset + e.deltaY * 0.005,
+        MIN_USER_DIST_OFFSET,
+        MAX_USER_DIST_OFFSET,
+      );
     };
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -470,7 +714,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       elapsed += dt;
 
       if (!dragging) {
-        targetYaw += dt * 0.38;
+        targetYaw += dt * 0.34;
       }
       const desiredDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 22.0);
       currentYaw = THREE.MathUtils.damp(currentYaw, targetYaw, 8, dt);
@@ -483,7 +727,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         Math.sin(currentPitch) * currentDist + (highlightGunRef.current ? 1.15 : 0.8),
         Math.cos(currentYaw) * cosP * currentDist,
       );
-      camera.lookAt(0, highlightGunRef.current ? 1.25 : 0.98, 0);
+      camera.lookAt(0, highlightGunRef.current ? 1.25 : 0.96, 0);
 
       if (weaponMount) {
         weaponMount.rotation.y = highlightGunRef.current ? Math.sin(elapsed * 1.4) * 0.35 : 0;
@@ -509,27 +753,30 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
         activeRig.nitroFlames.forEach((fl) => {
           fl.visible = isDemo;
-          if (isDemo) fl.scale.set(1, 1, 0.8 + Math.random() * 0.55);
+          if (isDemo) {
+            const pulse = 0.82 + Math.sin(elapsed * 28 + fl.position.x * 3) * 0.14 + Math.random() * 0.24;
+            fl.scale.set(0.92 + Math.random() * 0.12, 0.92 + Math.random() * 0.12, pulse);
+          }
         });
 
-        if (isDemo && Math.random() < 0.72) {
+        if (isDemo && Math.random() < 0.62) {
           const isPlasma = carIdRef.current === 'air_blade';
           const isStack = carIdRef.current === 'battle_trak';
           activeRig.exhaustOffsets.forEach((off) => {
             const p = particles[pCursor];
             pCursor = (pCursor + 1) % MAX_SHOWCASE_PARTICLES;
             p.active = true;
-            p.x = off.x + (Math.random() - 0.5) * 0.1;
-            p.y = off.y + spec.hoverHeight + (Math.random() - 0.5) * 0.1;
-            p.z = off.z;
-            p.vx = (Math.random() - 0.5) * 0.9;
-            p.vy = isStack ? 3.4 + Math.random() * 1.8 : 0.6 + Math.random() * 1.0;
-            p.vz = isStack ? -0.8 : -4.8 - Math.random() * 2.2;
-            p.life = 0.34;
-            p.maxLife = 0.34;
+            p.x = off.x + (Math.random() - 0.5) * 0.06;
+            p.y = off.y + spec.hoverHeight + (Math.random() - 0.5) * 0.06;
+            p.z = off.z - 0.25;
+            p.vx = (Math.random() - 0.5) * 0.55;
+            p.vy = isStack ? 2.8 + Math.random() * 1.2 : 0.25 + Math.random() * 0.55;
+            p.vz = isStack ? -0.6 : -4.4 - Math.random() * 2.0;
+            p.life = 0.26;
+            p.maxLife = 0.26;
             p.r = isPlasma ? 0.25 : 1.0;
-            p.g = isPlasma ? 0.78 : 0.5 + Math.random() * 0.4;
-            p.b = isPlasma ? 1.0 : 0.14;
+            p.g = isPlasma ? 0.78 : 0.45 + Math.random() * 0.35;
+            p.b = isPlasma ? 1.0 : 0.1;
           });
         }
       }
@@ -548,7 +795,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
-        const fade = p.life / p.maxLife;
+        const fade = Math.pow(p.life / p.maxLife, 1.4);
         pPos[i * 3] = p.x;
         pPos[i * 3 + 1] = p.y;
         pPos[i * 3 + 2] = p.z;
@@ -582,6 +829,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      envRT.dispose();
+      turntableTex.map.dispose();
+      turntableTex.roughnessMap.dispose();
       textures.dispose();
       pGeo.dispose();
       pMat.dispose();
