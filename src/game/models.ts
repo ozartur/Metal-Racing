@@ -6132,6 +6132,7 @@ export function buildSkyscraperRig(
 
 export function buildPineTreeRig(snowy: boolean, scale: number, variant: number): THREE.Group {
   const group = new THREE.Group();
+  const hideOnGlb: THREE.Object3D[] = [];
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.95 });
   const leafHex = snowy
     ? variant % 2 === 0 ? 0x1e403a : 0x1b3a34
@@ -6145,6 +6146,7 @@ export function buildPineTreeRig(snowy: boolean, scale: number, variant: number)
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.68, 3.8, 7), trunkMat);
   trunk.position.y = 1.9;
   group.add(trunk);
+  hideOnGlb.push(trunk);
 
   const tiers = [
     { r: 3.4, h: 4.8, y: 4.6 },
@@ -6162,13 +6164,25 @@ export function buildPineTreeRig(snowy: boolean, scale: number, variant: number)
     cone.position.y = t.y;
     cone.rotation.y = idx * 0.45 + variant;
     group.add(cone);
+    hideOnGlb.push(cone);
 
     if (snowy && idx >= 1) {
       const cap = new THREE.Mesh(new THREE.ConeGeometry(t.r * 0.78, t.h * 0.56, 7), snowMat);
       cap.position.y = t.y + t.h * 0.24;
       cap.rotation.y = idx * 0.45 + variant;
       group.add(cap);
+      hideOnGlb.push(cap);
     }
+  });
+
+  attachGlbToRig(group, group, '/3d/tree_small/pine_tree-v1.glb', [], {
+    targetHeight: 14.5,
+    maxHorizWidth: 10.5,
+    offsetY: -0.25,
+    yaw: 0,
+    emissiveIntensity: 0,
+    shareMaterials: true,
+    hideObjects: hideOnGlb,
   });
 
   group.scale.setScalar(scale);
