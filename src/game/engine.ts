@@ -24,6 +24,7 @@ import {
   MlrsRig,
   RoadblockCarRig,
   StrikeDroneRig,
+  updatePoliceStrobe,
 } from './models';
 import { ThreatAttackMode, ThreatDirector } from './threatDirector';
 import { RouteChangerCallbacks, RouteChangerSystem } from './routeChanger';
@@ -4021,6 +4022,7 @@ export class RockRacingEngine {
     r.rig.allWheelSpinners.forEach((w) => {
       w.rotation.x = r.wheelSpin;
     });
+    r.rig.setWheelSpinBlur?.(Math.min(1, Math.abs(newForward) / 36));
     r.rig.onAnimate?.(dt, this.elapsed, r.steerAngle);
     if (r.isPlayer) {
       const liveSpd = Math.hypot(r.vx, r.vz);
@@ -5476,15 +5478,16 @@ export class RockRacingEngine {
     }
 
     if (ch.rig.isPolice) {
-      const strobeRed = Math.sin(this.elapsed * 22) > 0;
+      const mul = ch.phase === 'retreat' ? 0.45 : 1.0;
+      const { redVal, blueVal } = updatePoliceStrobe(ch.rig.strobeRig, this.elapsed, mul);
       if (ch.rig.redBeaconMat) {
-        ch.rig.redBeaconMat.color.setHex(strobeRed ? 0xff1e3a : 0x3b0a14);
+        ch.rig.redBeaconMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
       }
       if (ch.rig.blueBeaconMat) {
-        ch.rig.blueBeaconMat.color.setHex(strobeRed ? 0x0b1f4d : 0x3b82f6);
+        ch.rig.blueBeaconMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
       }
-      if (ch.rig.policeLight) {
-        ch.rig.policeLight.color.setHex(strobeRed ? 0xff2244 : 0x3b82f6);
+      if (ch.rig.policeLight && !ch.rig.strobeRig) {
+        ch.rig.policeLight.color.setHex(redVal >= blueVal ? 0xff2244 : 0x3b82f6);
         ch.rig.policeLight.intensity = ch.phase === 'retreat' ? 1.5 : 4.2;
       }
       if (ch.rig.searchCone) {
@@ -6253,17 +6256,17 @@ export class RockRacingEngine {
   }
 
   private updateRoadblocks(dt: number): void {
-    const strobeRed = Math.sin(this.elapsed * 20) > 0;
     const player = this.racers[0];
 
     for (let i = this.roadblocks.length - 1; i >= 0; i--) {
       const rb = this.roadblocks[i];
       rb.life -= dt;
 
-      // Update cruisers: lightbar strobes + knockback physics + collisions
+      // Update cruisers: AAA optical lightbar strobes + knockback physics + collisions
       for (const c of rb.cruisers) {
-        c.rig.redMat.color.setHex(strobeRed ? 0xff1e3a : 0x3b0a14);
-        c.rig.blueMat.color.setHex(strobeRed ? 0x0b1f4d : 0x3b82f6);
+        const { redVal, blueVal } = updatePoliceStrobe(c.rig.strobeRig, this.elapsed, c.knocked ? 0.55 : 1.0);
+        c.rig.redMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
+        c.rig.blueMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
 
         if (c.knocked) {
           c.vy -= 30 * dt;

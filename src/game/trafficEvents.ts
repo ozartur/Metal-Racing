@@ -10,6 +10,7 @@ import {
   ExcavatorRig,
   PursuitInterceptorRig,
   SemiTruckRig,
+  updatePoliceStrobe,
 } from './models';
 import { ProceduralTextures } from './textures';
 import { RaceTrack } from './track';
@@ -824,8 +825,6 @@ export class TrafficEventsDirector {
     player: TrafficRacerProxy | null,
     cameraPos: THREE.Vector3,
   ): void {
-    const strobeCycle = Math.floor(elapsed * 14) % 2 === 0;
-
     for (let i = this.cops.length - 1; i >= 0; i--) {
       const cop = this.cops[i];
       cop.life -= dt;
@@ -841,12 +840,10 @@ export class TrafficEventsDirector {
         this.cb.playPoliceSiren();
       }
 
-      // Flashing lightbar & overhead HP bar billboard
-      cop.rig.redMat.color.setHex(strobeCycle ? 0xff1e3a : 0x3b0712);
-      cop.rig.blueMat.color.setHex(strobeCycle ? 0x0f172a : 0x38bdf8);
-      if (cop.rig.strobeLight) {
-        cop.rig.strobeLight.color.setHex(strobeCycle ? 0xff1e3a : 0x38bdf8);
-      }
+      // Flashing AAA optical lightbar & overhead HP bar billboard
+      const { redVal, blueVal } = updatePoliceStrobe(cop.rig.strobeRig, elapsed, 1.0);
+      cop.rig.redMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
+      cop.rig.blueMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
       cop.rig.hpBarGroup.lookAt(cameraPos);
 
       if (!player || cop.life <= 0) {
@@ -957,7 +954,8 @@ export class TrafficEventsDirector {
         ? THREE.MathUtils.clamp(-cop.vy * 0.032, -0.4, 0.35)
         : THREE.MathUtils.damp(cop.pitch, -Math.asin(THREE.MathUtils.clamp(nextProj.sample.ty, -0.55, 0.55)), 9, dt);
       cop.bankRoll = THREE.MathUtils.damp(cop.bankRoll, nextProj.sample.bankAngle, 9, dt);
-      cop.wheelSpin += Math.hypot(cop.vx, cop.vz) * dt * 1.8;
+      const copSpeed = Math.hypot(cop.vx, cop.vz);
+      cop.wheelSpin += copSpeed * dt * 1.8;
 
       cop.rig.root.position.set(cop.x, cop.y, cop.z);
       cop.rig.root.rotation.y = cop.heading;
@@ -966,6 +964,7 @@ export class TrafficEventsDirector {
       for (const w of cop.rig.wheels) {
         w.rotation.x = cop.wheelSpin;
       }
+      cop.rig.setWheelSpinBlur?.(Math.min(1, copSpeed / 34));
 
       // Cop vs Player / Rival combat collision
       for (const r of racers) {

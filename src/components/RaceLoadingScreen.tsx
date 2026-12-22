@@ -73,8 +73,8 @@ interface RaceLoadingScreenProps {
 
 export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
   planetId,
-  imageIdx,
-  tipStartIdx,
+  imageIdx = 0,
+  tipStartIdx = 0,
   language,
   onComplete,
 }) => {
@@ -82,8 +82,16 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
   const [tipOffset, setTipOffset] = useState(0);
 
   const planet = useMemo(() => getPlanetInfo(planetId, language), [planetId, language]);
-  const artwork = LOADING_SPLASH_IMAGES[imageIdx % LOADING_SPLASH_IMAGES.length];
-  const tip = GAMEPLAY_TIPS[(tipStartIdx + tipOffset) % GAMEPLAY_TIPS.length];
+  const safeImgIdx = Number.isFinite(imageIdx)
+    ? ((Math.trunc(imageIdx) % LOADING_SPLASH_IMAGES.length) + LOADING_SPLASH_IMAGES.length) %
+      LOADING_SPLASH_IMAGES.length
+    : 0;
+  const safeTipBase = Number.isFinite(tipStartIdx) ? Math.trunc(tipStartIdx) : 0;
+  const safeTipIdx =
+    (((safeTipBase + tipOffset) % GAMEPLAY_TIPS.length) + GAMEPLAY_TIPS.length) %
+    GAMEPLAY_TIPS.length;
+  const artwork = LOADING_SPLASH_IMAGES[safeImgIdx] ?? LOADING_SPLASH_IMAGES[0];
+  const tip = GAMEPLAY_TIPS[safeTipIdx] ?? GAMEPLAY_TIPS[0];
   const uk = language === 'uk';
 
   useEffect(() => {

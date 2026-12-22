@@ -7,6 +7,7 @@ import {
   ChopperRig,
   CombatCarRig,
   PursuitInterceptorRig,
+  updatePoliceStrobe,
   whenGlbAssetsReady,
 } from './models';
 import { ProceduralTextures } from './textures';
@@ -503,7 +504,7 @@ export class TitleIntroTeaser {
       }
     }
 
-    const redOn = Math.floor((this.elapsed + this.waitElapsed) * 7.5) % 2 === 0;
+    const strobeT = this.elapsed + this.waitElapsed;
 
     if (idx === 0) {
       // Scene 0: Live Terra Prime real GLB skyscrapers — low-angle rising crane through tower canyon
@@ -523,13 +524,16 @@ export class TitleIntroTeaser {
         if (b.position.z < -80) b.position.z += 144;
       }
 
-      // Spin wheels fast
+      // Spin wheels fast with speed-reactive motion-blur overlays
       for (const w of this.chaseV8.allWheelSpinners) w.rotation.x += dt * 30;
       for (const w of this.chaseCop.wheels) w.rotation.x += dt * 30;
+      this.chaseV8.setWheelSpinBlur?.(1.0);
+      this.chaseCop.setWheelSpinBlur?.(1.0);
 
-      // Blink clean internal police strobes
-      this.chaseCop.redMat.color.setHex(redOn ? 0xef4444 : 0x3b0a14);
-      this.chaseCop.blueMat.color.setHex(redOn ? 0x0f1d3d : 0x3b82f6);
+      // Blink AAA optical police strobes
+      const { redVal, blueVal } = updatePoliceStrobe(this.chaseCop.strobeRig, strobeT, 1.0);
+      this.chaseCop.redMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
+      this.chaseCop.blueMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
 
       // Subtle lateral pursuit weave
       this.chaseV8.root.position.x = 2.1 + Math.sin(localT * 1.45) * 0.75;
@@ -557,9 +561,12 @@ export class TitleIntroTeaser {
       this.aerialGunship.mainRotor.rotation.y += dt * 24;
       this.aerialGunship.tailRotor.rotation.x += dt * 34;
 
-      if (this.aerialPolice.redBeaconMat && this.aerialPolice.blueBeaconMat) {
-        this.aerialPolice.redBeaconMat.color.setHex(redOn ? 0xef4444 : 0x2b0a12);
-        this.aerialPolice.blueBeaconMat.color.setHex(redOn ? 0x0c1a38 : 0x38bdf8);
+      const { redVal, blueVal } = updatePoliceStrobe(this.aerialPolice.strobeRig, strobeT, 1.0);
+      if (this.aerialPolice.redBeaconMat) {
+        this.aerialPolice.redBeaconMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
+      }
+      if (this.aerialPolice.blueBeaconMat) {
+        this.aerialPolice.blueBeaconMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
       }
 
       // Lead Police Gunship banking dramatically through midground
@@ -595,9 +602,12 @@ export class TitleIntroTeaser {
       // Scene 3: Enter Omega-Archon — heroic low-angle orbit + distant circling chopper
       this.omegaBgChopper.mainRotor.rotation.y += dt * 24;
       this.omegaBgChopper.tailRotor.rotation.x += dt * 34;
-      if (this.omegaBgChopper.redBeaconMat && this.omegaBgChopper.blueBeaconMat) {
-        this.omegaBgChopper.redBeaconMat.color.setHex(redOn ? 0xef4444 : 0x2b0a12);
-        this.omegaBgChopper.blueBeaconMat.color.setHex(redOn ? 0x0c1a38 : 0x2563eb);
+      const { redVal, blueVal } = updatePoliceStrobe(this.omegaBgChopper.strobeRig, strobeT, 1.0);
+      if (this.omegaBgChopper.redBeaconMat) {
+        this.omegaBgChopper.redBeaconMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
+      }
+      if (this.omegaBgChopper.blueBeaconMat) {
+        this.omegaBgChopper.blueBeaconMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
       }
       this.omegaBgChopper.root.position.set(
         THREE.MathUtils.lerp(-12, -5.5, u),

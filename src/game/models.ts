@@ -45,7 +45,22 @@ export interface CombatCarRig {
   setFlameStyle: (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo') => void;
   setNemesis: (active: boolean) => void;
   setHeadlightMode?: (lowVis: boolean) => void;
+  setWheelSpinBlur?: (speedRatio: number) => void;
   onAnimate?: (dt: number, elapsed: number, steerAngle: number) => void;
+}
+
+export interface PoliceStrobeRig {
+  redCoreMat: THREE.SpriteMaterial;
+  redStreakMat: THREE.SpriteMaterial;
+  blueCoreMat: THREE.SpriteMaterial;
+  blueStreakMat: THREE.SpriteMaterial;
+  whiteCoreMat: THREE.SpriteMaterial;
+  redSprites: Array<{ s: THREE.Sprite; x: number; y: number }>;
+  blueSprites: Array<{ s: THREE.Sprite; x: number; y: number }>;
+  whiteSprites: Array<{ s: THREE.Sprite; x: number; y: number }>;
+  pointLight?: THREE.PointLight;
+  pointLightBaseIntensity: number;
+  phaseOffset: number;
 }
 
 export interface ChopperRig {
@@ -61,6 +76,7 @@ export interface ChopperRig {
   blueBeaconMat?: THREE.MeshBasicMaterial;
   policeLight?: THREE.PointLight;
   searchCone?: THREE.Mesh;
+  strobeRig?: PoliceStrobeRig;
 }
 
 export interface MlrsRig {
@@ -82,6 +98,476 @@ export interface RoadblockCarRig {
   root: THREE.Group;
   redMat: THREE.MeshBasicMaterial;
   blueMat: THREE.MeshBasicMaterial;
+  strobeRig?: PoliceStrobeRig;
+}
+
+let cachedFlareCoreTex: THREE.CanvasTexture | null = null;
+let cachedFlareStreakTex: THREE.CanvasTexture | null = null;
+let cachedRotorBlurMainTex: THREE.CanvasTexture | null = null;
+let cachedRotorBlurTailTex: THREE.CanvasTexture | null = null;
+let cachedSearchConeAlphaTex: THREE.CanvasTexture | null = null;
+let cachedWheelSpinBlurTex: THREE.CanvasTexture | null = null;
+
+interface GlbWheelAxleSpec {
+  z: number;
+  y: number;
+  r: number;
+  xR: number;
+  xL: number;
+}
+
+/**
+ * Exact lower-tire chord least-squares circle-fitted wheel positions
+ * (in normalized GLB car rig space, matching attachCustomGlbCarModel / targetLength).
+ */
+const GLB_WHEEL_SPECS: Array<{ match: string; axles: GlbWheelAxleSpec[] }> = [
+  {
+    match: 'dune_crusher',
+    axles: [
+      { z: -1.54, y: 0.597, r: 0.545, xR: 1.454, xL: -1.459 },
+      { z: 1.163, y: 0.527, r: 0.492, xR: 1.456, xL: -1.457 },
+    ],
+  },
+  {
+    match: 'v8_interceptor',
+    axles: [
+      { z: -1.466, y: 0.533, r: 0.487, xR: 1.299, xL: -1.286 },
+      { z: 1.228, y: 0.493, r: 0.46, xR: 1.11, xL: -1.121 },
+    ],
+  },
+  {
+    match: 'iron_rhino',
+    axles: [
+      { z: -2.02, y: 0.627, r: 0.568, xR: 1.504, xL: -1.51 },
+      { z: -0.289, y: 0.623, r: 0.551, xR: 1.501, xL: -1.508 },
+      { z: 1.405, y: 0.585, r: 0.531, xR: 1.497, xL: -1.509 },
+    ],
+  },
+  {
+    match: 'havoc_titan',
+    axles: [
+      { z: -1.544, y: 0.619, r: 0.602, xR: 1.646, xL: -1.68 },
+      { z: 1.601, y: 0.523, r: 0.501, xR: 1.468, xL: -1.481 },
+    ],
+  },
+  {
+    match: 'police_interceptor_spec',
+    axles: [
+      { z: -1.39, y: 0.52, r: 0.49, xR: 0.99, xL: -1.002 },
+      { z: 1.42, y: 0.52, r: 0.49, xR: 0.988, xL: -1.002 },
+    ],
+  },
+];
+
+function getWheelSpinBlurTex(): THREE.CanvasTexture {
+  if (cachedWheelSpinBlurTex) return cachedWheelSpinBlurTex;
+  const size = 512;
+  const half = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  // Soft vulcanized rubber outer sidewall blur fading seamlessly to 0 at edge
+  const tire = ctx.createRadialGradient(half, half, half * 0.14, half, half, half * 0.99);
+  tire.addColorStop(0.0, 'rgba(18, 22, 28, 0.55)');
+  tire.addColorStop(0.24, 'rgba(26, 30, 38, 0.68)');
+  tire.addColorStop(0.56, 'rgba(20, 24, 30, 0.56)');
+  tire.addColorStop(0.76, 'rgba(14, 16, 22, 0.64)');
+  tire.addColorStop(0.91, 'rgba(12, 14, 18, 0.36)');
+  tire.addColorStop(1.0, 'rgba(12, 14, 18, 0.0)');
+  ctx.fillStyle = tire;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(half, half);
+
+  // Subtle metallic outer rim barrel sheen ring
+  ctx.strokeStyle = 'rgba(195, 208, 224, 0.42)';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(0, 0, half * 0.64, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner brake rotor ring sheen
+  ctx.strokeStyle = 'rgba(130, 142, 158, 0.28)';
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.arc(0, 0, half * 0.42, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // High-RPM swept 5-spoke radial motion-blur arcs (reads immediately as spinning rims!)
+  const spokes = 5;
+  for (let i = 0; i < spokes; i++) {
+    const baseAngle = (i * Math.PI * 2) / spokes;
+    for (let s = 0; s < 14; s++) {
+      const t = s / 13;
+      const a0 = baseAngle - t * 0.58;
+      const a1 = a0 + 0.095;
+      const alpha = (1 - t) * 0.36;
+      ctx.fillStyle = `rgba(205, 218, 234, ${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a0) * half * 0.16, Math.sin(a0) * half * 0.16);
+      ctx.arc(0, 0, half * 0.63, a0, a1);
+      ctx.arc(0, 0, half * 0.16, a1, a0, true);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Thin specular leading streak
+    ctx.strokeStyle = 'rgba(240, 246, 255, 0.46)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(baseAngle) * half * 0.2, Math.sin(baseAngle) * half * 0.2);
+    ctx.lineTo(Math.cos(baseAngle) * half * 0.62, Math.sin(baseAngle) * half * 0.62);
+    ctx.stroke();
+  }
+
+  // Subtle tire sidewall rotation ticks so tire rubber itself reads as rolling fast
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI * 2) / 6;
+    ctx.strokeStyle = 'rgba(130, 140, 155, 0.22)';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(0, 0, half * 0.81, a, a + 0.26);
+    ctx.stroke();
+  }
+
+  // Dark center hub cap with crisp metallic ring
+  ctx.fillStyle = 'rgba(16, 20, 26, 0.86)';
+  ctx.beginPath();
+  ctx.arc(0, 0, half * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(185, 198, 214, 0.55)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, half * 0.145, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.restore();
+  cachedWheelSpinBlurTex = new THREE.CanvasTexture(c);
+  cachedWheelSpinBlurTex.colorSpace = THREE.SRGBColorSpace;
+  return cachedWheelSpinBlurTex;
+}
+
+/**
+ * Mounts speed-reactive radial wheel motion-blur discs onto static GLB cars.
+ * Each disc is wrapped in a YZ-plane pivot Group so rotating pivot.rotation.x
+ * rolls cleanly with zero wobble. Opacity fades smoothly from 0 (parked) to 0.86 (high speed).
+ */
+function attachGlbWheelSpinOverlays(
+  parent: THREE.Object3D,
+  glbUrl: string,
+  spinnerTarget: THREE.Object3D[],
+): ((speedRatio: number) => void) | undefined {
+  const entry = GLB_WHEEL_SPECS.find((s) => glbUrl.includes(s.match));
+  if (!entry) return undefined;
+
+  const mat = new THREE.MeshBasicMaterial({
+    map: getWheelSpinBlurTex(),
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  for (const ax of entry.axles) {
+    const discGeo = new THREE.CircleGeometry(ax.r * 0.94, 32);
+    for (const side of [-1, 1] as const) {
+      const pivot = new THREE.Group();
+      const xPos = side > 0 ? ax.xR + 0.022 : ax.xL - 0.022;
+      pivot.position.set(xPos, ax.y, ax.z);
+      const mesh = new THREE.Mesh(discGeo, mat);
+      mesh.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      mesh.renderOrder = 3;
+      pivot.add(mesh);
+      parent.add(pivot);
+      spinnerTarget.push(pivot);
+    }
+  }
+
+  return (speedRatio: number) => {
+    const clamped = THREE.MathUtils.clamp(speedRatio, 0, 1);
+    const targetOp = clamped < 0.06 ? 0 : Math.min(0.86, (clamped - 0.06) * 1.15);
+    mat.opacity = targetOp;
+  };
+}
+
+function getOpticalFlareCoreTex(): THREE.CanvasTexture {
+  if (cachedFlareCoreTex) return cachedFlareCoreTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+  g.addColorStop(0.14, 'rgba(255,255,255,0.92)');
+  g.addColorStop(0.32, 'rgba(255,255,255,0.42)');
+  g.addColorStop(0.62, 'rgba(255,255,255,0.10)');
+  g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  cachedFlareCoreTex = new THREE.CanvasTexture(c);
+  cachedFlareCoreTex.colorSpace = THREE.SRGBColorSpace;
+  return cachedFlareCoreTex;
+}
+
+function getAnamorphicStreakTex(): THREE.CanvasTexture {
+  if (cachedFlareStreakTex) return cachedFlareStreakTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.save();
+  ctx.translate(128, 32);
+  ctx.scale(1.0, 0.24);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 126);
+  g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+  g.addColorStop(0.18, 'rgba(255,255,255,0.72)');
+  g.addColorStop(0.50, 'rgba(255,255,255,0.18)');
+  g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, 126, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  cachedFlareStreakTex = new THREE.CanvasTexture(c);
+  cachedFlareStreakTex.colorSpace = THREE.SRGBColorSpace;
+  return cachedFlareStreakTex;
+}
+
+function getRotorBlurTex(isMain: boolean): THREE.CanvasTexture {
+  if (isMain && cachedRotorBlurMainTex) return cachedRotorBlurMainTex;
+  if (!isMain && cachedRotorBlurTailTex) return cachedRotorBlurTailTex;
+  const size = isMain ? 512 : 256;
+  const half = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  // Soft dark translucent radial base disc (no flat saturated toy ring!)
+  const rad = ctx.createRadialGradient(half, half, half * 0.08, half, half, half * 0.99);
+  rad.addColorStop(0.0, 'rgba(18, 22, 30, 0.0)');
+  rad.addColorStop(0.14, 'rgba(16, 20, 28, 0.28)');
+  rad.addColorStop(0.65, 'rgba(12, 16, 24, 0.34)');
+  rad.addColorStop(0.90, 'rgba(18, 24, 34, 0.44)');
+  rad.addColorStop(0.96, 'rgba(140, 160, 185, 0.22)'); // subtle tip-vortex sheen
+  rad.addColorStop(1.0, 'rgba(18, 22, 30, 0.0)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Swept blade motion-blur wedges for authentic high-RPM read
+  const bladeCount = isMain ? 4 : 4;
+  ctx.save();
+  ctx.translate(half, half);
+  for (let b = 0; b < bladeCount; b++) {
+    const baseAngle = (b * Math.PI * 2) / bladeCount;
+    for (let s = 0; s < 14; s++) {
+      const t = s / 13;
+      const a0 = baseAngle - t * 0.62;
+      const a1 = a0 + 0.085;
+      const alpha = (1 - t) * (isMain ? 0.14 : 0.18);
+      ctx.fillStyle = `rgba(10, 14, 20, ${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a0) * half * 0.12, Math.sin(a0) * half * 0.12);
+      ctx.arc(0, 0, half * 0.96, a0, a1);
+      ctx.arc(0, 0, half * 0.12, a1, a0, true);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Faint specular leading-edge glint near blade tips
+    ctx.strokeStyle = 'rgba(200, 215, 235, 0.14)';
+    ctx.lineWidth = isMain ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, half * 0.91, baseAngle - 0.18, baseAngle + 0.04);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  if (isMain) cachedRotorBlurMainTex = tex;
+  else cachedRotorBlurTailTex = tex;
+  return tex;
+}
+
+function getSearchConeAlphaTex(): THREE.CanvasTexture {
+  if (cachedSearchConeAlphaTex) return cachedSearchConeAlphaTex;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0.0, 'rgba(255,255,255,0.92)');
+  g.addColorStop(0.22, 'rgba(255,255,255,0.52)');
+  g.addColorStop(0.68, 'rgba(255,255,255,0.16)');
+  g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 128);
+  cachedSearchConeAlphaTex = new THREE.CanvasTexture(c);
+  return cachedSearchConeAlphaTex;
+}
+
+interface StrobeEmitterSpec {
+  x: number;
+  y: number;
+  z: number;
+  coreSize: number;
+  streakW?: number;
+  streakH?: number;
+}
+
+function createPoliceStrobeRig(
+  parent: THREE.Object3D,
+  redEmitters: StrobeEmitterSpec[],
+  blueEmitters: StrobeEmitterSpec[],
+  whiteEmitters: StrobeEmitterSpec[],
+  pointLight?: THREE.PointLight,
+  pointLightBaseIntensity = 4.2,
+  phaseOffset = 0,
+): PoliceStrobeRig {
+  const coreTex = getOpticalFlareCoreTex();
+  const streakTex = getAnamorphicStreakTex();
+
+  const makeMat = (color: number, map: THREE.Texture): THREE.SpriteMaterial =>
+    new THREE.SpriteMaterial({
+      color,
+      map,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: true,
+      toneMapped: false,
+    });
+
+  const redCoreMat = makeMat(0xff1e38, coreTex);
+  const redStreakMat = makeMat(0xff2e4c, streakTex);
+  const blueCoreMat = makeMat(0x1f7aff, coreTex);
+  const blueStreakMat = makeMat(0x4ea3ff, streakTex);
+  const whiteCoreMat = makeMat(0xe8f4ff, coreTex);
+
+  const redSprites: Array<{ s: THREE.Sprite; x: number; y: number }> = [];
+  const blueSprites: Array<{ s: THREE.Sprite; x: number; y: number }> = [];
+  const whiteSprites: Array<{ s: THREE.Sprite; x: number; y: number }> = [];
+
+  const mount = (
+    spec: StrobeEmitterSpec,
+    coreMat: THREE.SpriteMaterial,
+    streakMat: THREE.SpriteMaterial | null,
+    target: Array<{ s: THREE.Sprite; x: number; y: number }>,
+  ) => {
+    const core = new THREE.Sprite(coreMat);
+    core.position.set(spec.x, spec.y, spec.z);
+    core.scale.set(spec.coreSize, spec.coreSize, 1);
+    core.renderOrder = 14;
+    parent.add(core);
+    target.push({ s: core, x: spec.coreSize, y: spec.coreSize });
+
+    if (streakMat && spec.streakW && spec.streakH) {
+      const streak = new THREE.Sprite(streakMat);
+      streak.position.set(spec.x, spec.y, spec.z);
+      streak.scale.set(spec.streakW, spec.streakH, 1);
+      streak.renderOrder = 15;
+      parent.add(streak);
+      target.push({ s: streak, x: spec.streakW, y: spec.streakH });
+    }
+  };
+
+  for (const e of redEmitters) mount(e, redCoreMat, redStreakMat, redSprites);
+  for (const e of blueEmitters) mount(e, blueCoreMat, blueStreakMat, blueSprites);
+  for (const e of whiteEmitters) mount(e, whiteCoreMat, null, whiteSprites);
+
+  return {
+    redCoreMat,
+    redStreakMat,
+    blueCoreMat,
+    blueStreakMat,
+    whiteCoreMat,
+    redSprites,
+    blueSprites,
+    whiteSprites,
+    pointLight,
+    pointLightBaseIntensity,
+    phaseOffset,
+  };
+}
+
+/**
+ * Authentic high-voltage LED emergency strobe burst curve (zero-GC).
+ * Fires rapid triple-flash crimson, dark gap, rapid triple-flash electric blue,
+ * plus crisp xenon anti-collision tail beacon double-pulse.
+ */
+export function updatePoliceStrobe(
+  rig: PoliceStrobeRig | undefined,
+  elapsed: number,
+  intensityMul = 1.0,
+): { redVal: number; blueVal: number } {
+  const cyc = ((elapsed * 1.45) + (rig?.phaseOffset ?? 0)) % 1.0;
+
+  const pulse = (t: number, center: number, width: number): number => {
+    const d = Math.abs(t - center);
+    if (d >= width) return 0;
+    const u = 1 - d / width;
+    return u * u * u;
+  };
+
+  const redRaw = Math.max(
+    pulse(cyc, 0.06, 0.055),
+    pulse(cyc, 0.17, 0.055),
+    pulse(cyc, 0.29, 0.065),
+  );
+  const blueRaw = Math.max(
+    pulse(cyc, 0.54, 0.055),
+    pulse(cyc, 0.65, 0.055),
+    pulse(cyc, 0.77, 0.065),
+  );
+  const whiteRaw = Math.max(pulse(cyc, 0.42, 0.045), pulse(cyc, 0.90, 0.045));
+
+  const redVal = redRaw * intensityMul;
+  const blueVal = blueRaw * intensityMul;
+  const whiteVal = whiteRaw * intensityMul;
+
+  if (!rig) return { redVal, blueVal };
+
+  rig.redCoreMat.opacity = Math.min(1, 0.04 * intensityMul + redVal * 0.96);
+  rig.redStreakMat.opacity = Math.min(1, redVal * 0.78);
+  rig.blueCoreMat.opacity = Math.min(1, 0.04 * intensityMul + blueVal * 0.96);
+  rig.blueStreakMat.opacity = Math.min(1, blueVal * 0.78);
+  rig.whiteCoreMat.opacity = Math.min(1, 0.03 * intensityMul + whiteVal * 0.94);
+
+  const rScale = 0.72 + redVal * 0.48;
+  for (let i = 0; i < rig.redSprites.length; i++) {
+    const it = rig.redSprites[i];
+    it.s.scale.set(it.x * rScale, it.y * rScale, 1);
+  }
+  const bScale = 0.72 + blueVal * 0.48;
+  for (let i = 0; i < rig.blueSprites.length; i++) {
+    const it = rig.blueSprites[i];
+    it.s.scale.set(it.x * bScale, it.y * bScale, 1);
+  }
+  const wScale = 0.62 + whiteVal * 0.55;
+  for (let i = 0; i < rig.whiteSprites.length; i++) {
+    const it = rig.whiteSprites[i];
+    it.s.scale.set(it.x * wScale, it.y * wScale, 1);
+  }
+
+  if (rig.pointLight) {
+    if (redRaw >= blueRaw && redRaw > 0.05) {
+      rig.pointLight.color.setHex(0xff1e38);
+      rig.pointLight.intensity = rig.pointLightBaseIntensity * (0.28 + redVal * 1.15);
+    } else if (blueRaw > 0.05) {
+      rig.pointLight.color.setHex(0x2578ff);
+      rig.pointLight.intensity = rig.pointLightBaseIntensity * (0.28 + blueVal * 1.15);
+    } else {
+      rig.pointLight.intensity = rig.pointLightBaseIntensity * 0.08 * intensityMul;
+    }
+  }
+
+  return { redVal, blueVal };
 }
 
 interface CarMaterialPalette {
@@ -2709,6 +3195,12 @@ export function attachCustomGlbCarModel(
 
     rig.bodyGroup.add(modelRoot);
 
+    // Mount speed-reactive spinning wheel motion-blur overlays onto static GLB wheels
+    const wheelBlurFn = attachGlbWheelSpinOverlays(modelRoot, glbUrl, rig.allWheelSpinners);
+    if (wheelBlurFn) {
+      rig.setWheelSpinBlur = wheelBlurFn;
+    }
+
     // Route damage flashes onto the GLB materials while preserving base emissive glow
     const origSetDamageFlash = rig.setDamageFlash;
     rig.setDamageFlash = (strength: number, isRed = true) => {
@@ -2787,12 +3279,13 @@ function buildSpecialVehicleHull(
         ch.mainRotor.rotation.y += dt * 24;
         ch.tailRotor.rotation.x += dt * 32;
       }
-      if (ch.isPolice && ch.redBeaconMat && ch.blueBeaconMat) {
-        const redOn = Math.floor(elapsed * 8) % 2 === 0;
-        ch.redBeaconMat.color.setHex(redOn ? 0xff1e3a : 0x3b0a14);
-        ch.blueBeaconMat.color.setHex(redOn ? 0x0f1d3d : 0x38bdf8);
-        if (ch.policeLight) {
-          ch.policeLight.color.setHex(redOn ? 0xff1e3a : 0x3b82f6);
+      if (ch.isPolice) {
+        const { redVal, blueVal } = updatePoliceStrobe(ch.strobeRig, elapsed, 1.0);
+        if (ch.redBeaconMat) {
+          ch.redBeaconMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
+        }
+        if (ch.blueBeaconMat) {
+          ch.blueBeaconMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
         }
       }
     };
@@ -2826,12 +3319,9 @@ function buildSpecialVehicleHull(
     wheelSpinners.push(...cop.wheels);
     exhaustOffsets.push(new THREE.Vector3(-0.62, 0.44, -2.3), new THREE.Vector3(0.62, 0.44, -2.3));
     onAnimate = (_dt, elapsed) => {
-      const redOn = Math.floor(elapsed * 9) % 2 === 0;
-      cop.redMat.color.setHex(redOn ? 0xff1e3a : 0x3b0a14);
-      cop.blueMat.color.setHex(redOn ? 0x0f1d3d : 0x3b82f6);
-      if (cop.strobeLight) {
-        cop.strobeLight.color.setHex(redOn ? 0xff1e3a : 0x3b82f6);
-      }
+      const { redVal, blueVal } = updatePoliceStrobe(cop.strobeRig, elapsed, 1.0);
+      cop.redMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
+      cop.blueMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
     };
   } else if (
     carId === 'spec_semi_truck' ||
@@ -4041,7 +4531,7 @@ export function buildAttackChopper(
   turret.position.set(0, -0.32, 2.8);
   hideOnGlb.push(turret);
 
-  // Tail boom & vertical stabilizer (kept visible for Terra helicopter tail elements)
+  // Tail boom & vertical stabilizer (hidden on GLB so only the sculpted GLB tail shows!)
   const tailBoom = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.65, 4.4), hullMat);
   tailBoom.position.set(0, 0.55, -3.9);
   tailBoom.castShadow = true;
@@ -4050,6 +4540,8 @@ export function buildAttackChopper(
   const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.65, 1.0), accentMat);
   tailFin.position.set(0, 1.25, -5.85);
   tailFin.rotation.x = -0.25;
+  // Hide blocky yellow/white/red tail fin plate once GLB loads; keep only spinning black tail rotor!
+  hideOnGlb.push(tailFin);
 
   // Landing skids
   [-0.95, 0.95].forEach((sx) => {
@@ -4060,35 +4552,55 @@ export function buildAttackChopper(
     hideOnGlb.push(skid);
   });
 
-  // Rotor mast + 4-blade Main Rotor
+  // Rotor mast + 4-blade Main Rotor (sized & positioned to merge flush with GLB static blades!)
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.85, 8), metalMat);
   mast.position.set(0, 1.55, 0.1);
   hideOnGlb.push(mast);
 
+  const mainRotorRadius = isPolice ? 3.74 : 4.24;
+  const mainBladeLen = mainRotorRadius * 1.98;
   const mainRotor = new THREE.Group();
-  mainRotor.position.set(0, 1.98, 0.1);
-  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.6 });
-  const blade1 = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.06, 0.34), bladeMat);
-  const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 9.2), bladeMat);
+  mainRotor.position.set(0, isPolice ? 1.691 : 1.804, isPolice ? 0.18 : -0.225);
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: 0x11161f,
+    roughness: 0.36,
+    metalness: 0.68,
+    transparent: true,
+    opacity: 0.86,
+  });
+  const blade1 = new THREE.Mesh(new THREE.BoxGeometry(mainBladeLen, 0.032, 0.26), bladeMat);
+  const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.032, mainBladeLen), bladeMat);
   const rotorDisc = new THREE.Mesh(
-    new THREE.RingGeometry(1.1, 4.6, 24),
+    new THREE.CircleGeometry(mainRotorRadius, 40),
     new THREE.MeshBasicMaterial({
-      color: isPolice ? 0x3b82f6 : accentColor,
+      map: getRotorBlurTex(true),
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
   );
   rotorDisc.rotation.x = -Math.PI / 2;
+  rotorDisc.position.y = 0.008;
   mainRotor.add(blade1, blade2, rotorDisc);
 
-  // Tail Rotor
+  // Tail Rotor (clean dark blades + subtle dark carbon motion-blur disc; NO yellow/white fin plate!)
   const tailRotor = new THREE.Group();
-  tailRotor.position.set(0.32, 1.55, -5.85);
-  const tBlade1 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.85, 0.18), bladeMat);
-  const tBlade2 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 1.85), bladeMat);
-  tailRotor.add(tBlade1, tBlade2);
+  tailRotor.position.set(isPolice ? 0.24 : 0.18, isPolice ? 1.54 : 1.56, isPolice ? -5.32 : -5.22);
+  const tBlade1 = new THREE.Mesh(new THREE.BoxGeometry(0.032, 1.68, 0.15), bladeMat);
+  const tBlade2 = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.15, 1.68), bladeMat);
+  const tBlurDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(0.86, 24),
+    new THREE.MeshBasicMaterial({
+      map: getRotorBlurTex(false),
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  tBlurDisc.rotation.y = Math.PI / 2;
+  tailRotor.add(tBlade1, tBlade2, tBlurDisc);
 
   // Under-chin Targeting Laser Beam (origin at 0,0,0 extends along +Z by length 1 -> scaled dynamically!)
   const beamGeo = new THREE.CylinderGeometry(0.04, 0.32, 1, 8, 1, true);
@@ -4133,9 +4645,10 @@ export function buildAttackChopper(
   let blueBeaconMat: THREE.MeshBasicMaterial | undefined;
   let policeLight: THREE.PointLight | undefined;
   let searchCone: THREE.Mesh | undefined;
+  let strobeRig: PoliceStrobeRig | undefined;
 
   if (isPolice) {
-    // Flashing beacons stay inside/attached to the helicopter so they blink outward through the GLB mesh
+    // Primitive fallback beacons (hidden automatically when sculpted police GLB loads!)
     redBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff1e3a });
     blueBeaconMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
 
@@ -4163,30 +4676,76 @@ export function buildAttackChopper(
     );
     searchLens.position.set(0, -0.65, 2.74);
 
-    const coneGeo = new THREE.CylinderGeometry(0.22, 3.8, 1, 14, 1, true);
+    // Hide all chunky primitive boxes & flat white cylinder once the real police GLB loads
+    hideOnGlb.push(lightBarRack, redPod, bluePod, chinRed, chinBlue, searchHousing, searchLens);
+
+    // Soft feathered volumetric searchlight beam + optical lens flare glint (no chunky cylinder!)
+    const coneGeo = new THREE.CylinderGeometry(0.18, 3.6, 1, 18, 1, true);
     coneGeo.rotateX(Math.PI / 2);
     coneGeo.translate(0, 0, 0.5);
     searchCone = new THREE.Mesh(
       coneGeo,
       new THREE.MeshBasicMaterial({
         color: 0xdbeafe,
+        alphaMap: getSearchConeAlphaTex(),
         transparent: true,
-        opacity: 0.10,
+        opacity: 0.14,
         side: THREE.DoubleSide,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
     );
-    searchCone.position.set(0, -0.65, 2.74);
+    searchCone.position.set(0, -0.58, 2.78);
 
-    policeLight = new THREE.PointLight(0x3b82f6, 4.2, 38, 1.8);
-    policeLight.position.set(0, -1.2, 1.8);
+    const searchFlareMat = new THREE.SpriteMaterial({
+      color: 0xe0f2fe,
+      map: getOpticalFlareCoreTex(),
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const searchFlare = new THREE.Sprite(searchFlareMat);
+    searchFlare.position.set(0, -0.58, 2.86);
+    searchFlare.scale.set(0.95, 0.95, 1);
+    searchFlare.renderOrder = 14;
 
-    bodyGroup.add(lightBarRack, redPod, bluePod, chinRed, chinBlue, searchHousing, searchLens, searchCone, policeLight);
+    policeLight = new THREE.PointLight(0x3b82f6, 4.8, 42, 1.7);
+    policeLight.position.set(0, -0.9, 1.4);
+
+    // AAA optical strobe flares mounted right on the real GLB lightbar/wingtips/tail tip
+    strobeRig = createPoliceStrobeRig(
+      bodyGroup,
+      [
+        { x: -0.32, y: 1.44, z: -0.58, coreSize: 1.35, streakW: 4.2, streakH: 0.85 },
+        { x: -2.72, y: 0.12, z: 0.42, coreSize: 0.85, streakW: 2.2, streakH: 0.45 },
+      ],
+      [
+        { x: 0.32, y: 1.44, z: -0.58, coreSize: 1.35, streakW: 4.2, streakH: 0.85 },
+        { x: 2.72, y: 0.12, z: 0.42, coreSize: 0.85, streakW: 2.2, streakH: 0.45 },
+      ],
+      [{ x: 0, y: 2.22, z: -5.28, coreSize: 0.95 }],
+      policeLight,
+      4.8,
+      Math.random() * 0.6,
+    );
+
+    bodyGroup.add(
+      lightBarRack,
+      redPod,
+      bluePod,
+      chinRed,
+      chinBlue,
+      searchHousing,
+      searchLens,
+      searchFlare,
+      searchCone,
+      policeLight,
+    );
   }
 
   if (!skipCustomGlb) {
-    // Keep Terra helicopter tail fin, tail rotor, top main rotor & internal flashing police beacons intact!
     attachGlbToRig(
       root,
       bodyGroup,
@@ -4200,15 +4759,15 @@ export function buildAttackChopper(
         yaw: 0,
         emissiveIntensity: 1.4,
         hideObjects: hideOnGlb,
-        onPlaced: ({ maxY, minZ }) => {
-          mainRotor.position.y = Math.max(1.98, maxY + 0.06);
-          tailRotor.position.z = minZ + 0.65;
-          tailFin.position.z = minZ + 0.65;
+        onPlaced: ({ minZ }) => {
+          // Exact measured static GLB rotor plane so spinning rotor fuses cleanly with static blades
+          mainRotor.position.set(0, isPolice ? 1.691 : 1.804, isPolice ? 0.18 : -0.225);
+          tailRotor.position.set(isPolice ? 0.24 : 0.18, isPolice ? 1.54 : 1.56, minZ + (isPolice ? 0.53 : 0.56));
         },
       },
     );
   } else {
-    root.userData.hideOnSpaceGlb = [...hideOnGlb, tailFin, mainRotor, tailRotor];
+    root.userData.hideOnSpaceGlb = [...hideOnGlb, mainRotor, tailRotor];
   }
 
   return {
@@ -4224,6 +4783,7 @@ export function buildAttackChopper(
     blueBeaconMat,
     policeLight,
     searchCone,
+    strobeRig,
   };
 }
 
@@ -4358,6 +4918,7 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
   let blueBeaconMat: THREE.MeshBasicMaterial | undefined;
   let policeLight: THREE.PointLight | undefined;
   let searchCone: THREE.Mesh | undefined;
+  let strobeRig: PoliceStrobeRig | undefined;
 
   if (isPolice) {
     redBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff1e3a });
@@ -4368,23 +4929,35 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
     redPod.position.set(-0.44, 1.44, -0.4);
     const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.22, 0.36), blueBeaconMat);
     bluePod.position.set(0.44, 1.44, -0.4);
+    hideOnGlb.push(barRack, redPod, bluePod);
 
-    const coneGeo = new THREE.CylinderGeometry(0.24, 4.0, 1, 14, 1, true);
+    const coneGeo = new THREE.CylinderGeometry(0.22, 3.8, 1, 16, 1, true);
     coneGeo.rotateX(Math.PI / 2);
     coneGeo.translate(0, 0, 0.5);
     searchCone = new THREE.Mesh(
       coneGeo,
       new THREE.MeshBasicMaterial({
         color: 0xdbeafe,
+        alphaMap: getSearchConeAlphaTex(),
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.14,
         side: THREE.DoubleSide,
         depthWrite: false,
+        blending: THREE.AdditiveBlending,
       }),
     );
     searchCone.position.set(0, -0.65, 3.0);
-    policeLight = new THREE.PointLight(0x3b82f6, 4.2, 38, 1.8);
+    policeLight = new THREE.PointLight(0x3b82f6, 4.4, 38, 1.7);
     policeLight.position.set(0, -1.2, 2.0);
+    strobeRig = createPoliceStrobeRig(
+      bodyGroup,
+      [{ x: -0.45, y: 1.42, z: -0.35, coreSize: 1.3, streakW: 3.8, streakH: 0.78 }],
+      [{ x: 0.45, y: 1.42, z: -0.35, coreSize: 1.3, streakW: 3.8, streakH: 0.78 }],
+      [{ x: 0, y: 1.5, z: -2.2, coreSize: 0.85 }],
+      policeLight,
+      4.4,
+      0.2,
+    );
     bodyGroup.add(barRack, redPod, bluePod, searchCone, policeLight);
   }
 
@@ -4411,6 +4984,7 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
     blueBeaconMat,
     policeLight,
     searchCone,
+    strobeRig,
   };
 }
 
@@ -4816,6 +5390,24 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
   redDome.position.set(-0.42, 1.89, -0.15);
   const blueDome = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.18, 0.34), blueMat);
   blueDome.position.set(0.42, 1.89, -0.15);
+  // Hide primitive lightbar boxes when sculpted police interceptor GLB loads
+  hideOnGlb.push(barBase, redDome, blueDome);
+
+  const strobeRig = createPoliceStrobeRig(
+    root,
+    [
+      { x: -0.34, y: 1.79, z: -0.22, coreSize: 1.12, streakW: 3.6, streakH: 0.68 },
+      { x: -0.38, y: 0.72, z: 2.58, coreSize: 0.54, streakW: 1.5, streakH: 0.34 },
+    ],
+    [
+      { x: 0.34, y: 1.79, z: -0.22, coreSize: 1.12, streakW: 3.6, streakH: 0.68 },
+      { x: 0.38, y: 0.72, z: 2.58, coreSize: 0.54, streakW: 1.5, streakH: 0.34 },
+    ],
+    [],
+    undefined,
+    0,
+    Math.random(),
+  );
 
   root.add(body, doors, cabin, glass, pushBar, barBase, redDome, blueDome);
 
@@ -4832,7 +5424,7 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
       hideObjects: hideOnGlb,
     },
   );
-  return { root, redMat, blueMat };
+  return { root, redMat, blueMat, strobeRig };
 }
 
 export function buildRoadblockBarrierMesh(_textures: ProceduralTextures): THREE.Group {
@@ -5899,7 +6491,9 @@ export interface PursuitInterceptorRig {
   redMat: THREE.MeshBasicMaterial;
   blueMat: THREE.MeshBasicMaterial;
   strobeLight: THREE.PointLight | null;
+  strobeRig: PoliceStrobeRig;
   wheels: THREE.Group[];
+  setWheelSpinBlur?: (speedRatio: number) => void;
   hpBarGroup: THREE.Group;
   hpFillMesh: THREE.Mesh;
   hpFillMat: THREE.MeshBasicMaterial;
@@ -5963,7 +6557,7 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
     hideOnGlb.push(hl, tl);
   });
 
-  // Flashing Red / Blue Roof Lightbar (kept intact inside the GLB car mesh so it blinks outward)
+  // Primitive fallback lightbar (hidden when sculpted police interceptor GLB loads)
   const redMat = new THREE.MeshBasicMaterial({ color: 0xff1e3a });
   const blueMat = new THREE.MeshBasicMaterial({ color: 0x2563eb });
   const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.09, 0.34), steelMat);
@@ -5972,14 +6566,32 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
   redDome.position.set(-0.4, 1.65, -0.18);
   const blueDome = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 0.36), blueMat);
   blueDome.position.set(0.4, 1.65, -0.18);
+  hideOnGlb.push(barBase, redDome, blueDome);
   bodyGroup.add(barBase, redDome, blueDome);
 
   let strobeLight: THREE.PointLight | null = null;
   if (withPointLight) {
-    strobeLight = new THREE.PointLight(0xff1e3a, 2.8, 18, 1.8);
-    strobeLight.position.set(0, 2.2, -0.18);
+    strobeLight = new THREE.PointLight(0xff1e3a, 3.6, 22, 1.7);
+    strobeLight.position.set(0, 2.38, -0.20);
     bodyGroup.add(strobeLight);
   }
+
+  // AAA optical roof + grille strobes seated flush on the GLB police lightbar & bumper
+  const strobeRig = createPoliceStrobeRig(
+    bodyGroup,
+    [
+      { x: -0.34, y: 1.79, z: -0.22, coreSize: 1.16, streakW: 3.8, streakH: 0.72 },
+      { x: -0.38, y: 0.72, z: 2.58, coreSize: 0.56, streakW: 1.55, streakH: 0.36 },
+    ],
+    [
+      { x: 0.34, y: 1.79, z: -0.22, coreSize: 1.16, streakW: 3.8, streakH: 0.72 },
+      { x: 0.38, y: 0.72, z: 2.58, coreSize: 0.56, streakW: 1.55, streakH: 0.36 },
+    ],
+    [],
+    strobeLight ?? undefined,
+    3.6,
+    Math.random() * 0.6,
+  );
 
   // Spinning wheels
   const wheels: THREE.Group[] = [];
@@ -6037,13 +6649,21 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
     hpFillMesh.position.x = -(1 - r) * 0.95;
   };
 
+  const wheelSpinOverlays = attachGlbWheelSpinOverlays(
+    bodyGroup,
+    '/3d/police_interceptor_spec/base_basic_pbr.glb',
+    wheels,
+  );
+
   return {
     root,
     bodyGroup,
     redMat,
     blueMat,
     strobeLight,
+    strobeRig,
     wheels,
+    setWheelSpinBlur: wheelSpinOverlays,
     hpBarGroup,
     hpFillMesh,
     hpFillMat,
