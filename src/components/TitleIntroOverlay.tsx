@@ -22,12 +22,12 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 pointer-events-auto select-none overflow-hidden"
+      className="fixed inset-0 z-40 pointer-events-auto select-none overflow-hidden cursor-pointer"
       onClick={onSkip}
     >
       {/* Dip-to-black film transition layer */}
       <div
-        className="absolute inset-0 z-10 bg-black pointer-events-none"
+        className="absolute inset-0 z-10 bg-black pointer-events-none transition-opacity duration-75"
         style={{ opacity: intro.blackAlpha }}
       />
 
@@ -47,17 +47,20 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
       )}
 
       {/* Top cinema letterbox bar */}
-      <div className="absolute top-0 inset-x-0 z-30 h-[9vh] min-h-[44px] max-h-[82px] bg-black flex items-center justify-end px-4 sm:px-7">
+      <div className="absolute top-0 inset-x-0 z-50 h-[9vh] min-h-[48px] max-h-[82px] bg-black/95 flex items-center justify-end px-4 sm:px-7 pointer-events-auto">
         <button
           type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+          }}
           onClick={(e) => {
             e.stopPropagation();
             onSkip();
           }}
-          className="flex items-center gap-2 px-3.5 py-1.5 border border-slate-600/80 bg-slate-900/75 hover:bg-slate-800 hover:border-amber-400/80 text-slate-200 hover:text-white font-display text-[11px] font-bold uppercase tracking-widest transition-colors cursor-pointer"
+          className="relative z-50 flex items-center gap-2 px-4 py-2 border border-amber-400/70 bg-slate-900/95 hover:bg-amber-500 hover:text-slate-950 text-white font-display text-xs font-bold uppercase tracking-widest transition-colors cursor-pointer shadow-lg"
         >
           <span>{isUk ? 'Пропустити' : 'Skip'}</span>
-          <span className="hidden sm:inline text-amber-400/90 font-mono-tabular text-[10px]">
+          <span className="hidden sm:inline text-amber-300 font-mono-tabular text-[10px]">
             [SPACE]
           </span>
           <FastForward className="w-3.5 h-3.5 text-amber-400" />

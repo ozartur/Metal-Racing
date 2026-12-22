@@ -893,14 +893,7 @@ export class RockRacingEngine {
       };
     }
 
-    if (isDesktopShowcaseViewport() && startupGfx.menuBackdrop === 'full') {
-      this.titleShowcase = new TitleHeroShowcase(
-        this.scene.environment,
-        this.textures,
-        this.isSoftwareGl,
-        w / h,
-      );
-    }
+    this.ensureTitleShowcase();
 
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
@@ -933,6 +926,26 @@ export class RockRacingEngine {
     this.titleIntro = null;
   }
 
+  private ensureTitleShowcase(): void {
+    if (this.disposed) return;
+    if (this.titleShowcase) return;
+    if (this.titleIntro?.active) return;
+    if (!isDesktopShowcaseViewport() || getActiveGraphicsSettings().menuBackdrop !== 'full') return;
+    try {
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      this.titleShowcase = new TitleHeroShowcase(
+        this.scene.environment,
+        this.textures,
+        this.isSoftwareGl,
+        w / h,
+      );
+    } catch (err) {
+      console.error('[Metal Racing] Failed to initialize TitleHeroShowcase:', err);
+      this.titleShowcase = null;
+    }
+  }
+
   public applyGraphicsSettings(settings: GraphicsSettings): void {
     const prev = getActiveGraphicsSettings();
     setActiveGraphicsSettings(settings);
@@ -961,19 +974,8 @@ export class RockRacingEngine {
     if (settings.menuBackdrop === 'lite' && this.titleShowcase) {
       this.titleShowcase.dispose();
       this.titleShowcase = null;
-    } else if (
-      settings.menuBackdrop === 'full' &&
-      !this.titleShowcase &&
-      isDesktopShowcaseViewport()
-    ) {
-      const w = this.container.clientWidth || window.innerWidth;
-      const h = this.container.clientHeight || window.innerHeight;
-      this.titleShowcase = new TitleHeroShowcase(
-        this.scene.environment,
-        this.textures,
-        this.isSoftwareGl,
-        w / h,
-      );
+    } else if (settings.menuBackdrop === 'full') {
+      this.ensureTitleShowcase();
     }
 
     if (!settings.introEnabled && this.titleIntro) {
@@ -1003,17 +1005,10 @@ export class RockRacingEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.titleIntro?.resize(w / h);
-    if (isDesktopShowcaseViewport() && getActiveGraphicsSettings().menuBackdrop === 'full') {
-      if (!this.titleShowcase) {
-        this.titleShowcase = new TitleHeroShowcase(
-          this.scene.environment,
-          this.textures,
-          this.isSoftwareGl,
-          w / h,
-        );
-      } else {
-        this.titleShowcase.resize(w / h);
-      }
+    if (this.titleShowcase) {
+      this.titleShowcase.resize(w / h);
+    } else {
+      this.ensureTitleShowcase();
     }
   };
 
@@ -2220,6 +2215,7 @@ export class RockRacingEngine {
       if (prevPhase !== 'title') {
         this.disposeTitleIntro();
         this.titleIntroSnap = { ...this.titleIntroSnap, active: false, progress: 1, blackAlpha: 0 };
+        this.ensureTitleShowcase();
         this.titleShowcase?.resetEntrance(true);
       }
     }
@@ -2227,7 +2223,6 @@ export class RockRacingEngine {
   }
 
   public skipTitleIntro(): void {
-    if (!this.titleIntro) return;
     this.disposeTitleIntro();
     this.titleIntroSnap = {
       active: false,
@@ -2237,6 +2232,7 @@ export class RockRacingEngine {
       titleText: '',
       subtitleText: '',
     };
+    this.ensureTitleShowcase();
     this.titleShowcase?.resetEntrance(true);
     this.emitHud();
   }
@@ -2431,34 +2427,39 @@ export class RockRacingEngine {
       this.lastTime = now;
       const dt = Math.min(rawDt, 0.05);
 
-      this.update(dt);
-      if (!this.contextLost) {
-        const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
-        if (introActive && this.titleIntro) {
-          const renderedIntro = this.titleIntro.render(this.renderer);
-          if (!renderedIntro) {
-            this.renderer.render(this.scene, this.camera);
-          }
-        } else {
-          const showHeroTrio =
-            this.phase === 'title' &&
-            Boolean(this.titleShowcase) &&
-            isDesktopShowcaseViewport() &&
-            getActiveGraphicsSettings().menuBackdrop === 'full';
-          if (showHeroTrio && this.titleShowcase) {
-            this.renderer.autoClear = false;
-            try {
-              this.renderer.clear();
+      try {
+        this.update(dt);
+        if (!this.contextLost) {
+          const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
+          if (introActive && this.titleIntro) {
+            const renderedIntro = this.titleIntro.render(this.renderer);
+            if (!renderedIntro) {
               this.renderer.render(this.scene, this.camera);
-              this.renderer.clearDepth();
-              this.renderer.render(this.titleShowcase.scene, this.titleShowcase.camera);
-            } finally {
-              this.renderer.autoClear = true;
             }
           } else {
-            this.renderer.render(this.scene, this.camera);
+            const showHeroTrio =
+              this.phase === 'title' &&
+              Boolean(this.titleShowcase) &&
+              isDesktopShowcaseViewport() &&
+              getActiveGraphicsSettings().menuBackdrop === 'full';
+            if (showHeroTrio && this.titleShowcase) {
+              this.renderer.autoClear = false;
+              try {
+                this.renderer.clear();
+                this.renderer.render(this.scene, this.camera);
+                this.renderer.clearDepth();
+                this.renderer.render(this.titleShowcase.scene, this.titleShowcase.camera);
+              } finally {
+                this.renderer.autoClear = true;
+              }
+            } else {
+              this.renderer.render(this.scene, this.camera);
+            }
           }
         }
+      } catch (err) {
+        this.renderer.autoClear = true;
+        console.error('[Metal Racing] Frame error:', err);
       }
 
       if (this.isSoftwareGl) {
@@ -2539,22 +2540,37 @@ export class RockRacingEngine {
     if (this.phase === 'title') {
       this.racers[0]?.rig.setCameraView('third');
       if (this.titleIntro?.active) {
-        this.titleIntroSnap = this.titleIntro.update(
-          dt,
-          this.camera,
-          this.saveState.language,
-          () => {
-            this.disposeTitleIntro();
-            this.titleShowcase?.resetEntrance(true);
-            this.emitHud();
-          },
-        );
+        const snap = this.titleIntro.update(dt, this.camera, this.saveState.language);
+        this.titleIntroSnap = snap;
+        if (!snap.active) {
+          this.disposeTitleIntro();
+          this.ensureTitleShowcase();
+          this.titleShowcase?.resetEntrance(true);
+          this.emitHud();
+          return;
+        }
         this.hudEmitAccum += dt;
         if (this.hudEmitAccum >= 0.032) {
           this.hudEmitAccum = 0;
           this.emitHud();
         }
         return;
+      }
+      if (this.titleIntroSnap.active) {
+        this.disposeTitleIntro();
+        this.titleIntroSnap = {
+          active: false,
+          sceneIndex: 4,
+          progress: 1,
+          blackAlpha: 0,
+          titleText: '',
+          subtitleText: '',
+        };
+        this.ensureTitleShowcase();
+        this.titleShowcase?.resetEntrance(true);
+        this.emitHud();
+      } else {
+        this.ensureTitleShowcase();
       }
       const ang = this.elapsed * 0.085;
       this.camera.position.set(Math.cos(ang) * 196, 92, Math.sin(ang) * 196);

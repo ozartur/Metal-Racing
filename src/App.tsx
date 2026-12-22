@@ -357,55 +357,66 @@ export default function App() {
     }, 3200);
   }, []);
 
-  const [hud, setHud] = useState<HudSnapshot>({
-    phase: 'title',
-    planetId: 'chem_vi',
-    planetName: PLANETS[0].name,
-    place: 4,
-    totalRacers: 4,
-    lap: 1,
-    totalLaps: 3,
-    countdown: -1,
-    cash: saveState.cash,
-    raceEarnings: 0,
-    prizeCash: 0,
-    playerWrecks: 0,
-    raceElapsedSec: 0,
-    speedKmh: 0,
-    gear: 1,
-    rpmRatio: 0,
-    hp: 100,
-    maxHp: 100,
-    nitro: 100,
-    jumpCharge: 100,
-    empCharge: 100,
-    driftCharge: 0,
-    isMiniTurbo: false,
-    photoFinish: false,
-    rockets: 8,
-    maxRockets: 8,
-    mines: 4,
-    maxMines: 4,
-    frontWeaponName: FRONT_WEAPONS[0].name,
-    rearWeaponName: REAR_WEAPONS[0].name,
-    isDrifting: false,
-    isBoosting: false,
-    isAirborne: false,
-    wrongWay: false,
-    takedowns: 0,
-    strikePoints: 0,
-    chopperReady: false,
-    chopperActive: 'none',
-    musicTrackIdx: -1,
-    cameraMode: 'cockpit',
-    minimapPath: '',
-    minimapDots: [],
-    callout: null,
-    bombAlert: null,
-    threatAlert: null,
-    routeChangerPrompt: null,
-    cinematic: { active: false, mode: null, caption: '', tone: 'amber' },
-    standings: [],
+  const [hud, setHud] = useState<HudSnapshot>(() => {
+    const gfx = loadGraphicsSettings();
+    return {
+      phase: 'title',
+      planetId: 'chem_vi',
+      planetName: PLANETS[0].name,
+      place: 4,
+      totalRacers: 4,
+      lap: 1,
+      totalLaps: 3,
+      countdown: -1,
+      cash: saveState.cash,
+      raceEarnings: 0,
+      prizeCash: 0,
+      playerWrecks: 0,
+      raceElapsedSec: 0,
+      speedKmh: 0,
+      gear: 1,
+      rpmRatio: 0,
+      hp: 100,
+      maxHp: 100,
+      nitro: 100,
+      jumpCharge: 100,
+      empCharge: 100,
+      driftCharge: 0,
+      isMiniTurbo: false,
+      photoFinish: false,
+      rockets: 8,
+      maxRockets: 8,
+      mines: 4,
+      maxMines: 4,
+      frontWeaponName: FRONT_WEAPONS[0].name,
+      rearWeaponName: REAR_WEAPONS[0].name,
+      isDrifting: false,
+      isBoosting: false,
+      isAirborne: false,
+      wrongWay: false,
+      takedowns: 0,
+      strikePoints: 0,
+      chopperReady: false,
+      chopperActive: 'none',
+      musicTrackIdx: -1,
+      cameraMode: 'cockpit',
+      minimapPath: '',
+      minimapDots: [],
+      callout: null,
+      bombAlert: null,
+      threatAlert: null,
+      routeChangerPrompt: null,
+      cinematic: { active: false, mode: null, caption: '', tone: 'amber' },
+      titleIntro: {
+        active: gfx.introEnabled,
+        sceneIndex: gfx.introEnabled ? 0 : 4,
+        progress: gfx.introEnabled ? 0 : 1,
+        blackAlpha: gfx.introEnabled ? 0.35 : 0,
+        titleText: gfx.introEnabled ? 'TERRA PRIME · 02:40' : '',
+        subtitleText: '',
+      },
+      standings: [],
+    };
   });
 
   useEffect(() => {
@@ -665,6 +676,26 @@ export default function App() {
     setScreenStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : ['title']));
   }, [activeScreen, handleCloseGarage]);
 
+  const handleSkipIntro = useCallback(() => {
+    soundEngine.unlock();
+    engineRef.current?.skipTitleIntro();
+    setHud((prev) =>
+      prev.titleIntro?.active
+        ? {
+            ...prev,
+            titleIntro: {
+              active: false,
+              sceneIndex: 4,
+              progress: 1,
+              blackAlpha: 0,
+              titleText: '',
+              subtitleText: '',
+            },
+          }
+        : prev,
+    );
+  }, []);
+
   // Screen-aware Enter / Escape navigation outside active racing
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -681,8 +712,7 @@ export default function App() {
       if (activeScreen === 'title' && hud.titleIntro?.active) {
         if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
           e.preventDefault();
-          soundEngine.unlock();
-          engineRef.current?.skipTitleIntro();
+          handleSkipIntro();
           return;
         }
       }
@@ -711,7 +741,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeScreen, handleGoBack, handleStartRace, hud.titleIntro?.active, loadingRace, navigateTo]);
+  }, [activeScreen, handleGoBack, handleSkipIntro, handleStartRace, hud.titleIntro?.active, loadingRace, navigateTo]);
 
   const handlePause = () => {
     engineRef.current?.setPhase('paused');
@@ -1118,10 +1148,7 @@ export default function App() {
         <TitleIntroOverlay
           intro={hud.titleIntro}
           language={saveState.language}
-          onSkip={() => {
-            soundEngine.unlock();
-            engineRef.current?.skipTitleIntro();
-          }}
+          onSkip={handleSkipIntro}
         />
       )}
 

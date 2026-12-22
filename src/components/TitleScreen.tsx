@@ -52,7 +52,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const rank = getLocalizedRank(saveState.wins, saveState.takedowns, lang);
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between safe-inset-hud md:p-6 overflow-y-auto tactical-scroll pointer-events-none tactical-scanlines animate-layer-in">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between gap-3 safe-inset-hud md:p-6 overflow-y-auto tactical-scroll pointer-events-auto tactical-scanlines animate-layer-in">
       {/* Top Telemetry & Audio Strip */}
       <header className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0 pointer-events-auto">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 md:gap-4 px-3 sm:px-5 py-2 sm:py-2.5 cyber-chamfer-sm bg-slate-950/90 border border-amber-500/35 shadow-xl text-[11px] sm:text-xs md:text-sm">
