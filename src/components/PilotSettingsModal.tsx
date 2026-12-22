@@ -1,21 +1,25 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   ChevronLeft,
   Cpu,
   Crosshair,
   Download,
+  Gamepad2,
   Globe,
+  Mic,
   Music,
   Save,
   Sliders,
   Trophy,
   Upload,
   User,
+  Vibrate,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { MENU_MUSIC_TRACK, RACE_MUSIC_TRACKS, soundEngine } from '../game/audio';
+import { ConnectedGamepadInfo, getConnectedGamepadInfo, rumbleGamepad } from '../game/gamepad';
 import {
   createPresetSettings,
   GraphicsPreset,
@@ -59,8 +63,23 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
 }) => {
   const [musicVol, setMusicVol] = useState<number>(() => Math.round(soundEngine.getMusicVolume() * 100));
   const [sfxVol, setSfxVol] = useState<number>(() => Math.round(soundEngine.getSfxVolume() * 100));
+  const [voiceVol, setVoiceVol] = useState<number>(() => Math.round(soundEngine.getVoiceVolume() * 100));
+  const [gamepadInfo, setGamepadInfo] = useState<ConnectedGamepadInfo>(() => getConnectedGamepadInfo());
   const [callsign, setCallsign] = useState(saveState.pilotName);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const refresh = () => setGamepadInfo(getConnectedGamepadInfo());
+    refresh();
+    window.addEventListener('gamepadconnected', refresh);
+    window.addEventListener('gamepaddisconnected', refresh);
+    const id = window.setInterval(refresh, 1500);
+    return () => {
+      window.removeEventListener('gamepadconnected', refresh);
+      window.removeEventListener('gamepaddisconnected', refresh);
+      window.clearInterval(id);
+    };
+  }, []);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -87,6 +106,11 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
   const handleSfxChange = (val: number) => {
     setSfxVol(val);
     soundEngine.setSfxVolume(val / 100);
+  };
+
+  const handleVoiceChange = (val: number) => {
+    setVoiceVol(val);
+    soundEngine.setVoiceVolume(val / 100);
   };
 
   return (
@@ -348,6 +372,24 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   value={sfxVol}
                   onChange={(e) => handleSfxChange(Number(e.target.value))}
                   className="w-full accent-cyan-400 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs font-mono-tabular mb-1.5">
+                  <span className="text-slate-300 flex items-center gap-1.5">
+                    <Mic className="w-3.5 h-3.5 text-emerald-400" />
+                    {lang === 'uk' ? 'Коментатор і радіо' : 'Commentator & Radio'}
+                  </span>
+                  <span className="text-emerald-300 font-bold">{voiceVol}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={voiceVol}
+                  onChange={(e) => handleVoiceChange(Number(e.target.value))}
+                  className="w-full accent-emerald-400 cursor-pointer"
                 />
               </div>
 
@@ -646,6 +688,133 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   ))}
                 </div>
               </div>
+              {/* Camera Sensitivity */}
+              <div className="p-3 bg-slate-900/75 border border-white/10 space-y-2 sm:col-span-2 lg:col-span-3">
+                <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400">
+                  <span>{lang === 'uk' ? 'Чутливість камери' : 'Camera Sensitivity'}</span>
+                  <span className="text-cyan-300 font-bold">
+                    {graphicsSettings.cameraSensitivity.toFixed(1)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={2.0}
+                  step={0.1}
+                  value={graphicsSettings.cameraSensitivity}
+                  onChange={(e) =>
+                    onUpdateGraphics({
+                      ...graphicsSettings,
+                      cameraSensitivity: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-cyan-400 cursor-pointer"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Full-width Gamepad / Controller & Failsafe */}
+          <section className="md:col-span-2 cyber-panel p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-400/30 pb-2">
+              <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-300 flex items-center gap-1.5">
+                <Gamepad2 className="w-4 h-4" />
+                {lang === 'uk'
+                  ? 'Геймпад (Xbox / PlayStation) та захист від застрягання'
+                  : 'Gamepad (Xbox / PlayStation) & Recovery Failsafe'}
+              </span>
+              <span
+                className={`text-[10px] font-mono-tabular font-bold uppercase px-2 py-0.5 border ${
+                  gamepadInfo.connected
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                    : 'bg-slate-900 text-slate-400 border-white/15'
+                }`}
+              >
+                {gamepadInfo.connected
+                  ? `${lang === 'uk' ? 'ПІДКЛЮЧЕНО' : 'CONNECTED'}: ${gamepadInfo.label}`
+                  : lang === 'uk'
+                    ? 'НАТИСНИ КНОПКУ НА ГЕЙМПАДІ'
+                    : 'PRESS ANY BUTTON ON CONTROLLER'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onUpdateGraphics({
+                    ...graphicsSettings,
+                    gamepadVibration: !graphicsSettings.gamepadVibration,
+                  });
+                }}
+                className={`py-2 px-4 cyber-btn-slant font-display text-xs font-bold uppercase tracking-wider border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  graphicsSettings.gamepadVibration
+                    ? 'bg-emerald-400 text-slate-950 border-emerald-300'
+                    : 'bg-slate-950 text-slate-300 border-white/15 hover:border-emerald-400/40'
+                }`}
+              >
+                <Vibrate className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'uk'
+                    ? `Вібрація: ${graphicsSettings.gamepadVibration ? 'УВІМК.' : 'ВИМК.'}`
+                    : `Vibration: ${graphicsSettings.gamepadVibration ? 'ON' : 'OFF'}`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!gamepadInfo.connected}
+                onClick={() => rumbleGamepad(0.85, 0.65, 260, true)}
+                className={`py-2 px-4 cyber-btn-slant font-display text-xs font-bold uppercase tracking-wider border transition-colors ${
+                  gamepadInfo.connected
+                    ? 'bg-slate-900 hover:bg-amber-500/20 border-amber-400/60 text-amber-300 cursor-pointer'
+                    : 'bg-slate-950/60 border-white/10 text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                {lang === 'uk' ? 'Тест вібрації' : 'Test Vibration'}
+              </button>
+
+              <span className="text-[11px] font-mono-tabular text-slate-400">
+                {lang === 'uk'
+                  ? 'Автоповернення на трасу за 1.5с при застряганні / вильоті / перекиданні · Ручне: Backspace або D-Pad ←'
+                  : 'Auto-recovery after 1.5s if stuck / off-track / flipped · Manual: Backspace or D-Pad ←'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs font-mono-tabular">
+              {(
+                lang === 'uk'
+                  ? [
+                      ['RT / LT', 'Газ / Гальмо'],
+                      ['L-Stick', 'Кермо (аналог)'],
+                      ['A / Cross / RB', 'Нітро'],
+                      ['B / Circle / LB', 'Дрифт'],
+                      ['X / Square', 'Зброя / Підрив (E)'],
+                      ['Y / Triangle', 'Міна / Пастка'],
+                      ['D-Pad ↑ / ↓', 'Стрибок / EMP'],
+                      ['D-Pad → / ←', 'Гелікоптер / Ресет'],
+                    ]
+                  : [
+                      ['RT / LT', 'Throttle / Brake'],
+                      ['L-Stick', 'Analog Steer'],
+                      ['A / Cross / RB', 'Nitro Boost'],
+                      ['B / Circle / LB', 'Drift'],
+                      ['X / Square', 'Fire / Detonate (E)'],
+                      ['Y / Triangle', 'Rear Trap'],
+                      ['D-Pad ↑ / ↓', 'Jump Jet / EMP'],
+                      ['D-Pad → / ←', 'Chopper / Recover'],
+                    ]
+              ).map(([btn, desc]) => (
+                <div
+                  key={btn}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-900/80 border border-white/10"
+                >
+                  <span className="text-cyan-300 font-bold shrink-0">{btn}</span>
+                  <span className="text-slate-300 truncate">{desc}</span>
+                </div>
+              ))}
             </div>
           </section>
         </div>

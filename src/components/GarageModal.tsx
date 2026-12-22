@@ -521,88 +521,101 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 </div>
               </div>
 
-              {/* Hull Coating & Finish */}
+              {/* Hull Coating & Finish (locked for police units) */}
               <div className="pt-2 border-t border-white/10">
                 <div className="flex items-center justify-between mb-2.5">
                   <span className="flex items-center gap-1.5 font-mono-tabular text-[11px] font-bold uppercase tracking-[0.16em] text-amber-400">
                     <Palette className="w-3.5 h-3.5" />
                     {t.hullCoating}
                   </span>
-                  <div className="flex items-center gap-1">
-                    {(['gloss', 'metallic', 'matte'] as const).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.unlock();
-                          soundEngine.playUiClick();
-                          setHullFinish(mode);
-                          onSelectHullFinish?.(mode);
-                        }}
-                        className={`px-2 py-0.5 text-[10px] font-mono-tabular font-bold uppercase cyber-btn-slant cursor-pointer border transition-colors ${
-                          hullFinish === mode
-                            ? 'bg-cyan-400 text-slate-950 border-cyan-300'
-                            : 'bg-slate-900 text-slate-400 border-white/15 hover:text-white'
-                        }`}
-                      >
-                        {mode === 'gloss' ? t.gloss : mode === 'metallic' ? t.metallic : t.matte}
-                      </button>
-                    ))}
-                  </div>
+                  {inspectCarId !== 'spec_police_chopper' && inspectCarId !== 'spec_police_car' && (
+                    <div className="flex items-center gap-1">
+                      {(['gloss', 'metallic', 'matte'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.unlock();
+                            soundEngine.playUiClick();
+                            setHullFinish(mode);
+                            onSelectHullFinish?.(mode);
+                          }}
+                          className={`px-2 py-0.5 text-[10px] font-mono-tabular font-bold uppercase cyber-btn-slant cursor-pointer border transition-colors ${
+                            hullFinish === mode
+                              ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                              : 'bg-slate-900 text-slate-400 border-white/15 hover:text-white'
+                          }`}
+                        >
+                          {mode === 'gloss' ? t.gloss : mode === 'metallic' ? t.metallic : t.matte}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-6 gap-1.5">
-                  {PAINT_OPTIONS.map((opt) => {
-                    const owned = saveState.unlockedPaints.includes(opt.id);
-                    const selected = previewPaintId === opt.id;
-                    const pName = getPaintName(opt.id, lang);
-                    const isPureBlack = opt.primary.toLowerCase() === '#000000';
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        title={owned ? pName : `${pName} ($${opt.price})`}
-                        onClick={() => {
-                          soundEngine.unlock();
-                          soundEngine.playUiClick();
-                          setPreviewPaintId(opt.id);
-                          if (owned) {
-                            onSelectOrBuyPaint(opt.id);
-                          } else {
-                            setSubModal({
-                              kind: 'paint',
-                              paint: opt,
-                              owned: false,
-                              cost: opt.price,
-                            });
-                          }
-                        }}
-                        className={`h-10 cyber-chamfer-sm border flex flex-col items-center justify-center cursor-pointer transition-transform ${
-                          selected
-                            ? 'border-amber-400 scale-105 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
-                            : isPureBlack
-                            ? 'border-slate-500/80 hover:border-cyan-400'
-                            : 'border-white/25 hover:border-cyan-400'
-                        }`}
-                        style={{
-                          background: isPureBlack
-                            ? hullFinish === 'gloss'
-                              ? 'linear-gradient(135deg, #000000 45%, #2b3445 55%, #000000 72%)'
-                              : hullFinish === 'metallic'
-                              ? 'linear-gradient(135deg, #000000 35%, #3f4b5e 65%, #05070b 100%)'
-                              : '#050507'
-                            : `linear-gradient(135deg, ${opt.primary} 60%, ${opt.accent} 100%)`,
-                        }}
-                      >
-                        {selected ? (
-                          <Check className="w-4 h-4 text-white drop-shadow" />
-                        ) : !owned ? (
-                          <Lock className="w-3 h-3 text-white/90 drop-shadow" />
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
+                {inspectCarId === 'spec_police_chopper' || inspectCarId === 'spec_police_car' ? (
+                  <div className="px-3 py-2.5 cyber-chamfer-sm border border-blue-500/40 bg-slate-900/80 flex items-center gap-2 text-[11px] font-mono-tabular uppercase tracking-wider text-blue-300">
+                    <Lock className="w-3.5 h-3.5 shrink-0 text-blue-400" />
+                    <span>
+                      {lang === 'uk'
+                        ? 'Стандартна поліцейська ліврея — не перефарбовується'
+                        : 'Standard police livery — locked'}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-6 gap-1.5">
+                    {PAINT_OPTIONS.map((opt) => {
+                      const owned = saveState.unlockedPaints.includes(opt.id);
+                      const selected = previewPaintId === opt.id;
+                      const pName = getPaintName(opt.id, lang);
+                      const isPureBlack = opt.primary.toLowerCase() === '#000000';
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          title={owned ? pName : `${pName} ($${opt.price})`}
+                          onClick={() => {
+                            soundEngine.unlock();
+                            soundEngine.playUiClick();
+                            setPreviewPaintId(opt.id);
+                            if (owned) {
+                              onSelectOrBuyPaint(opt.id);
+                            } else {
+                              setSubModal({
+                                kind: 'paint',
+                                paint: opt,
+                                owned: false,
+                                cost: opt.price,
+                              });
+                            }
+                          }}
+                          className={`h-10 cyber-chamfer-sm border flex flex-col items-center justify-center cursor-pointer transition-transform ${
+                            selected
+                              ? 'border-amber-400 scale-105 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                              : isPureBlack
+                              ? 'border-slate-500/80 hover:border-cyan-400'
+                              : 'border-white/25 hover:border-cyan-400'
+                          }`}
+                          style={{
+                            background: isPureBlack
+                              ? hullFinish === 'gloss'
+                                ? 'linear-gradient(135deg, #000000 45%, #2b3445 55%, #000000 72%)'
+                                : hullFinish === 'metallic'
+                                ? 'linear-gradient(135deg, #000000 35%, #3f4b5e 65%, #05070b 100%)'
+                                : '#050507'
+                              : `linear-gradient(135deg, ${opt.primary} 60%, ${opt.accent} 100%)`,
+                          }}
+                        >
+                          {selected ? (
+                            <Check className="w-4 h-4 text-white drop-shadow" />
+                          ) : !owned ? (
+                            <Lock className="w-3 h-3 text-white/90 drop-shadow" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}

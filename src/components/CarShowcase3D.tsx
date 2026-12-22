@@ -771,6 +771,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       if (activeRig) {
         const spec = CAR_CATALOG.find((c) => c.id === carIdRef.current) ?? CAR_CATALOG[0];
         const isOmega = spec.id === 'omega_archon';
+        const isDemoNow = demoActiveRef.current;
         const hoverBob =
           spec.hoverHeight > 0
             ? isOmega
@@ -779,10 +780,14 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
             : 0;
         activeRig.root.position.y = spec.hoverHeight + hoverBob;
         if (isOmega) {
+          activeRig.bodyGroup.position.set(0, 0, 0);
+          activeRig.bodyGroup.rotation.y = 0;
           activeRig.bodyGroup.rotation.z = Math.cos(elapsed * 1.8) * 0.014;
           activeRig.bodyGroup.rotation.x = Math.sin(elapsed * 1.55) * 0.011;
-          omegaFloorGlowMat.opacity = 0.64 + (demoActiveRef.current ? 0.22 : 0) - Math.sin(elapsed * 2.35) * 0.08;
+          omegaFloorGlowMat.opacity = 0.64 + (isDemoNow ? 0.22 : 0) - Math.sin(elapsed * 2.35) * 0.08;
         } else {
+          activeRig.bodyGroup.position.set(0, 0, 0);
+          activeRig.bodyGroup.rotation.y = 0;
           activeRig.bodyGroup.rotation.z = 0;
           activeRig.bodyGroup.rotation.x = 0;
         }

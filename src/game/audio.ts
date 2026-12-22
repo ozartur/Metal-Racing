@@ -548,6 +548,7 @@ class RockAudioEngine {
   private musicMuted = false;
   private sfxVolumeScale = 1.0;
   private musicVolumeScale = 1.0;
+  private voiceVolumeScale = 0.85;
   private chopperCutsceneDuck = 1.0;
   private policeVoiceDuck = 1.0;
   private aerialExplosionToggle = false;
@@ -1836,6 +1837,10 @@ class RockAudioEngine {
     return this.sfxVolumeScale;
   }
 
+  public getVoiceVolume(): number {
+    return this.voiceVolumeScale;
+  }
+
   public setMusicVolume(scale: number): void {
     this.musicVolumeScale = Math.max(0, Math.min(1, scale));
     this.syncMusicGain();
@@ -1846,6 +1851,10 @@ class RockAudioEngine {
     if (this.ctx && !this.sfxMuted) {
       this.sfxGain?.gain.setTargetAtTime(SFX_VOLUME * this.sfxVolumeScale, this.ctx.currentTime, 0.04);
     }
+  }
+
+  public setVoiceVolume(scale: number): void {
+    this.voiceVolumeScale = Math.max(0, Math.min(1, scale));
   }
 
   public toggleMuteAll(): boolean {
@@ -3705,7 +3714,8 @@ class RockAudioEngine {
       src.buffer = buf;
 
       const g = ctx.createGain();
-      const level = kind === 'heli' ? 1.28 : 1.22;
+      const level = (kind === 'heli' ? 1.28 : 1.22) * this.voiceVolumeScale;
+      if (level <= 0.01) return;
       g.gain.setValueAtTime(0.001, t);
       g.gain.linearRampToValueAtTime(level, t + 0.03);
       g.gain.setValueAtTime(level, t + Math.max(0.08, dur - 0.12));
@@ -3803,7 +3813,8 @@ class RockAudioEngine {
       utter.lang = lang === 'uk' ? 'uk-UA' : 'en-US';
       utter.rate = 1.18;
       utter.pitch = 0.95;
-      utter.volume = 0.72;
+      if (this.voiceVolumeScale <= 0.01) return;
+      utter.volume = Math.max(0, Math.min(1, 0.85 * this.voiceVolumeScale));
       synth.speak(utter);
     } catch {
       // Ignore speech synthesis errors on restricted browsers

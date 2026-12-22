@@ -425,7 +425,7 @@ export class RouteChangerSystem {
             buildingPivotGroup,
             buildingPivotGroup,
             '/3d/home_13_night/base_basic_pbr.glb',
-            ['/3d/home_13_night/texture_emissive.png'],
+            ['/3d/home_13_night/texture_emissive.png', '/3d/Home 13 Night/texture_emissive.png'],
             {
               targetHeight: towerHeight,
               maxHorizWidth: towerWidth,

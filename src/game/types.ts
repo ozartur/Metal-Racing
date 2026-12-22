@@ -380,7 +380,8 @@ export const CAR_CATALOG: CarSpec[] = [
     accelForce: 53,
     turnRate: 2.95,
     maxHp: 125,
-    hoverHeight: 0.42,
+    hoverHeight: 0,
+    showcaseZoom: 7.8,
     defaultFrontWeapon: 'laser',
   },
   {

@@ -11,6 +11,8 @@ export interface GraphicsSettings {
   overpassMode: OverpassDetailMode;
   menuBackdrop: MenuBackdropQuality;
   introEnabled: boolean;
+  cameraSensitivity: number; // 0.5 .. 2.0
+  gamepadVibration: boolean;
 }
 
 const STORAGE_KEY = 'metal_racing_graphics_v1';
@@ -23,6 +25,8 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, Omit<GraphicsSettings, 'pr
     overpassMode: 'lightweight',
     menuBackdrop: 'lite',
     introEnabled: false,
+    cameraSensitivity: 1.0,
+    gamepadVibration: true,
   },
   medium: {
     resolutionScale: 1.0,
@@ -31,6 +35,8 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, Omit<GraphicsSettings, 'pr
     overpassMode: 'shaded_glb',
     menuBackdrop: 'full',
     introEnabled: true,
+    cameraSensitivity: 1.0,
+    gamepadVibration: true,
   },
   high: {
     resolutionScale: 1.25,
@@ -39,6 +45,8 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, Omit<GraphicsSettings, 'pr
     overpassMode: 'shaded_glb',
     menuBackdrop: 'full',
     introEnabled: true,
+    cameraSensitivity: 1.0,
+    gamepadVibration: true,
   },
   ultra: {
     resolutionScale: 2.0,
@@ -47,6 +55,8 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, Omit<GraphicsSettings, 'pr
     overpassMode: 'pbr_glb',
     menuBackdrop: 'full',
     introEnabled: true,
+    cameraSensitivity: 1.0,
+    gamepadVibration: true,
   },
 };
 
@@ -99,6 +109,11 @@ export function loadGraphicsSettings(): GraphicsSettings {
           ? parsed.menuBackdrop
           : base.menuBackdrop,
       introEnabled: typeof parsed.introEnabled === 'boolean' ? parsed.introEnabled : base.introEnabled,
+      cameraSensitivity: Number.isFinite(Number(parsed.cameraSensitivity))
+        ? Math.min(2.0, Math.max(0.5, Math.round(Number(parsed.cameraSensitivity) * 10) / 10))
+        : base.cameraSensitivity,
+      gamepadVibration:
+        typeof parsed.gamepadVibration === 'boolean' ? parsed.gamepadVibration : base.gamepadVibration,
     };
   } catch {
     return defaults;

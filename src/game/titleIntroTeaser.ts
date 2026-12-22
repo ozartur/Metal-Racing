@@ -40,10 +40,12 @@ const OMEGA_PAINT: PaintOption = {
 };
 
 const INTRO_GLB_URLS = [
+  '/3d/base_basic_pbr.glb',
   '/3d/v8_interceptor/base_basic_pbr.glb',
   '/3d/police_interceptor_spec/base_basic_pbr.glb',
   '/3d/home_13_night/base_basic_pbr.glb',
   '/3d/home_7_night/base_basic_pbr.glb',
+  '/3d/home_15_office/base_basic_pbr.glb',
 ];
 
 // Scene durations (seconds) — crisp NFS-style teaser short film
@@ -98,9 +100,9 @@ function spawnCityBuilding(
       : '/3d/home_15_office/base_basic_pbr.glb';
   const emissiveUrls =
     kind === '13'
-      ? ['/3d/home_13_night/texture_emissive.png']
+      ? ['/3d/home_13_night/texture_emissive.png', '/3d/Home 13 Night/texture_emissive.png']
       : kind === '7'
-      ? ['/3d/home_7_night/texture_emissive.png']
+      ? ['/3d/home_7_night/texture_emissive.png', '/3d/Home 7 Night/texture_emissive.png']
       : [];
 
   attachGlbToRig(holder, holder, glbUrl, emissiveUrls, {

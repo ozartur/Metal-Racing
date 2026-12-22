@@ -5,6 +5,7 @@ import { CinematicExplosionSystem } from './cinematicExplosion';
 import { ClusterBombSystem } from './clusterBomb';
 import { CollapsingTrackManager } from './collapsingTrack';
 import { ActiveCameraView, HighwayOverpassSystem } from './highwayOverpass';
+import { GamepadInputState, pollGamepadInput, triggerRumblePreset } from './gamepad';
 import {
   getActiveGraphicsSettings,
   getEffectivePixelRatio,
@@ -51,8 +52,10 @@ import {
   FrontWeaponId,
   GamePhase,
   HudSnapshot,
+  HullFinish,
   MinimapDot,
   PAINT_OPTIONS,
+  PaintOption,
   PLANETS,
   PlanetConfig,
   REAR_WEAPONS,
@@ -89,6 +92,8 @@ interface RacerState {
   name: string;
   isPlayer: boolean;
   spec: CarSpec;
+  paint: PaintOption;
+  finish: HullFinish;
   rig: CombatCarRig;
   x: number;
   y: number;
@@ -186,6 +191,7 @@ interface ActiveChopper {
   rig: ChopperRig;
   friendly: boolean;
   isPolice: boolean;
+  ownerId?: string;
   policeVoiceTimer: number;
   attackMode: 'classic' | ThreatAttackMode;
   targetId: string;
@@ -460,6 +466,26 @@ export class RockRacingEngine {
   private virtualSteer = 0;
   private virtualDrift = false;
   private virtualNitro = false;
+  private gamepadState: GamepadInputState = {
+    connected: false,
+    name: '',
+    throttle: 0,
+    steer: 0,
+    drift: false,
+    nitro: false,
+    firePressed: false,
+    trapPressed: false,
+    jumpPressed: false,
+    empPressed: false,
+    chopperPressed: false,
+    cameraPressed: false,
+    pausePressed: false,
+    recoverPressed: false,
+    detonatePressed: false,
+  };
+  private playerStuckTimer = 0;
+  private playerOffTrackTimer = 0;
+  private playerFlippedTimer = 0;
   private cameraMode: CameraMode = 'cockpit';
   private fpAirCamBlend = 0;
   private fpAirCamHold = 0;
@@ -1074,6 +1100,7 @@ export class RockRacingEngine {
         }
       }
       if (code === 'KeyH') this.triggerChopper();
+      if (code === 'Backspace') this.triggerManualPlayerRecovery();
     }
 
     this.keysHeld.add(code);
@@ -1172,7 +1199,7 @@ export class RockRacingEngine {
 
     this.strikePoints = 0;
     this.chopperReadyNotified = false;
-    this.spawnChopper(true, target);
+    this.spawnChopper(true, target, false, 'classic', this.racers[0]);
     soundEngine.playChopperLock(true);
     const uk = this.saveState.language === 'uk';
     this.triggerCallout(
@@ -1865,6 +1892,8 @@ export class RockRacingEngine {
       name: 'You',
       isPlayer: true,
       spec: playerSpec,
+      paint: playerPaint,
+      finish: this.saveState.hullFinish ?? 'metallic',
       rig: pRig,
       x: pRig.root.position.x,
       y: pGroundY,
@@ -1976,11 +2005,15 @@ export class RockRacingEngine {
 
       const rivalMaxHp = rc.isBoss ? Math.round(spec.maxHp * 1.45) : spec.maxHp;
 
+      const rivalFinish: HullFinish = rc.isBoss ? 'matte' : idx % 2 === 0 ? 'gloss' : 'metallic';
+      rig.setFinish?.(rivalFinish);
       this.racers.push({
         id: `rival_${idx}`,
         name: rc.name,
         isPlayer: false,
         spec,
+        paint,
+        finish: rivalFinish,
         rig,
         x: rig.root.position.x,
         y: gy,
@@ -2373,6 +2406,7 @@ export class RockRacingEngine {
     if (this.phase === 'playing' && isNearPlayer) {
       const distFactor = Math.max(0.18, 1 - pDist / 95);
       this.explosionVfx.addTrauma(THREE.MathUtils.clamp((bigKind ? 0.32 : 0.16) * distFactor, 0, 0.45));
+      triggerRumblePreset(bigKind ? 'explosion' : 'hit', distFactor * (bigKind ? 1.0 : 0.72));
     }
     if (scale < 1.1) {
       for (let i = 0; i < Math.min(count, 16); i++) {
@@ -2438,6 +2472,7 @@ export class RockRacingEngine {
       const dt = Math.min(rawDt, 0.05);
 
       try {
+        this.pollAndHandleGamepadActions();
         this.update(dt);
         if (!this.contextLost) {
           const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
@@ -2630,6 +2665,8 @@ export class RockRacingEngine {
         if (r.spec.hoverHeight > 0) {
           const gridBob = Math.sin(this.elapsed * 2.5 + ri * 1.37) * 0.075;
           r.rig.root.position.y = r.y + gridBob;
+          r.rig.bodyGroup.position.x = 0;
+          r.rig.bodyGroup.rotation.y = 0;
           r.rig.bodyGroup.rotation.z = Math.cos(this.elapsed * 1.8 + ri) * 0.013;
           r.rig.bodyGroup.rotation.x = Math.sin(this.elapsed * 1.55 + ri) * 0.01;
           r.rig.setHoverThrust?.(1.06);
@@ -2902,6 +2939,11 @@ export class RockRacingEngine {
         r.shieldTimer = 2.4;
         r.wrongWay = false;
         r.wrongWayTimer = 0;
+        if (r.isPlayer) {
+          this.playerStuckTimer = 0;
+          this.playerOffTrackTimer = 0;
+          this.playerFlippedTimer = 0;
+        }
         r.rig.bodyGroup.rotation.z = 0;
         r.rig.bodyGroup.rotation.x = 0;
         r.rig.root.visible = true;
@@ -3012,14 +3054,30 @@ export class RockRacingEngine {
     }
 
     if (r.isPlayer && !r.finished && !isAlliedChopperAutopilot && !isMajorCollapseHold) {
-      accelIn =
+      const kbThrottle =
         (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
-        (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0) || this.virtualThrottle;
-      steerIn =
+        (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0);
+      const kbSteer =
         (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft') ? 1 : 0) -
-        (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight') ? 1 : 0) || this.virtualSteer;
-      driftHeld = this.keysHeld.has('Space') || this.virtualDrift;
-      boostHeld = this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight') || this.virtualNitro;
+        (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight') ? 1 : 0);
+      accelIn =
+        kbThrottle !== 0
+          ? kbThrottle
+          : this.virtualThrottle !== 0
+            ? this.virtualThrottle
+            : this.gamepadState.throttle;
+      steerIn =
+        kbSteer !== 0
+          ? kbSteer
+          : this.virtualSteer !== 0
+            ? this.virtualSteer
+            : this.gamepadState.steer;
+      driftHeld = this.keysHeld.has('Space') || this.virtualDrift || this.gamepadState.drift;
+      boostHeld =
+        this.keysHeld.has('ShiftLeft') ||
+        this.keysHeld.has('ShiftRight') ||
+        this.virtualNitro ||
+        this.gamepadState.nitro;
 
       if (this.fireQueued) {
         this.fireQueued = false;
@@ -3601,6 +3659,7 @@ export class RockRacingEngine {
               (this.cinematic.mode === 'threat_chase' || this.cinematic.mode === 'allied_strike'));
           if (!inChopperBlast) {
             soundEngine.playGuardrailHit(Math.min(1, vnIntoWall / 24));
+            triggerRumblePreset('hit', Math.min(1.1, 0.35 + vnIntoWall / 30));
           }
           this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.65, 0.22 + vnIntoWall / 50));
         }
@@ -3669,6 +3728,40 @@ export class RockRacingEngine {
     const flowDot = (nfx * proj.sample.tx + nfz * proj.sample.tz);
     r.wrongWay = r.isPlayer && flowDot < -0.35 && speed > 5;
     if (r.isPlayer && this.phase === 'playing' && this.finishCamTimer <= 0 && !r.finished) {
+      if (this.countdownTimer <= 0 && !this.cinematic.isActive && r.respawnTimer <= 0) {
+        const isStuckNow =
+          !r.airborne &&
+          Math.abs(accelIn) > 0.2 &&
+          speed < 3.5 &&
+          !isMajorCollapseHold;
+        const isOffTrackNow = !proj.onShortcut && Math.abs(proj.lateral) > proj.sample.halfWidth + 4.5;
+        const isFlippedNow =
+          Math.abs(r.rig.bodyGroup.rotation.z) > 1.1 || Math.abs(r.rig.bodyGroup.rotation.x) > 1.1;
+
+        this.playerStuckTimer = isStuckNow ? this.playerStuckTimer + dt : Math.max(0, this.playerStuckTimer - dt * 2.5);
+        this.playerOffTrackTimer = isOffTrackNow
+          ? this.playerOffTrackTimer + dt
+          : Math.max(0, this.playerOffTrackTimer - dt * 2.5);
+        this.playerFlippedTimer = isFlippedNow
+          ? this.playerFlippedTimer + dt
+          : Math.max(0, this.playerFlippedTimer - dt * 3.0);
+
+        if (this.playerStuckTimer >= 1.5 || this.playerOffTrackTimer >= 1.5 || this.playerFlippedTimer >= 1.5) {
+          const reason =
+            this.playerFlippedTimer >= 1.5
+              ? 'flipped'
+              : this.playerOffTrackTimer >= 1.5
+                ? 'offtrack'
+                : 'stuck';
+          this.triggerManualPlayerRecovery(reason);
+          return;
+        }
+      } else {
+        this.playerStuckTimer = 0;
+        this.playerOffTrackTimer = 0;
+        this.playerFlippedTimer = 0;
+      }
+
       if (r.wrongWay) {
         r.wrongWayTimer += dt;
         if (r.wrongWayTimer >= 5.0) {
@@ -3917,6 +4010,7 @@ export class RockRacingEngine {
           this.spawnSparks(r.x, groundY + 0.25, r.z, -nfx * 10, -nfz * 10, 12, 0.95);
           if (r.isPlayer) {
             soundEngine.playLand(impactVy);
+            triggerRumblePreset('land', Math.min(1.2, impactVy / 16));
             this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.65, 0.22 + impactVy * 0.02));
           }
         }
@@ -4283,7 +4377,10 @@ export class RockRacingEngine {
     r.bankRoll = THREE.MathUtils.damp(r.bankRoll, targetBank, 9, dt);
 
     const hoverPhase = (r.id.charCodeAt(r.id.length - 1) || 0) * 1.37;
-    const bob = r.spec.hoverHeight > 0 ? Math.sin(this.elapsed * 2.8 + hoverPhase) * 0.085 : 0;
+    const bob =
+      r.spec.hoverHeight > 0
+        ? Math.sin(this.elapsed * 2.8 + hoverPhase) * 0.085
+        : 0;
     r.rig.root.position.set(r.x, r.y + bob, r.z);
     r.rig.root.rotation.y = r.heading;
 
@@ -4292,8 +4389,9 @@ export class RockRacingEngine {
     r.bodyTiltVel += (-r.bodyTilt * 115 - r.bodyTiltVel * 11) * dt;
     r.bodyTilt = THREE.MathUtils.clamp(r.bodyTilt + r.bodyTiltVel * dt, -0.34, 0.34);
 
-    r.rig.bodyGroup.position.y = r.suspY;
+    r.rig.bodyGroup.position.set(0, r.suspY, 0);
     r.rig.bodyGroup.rotation.x = r.pitch + r.suspPitch;
+    r.rig.bodyGroup.rotation.y = 0;
     r.rig.bodyGroup.rotation.z = -r.bankRoll + turnLean + r.bodyTilt;
     const squashScaleY = r.squashTimer > 0 ? 0.56 + (1 - r.squashTimer / 0.45) * 0.44 : 1.0;
     r.rig.bodyGroup.scale.set(1, squashScaleY, 1);
@@ -4474,7 +4572,79 @@ export class RockRacingEngine {
     return { gear: 4, rpmRatio: 0.45 + ((ratio - 0.78) / 0.22) * 0.55 };
   }
 
+  private pollAndHandleGamepadActions(): void {
+    const gp = pollGamepadInput();
+    this.gamepadState = gp;
+    if (!gp.connected) return;
+
+    if (gp.pausePressed) {
+      if (this.phase === 'playing') {
+        this.setPhase('paused');
+        this.onPhaseRequest('paused');
+        return;
+      }
+      if (this.phase === 'paused') {
+        this.setPhase('playing');
+        this.onPhaseRequest('playing');
+        return;
+      }
+    }
+
+    if (this.phase !== 'playing') return;
+    soundEngine.unlock();
+
+    if (gp.firePressed) {
+      if (!this.triggerDetonateRouteChanger()) {
+        this.fireQueued = true;
+      }
+    }
+    if (gp.trapPressed) this.trapQueued = true;
+    if (gp.jumpPressed) this.jumpQueued = true;
+    if (gp.empPressed) this.empQueued = true;
+    if (gp.chopperPressed) this.triggerChopper();
+    if (gp.cameraPressed) this.cycleCameraMode();
+    if (gp.recoverPressed) this.triggerManualPlayerRecovery('manual');
+  }
+
+  public triggerManualPlayerRecovery(reason: 'manual' | 'stuck' | 'offtrack' | 'flipped' = 'manual'): void {
+    const r = this.racers[0];
+    if (!r || !r.isPlayer || this.phase !== 'playing' || r.finished || r.respawnTimer > 0) return;
+    this.playerStuckTimer = 0;
+    this.playerOffTrackTimer = 0;
+    this.playerFlippedTimer = 0;
+    r.wrongWay = false;
+    r.wrongWayTimer = 0;
+    r.spinTimer = 0;
+    r.repulseTimer = 0;
+    r.respawnTimer = 0.45;
+    r.rig.root.visible = false;
+    this.spawnSparks(r.x, r.y + 0.9, r.z, 0, 0, 16, 1.0);
+    soundEngine.playUiClick();
+    triggerRumblePreset('light', 0.8);
+    const uk = this.saveState.language === 'uk';
+    const sub =
+      reason === 'flipped'
+        ? uk
+          ? 'Перекидання — автоповернення на колеса'
+          : 'Flipped — auto righting on wheels'
+        : reason === 'offtrack'
+          ? uk
+            ? 'Виїзд за межі траси'
+            : 'Off-track auto recovery'
+          : reason === 'stuck'
+            ? uk
+              ? 'Застрягання — повернення на дорогу'
+              : 'Stuck failsafe recovery'
+            : uk
+              ? 'Ручне повернення на трасу'
+              : 'Manual track recovery';
+    this.triggerCallout(uk ? 'ПОВЕРНЕННЯ НА ТРАСУ' : 'RECOVERING TO TRACK', sub, 'gold');
+  }
+
   private fireFrontWeapon(r: RacerState): void {
+    if (r.isPlayer) {
+      triggerRumblePreset('light', 0.65);
+    }
     const fwSpec = FRONT_WEAPONS.find((w) => w.id === r.frontWeapon) ?? FRONT_WEAPONS[0];
     const dmgBonus = r.isPlayer ? (this.saveState.upgrades.weapons - 1) * 5 : 0;
     const player = this.racers[0];
@@ -5044,7 +5214,8 @@ export class RockRacingEngine {
   private triggerThreatCombatHeli(attackMode: ThreatAttackMode): void {
     const target = this.pickRandomThreatTarget(0.8);
     if (!target || this.activeChopper) return;
-    this.spawnChopper(false, target, false, attackMode);
+    const enemyOwner = this.pickRivalAirUnitOwner(target);
+    this.spawnChopper(false, target, false, attackMode, enemyOwner);
     soundEngine.playChopperLock(false);
     const tHud = getLocale(this.saveState.language).hud;
     const uk = this.saveState.language === 'uk';
@@ -5442,14 +5613,37 @@ export class RockRacingEngine {
     );
   }
 
+  private pickRivalAirUnitOwner(target?: RacerState | null): RacerState | null {
+    const rivals = this.racers.filter((r) => !r.isPlayer && r.id !== target?.id);
+    if (rivals.length > 0) return rivals[Math.floor(Math.random() * rivals.length)];
+    return this.racers.find((r) => !r.isPlayer) ?? null;
+  }
+
   private spawnChopper(
     friendly: boolean,
     target: RacerState,
     isPolice = false,
     attackMode: 'classic' | ThreatAttackMode = 'classic',
+    owner?: RacerState | null,
   ): void {
     this.clearActiveChopper();
-    const rig = buildPlanetAirUnit(this.planet.biomeTheme, friendly, isPolice);
+    const resolvedOwner = isPolice
+      ? null
+      : owner ?? (friendly ? this.racers[0] ?? null : this.pickRivalAirUnitOwner(target));
+    const fallbackEnemyPaint: PaintOption =
+      PAINT_OPTIONS.find((p) => p.id !== (this.racers[0]?.paint.id ?? '') && (p.id === 'crimson' || p.id === 'inferno' || p.id === 'cobalt')) ??
+      PAINT_OPTIONS.find((p) => p.id !== (this.racers[0]?.paint.id ?? '')) ??
+      PAINT_OPTIONS[0];
+    const ownerPaint = isPolice ? undefined : (resolvedOwner?.paint ?? fallbackEnemyPaint);
+    const ownerFinish: HullFinish = isPolice ? 'metallic' : (resolvedOwner?.finish ?? 'matte');
+
+    const rig = buildPlanetAirUnit(
+      this.planet.biomeTheme,
+      friendly,
+      isPolice,
+      ownerPaint,
+      ownerFinish,
+    );
     const entryAngle = Math.atan2(target.x, target.z) + 0.75;
     const isCloseView = this.cameraMode === 'cockpit' || this.cameraMode === 'hood';
     const startDist = isCloseView ? 48 : 64;
@@ -5466,6 +5660,7 @@ export class RockRacingEngine {
       rig,
       friendly,
       isPolice,
+      ownerId: resolvedOwner?.id,
       policeVoiceTimer: isTruePoliceHeli ? 1.15 : -1,
       attackMode,
       targetId: target.id,
@@ -5517,7 +5712,7 @@ export class RockRacingEngine {
         this.hostileChopperTimer += dt;
         if (this.hostileChopperTimer >= 8.5) {
           this.hostileChopperSpawned = true;
-          this.spawnChopper(false, player, false, 'classic');
+          this.spawnChopper(false, player, false, 'classic', this.pickRivalAirUnitOwner(player));
           soundEngine.playChopperLock(false);
           const uk = this.saveState.language === 'uk';
           this.triggerCallout(
@@ -7329,7 +7524,8 @@ export class RockRacingEngine {
           Math.sin(flightYaw - this.fpAirCamYaw),
           Math.cos(flightYaw - this.fpAirCamYaw),
         );
-        const yawDamp = this.cameraMode === 'cockpit' && eased < 0.2 ? 10.5 : 8.0;
+        const camSens = getActiveGraphicsSettings().cameraSensitivity || 1.0;
+        const yawDamp = (this.cameraMode === 'cockpit' && eased < 0.2 ? 10.5 : 8.0) * camSens;
         this.fpAirCamYaw += yawDiff * (1 - Math.exp(-yawDamp * dt));
       }
       const cy = Math.sin(this.fpAirCamYaw);

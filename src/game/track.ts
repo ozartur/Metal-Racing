@@ -53,6 +53,7 @@ import {
 } from './models';
 import { CollapsingSegmentSpec } from './collapsingTrack';
 import { ProceduralTextures } from './textures';
+import { updateGantryTime } from './realisticGantry';
 import { PlanetConfig, PlanetId } from './types';
 
 export const MAJOR_COLLAPSE_IDS = new Set<string>([
@@ -4405,6 +4406,9 @@ export class RaceTrack {
     if (this.rampLipGlowMat) {
       this.rampLipGlowMat.opacity = 0.46 + Math.sin(elapsed * 5.2) * 0.1;
     }
+
+    // 1b. Drive all AAA overhead gantry GPU shaders (single float write, zero GC)
+    updateGantryTime(elapsed);
 
     // 2. Spin industrial ventilation shaft turbine rotors
     for (let i = 0; i < this.ventRotors.length; i++) {

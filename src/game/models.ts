@@ -9,6 +9,7 @@ import {
   buildShoulderBarrelPalletAAA,
 } from './realisticProps';
 import { buildRoadsideWarningSignAAA, RoadSignVariant } from './realisticSigns';
+import { buildOverheadGantryAAA } from './realisticGantry';
 import { downscaleMaterialTextures, getActiveGraphicsSettings } from './graphicsSettings';
 
 export interface CombatCarRig {
@@ -79,6 +80,8 @@ export interface ChopperRig {
   policeLight?: THREE.PointLight;
   searchCone?: THREE.Mesh;
   strobeRig?: PoliceStrobeRig;
+  setPaint?: (paint: PaintOption) => void;
+  setFinish?: (finish: HullFinish) => void;
 }
 
 export interface MlrsRig {
@@ -1619,6 +1622,12 @@ function buildV8Interceptor(bodyGroup: THREE.Group, mats: CarMaterialPalette): C
 }
 
 function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarHullBuildResult {
+  // Static footprint lock: matches scaled GLB (6.75m L × 4.39m W × 2.33m H) from frame 0 across every quality tier
+  const hvGroup = new THREE.Group();
+  hvGroup.scale.set(1.56, 1.38, 1.42);
+  hvGroup.position.set(0, -0.14, 0);
+  bodyGroup.add(hvGroup);
+
   // 1. Аеродинамічний клиноподібний фюзеляж із глибокими фасками
   const wedgeShape = new THREE.Shape();
   wedgeShape.moveTo(0, 2.58);
@@ -1642,12 +1651,12 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarH
   const wedgeMesh = new THREE.Mesh(wedgeGeo, mats.primaryMat);
   wedgeMesh.position.y = 0.62;
   wedgeMesh.castShadow = true;
-  bodyGroup.add(wedgeMesh);
+  hvGroup.add(wedgeMesh);
 
   // Нижній кілевий обтічник
   const keel = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.18, 3.6), mats.armorMat);
   keel.position.set(0, 0.56, -0.1);
-  bodyGroup.add(keel);
+  hvGroup.add(keel);
 
   // 2. Обтічний кокпіт із силовими дугами
   const spine = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.28, 3.25), mats.armorMat);
@@ -1656,13 +1665,13 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarH
   canopy.rotation.x = Math.PI / 2;
   canopy.scale.set(1.0, 1.0, 0.82);
   canopy.position.set(0, 1.16, 0.26);
-  bodyGroup.add(spine, canopy);
+  hvGroup.add(spine, canopy);
   const cockpitHiddenMeshes: THREE.Object3D[] = [canopy];
 
   [0.68, 0.18, -0.32].forEach((rz) => {
     const rib = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.038, 8, 16, Math.PI), mats.steelMat);
     rib.position.set(0, 1.16, rz);
-    bodyGroup.add(rib);
+    hvGroup.add(rib);
     cockpitHiddenMeshes.push(rib);
   });
 
@@ -1681,19 +1690,19 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarH
     canard.rotation.y = -side * 0.35;
     canard.rotation.z = -side * 0.12;
 
-    bodyGroup.add(intake, intakeGlow, canard);
+    hvGroup.add(intake, intakeGlow, canard);
   });
 
   // 4. Відкритий плазмовий реактор на спині з магнітними кільцями
   const reactorCore = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.12, 16), mats.plasmaMat);
   reactorCore.rotation.x = Math.PI / 2;
   reactorCore.position.set(0, 1.24, -1.05);
-  bodyGroup.add(reactorCore);
+  hvGroup.add(reactorCore);
 
   [-0.72, -1.05, -1.38].forEach((rz) => {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.042, 8, 18), mats.chromeMat);
     ring.position.set(0, 1.24, rz);
-    bodyGroup.add(ring);
+    hvGroup.add(ring);
   });
 
   // 5. Подвійні кілі з вихлопом та 5-секційний дифузор
@@ -1703,16 +1712,19 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarH
     fin.position.set(wx, 1.32, -1.68);
     fin.rotation.z = -side * 0.28;
     fin.rotation.x = -0.18;
-    bodyGroup.add(fin);
+    hvGroup.add(fin);
   });
   [-0.6, -0.3, 0, 0.3, 0.6].forEach((dx) => {
     const strake = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.26, 0.55), mats.armorMat);
     strake.position.set(dx, 0.55, -2.02);
-    bodyGroup.add(strake);
+    hvGroup.add(strake);
   });
 
-  // 4 іонні сопла з форсажними камерами
-  const exhaustOffsets: THREE.Vector3[] = [];
+  // 4 іонні сопла з форсажними камерами (вирівняні з GLB-моделлю з 1-го кадру)
+  const exhaustOffsets: THREE.Vector3[] = [
+    new THREE.Vector3(-0.52, 1.29, -3.38),
+    new THREE.Vector3(0.52, 1.29, -3.38),
+  ];
   [-0.52, -0.22, 0.22, 0.52].forEach((ex, idx) => {
     const yPos = 0.82 + (idx === 1 || idx === 2 ? 0.14 : 0);
     const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.19, 0.44, 14), mats.chromeMat);
@@ -1721,8 +1733,7 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarH
     const core = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.08, 14), mats.plasmaMat);
     core.rotation.x = Math.PI / 2;
     core.position.set(ex, yPos, -2.28);
-    bodyGroup.add(nozzle, core);
-    if (idx === 0 || idx === 3) exhaustOffsets.push(new THREE.Vector3(ex, 0.82, -2.32));
+    hvGroup.add(nozzle, core);
   });
 
   // Носові таранні леза та спарені лазерні гармати на крилах
@@ -1730,7 +1741,7 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarH
     const ramBlade = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.74, 6), mats.chromeMat);
     ramBlade.rotation.x = Math.PI / 2;
     ramBlade.position.set(bx, 0.72, 2.58);
-    bodyGroup.add(ramBlade);
+    hvGroup.add(ramBlade);
   });
   [-0.86, 0.86].forEach((gx) => {
     const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.11, 1.18, 12), mats.steelMat);
@@ -1739,7 +1750,7 @@ function buildHoverViper(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarH
     const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.28, 12), mats.plasmaMat);
     coil.rotation.x = Math.PI / 2;
     coil.position.set(gx, 1.05, 1.25);
-    bodyGroup.add(cannon, coil);
+    hvGroup.add(cannon, coil);
   });
 
   return { exhaustOffsets, cockpitHiddenMeshes };
@@ -2164,10 +2175,10 @@ function buildCockpitInterior(
     hoodCamOffset = new THREE.Vector3(0, 1.66, 1.85);
     dashPos = new THREE.Vector3(0, 1.44, 1.36);
   } else if (carId === 'air_blade') {
-    cockpitEyeOffset = new THREE.Vector3(0, 1.34, 0.24);
-    cockpitLookOffset = new THREE.Vector3(0, 1.20, 16);
-    hoodCamOffset = new THREE.Vector3(0, 1.22, 1.35);
-    dashPos = new THREE.Vector3(0, 1.04, 0.68);
+    cockpitEyeOffset = new THREE.Vector3(0, 1.82, 0.35);
+    cockpitLookOffset = new THREE.Vector3(0, 1.62, 18);
+    hoodCamOffset = new THREE.Vector3(0, 1.56, 2.2);
+    dashPos = new THREE.Vector3(0, 1.42, 0.96);
   } else if (carId === 'havoc_titan' || carId === 'omega_archon') {
     cockpitEyeOffset = new THREE.Vector3(0, 1.48, 0.12);
     cockpitLookOffset = new THREE.Vector3(0, 1.34, 16);
@@ -2501,15 +2512,26 @@ export function buildCombatCar(
   let hullRes: CarHullBuildResult;
   let specialWheelSpinners: THREE.Object3D[] = [];
   let specialAnimate: ((dt: number, elapsed: number, steerAngle: number) => void) | undefined;
+  let specialSetPaint: ((p: PaintOption) => void) | undefined;
+  let specialSetFinish: ((f: HullFinish) => void) | undefined;
 
   if (isSpecial) {
-    const specRig = buildSpecialVehicleHull(carId, bodyGroup, textures, enableHeadlights);
+    const specRig = buildSpecialVehicleHull(
+      carId,
+      bodyGroup,
+      textures,
+      enableHeadlights,
+      paint,
+      'metallic',
+    );
     hullRes = {
       exhaustOffsets: specRig.exhaustOffsets,
       cockpitHiddenMeshes: specRig.cockpitHiddenMeshes,
     };
     specialWheelSpinners = specRig.wheelSpinners;
     specialAnimate = specRig.onAnimate;
+    specialSetPaint = specRig.setPaint;
+    specialSetFinish = specRig.setFinish;
   } else if (carId === 'dirt_devil') {
     hullRes = buildDuneCrusher(bodyGroup, mats);
   } else if (carId === 'marauder') {
@@ -2527,11 +2549,11 @@ export function buildCombatCar(
   bodyGroup.add(cockpitData.cockpitGroup);
 
   // Headlights, Taillights & Real PointLight Beams (racer chassis only — special rigs bring their own lights)
-  const hlY = carId === 'battle_trak' ? 1.12 : carId === 'dirt_devil' ? 1.05 : 0.84;
-  const hlZ = carId === 'battle_trak' ? 2.28 : carId === 'air_blade' ? 1.48 : 2.04;
-  const hlX = carId === 'dirt_devil' ? 0.44 : 0.68;
-  const tlY = carId === 'battle_trak' ? 1.14 : 0.86;
-  const tlZ = carId === 'battle_trak' ? -2.28 : -2.04;
+  const hlY = carId === 'battle_trak' ? 1.12 : carId === 'dirt_devil' ? 1.05 : carId === 'air_blade' ? 1.16 : 0.84;
+  const hlZ = carId === 'battle_trak' ? 2.28 : carId === 'air_blade' ? 2.15 : 2.04;
+  const hlX = carId === 'dirt_devil' ? 0.44 : carId === 'air_blade' ? 1.06 : 0.68;
+  const tlY = carId === 'battle_trak' ? 1.14 : carId === 'air_blade' ? 1.18 : 0.86;
+  const tlZ = carId === 'battle_trak' ? -2.28 : carId === 'air_blade' ? -2.90 : -2.04;
 
   if (!isSpecial) {
     [-hlX, hlX].forEach((x) => {
@@ -2703,6 +2725,8 @@ export function buildCombatCar(
     if (carId === 'battle_trak') {
       flame.rotation.x = -Math.PI / 2;
       flame.position.set(off.x, off.y + 0.46, off.z);
+    } else if (carId === 'air_blade') {
+      flame.scale.setScalar(1.35);
     }
     flame.visible = false;
     bodyGroup.add(flame);
@@ -2785,17 +2809,20 @@ export function buildCombatCar(
   if (isSpecial) {
     // Special units already include their authentic tracks, wheels, or skids inside bodyGroup.
   } else if (carId === 'air_blade') {
-    // Hover-Viper: Twin front grav-turbine skis (NO front wheels) + Twin rear armored crawler tracks
-    [-1.12, 1.12].forEach((wx) => {
+    // Hover-Viper: Twin front grav-turbine skis (NO front wheels) + Twin rear armored crawler tracks (locked to full GLB footprint)
+    hpBarGroup.position.y = Math.max(hpBarGroup.position.y, 3.2);
+    [-1.70, 1.70].forEach((wx) => {
       const sideSign = Math.sign(wx);
       const frontSki = buildHoverSkiPod(sideSign, mats);
-      frontSki.pivot.position.set(wx, 0.34, 1.48);
+      frontSki.pivot.scale.set(1.42, 1.30, 1.42);
+      frontSki.pivot.position.set(wx, 0.34, 2.08);
       root.add(frontSki.pivot);
       frontWheels.push(frontSki.pivot);
       allWheelSpinners.push(frontSki.spinner);
 
       const rearTrack = buildRearTrackPod(sideSign, mats);
-      rearTrack.pivot.position.set(wx * 1.04, 0.32, -1.32);
+      rearTrack.pivot.scale.set(1.42, 1.30, 1.42);
+      rearTrack.pivot.position.set(wx * 1.02, 0.32, -1.88);
       root.add(rearTrack.pivot);
       allWheelSpinners.push(...rearTrack.spinners);
     });
@@ -2900,9 +2927,18 @@ export function buildCombatCar(
   };
   applyProceduralFinish(currentFinish);
 
+  const isPoliceVehicle = carId === 'spec_police_chopper' || carId === 'spec_police_car';
   const updatePaint = (newPaint: PaintOption) => {
+    if (isPoliceVehicle) return;
     primaryMat.color.set(newPaint.primary);
     accentMat.color.set(newPaint.accent);
+    specialSetPaint?.(newPaint);
+  };
+
+  const updateFinish = (finish: HullFinish) => {
+    if (isPoliceVehicle) return;
+    applyProceduralFinish(finish);
+    specialSetFinish?.(finish);
   };
 
   const updateHpBar = (ratio: number) => {
@@ -3002,7 +3038,7 @@ export function buildCombatCar(
     setCameraView,
     updateCockpitTelemetry,
     updatePaint,
-    setFinish: applyProceduralFinish,
+    setFinish: updateFinish,
     getFinish: () => currentFinish,
     updateHpBar,
     setDamageFlash,
@@ -3016,7 +3052,7 @@ export function buildCombatCar(
     attachCustomGlbCarModel(
       rig,
       '/3d/dune_crusher/base_basic_pbr.glb',
-      ['/3d/dune_crusher/texture_emissive.png'],
+      ['/3d/dune_crusher/texture_emissive.png', '/3d/DUNE CRUSHER/texture_emissive.png'],
       {
         targetLength: 4.85,
         yaw: 0,
@@ -3055,20 +3091,27 @@ export function buildCombatCar(
     attachCustomGlbCarModel(
       rig,
       '/3d/hover_viper/base_basic_pbr.glb',
-      ['/3d/hover_viper/texture_emissive.png'],
+      ['/3d/hover_viper/texture_emissive.png', '/3d/HOVER-VIPER/texture_emissive.png'],
       {
-        targetLength: 5.25,
+        targetLength: 6.75,
+        widthScale: 1.25,
+        heightScale: 1.08,
         yaw: 0,
         emissiveIntensity: 1.55,
         recolorBlueTo: paint.primary,
         recolorSource: 'blue',
+        paintMaskMode: 'hover_viper',
+        nitroFlameOffsets: [
+          { x: -0.52, y: 1.29, z: -3.82, scale: 1.35 },
+          { x: 0.52, y: 1.29, z: -3.82, scale: 1.35 },
+        ],
       },
     );
   } else if (carId === 'havoc_titan' && !skipCustomGlb) {
     attachCustomGlbCarModel(
       rig,
-      '/3d/havoc_titan/base_basic_pbr.glb?v=2',
-      ['/3d/havoc_titan/texture_emissive.png?v=2'],
+      '/3d/havoc_titan/base_basic_pbr.glb',
+      ['/3d/havoc_titan/texture_emissive.png', '/3d/HAVOC TITAN/texture_emissive.png'],
       {
         targetLength: 5.85,
         yaw: 0,
@@ -3129,13 +3172,38 @@ function pumpGlbQueue(): void {
   }
 }
 
-function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
-  const existing = glbSceneCache.get(url);
-  if (existing) return existing;
-  const promise = new Promise<THREE.Group | null>((resolve) => {
+const GLB_FALLBACK_MAP: Record<string, string[]> = {
+  '/3d/dune_crusher/base_basic_pbr.glb': ['/3d/dune_crusher/base_basic_pbr.glb', '/3d/DUNE CRUSHER/base_basic_shaded.glb'],
+  '/3d/iron_rhino/base_basic_pbr.glb': ['/3d/iron_rhino/base_basic_pbr.glb', '/3d/IRON RHINO/base_basic_shaded.glb'],
+  '/3d/hover_viper/base_basic_pbr.glb': ['/3d/hover_viper/base_basic_pbr.glb', '/3d/HOVER-VIPER/base_basic_shaded.glb'],
+  '/3d/havoc_titan/base_basic_pbr.glb': ['/3d/havoc_titan/base_basic_pbr.glb', '/3d/HAVOC TITAN/base_basic_shaded.glb'],
+  '/3d/gunship_spec/base_basic_pbr.glb': ['/3d/gunship_spec/base_basic_pbr.glb', '/3d/GUNSHIP SPEC/base_basic_shaded.glb'],
+  '/3d/police_gunship_spec/base_basic_pbr.glb': ['/3d/police_gunship_spec/base_basic_pbr.glb', '/3d/POLICE GUNSHIP SPEC/base_basic_shaded.glb'],
+  '/3d/orbital_dropship_spec/base_basic_pbr.glb': ['/3d/orbital_dropship_spec/base_basic_pbr.glb', '/3d/ORBITAL DROPSHIP SPEC/base_basic_shaded.glb'],
+  '/3d/mars_tiltjet_spec/base_basic_pbr.glb': ['/3d/mars_tiltjet_spec/base_basic_pbr.glb', '/3d/MARS TILT-JET SPEC/base_basic_shaded.glb'],
+  '/3d/police_interceptor_spec/base_basic_pbr.glb': ['/3d/police_interceptor_spec/base_basic_pbr.glb', '/3d/POLICE INTERCEPTOR SPEC/base_basic_shaded.glb'],
+  '/3d/home_13_night/base_basic_pbr.glb': ['/3d/home_13_night/base_basic_pbr.glb', '/3d/Home 13 Night/base_basic_shaded.glb'],
+  '/3d/home_7_night/base_basic_pbr.glb': ['/3d/home_7_night/base_basic_pbr.glb', '/3d/Home 7 Night/base_basic_shaded.glb'],
+  '/3d/home_15_office/base_basic_pbr.glb': ['/3d/home_15_office/base_basic_pbr.glb', '/3d/Home 15 office building/base_basic_shaded.glb'],
+  '/3d/home_white_5_day/base_basic_pbr.glb': ['/3d/home_white_5_day/base_basic_pbr.glb', '/3d/Home white 5 day/base_basic_shaded.glb'],
+  '/3d/Highway_overpass/base_basic_pbr.glb': ['/3d/Highway_overpass/base_basic_pbr.glb', '/3d/Highway_overpass/base_basic_shaded.glb'],
+};
+
+function expandGlbCandidates(url: string): string[] {
+  const clean = url.split('?')[0];
+  const mapped = GLB_FALLBACK_MAP[clean];
+  // Prefer existing verified shaded/PBR paths from public/3d/ directly to prevent 404 stalls
+  if (mapped && mapped.length > 0) {
+    return Array.from(new Set(mapped));
+  }
+  return [url];
+}
+
+function loadSingleGlb(url: string): Promise<THREE.Group | null> {
+  return new Promise((resolve) => {
     const run = () => {
       sharedGltfLoader.load(
-        url,
+        encodeURI(url),
         (gltf) => {
           const maxTexSize = getActiveGraphicsSettings().maxGlbTextureSize;
           if (maxTexSize < 2048) {
@@ -3166,7 +3234,21 @@ function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
     glbLoadQueue.push(run);
     pumpGlbQueue();
   });
-  glbSceneCache.set(url, promise);
+}
+
+function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
+  const cleanKey = expandGlbCandidates(url).join('|');
+  const existing = glbSceneCache.get(cleanKey);
+  if (existing) return existing;
+  const candidates = expandGlbCandidates(url);
+  const promise = (async () => {
+    for (const candidate of candidates) {
+      const scene = await loadSingleGlb(candidate);
+      if (scene) return scene;
+    }
+    return null;
+  })();
+  glbSceneCache.set(cleanKey, promise);
   return promise;
 }
 
@@ -3183,7 +3265,7 @@ function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture | null>
     for (const url of urls) {
       const tex = await new Promise<THREE.Texture | null>((resolve) => {
         sharedTexLoader.load(
-          url,
+          encodeURI(url),
           (loaded) => {
             loaded.flipY = false;
             loaded.colorSpace = THREE.SRGBColorSpace;
@@ -3230,13 +3312,104 @@ function applySelectiveBluePaintShader(
   strengthUniform: { value: number },
   finishUniform: { value: number },
   recolorSource: 'blue' | 'red' = 'blue',
+  paintMaskMode: 'default' | 'hover_viper' = 'default',
 ): void {
-  mat.customProgramCacheKey = () => `mr_paint_recolor_v4_${recolorSource}`;
+  const isHoverViper = paintMaskMode === 'hover_viper';
+  mat.customProgramCacheKey = () => `mr_paint_recolor_v5_${recolorSource}_${paintMaskMode}`;
   const isRed = recolorSource === 'red';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPaintColor = paintUniform;
     shader.uniforms.uRecolorStrength = strengthUniform;
     shader.uniforms.uFinishMode = finishUniform;
+
+    if (isHoverViper) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vMrLocalPos;`,
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vMrLocalPos = position;`,
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
+uniform vec3 uPaintColor;
+uniform float uRecolorStrength;
+uniform float uFinishMode;
+varying vec3 vMrLocalPos;`,
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+float mrPaintMask = 0.0;
+{
+  vec3 mrSq = sqrt(max(diffuseColor.rgb, vec3(0.0)));
+  float mrInvB = 1.0 / max(mrSq.b, 0.001);
+  float mrBlueVsR = (mrSq.b - mrSq.r) * mrInvB;
+  float mrBlueVsG = (mrSq.b - mrSq.g) * mrInvB;
+  float mrMaxC = max(mrSq.r, max(mrSq.g, mrSq.b));
+  float mrMinC = min(mrSq.r, min(mrSq.g, mrSq.b));
+  float mrSat = (mrMaxC - mrMinC) / max(mrMaxC, 0.001);
+
+  float mrMaskBR = smoothstep(0.08, 0.18, mrBlueVsR);
+  float mrMaskBG = smoothstep(-0.08, 0.10, mrBlueVsG);
+  float mrMaskSat = smoothstep(0.10, 0.21, mrSat);
+  float mrMaskVal = smoothstep(0.14, 0.24, mrSq.b);
+  // Protect glowing white-cyan plasma core and rough matte rubber/black steel/skis
+  float mrNotGlow = 1.0 - smoothstep(0.60, 0.78, mrSq.g) * smoothstep(0.68, 0.84, mrSq.b);
+  float mrNotMatteDark = 1.0 - smoothstep(0.64, 0.78, roughnessFactor) * (1.0 - smoothstep(0.32, 0.48, mrSat));
+
+  float mrColorMask = clamp(mrMaskBR * mrMaskBG * mrMaskSat * mrMaskVal * mrNotGlow * mrNotMatteDark, 0.0, 1.0);
+
+  // Hardware exclusion zones in raw HOVER-VIPER object space (zero extra textures or draw calls)
+  float mrAx = abs(vMrLocalPos.x);
+  float mrY = vMrLocalPos.y;
+  float mrZ = vMrLocalPos.z;
+  float mrInCockpit = (1.0 - smoothstep(0.195, 0.23, mrAx)) * smoothstep(0.335, 0.365, mrY) * smoothstep(-0.28, -0.22, mrZ) * (1.0 - smoothstep(0.43, 0.49, mrZ));
+  float mrInCoil = (1.0 - smoothstep(0.19, 0.225, mrAx)) * smoothstep(0.315, 0.35, mrY) * smoothstep(-0.80, -0.74, mrZ) * (1.0 - smoothstep(-0.25, -0.20, mrZ));
+  float mrInTracks = (1.0 - smoothstep(0.18, 0.21, mrY)) * (1.0 - smoothstep(-0.10, -0.02, mrZ));
+  float mrInSkis = (1.0 - smoothstep(0.155, 0.185, mrY)) * smoothstep(0.12, 0.18, mrZ);
+  float mrInSpikes = (1.0 - smoothstep(0.14, 0.18, mrAx)) * smoothstep(0.73, 0.79, mrZ);
+  float mrInRearBox = smoothstep(0.285, 0.325, mrAx) * smoothstep(0.18, 0.22, mrY) * (1.0 - smoothstep(0.365, 0.40, mrY)) * smoothstep(-0.66, -0.58, mrZ) * (1.0 - smoothstep(-0.08, -0.01, mrZ));
+  float mrInNozzle = (1.0 - smoothstep(-0.80, -0.74, mrZ)) * (1.0 - smoothstep(0.22, 0.27, mrAx)) * (1.0 - smoothstep(0.38, 0.43, mrY));
+  float mrExcl = max(max(max(mrInCockpit, mrInCoil), max(mrInTracks, mrInSkis)), max(max(mrInSpikes, mrInRearBox), mrInNozzle));
+
+  mrPaintMask = mrColorMask * (1.0 - mrExcl) * uRecolorStrength;
+  if (mrPaintMask > 0.001) {
+    float mrLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float mrRef = max(diffuseColor.b, mrLum * 1.45);
+    float mrRel = clamp(mrRef / 0.17, 0.18, 1.85);
+    float mrEdge = max(0.0, mrRel - 1.38) * 0.09;
+    float mrMaxPaint = max(uPaintColor.r, max(uPaintColor.g, uPaintColor.b));
+    float mrIsColor = smoothstep(0.004, 0.04, mrMaxPaint);
+    vec3 mrBaseTarget = mix(vec3(0.007), uPaintColor, mrIsColor);
+    float mrEdgeScale = mix(0.26, 1.0, mrIsColor);
+    vec3 mrRecoloredLinear = clamp(mrBaseTarget * mrRel + vec3(mrEdge * mrEdgeScale), vec3(0.0), vec3(1.18));
+    diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrPaintMask);
+
+    float mrTargetRough = uFinishMode < 0.5 ? 0.24 : (uFinishMode < 1.5 ? 0.90 : 0.07);
+    float mrRoughSpread = uFinishMode < 0.5 ? 0.14 : (uFinishMode < 1.5 ? 0.06 : 0.04);
+    float mrRoughVar = (roughnessFactor - 0.55) * mrRoughSpread;
+    roughnessFactor = mix(roughnessFactor, clamp(mrTargetRough + mrRoughVar, 0.04, 0.98), mrPaintMask);
+  }
+}`,
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+if (mrPaintMask > 0.001) {
+  float mrTargetMetal = uFinishMode < 0.5 ? 0.84 : (uFinishMode < 1.5 ? 0.03 : 0.14);
+  metalnessFactor = mix(metalnessFactor, mrTargetMetal, mrPaintMask);
+}`,
+      );
+      return;
+    }
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
@@ -3330,17 +3503,24 @@ export function attachCustomGlbCarModel(
   emissiveUrls: string[] = [],
   options?: {
     targetLength?: number;
+    widthScale?: number;
+    heightScale?: number;
     yaw?: number;
     emissiveIntensity?: number;
     recolorBlueTo?: string | number;
     recolorSource?: 'blue' | 'red';
+    paintMaskMode?: 'default' | 'hover_viper';
+    nitroFlameOffsets?: Array<{ x: number; y: number; z: number; scale?: number }>;
     enableHoverTurbines?: boolean;
   },
 ): void {
   const targetLength = options?.targetLength ?? 5.2;
+  const widthScale = options?.widthScale ?? 1.0;
+  const heightScale = options?.heightScale ?? 1.0;
   const yaw = options?.yaw ?? CUSTOM_BOSS_GLB_YAW;
   const emissiveIntensity = options?.emissiveIntensity ?? 1.5;
   const recolorSource = options?.recolorSource ?? 'blue';
+  const paintMaskMode = options?.paintMaskMode ?? 'default';
 
   const paintUniform =
     options?.recolorBlueTo !== undefined
@@ -3450,7 +3630,7 @@ export function attachCustomGlbCarModel(
               mat.emissiveIntensity = Math.max(mat.emissiveIntensity, Math.min(emissiveIntensity, 1.15));
             }
             if (paintUniform) {
-              applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, finishUniform, recolorSource);
+              applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, finishUniform, recolorSource, paintMaskMode);
             } else {
               if (desiredFinish === 'gloss') {
                 mat.roughness = 0.14;
@@ -3485,15 +3665,27 @@ export function attachCustomGlbCarModel(
 
     const horizMax = Math.max(size.x, size.z, 0.001);
     const scale = targetLength / horizMax;
-    cloned.scale.setScalar(scale);
+    const sx = scale * widthScale;
+    const sy = scale * heightScale;
+    const sz = scale;
+    cloned.scale.set(sx, sy, sz);
     cloned.position.set(
-      -center.x * scale,
-      -box.min.y * scale + 0.02,
-      -center.z * scale,
+      -center.x * sx,
+      -box.min.y * sy + 0.02,
+      -center.z * sz,
     );
     modelRoot.add(cloned);
 
-    const finalHeight = size.y * scale + 0.02;
+    if (options?.nitroFlameOffsets && options.nitroFlameOffsets.length > 0) {
+      rig.nitroFlames.forEach((flame, idx) => {
+        const cfg = options.nitroFlameOffsets![idx];
+        if (!cfg) return;
+        flame.position.set(cfg.x, cfg.y, cfg.z);
+        if (cfg.scale !== undefined) flame.scale.setScalar(cfg.scale);
+      });
+    }
+
+    const finalHeight = size.y * sy + 0.02;
     rig.hpBarGroup.position.y = Math.max(rig.hpBarGroup.position.y, finalHeight + 0.85);
 
     // Hide all procedural chassis meshes (including interior cockpit and any roof turret) while preserving FX & lights
@@ -3568,11 +3760,15 @@ function buildSpecialVehicleHull(
   bodyGroup: THREE.Group,
   textures: ProceduralTextures,
   enableHeadlights: boolean,
+  initialPaint?: PaintOption,
+  initialFinish: HullFinish = 'metallic',
 ): {
   exhaustOffsets: THREE.Vector3[];
   cockpitHiddenMeshes: THREE.Object3D[];
   wheelSpinners: THREE.Object3D[];
   onAnimate: (dt: number, elapsed: number, steerAngle: number) => void;
+  setPaint?: (paint: PaintOption) => void;
+  setFinish?: (finish: HullFinish) => void;
 } {
   const wrapper = new THREE.Group();
   bodyGroup.add(wrapper);
@@ -3580,6 +3776,8 @@ function buildSpecialVehicleHull(
   const exhaustOffsets: THREE.Vector3[] = [];
   const wheelSpinners: THREE.Object3D[] = [];
   let onAnimate: (dt: number, elapsed: number, steerAngle: number) => void = () => {};
+  let setPaint: ((paint: PaintOption) => void) | undefined;
+  let setFinish: ((finish: HullFinish) => void) | undefined;
 
   if (
     carId === 'spec_chopper' ||
@@ -3591,22 +3789,24 @@ function buildSpecialVehicleHull(
       carId === 'spec_police_chopper'
         ? buildAttackChopper(false, true)
         : carId === 'spec_lunar_dropship'
-        ? buildPlanetAirUnit('luna', true, false)
+        ? buildPlanetAirUnit('luna', true, false, initialPaint, initialFinish)
         : carId === 'spec_mars_tiltjet'
-        ? buildPlanetAirUnit('mars', true, false)
-        : buildAttackChopper(true, false);
+        ? buildPlanetAirUnit('mars', true, false, initialPaint, initialFinish)
+        : buildAttackChopper(true, false, false, initialPaint, initialFinish);
 
     if (ch.searchCone) {
       ch.searchCone.visible = true;
       ch.searchCone.scale.set(0.55, 0.55, 5.2);
     }
-    ch.laserBeam.visible = !ch.isPolice;
-    if (ch.laserBeam.visible) {
-      ch.laserBeam.scale.set(0.85, 0.85, 4.6);
-    }
+    // Keep the garage showcase clean — hide the rigid targeting beam cone sticking out of the nose
+    ch.laserBeam.visible = false;
     ch.muzzleFlash.visible = false;
     if (!enableHeadlights && ch.policeLight) {
       ch.policeLight.visible = false;
+    }
+    if (!ch.isPolice && carId !== 'spec_police_chopper') {
+      setPaint = ch.setPaint;
+      setFinish = ch.setFinish;
     }
 
     // Exact 1:1 original in-game model scale (no downscaling)
@@ -3709,7 +3909,7 @@ function buildSpecialVehicleHull(
     };
   }
 
-  return { exhaustOffsets, cockpitHiddenMeshes, wheelSpinners, onAnimate };
+  return { exhaustOffsets, cockpitHiddenMeshes, wheelSpinners, onAnimate, setPaint, setFinish };
 }
 
 export function buildProjectileMesh(kind: FrontWeaponId): THREE.Group {
@@ -3972,195 +4172,8 @@ export function buildOverheadTrussArch(
   textures?: ProceduralTextures,
   isStartFinish = false,
 ): THREE.Group {
-  const g = new THREE.Group();
-  const isFrost = planetId === 'drakonis' || planetId === 'cryo_spire';
-  const isLuna = planetId === 'luna_crater';
-  const isVolcano =
-    planetId === 'new_mojave' ||
-    planetId === 'obsidian_core' ||
-    planetId === 'olympus_domes' ||
-    planetId === 'marineris_rift' ||
-    planetId === 'iron_foundry' ||
-    planetId === 'elevator_ring' ||
-    planetId === 'phobos_plains' ||
-    planetId === 'tharsis_frost' ||
-    planetId === 'olympus_domes_rev' ||
-    planetId === 'marineris_rift_rev' ||
-    planetId === 'emerald_corridor' ||
-    planetId === 'caldera_foundry' ||
-    planetId === 'iron_foundry_rev' ||
-    planetId === 'phobos_plains_rev' ||
-    planetId === 'tharsis_frost_rev' ||
-    planetId === 'ares_olympus_boss';
-  const isKronos = planetId.startsWith('kronos_');
-  const steelMat = new THREE.MeshStandardMaterial({
-    color: isKronos ? 0x1e1833 : isLuna ? 0x475569 : isFrost ? 0x3b4d68 : isVolcano ? 0x241d29 : 0x333c4a,
-    map: textures?.metalPanel ?? null,
-    bumpMap: textures?.metalBump ?? null,
-    bumpScale: 0.04,
-    roughness: isKronos ? 0.3 : 0.45,
-    metalness: isKronos ? 0.88 : 0.78,
-  });
-  const darkSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x111827,
-    roughness: 0.55,
-    metalness: 0.8,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: accentHex,
-    map: textures?.hazardStripe ?? null,
-    roughness: 0.35,
-    metalness: 0.55,
-  });
-  const lampMat = new THREE.MeshBasicMaterial({ color: accentHex });
-
-  const half = width * 0.5 + 1.6;
-  [-half, half].forEach((x) => {
-    // Stepped concrete-steel footing with bumper collar
-    const baseFoot = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.75, 2.5), darkSteelMat);
-    baseFoot.position.set(x, 0.37, 0);
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.35, 1.95), trimMat);
-    plinth.position.set(x, 1.1, 0);
-
-    // Quad-chord lattice vertical pylon instead of a solid rectangle
-    const colOffsets = [
-      [-0.45, -0.45],
-      [0.45, -0.45],
-      [-0.45, 0.45],
-      [0.45, 0.45],
-    ];
-    colOffsets.forEach(([ox, oz]) => {
-      const chord = new THREE.Mesh(new THREE.BoxGeometry(0.24, 8.6, 0.24), steelMat);
-      chord.position.set(x + ox, 5.6, oz);
-      chord.castShadow = true;
-      g.add(chord);
-    });
-    // Cross-bracing rings up the pylon
-    [2.6, 4.6, 6.6, 8.6].forEach((by) => {
-      const brace = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.28, 1.22), darkSteelMat);
-      brace.position.set(x, by, 0);
-      g.add(brace);
-      addTubeSegment(g, x - 0.45, by - 0.8, 0.45, x + 0.45, by + 0.8, 0.45, 0.06, steelMat, 6);
-      addTubeSegment(g, x + 0.45, by - 0.8, -0.45, x - 0.45, by + 0.8, -0.45, 0.06, steelMat, 6);
-    });
-    const band = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.55, 1.4), lampMat);
-    band.position.set(x, 7.8, 0);
-    g.add(baseFoot, plinth, band);
-  });
-
-  // Main upper multi-chord truss gantry + catwalk deck + safety handrails
-  const lowerBeam = new THREE.Mesh(new THREE.BoxGeometry(width + 5.2, 0.52, 1.75), darkSteelMat);
-  lowerBeam.position.set(0, 8.85, 0);
-  lowerBeam.castShadow = true;
-  const upperBeam = new THREE.Mesh(new THREE.BoxGeometry(width + 5.6, 0.48, 1.55), steelMat);
-  upperBeam.position.set(0, 10.25, 0);
-  upperBeam.castShadow = true;
-  const catwalkRail = new THREE.Mesh(new THREE.BoxGeometry(width + 4.8, 0.14, 1.8), trimMat);
-  catwalkRail.position.set(0, 10.95, 0);
-  g.add(lowerBeam, upperBeam, catwalkRail);
-
-  // Diagonal truss webbing along the span
-  const trussSegments = 10;
-  const spanW = width + 3.2;
-  for (let i = 0; i < trussSegments; i++) {
-    const x0 = -spanW * 0.5 + (i / trussSegments) * spanW;
-    const x1 = -spanW * 0.5 + ((i + 1) / trussSegments) * spanW;
-    const xm = (x0 + x1) * 0.5;
-    [-0.68, 0.68].forEach((zOff) => {
-      addTubeSegment(g, x0, 8.9, zOff, xm, 10.2, zOff, 0.08, steelMat, 6);
-      addTubeSegment(g, xm, 10.2, zOff, x1, 8.9, zOff, 0.08, steelMat, 6);
-    });
-  }
-
-  // Glowing Holographic / LED Scoreboard Banner
-  const bannerMat = textures?.scoreboardBanner
-    ? new THREE.MeshBasicMaterial({ map: textures.scoreboardBanner })
-    : lampMat;
-  const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(11.4, 2.55, 1.95), darkSteelMat);
-  boardFrame.position.set(0, 10.05, 0);
-  g.add(boardFrame);
-  [-1.0, 1.0].forEach((zSide) => {
-    const screen = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 2.15), bannerMat);
-    screen.position.set(0, 10.05, zSide);
-    if (zSide < 0) screen.rotation.y = Math.PI;
-    g.add(screen);
-  });
-
-  // Start/Finish Countdown Signal Lights + Track Floodlights
-  if (isStartFinish) {
-    const sigBox = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.85, 2.15), darkSteelMat);
-    sigBox.position.set(0, 8.2, 0);
-    g.add(sigBox);
-    const sigColors = [0xef4444, 0xef4444, 0xf59e0b, 0x22c55e, 0x22c55e];
-    [-2.2, -1.1, 0, 1.1, 2.2].forEach((lx, idx) => {
-      [-1.1, 1.1].forEach((lz) => {
-        const bulb = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.24, 0.24, 0.14, 10),
-          new THREE.MeshBasicMaterial({ color: sigColors[idx] }),
-        );
-        bulb.rotation.x = Math.PI / 2;
-        bulb.position.set(lx, 8.2, lz);
-        g.add(bulb);
-      });
-    });
-  }
-
-  if (planetId === 'chem_vi' || planetId === 'rust_gorge') {
-    // Twin industrial refinery overhead pipelines with flange collars
-    [-0.52, 0.52].forEach((zOff) => {
-      const pipe = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.4, 0.4, width + 6.0, 10),
-        new THREE.MeshStandardMaterial({ color: 0x9a3412, metalness: 0.65, roughness: 0.4 }),
-      );
-      pipe.rotation.z = Math.PI / 2;
-      pipe.position.set(0, 11.45, zOff);
-      g.add(pipe);
-      [-width * 0.35, width * 0.35].forEach((fx) => {
-        const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.32, 10), darkSteelMat);
-        flange.rotation.z = Math.PI / 2;
-        flange.position.set(fx, 11.45, zOff);
-        g.add(flange);
-      });
-    });
-  } else if (planetId === 'drakonis' || planetId === 'cryo_spire') {
-    [-half, half].forEach((x) => {
-      const spire = new THREE.Mesh(
-        new THREE.ConeGeometry(0.95, 3.8, 5),
-        new THREE.MeshStandardMaterial({
-          color: 0x7dd3fc,
-          emissive: 0x0284c7,
-          emissiveIntensity: 0.7,
-          roughness: 0.18,
-          metalness: 0.2,
-        }),
-      );
-      spire.position.set(x, 11.6, 0);
-      g.add(spire);
-    });
-  } else {
-    [-width * 0.28, width * 0.28].forEach((x) => {
-      const reactor = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.65, 0.85, 2.2, 8),
-        new THREE.MeshStandardMaterial({
-          color: 0x18181b,
-          emissive: planetId === 'obsidian_core' ? 0xdb2777 : 0xea580c,
-          emissiveIntensity: 1.25,
-          roughness: 0.3,
-        }),
-      );
-      reactor.position.set(x, 11.5, 0);
-      g.add(reactor);
-    });
-  }
-
-  [-width * 0.32, width * 0.32].forEach((x) => {
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.45, 1.55), darkSteelMat);
-    housing.position.set(x, 8.48, 0);
-    const light = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.22, 1.35), lampMat);
-    light.position.set(x, 8.28, 0);
-    g.add(housing, light);
-  });
-  return g;
+  const aniso = textures?.metalPanel?.anisotropy || 8;
+  return buildOverheadGantryAAA(width, accentHex, planetId, isStartFinish, aniso);
 }
 
 export function buildFloodlightTower(accentHex: number, textures?: ProceduralTextures): THREE.Group {
@@ -4666,11 +4679,21 @@ export function attachGlbToRig(
     disableReceiveShadow?: boolean;
     hideObjects?: THREE.Object3D[];
     shareMaterials?: boolean;
+    paintConfig?: {
+      paintUniform: { value: THREE.Color };
+      strengthUniform: { value: number };
+      finishUniform: { value: number };
+      getFinish: () => HullFinish;
+      physicalMats: THREE.MeshPhysicalMaterial[];
+      recolorSource?: 'blue' | 'red';
+    };
     onPlaced?: (bounds: { minY: number; maxY: number; minZ: number; maxZ: number }) => void;
   },
 ): void {
   const emissiveIntensity = options.emissiveIntensity ?? 1.35;
   const matCacheKey = `${glbUrl}|${emissiveUrls.join(',')}|${emissiveIntensity}|${options.alphaCutout ?? ''}`;
+  const isPoliceAsset = glbUrl.toLowerCase().includes('police');
+  const paintCfg = isPoliceAsset ? undefined : options.paintConfig;
 
   void Promise.all([
     loadGlbSceneOnce(glbUrl),
@@ -4681,7 +4704,8 @@ export function attachGlbToRig(
     const cloned = sourceScene.clone(true);
     cloned.rotation.y = options.yaw ?? 0;
 
-    const cachedMats = options.shareMaterials ? sharedBuildingMatCache.get(matCacheKey) : undefined;
+    const cachedMats =
+      options.shareMaterials && !paintCfg ? sharedBuildingMatCache.get(matCacheKey) : undefined;
     const builtMats: (THREE.Material | THREE.Material[])[] = [];
     let meshIdx = 0;
 
@@ -4694,7 +4718,7 @@ export function attachGlbToRig(
         mesh.castShadow = !options.shareMaterials && shadowsOn;
         mesh.receiveShadow = !options.disableReceiveShadow && shadowsOn;
 
-        if (options.shareMaterials) {
+        if (options.shareMaterials && !paintCfg) {
           mesh.userData.sharedMaterial = true;
         }
 
@@ -4705,6 +4729,51 @@ export function attachGlbToRig(
 
         const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const clonedMats = srcMats.map((m) => {
+          if (paintCfg && m instanceof THREE.MeshStandardMaterial) {
+            const pMat =
+              m instanceof THREE.MeshPhysicalMaterial
+                ? m.clone()
+                : new THREE.MeshPhysicalMaterial({
+                    name: m.name,
+                    color: m.color.clone(),
+                    map: m.map,
+                    normalMap: m.normalMap,
+                    normalScale: m.normalScale.clone(),
+                    roughnessMap: m.roughnessMap,
+                    metalnessMap: m.metalnessMap,
+                    aoMap: m.aoMap,
+                    aoMapIntensity: m.aoMapIntensity,
+                    emissive: m.emissive.clone(),
+                    emissiveMap: m.emissiveMap,
+                    emissiveIntensity: m.emissiveIntensity,
+                    roughness: m.roughness,
+                    metalness: m.metalness,
+                    transparent: m.transparent,
+                    opacity: m.opacity,
+                    alphaTest: m.alphaTest,
+                    side: m.side,
+                  });
+            const clampedEmissive = Math.min(emissiveIntensity, 1.15);
+            if (emissiveTex && !pMat.emissiveMap) {
+              pMat.emissiveMap = emissiveTex;
+              pMat.emissive.setHex(0xffffff);
+              pMat.emissiveIntensity = clampedEmissive;
+            } else if (pMat.emissiveMap && emissiveIntensity > 0) {
+              pMat.emissiveIntensity = Math.max(pMat.emissiveIntensity, clampedEmissive);
+            }
+            applyFinishToPhysicalMat(pMat, paintCfg.getFinish());
+            applySelectiveBluePaintShader(
+              pMat,
+              paintCfg.paintUniform,
+              paintCfg.strengthUniform,
+              paintCfg.finishUniform,
+              paintCfg.recolorSource ?? 'blue',
+            );
+            pMat.needsUpdate = true;
+            paintCfg.physicalMats.push(pMat);
+            return pMat;
+          }
+
           const mat = m.clone();
           if (mat instanceof THREE.MeshStandardMaterial) {
             const clampedEmissive = !options.shareMaterials ? Math.min(emissiveIntensity, 1.05) : emissiveIntensity;
@@ -4792,19 +4861,33 @@ export function buildAttackChopper(
   friendly: boolean,
   isPolice = false,
   skipCustomGlb = false,
+  ownerPaint?: PaintOption,
+  ownerFinish: HullFinish = 'metallic',
 ): ChopperRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const hullColor = isPolice ? 0x0f172a : friendly ? 0x1e293b : 0x18181b;
-  const accentColor = isPolice ? 0xf8fafc : friendly ? 0xfacc15 : 0xef4444;
+  const hullColor = isPolice
+    ? 0x0f172a
+    : ownerPaint
+      ? new THREE.Color(ownerPaint.primary).getHex()
+      : friendly
+        ? 0x1e293b
+        : 0x18181b;
+  const accentColor = isPolice
+    ? 0xf8fafc
+    : ownerPaint
+      ? new THREE.Color(ownerPaint.accent).getHex()
+      : friendly
+        ? 0xfacc15
+        : 0xef4444;
   const laserColor = isPolice ? 0x3b82f6 : friendly ? 0x38bdf8 : 0xff2222;
 
   const hullMat = new THREE.MeshStandardMaterial({
     color: hullColor,
-    roughness: isPolice ? 0.25 : 0.42,
-    metalness: 0.72,
+    roughness: isPolice ? 0.25 : ownerFinish === 'gloss' ? 0.16 : ownerFinish === 'matte' ? 0.88 : 0.34,
+    metalness: isPolice ? 0.65 : ownerFinish === 'gloss' ? 0.3 : ownerFinish === 'matte' ? 0.12 : 0.72,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentColor,
@@ -5091,12 +5174,42 @@ export function buildAttackChopper(
     );
   }
 
+  // Live GPU paint + finish controller (used for Player 1, Player 2, NPCs & Garage showcase)
+  let currentChopperFinish: HullFinish = ownerFinish;
+  const paintUniform = {
+    value: new THREE.Color(ownerPaint?.primary ?? (friendly ? '#2563eb' : '#b91c1c')),
+  };
+  const strengthUniform = { value: !isPolice && ownerPaint ? 1.0 : 0.0 };
+  const finishUniform = { value: finishToModeNumber(currentChopperFinish) };
+  const glbPhysicalMats: THREE.MeshPhysicalMaterial[] = [];
+
+  const setPaint = (paint: PaintOption) => {
+    if (isPolice) return;
+    paintUniform.value.set(paint.primary);
+    strengthUniform.value = 1.0;
+    hullMat.color.set(paint.primary);
+    accentMat.color.set(paint.accent);
+    accentMat.emissive.set(paint.accent);
+  };
+
+  const setFinish = (finish: HullFinish) => {
+    if (isPolice) return;
+    currentChopperFinish = finish;
+    finishUniform.value = finishToModeNumber(finish);
+    hullMat.roughness = finish === 'gloss' ? 0.16 : finish === 'matte' ? 0.88 : 0.34;
+    hullMat.metalness = finish === 'gloss' ? 0.3 : finish === 'matte' ? 0.12 : 0.72;
+    for (const mat of glbPhysicalMats) {
+      applyFinishToPhysicalMat(mat, finish);
+      mat.needsUpdate = true;
+    }
+  };
+
   if (!skipCustomGlb) {
     attachGlbToRig(
       root,
       bodyGroup,
       isPolice ? '/3d/police_gunship_spec/base_basic_pbr.glb' : '/3d/gunship_spec/base_basic_pbr.glb',
-      isPolice ? [] : ['/3d/gunship_spec/texture_emissive.png'],
+      isPolice ? [] : ['/3d/gunship_spec/texture_emissive.png', '/3d/GUNSHIP SPEC/texture_emissive.png'],
       {
         targetLength: 10.0,
         centerY: true,
@@ -5105,6 +5218,16 @@ export function buildAttackChopper(
         yaw: 0,
         emissiveIntensity: 1.4,
         hideObjects: hideOnGlb,
+        paintConfig: isPolice
+          ? undefined
+          : {
+              paintUniform,
+              strengthUniform,
+              finishUniform,
+              getFinish: () => currentChopperFinish,
+              physicalMats: glbPhysicalMats,
+              recolorSource: 'blue',
+            },
         onPlaced: ({ minZ }) => {
           // Exact measured static GLB rotor plane so spinning rotor fuses cleanly with static blades
           mainRotor.position.set(0, isPolice ? 1.691 : 1.804, isPolice ? 0.18 : -0.225);
@@ -5130,16 +5253,35 @@ export function buildAttackChopper(
     policeLight,
     searchCone,
     strobeRig,
+    setPaint: isPolice ? undefined : setPaint,
+    setFinish: isPolice ? undefined : setFinish,
   };
 }
 
-function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
+function buildLunarDropship(
+  friendly: boolean,
+  isPolice = false,
+  ownerPaint?: PaintOption,
+  ownerFinish: HullFinish = 'metallic',
+): ChopperRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  const hullColor = isPolice ? 0x0f172a : friendly ? 0xe2e8f0 : 0x94a3b8;
-  const trimColor = isPolice ? 0xf8fafc : friendly ? 0x38bdf8 : 0xef4444;
+  const hullColor = isPolice
+    ? 0x0f172a
+    : ownerPaint
+      ? new THREE.Color(ownerPaint.primary).getHex()
+      : friendly
+        ? 0xe2e8f0
+        : 0x94a3b8;
+  const trimColor = isPolice
+    ? 0xf8fafc
+    : ownerPaint
+      ? new THREE.Color(ownerPaint.accent).getHex()
+      : friendly
+        ? 0x38bdf8
+        : 0xef4444;
   const ionColor = isPolice ? 0x3b82f6 : friendly ? 0x22d3ee : 0xf97316;
   const laserColor = isPolice ? 0x3b82f6 : friendly ? 0x38bdf8 : 0xff2222;
 
@@ -5307,6 +5449,35 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
     bodyGroup.add(barRack, redPod, bluePod, searchCone, policeLight);
   }
 
+  let currentFinish: HullFinish = ownerFinish;
+  const paintUniform = {
+    value: new THREE.Color(ownerPaint?.primary ?? (friendly ? '#e2e8f0' : '#94a3b8')),
+  };
+  const strengthUniform = { value: !isPolice && ownerPaint ? 1.0 : 0.0 };
+  const finishUniform = { value: finishToModeNumber(currentFinish) };
+  const glbPhysicalMats: THREE.MeshPhysicalMaterial[] = [];
+
+  const setPaint = (paint: PaintOption) => {
+    if (isPolice) return;
+    paintUniform.value.set(paint.primary);
+    strengthUniform.value = 1.0;
+    hullMat.color.set(paint.primary);
+    trimMat.color.set(paint.accent);
+    trimMat.emissive.set(paint.accent);
+  };
+
+  const setFinish = (finish: HullFinish) => {
+    if (isPolice) return;
+    currentFinish = finish;
+    finishUniform.value = finishToModeNumber(finish);
+    hullMat.roughness = finish === 'gloss' ? 0.16 : finish === 'matte' ? 0.88 : 0.28;
+    hullMat.metalness = finish === 'gloss' ? 0.3 : finish === 'matte' ? 0.12 : 0.72;
+    for (const mat of glbPhysicalMats) {
+      applyFinishToPhysicalMat(mat, finish);
+      mat.needsUpdate = true;
+    }
+  };
+
   attachGlbToRig(root, bodyGroup, '/3d/orbital_dropship_spec/base_basic_pbr.glb', [], {
     targetLength: 7.8,
     centerY: true,
@@ -5315,6 +5486,16 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
     yaw: 0,
     emissiveIntensity: 1.4,
     hideObjects: hideOnGlb,
+    paintConfig: isPolice
+      ? undefined
+      : {
+          paintUniform,
+          strengthUniform,
+          finishUniform,
+          getFinish: () => currentFinish,
+          physicalMats: glbPhysicalMats,
+          recolorSource: 'blue',
+        },
   });
 
   return {
@@ -5331,20 +5512,27 @@ function buildLunarDropship(friendly: boolean, isPolice = false): ChopperRig {
     policeLight,
     searchCone,
     strobeRig,
+    setPaint: isPolice ? undefined : setPaint,
+    setFinish: isPolice ? undefined : setFinish,
   };
 }
 
-function buildMarsTiltJet(friendly: boolean, isPolice = false): ChopperRig {
-  const rig = buildAttackChopper(friendly, isPolice, true);
+function buildMarsTiltJet(
+  friendly: boolean,
+  isPolice = false,
+  ownerPaint?: PaintOption,
+  ownerFinish: HullFinish = 'metallic',
+): ChopperRig {
+  const rig = buildAttackChopper(friendly, isPolice, true, ownerPaint, ownerFinish);
   rig.isHelicopter = false;
   const hideOnGlb: THREE.Object3D[] = [
     ...((rig.root.userData.hideOnSpaceGlb as THREE.Object3D[] | undefined) ?? []),
   ];
   // Tint body hull and add twin heavy armored tilt-nacelle pods on wingtips
   const nacelleMat = new THREE.MeshStandardMaterial({
-    color: isPolice ? 0x1e293b : 0x7f1d1d,
-    roughness: 0.42,
-    metalness: 0.65,
+    color: isPolice ? 0x1e293b : ownerPaint ? new THREE.Color(ownerPaint.primary).getHex() : 0x7f1d1d,
+    roughness: isPolice ? 0.42 : ownerFinish === 'gloss' ? 0.16 : ownerFinish === 'matte' ? 0.88 : 0.42,
+    metalness: isPolice ? 0.65 : ownerFinish === 'gloss' ? 0.3 : ownerFinish === 'matte' ? 0.12 : 0.65,
   });
   const glowMat = new THREE.MeshBasicMaterial({ color: isPolice ? 0x3b82f6 : 0xf97316 });
   [-2.35, 2.35].forEach((nx) => {
@@ -5358,12 +5546,38 @@ function buildMarsTiltJet(friendly: boolean, isPolice = false): ChopperRig {
     hideOnGlb.push(shroud, intake);
   });
 
+  let currentFinish: HullFinish = ownerFinish;
+  const paintUniform = {
+    value: new THREE.Color(ownerPaint?.primary ?? (friendly ? '#2563eb' : '#b91c1c')),
+  };
+  const strengthUniform = { value: !isPolice && ownerPaint ? 1.0 : 0.0 };
+  const finishUniform = { value: finishToModeNumber(currentFinish) };
+  const glbPhysicalMats: THREE.MeshPhysicalMaterial[] = [];
+
+  if (!isPolice) {
+    rig.setPaint = (paint: PaintOption) => {
+      paintUniform.value.set(paint.primary);
+      strengthUniform.value = 1.0;
+      nacelleMat.color.set(paint.primary);
+    };
+    rig.setFinish = (finish: HullFinish) => {
+      currentFinish = finish;
+      finishUniform.value = finishToModeNumber(finish);
+      nacelleMat.roughness = finish === 'gloss' ? 0.16 : finish === 'matte' ? 0.88 : 0.42;
+      nacelleMat.metalness = finish === 'gloss' ? 0.3 : finish === 'matte' ? 0.12 : 0.65;
+      for (const mat of glbPhysicalMats) {
+        applyFinishToPhysicalMat(mat, finish);
+        mat.needsUpdate = true;
+      }
+    };
+  }
+
   // Space/Mars tilt-jet uses no helicopter top/tail rotors
   attachGlbToRig(
     rig.root,
     rig.bodyGroup,
     '/3d/mars_tiltjet_spec/base_basic_pbr.glb',
-    ['/3d/mars_tiltjet_spec/texture_emissive.png'],
+    ['/3d/mars_tiltjet_spec/texture_emissive.png', '/3d/MARS TILT-JET SPEC/texture_emissive.png'],
     {
       targetLength: 8.6,
       centerY: true,
@@ -5372,6 +5586,16 @@ function buildMarsTiltJet(friendly: boolean, isPolice = false): ChopperRig {
       yaw: 0,
       emissiveIntensity: 1.45,
       hideObjects: hideOnGlb,
+      paintConfig: isPolice
+        ? undefined
+        : {
+            paintUniform,
+            strengthUniform,
+            finishUniform,
+            getFinish: () => currentFinish,
+            physicalMats: glbPhysicalMats,
+            recolorSource: 'blue',
+          },
     },
   );
   return rig;
@@ -5381,14 +5605,16 @@ export function buildPlanetAirUnit(
   biome: PlanetBiomeTheme,
   friendly: boolean,
   isPolice = false,
+  ownerPaint?: PaintOption,
+  ownerFinish: HullFinish = 'metallic',
 ): ChopperRig {
   if (biome === 'luna') {
-    return buildLunarDropship(friendly, isPolice);
+    return buildLunarDropship(friendly, isPolice, ownerPaint, ownerFinish);
   }
   if (biome === 'mars') {
-    return buildMarsTiltJet(friendly, isPolice);
+    return buildMarsTiltJet(friendly, isPolice, ownerPaint, ownerFinish);
   }
-  return buildAttackChopper(friendly, isPolice);
+  return buildAttackChopper(friendly, isPolice, false, ownerPaint, ownerFinish);
 }
 
 export function buildHeavySiegeMissileMesh(isClusterCarrier = false): THREE.Group {
@@ -5761,7 +5987,7 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
     root,
     root,
     '/3d/police_interceptor_spec/base_basic_pbr.glb',
-    ['/3d/police_interceptor_spec/texture_emissive.png'],
+    ['/3d/police_interceptor_spec/texture_emissive.png', '/3d/POLICE INTERCEPTOR SPEC/texture_emissive.png'],
     {
       targetLength: 5.35,
       offsetY: 0.02,
@@ -6976,7 +7202,7 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
     root,
     bodyGroup,
     '/3d/police_interceptor_spec/base_basic_pbr.glb',
-    ['/3d/police_interceptor_spec/texture_emissive.png'],
+    ['/3d/police_interceptor_spec/texture_emissive.png', '/3d/POLICE INTERCEPTOR SPEC/texture_emissive.png'],
     {
       targetLength: 5.35,
       offsetY: 0.02,
@@ -7157,14 +7383,14 @@ export function buildSkyscraperRig(
       if (heightTier >= 2) {
         // 13-floor night skyscraper on tall Terra night skyscraper slots
         glbUrl = '/3d/home_13_night/base_basic_pbr.glb';
-        emissiveUrls = ['/3d/home_13_night/texture_emissive.png'];
+        emissiveUrls = ['/3d/home_13_night/texture_emissive.png', '/3d/Home 13 Night/texture_emissive.png'];
         targetHeight = totalH + upperH;
         maxHorizWidth = 22;
         roofNorm = 0.93;
       } else if (heightTier === 1) {
         // 7-floor night building on medium-height Terra night slots
         glbUrl = '/3d/home_7_night/base_basic_pbr.glb';
-        emissiveUrls = ['/3d/home_7_night/texture_emissive.png'];
+        emissiveUrls = ['/3d/home_7_night/texture_emissive.png', '/3d/Home 7 Night/texture_emissive.png'];
         targetHeight = Math.min(totalH + upperH, 48);
         maxHorizWidth = 20;
         roofNorm = 0.855;
@@ -7185,7 +7411,7 @@ export function buildSkyscraperRig(
       } else {
         // 5-floor white day building on shorter Terra day slots
         glbUrl = '/3d/home_white_5_day/base_basic_pbr.glb';
-        emissiveUrls = ['/3d/home_white_5_day/texture_emissive.png'];
+        emissiveUrls = ['/3d/home_white_5_day/texture_emissive.png', '/3d/Home white 5 day/texture_emissive.png'];
         targetHeight = Math.min(totalH, 34);
         maxHorizWidth = 22;
         roofNorm = 0.815;
