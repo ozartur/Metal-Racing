@@ -42,6 +42,34 @@ export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
     src: '/assets/aistudio/___________________bcda9d90.mp3',
   },
   {
+    name: 'Тисни на газ',
+    src: '/assets/aistudio/_____________a069a599.mp3',
+  },
+  {
+    name: 'Вогонь на фініші',
+    src: '/assets/aistudio/_________________bc425293.mp3',
+  },
+  {
+    name: 'Поза зоною кривди',
+    src: '/assets/aistudio/__________________58dba883.mp3',
+  },
+  {
+    name: 'Траєкторія металу',
+    src: '/assets/aistudio/__________________6343cc51.mp3',
+  },
+  {
+    name: 'Розриваємо горизонт',
+    src: '/assets/aistudio/____________________5efba115.mp3',
+  },
+  {
+    name: 'Автострадний ад',
+    src: '/assets/aistudio/________________43f4bd34.mp3',
+  },
+  {
+    name: 'Рев залізних доріг',
+    src: '/assets/aistudio/___________________ee6cabf9.mp3',
+  },
+  {
     name: 'Extreme Rock Inspiration',
     src: '/assets/aistudio/moodmode-extreme-rock-inspiration-165380_a16d5bcb.mp3',
   },
@@ -516,9 +544,16 @@ class RockAudioEngine {
   private musicActive = false;
   private pendingPlay = false;
   private gestureBound = false;
+  private lifecycleBound = false;
   private currentTrack = MENU_TRACK_IDX;
   private racePlaylistCursor = 0; // Start with newly added Ukrainian tracks, then rotate through all race tracks
   private victoryPlaylistCursor = 0;
+  private musicRetryTimer: number | null = null;
+  private musicStallCount = 0;
+  private musicNeedsCanPlayRetry = false;
+  private activeSfxVoices = 0;
+  private readonly maxSfxVoices = 24;
+  private lastResumeAttemptAt = 0;
 
   // Sample-based Realistic SFX & Engine Buffers
   private missileFireBuffer: AudioBuffer | null = null;
@@ -575,9 +610,133 @@ class RockAudioEngine {
   private lastDriftEntryAt = 0;
   private lastLandAt = 0;
 
+  private safeFinite(value: number, fallback: number): number {
+    return Number.isFinite(value) ? value : fallback;
+  }
+
+  private ensureContextRunning(force = false): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const state = ctx.state as string;
+    if (state === 'running' || state === 'closed') return;
+    if (state === 'suspended' || state === 'interrupted') {
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (!force && nowMs - this.lastResumeAttemptAt < 1000) return;
+      this.lastResumeAttemptAt = nowMs;
+      try {
+        void ctx.resume().catch(() => {
+          // ignore autoplay/browser rejection
+        });
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private clearMusicRetryTimer(): void {
+    if (this.musicRetryTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.musicRetryTimer);
+      this.musicRetryTimer = null;
+    }
+  }
+
+  private scheduleMusicRetry(delayMs = 450): void {
+    if (!this.musicActive || this.musicMuted || this.usingFallback || typeof window === 'undefined') return;
+    if (this.musicRetryTimer !== null) return;
+    const token = this.musicPlayToken;
+    this.musicRetryTimer = window.setTimeout(() => {
+      this.musicRetryTimer = null;
+      if (token !== this.musicPlayToken || !this.musicActive || this.musicMuted || this.usingFallback) return;
+      if (this.musicEl && this.musicEl.paused) {
+        this.tryPlayActiveAudio();
+      }
+    }, delayMs);
+  }
+
+  private attachAutoDisconnect(
+    src: AudioScheduledSourceNode,
+    nodes: (AudioNode | null | undefined)[],
+    countVoice = false,
+    extraOnEnded?: () => void,
+    maxHoldMs = 12000,
+  ): void {
+    let cleaned = false;
+    let timerId: number | null = null;
+    if (countVoice) {
+      this.activeSfxVoices += 1;
+    }
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (timerId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      if (countVoice) {
+        this.activeSfxVoices = Math.max(0, this.activeSfxVoices - 1);
+      }
+      try {
+        src.onended = null;
+      } catch {
+        // ignore
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+      for (const n of nodes) {
+        if (!n) continue;
+        try {
+          n.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      extraOnEnded?.();
+    };
+    src.onended = cleanup;
+    if (countVoice && typeof window !== 'undefined') {
+      // Safety net in case onended is skipped when context suspends mid-voice
+      timerId = window.setTimeout(cleanup, maxHoldMs);
+    }
+  }
+
+  private handleLifecycleRecovery = (): void => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    this.ensureContextRunning(true);
+    if (this.musicActive && !this.musicMuted) {
+      if (this.usingFallback) {
+        this.syncMusicGain();
+      } else if (this.musicEl && this.musicEl.paused) {
+        this.tryPlayActiveAudio();
+      }
+    }
+  };
+
+  private bindLifecycleRecovery(): void {
+    if (this.lifecycleBound || typeof window === 'undefined') return;
+    this.lifecycleBound = true;
+    window.addEventListener('focus', this.handleLifecycleRecovery, { passive: true });
+    window.addEventListener('pageshow', this.handleLifecycleRecovery, { passive: true });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleLifecycleRecovery, { passive: true });
+    }
+  }
+
+  private unbindLifecycleRecovery(): void {
+    if (!this.lifecycleBound || typeof window === 'undefined') return;
+    this.lifecycleBound = false;
+    window.removeEventListener('focus', this.handleLifecycleRecovery);
+    window.removeEventListener('pageshow', this.handleLifecycleRecovery);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleLifecycleRecovery);
+    }
+  }
+
   private handleFirstGesture = (): void => {
     this.unlock();
-    if (this.musicActive && this.pendingPlay && !this.musicMuted) {
+    if (this.musicActive && !this.musicMuted && (this.pendingPlay || (this.musicEl?.paused && !this.usingFallback))) {
       this.tryPlayActiveAudio();
     }
   };
@@ -657,6 +816,33 @@ class RockAudioEngine {
           }
         }
       });
+      audio.addEventListener('playing', () => {
+        this.musicStallCount = 0;
+        this.musicNeedsCanPlayRetry = false;
+        this.clearMusicRetryTimer();
+        this.pendingPlay = false;
+      });
+      audio.addEventListener('canplay', () => {
+        if (this.musicNeedsCanPlayRetry && this.musicActive && !this.musicMuted && !this.usingFallback && audio.paused) {
+          this.musicNeedsCanPlayRetry = false;
+          this.tryPlayActiveAudio();
+        }
+      });
+      audio.addEventListener('stalled', () => {
+        if (!this.musicActive || this.musicMuted || this.usingFallback) return;
+        this.musicStallCount += 1;
+        if (this.musicStallCount >= 3 && this.currentMusicSrc) {
+          this.musicStallCount = 0;
+          const offset = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+          void this.playViaWebAudioFallback(this.currentMusicSrc, this.currentMusicLoop, offset, this.musicPlayToken);
+        } else {
+          this.scheduleMusicRetry(650);
+        }
+      });
+      audio.addEventListener('waiting', () => {
+        if (!this.musicActive || this.musicMuted || this.usingFallback) return;
+        this.scheduleMusicRetry(1200);
+      });
       audio.addEventListener('ended', () => {
         if (this.usingFallback || !this.musicActive) return;
         if (this.currentTrack >= 0) {
@@ -688,7 +874,7 @@ class RockAudioEngine {
     if (this.fallbackFailedForSrc.has(src)) return;
     this.unlock();
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || (ctx.state as string) === 'closed') return;
 
     if (!this.musicFallbackGain) {
       const g = ctx.createGain();
@@ -697,27 +883,23 @@ class RockAudioEngine {
       this.musicFallbackGain = g;
     }
 
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        // ignore
-      }
-    }
+    this.ensureContextRunning(true);
 
     let buffer = this.musicFallbackBuffers.get(src) ?? null;
     if (!buffer) {
       buffer = await this.loadAudioBuffer(ctx, src);
       if (buffer) {
-        if (this.musicFallbackBuffers.size >= 10) {
+        // Keep cache tight (max 2 decoded stereo tracks) so PCM RAM cannot starve WebGL/WebAudio
+        while (this.musicFallbackBuffers.size >= 2) {
           const oldestKey = this.musicFallbackBuffers.keys().next().value;
           if (oldestKey) this.musicFallbackBuffers.delete(oldestKey);
+          else break;
         }
         this.musicFallbackBuffers.set(src, buffer);
       }
     }
 
-    if (token !== this.musicPlayToken || !this.musicActive || this.currentMusicSrc !== src) {
+    if (token !== this.musicPlayToken || !this.musicActive || this.currentMusicSrc !== src || this.ctx !== ctx) {
       return;
     }
 
@@ -731,27 +913,41 @@ class RockAudioEngine {
     }
     this.stopFallbackMusic();
 
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.loop = loop;
-    source.connect(this.musicFallbackGain);
-    source.onended = () => {
-      if (token !== this.musicPlayToken || !this.musicActive || loop || !this.usingFallback) return;
+    try {
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = loop;
+      source.connect(this.musicFallbackGain);
+      source.onended = () => {
+        try {
+          source.disconnect();
+        } catch {
+          // ignore
+        }
+        if (token !== this.musicPlayToken || !this.musicActive || loop || !this.usingFallback) return;
+        this.musicFallbackSrc = null;
+        this.usingFallback = false;
+        if (this.currentTrack >= 0) {
+          const next = this.cycleMusicTrack(false);
+          this.onTrackChangeListener?.(next);
+        }
+      };
+
+      const safeOffset = Math.max(0, Math.min(this.safeFinite(offsetSec, 0), Math.max(0, buffer.duration - 0.5)));
+      this.musicFallbackSrc = source;
+      this.usingFallback = true;
+      this.pendingPlay = (ctx.state as string) !== 'running';
+      if (this.pendingPlay) {
+        this.bindGestureUnlock();
+      } else {
+        this.unbindGestureUnlock();
+      }
+      this.syncMusicGain();
+      source.start(0, safeOffset);
+    } catch {
       this.musicFallbackSrc = null;
       this.usingFallback = false;
-      if (this.currentTrack >= 0) {
-        const next = this.cycleMusicTrack(false);
-        this.onTrackChangeListener?.(next);
-      }
-    };
-
-    const safeOffset = Math.max(0, Math.min(offsetSec, Math.max(0, buffer.duration - 0.5)));
-    this.musicFallbackSrc = source;
-    this.usingFallback = true;
-    this.pendingPlay = false;
-    this.unbindGestureUnlock();
-    this.syncMusicGain();
-    source.start(0, safeOffset);
+    }
   }
 
   private tryPlayActiveAudio(): void {
@@ -759,9 +955,7 @@ class RockAudioEngine {
     const token = this.musicPlayToken;
 
     if (this.usingFallback) {
-      if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume();
-      }
+      this.ensureContextRunning(true);
       this.syncMusicGain();
       return;
     }
@@ -780,6 +974,8 @@ class RockAudioEngine {
         .then(() => {
           if (token !== this.musicPlayToken) return;
           this.pendingPlay = false;
+          this.musicNeedsCanPlayRetry = false;
+          this.clearMusicRetryTimer();
           this.unbindGestureUnlock();
         })
         .catch((err: unknown) => {
@@ -789,6 +985,8 @@ class RockAudioEngine {
               ? String((err as { name: unknown }).name)
               : '';
           if (name === 'AbortError') {
+            this.musicNeedsCanPlayRetry = true;
+            this.scheduleMusicRetry(320);
             return;
           }
           if (name === 'NotAllowedError') {
@@ -806,6 +1004,9 @@ class RockAudioEngine {
   private playMusicSource(src: string, loop: boolean, resetTime: boolean, seekSec: number | null = null): void {
     const audio = this.ensureMusicElement();
     this.musicPlayToken += 1;
+    this.clearMusicRetryTimer();
+    this.musicStallCount = 0;
+    this.musicNeedsCanPlayRetry = false;
     this.stopFallbackMusic();
     this.musicActive = true;
     this.currentMusicLoop = loop;
@@ -963,11 +1164,10 @@ class RockAudioEngine {
   }
 
   public unlock(): void {
+    this.bindLifecycleRecovery();
     if (this.initialized) {
-      if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume();
-      }
-      if (this.musicActive && this.pendingPlay && !this.musicMuted) {
+      this.ensureContextRunning(true);
+      if (this.musicActive && !this.musicMuted && (this.pendingPlay || (this.musicEl?.paused && !this.usingFallback))) {
         this.tryPlayActiveAudio();
       }
       return;
@@ -979,6 +1179,16 @@ class RockAudioEngine {
 
     const ctx = new AudioCtx();
     this.ctx = ctx;
+    ctx.onstatechange = () => {
+      if (this.ctx !== ctx) return;
+      const state = ctx.state as string;
+      if ((state === 'suspended' || state === 'interrupted') && (typeof document === 'undefined' || !document.hidden)) {
+        this.ensureContextRunning(false);
+      } else if (state === 'running' && this.musicActive && this.usingFallback && !this.musicMuted) {
+        this.pendingPlay = false;
+        this.syncMusicGain();
+      }
+    };
 
     // Master Compressor Bus
     const comp = ctx.createDynamicsCompressor();
@@ -1183,7 +1393,12 @@ class RockAudioEngine {
     this.chopperRealGain = chRealGain;
 
     this.initialized = true;
-    void this.preloadSampleSfx(ctx);
+    // Slight defer lets music playback and UI click finish cleanly before decoding SFX MP3s
+    window.setTimeout(() => {
+      if (this.ctx === ctx && (ctx.state as string) !== 'closed') {
+        void this.preloadSampleSfx(ctx);
+      }
+    }, 350);
 
     if (this.musicActive && this.pendingPlay && !this.musicMuted) {
       this.tryPlayActiveAudio();
@@ -1247,7 +1462,7 @@ class RockAudioEngine {
     });
     // Preload real helicopter ambience loop & rocket launch collage independently
     void this.loadAudioBuffer(ctx, HELICOPTER_AMBIENCE_SFX_SRC).then((buf) => {
-      if (buf && this.ctx === ctx) {
+      if (buf && this.ctx === ctx && (ctx.state as string) !== 'closed') {
         const trimEnd = Math.max(2.0, buf.duration - 0.6);
         const trimStart = buf.duration > 3.5 ? 0.45 : 0.1;
         const loopBuf = this.makeSeamlessLoopBuffer(ctx, buf, trimStart, trimEnd, 0.18);
@@ -1260,12 +1475,16 @@ class RockAudioEngine {
         }
         this.chopperRealBuffer = loopBuf;
         if (this.chopperRealGain && !this.chopperRealSrc) {
-          const rSrc = ctx.createBufferSource();
-          rSrc.buffer = this.chopperRealBuffer;
-          rSrc.loop = true;
-          rSrc.connect(this.chopperRealGain);
-          rSrc.start(ctx.currentTime);
-          this.chopperRealSrc = rSrc;
+          try {
+            const rSrc = ctx.createBufferSource();
+            rSrc.buffer = this.chopperRealBuffer;
+            rSrc.loop = true;
+            rSrc.connect(this.chopperRealGain);
+            rSrc.start(ctx.currentTime);
+            this.chopperRealSrc = rSrc;
+          } catch {
+            // ignore
+          }
         }
       }
     });
@@ -1275,6 +1494,60 @@ class RockAudioEngine {
       }
     });
     const carIds = Object.keys(CAR_ENGINE_SPECS) as CarId[];
+    const urlCache = new Map<string, Promise<AudioBuffer | null>>();
+    const loadBatched = async (urls: string[], concurrency = 2): Promise<(AudioBuffer | null)[]> => {
+      const uniqueUrls = Array.from(new Set(urls));
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < uniqueUrls.length) {
+          if (this.ctx !== ctx || (ctx.state as string) === 'closed') return;
+          const url = uniqueUrls[cursor++];
+          const p = this.loadAudioBuffer(ctx, url);
+          urlCache.set(url, p);
+          await p;
+          // Yield a short breath to keep frame pacing & music stream smooth
+          await new Promise<void>((r) => window.setTimeout(r, 12));
+        }
+      };
+      const workers: Promise<void>[] = [];
+      for (let i = 0; i < Math.min(concurrency, uniqueUrls.length); i++) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+      return Promise.all(urls.map((u) => urlCache.get(u) ?? Promise.resolve(null)));
+    };
+
+    const sfxUrls = [
+      MISSILE_FIRE_SFX_SRC,
+      CAR_HIT_EXPLOSION_SFX_SRC,
+      ENGINE_IGNITION_SFX_SRC,
+      ENGINE_ROAR_SFX_SRC,
+      CAR_PASSBY_STREET_SFX_SRC,
+      CAR_PASSBY_RACE_SFX_SRC,
+      NITRO_ACTIVATION_SFX_SRC,
+      DRIFT_ENTRY_SFX_SRC,
+      DRIFT_SQUEAL_SFX_SRC,
+      LANDING_SLAM_SFX_SRC,
+      CAR_COLLISION_SFX_SRC,
+      WALL_CRASH_SFX_SRC,
+      BIG_EXPLOSION_SFX_SRC,
+      TRAP_DROP_SFX_SRC,
+      LASER_SFX_SRC,
+      POWER_UP_SFX_SRC,
+      BOMB_COUNTDOWN_SFX_SRC,
+      LOCK_ON_WARNING_SFX_SRC,
+      FINISH_VICTORY_SFX_SRC,
+      CASH_UPGRADE_SFX_SRC,
+      CASH_MAJOR_SFX_SRC,
+      POLICE_SIREN_SFX_SRC,
+      TRUCK_REVERSE_BEEP_SFX_SRC,
+      TRUCK_HORN_SFX_SRC,
+      METAL_SCRAPE_SFX_SRC,
+      ...carIds.map((id) => CAR_ENGINE_SPECS[id].url),
+    ];
+
+    const loaded = await loadBatched(sfxUrls, 2);
+    if (this.ctx !== ctx || (ctx.state as string) === 'closed') return;
 
     const [
       missileBuf,
@@ -1301,35 +1574,9 @@ class RockAudioEngine {
       policeSirenBuf,
       truckReverseBeepBuf,
       truckHornBuf,
+      scrapeBuf,
       ...carRawBufs
-    ] = await Promise.all([
-      this.loadAudioBuffer(ctx, MISSILE_FIRE_SFX_SRC),
-      this.loadAudioBuffer(ctx, CAR_HIT_EXPLOSION_SFX_SRC),
-      this.loadAudioBuffer(ctx, ENGINE_IGNITION_SFX_SRC),
-      this.loadAudioBuffer(ctx, ENGINE_ROAR_SFX_SRC),
-      this.loadAudioBuffer(ctx, CAR_PASSBY_STREET_SFX_SRC),
-      this.loadAudioBuffer(ctx, CAR_PASSBY_RACE_SFX_SRC),
-      this.loadAudioBuffer(ctx, NITRO_ACTIVATION_SFX_SRC),
-      this.loadAudioBuffer(ctx, DRIFT_ENTRY_SFX_SRC),
-      this.loadAudioBuffer(ctx, DRIFT_SQUEAL_SFX_SRC),
-      this.loadAudioBuffer(ctx, LANDING_SLAM_SFX_SRC),
-      this.loadAudioBuffer(ctx, CAR_COLLISION_SFX_SRC),
-      this.loadAudioBuffer(ctx, WALL_CRASH_SFX_SRC),
-      this.loadAudioBuffer(ctx, BIG_EXPLOSION_SFX_SRC),
-      this.loadAudioBuffer(ctx, TRAP_DROP_SFX_SRC),
-      this.loadAudioBuffer(ctx, LASER_SFX_SRC),
-      this.loadAudioBuffer(ctx, POWER_UP_SFX_SRC),
-      this.loadAudioBuffer(ctx, BOMB_COUNTDOWN_SFX_SRC),
-      this.loadAudioBuffer(ctx, LOCK_ON_WARNING_SFX_SRC),
-      this.loadAudioBuffer(ctx, FINISH_VICTORY_SFX_SRC),
-      this.loadAudioBuffer(ctx, CASH_UPGRADE_SFX_SRC),
-      this.loadAudioBuffer(ctx, CASH_MAJOR_SFX_SRC),
-      this.loadAudioBuffer(ctx, POLICE_SIREN_SFX_SRC),
-      this.loadAudioBuffer(ctx, TRUCK_REVERSE_BEEP_SFX_SRC),
-      this.loadAudioBuffer(ctx, TRUCK_HORN_SFX_SRC),
-      this.loadAudioBuffer(ctx, METAL_SCRAPE_SFX_SRC),
-      ...carIds.map((id) => this.loadAudioBuffer(ctx, CAR_ENGINE_SPECS[id].url)),
-    ]);
+    ] = loaded;
 
     this.missileFireBuffer = missileBuf;
     this.carHitExplosionBuffer = hitExplosionBuf;
@@ -1353,27 +1600,34 @@ class RockAudioEngine {
     this.policeSirenBuffer = policeSirenBuf;
     this.truckReverseBeepBuffer = truckReverseBeepBuf;
     this.truckHornBuffer = truckHornBuf;
-    const scrapeBuf = carRawBufs.shift() ?? null;
     if (scrapeBuf) {
       this.metalScrapeLoopBuffer = this.makeSeamlessLoopBuffer(ctx, scrapeBuf, 0.22, 3.15, 0.09);
       if (this.scrapeSampleGain && !this.scrapeSampleSrc) {
-        const sSrc = ctx.createBufferSource();
-        sSrc.buffer = this.metalScrapeLoopBuffer;
-        sSrc.loop = true;
-        sSrc.connect(this.scrapeSampleGain);
-        sSrc.start(ctx.currentTime);
-        this.scrapeSampleSrc = sSrc;
+        try {
+          const sSrc = ctx.createBufferSource();
+          sSrc.buffer = this.metalScrapeLoopBuffer;
+          sSrc.loop = true;
+          sSrc.connect(this.scrapeSampleGain);
+          sSrc.start(ctx.currentTime);
+          this.scrapeSampleSrc = sSrc;
+        } catch {
+          // ignore
+        }
       }
     }
     if (nitroBuf) {
       this.nitroLoopBuffer = this.makeSeamlessLoopBuffer(ctx, nitroBuf, 0.85, 2.3, 0.08);
       if (this.nitroSampleGain && !this.nitroSampleSrc) {
-        const nSrc = ctx.createBufferSource();
-        nSrc.buffer = this.nitroLoopBuffer;
-        nSrc.loop = true;
-        nSrc.connect(this.nitroSampleGain);
-        nSrc.start(ctx.currentTime);
-        this.nitroSampleSrc = nSrc;
+        try {
+          const nSrc = ctx.createBufferSource();
+          nSrc.buffer = this.nitroLoopBuffer;
+          nSrc.loop = true;
+          nSrc.connect(this.nitroSampleGain);
+          nSrc.start(ctx.currentTime);
+          this.nitroSampleSrc = nSrc;
+        } catch {
+          // ignore
+        }
       }
     }
 
@@ -1381,16 +1635,20 @@ class RockAudioEngine {
     if (driftSquealBuf) {
       this.driftSquealLoopBuffer = this.makeSeamlessLoopBuffer(ctx, driftSquealBuf, 0.25, 2.05, 0.08);
       if (this.driftSampleGain && !this.driftSampleSrc) {
-        const dSrc = ctx.createBufferSource();
-        dSrc.buffer = this.driftSquealLoopBuffer;
-        dSrc.loop = true;
-        const dLp = ctx.createBiquadFilter();
-        dLp.type = 'lowpass';
-        dLp.frequency.value = 3400;
-        dSrc.connect(dLp);
-        dLp.connect(this.driftSampleGain);
-        dSrc.start(ctx.currentTime);
-        this.driftSampleSrc = dSrc;
+        try {
+          const dSrc = ctx.createBufferSource();
+          dSrc.buffer = this.driftSquealLoopBuffer;
+          dSrc.loop = true;
+          const dLp = ctx.createBiquadFilter();
+          dLp.type = 'lowpass';
+          dLp.frequency.value = 3400;
+          dSrc.connect(dLp);
+          dLp.connect(this.driftSampleGain);
+          dSrc.start(ctx.currentTime);
+          this.driftSampleSrc = dSrc;
+        } catch {
+          // ignore
+        }
       }
     }
 
@@ -1412,7 +1670,7 @@ class RockAudioEngine {
   }
 
   private ensureEngineSampleLoop(carId: CarId): boolean {
-    if (!this.ctx || !this.engineFilter) return false;
+    if (!this.ctx || !this.engineFilter || (this.ctx.state as string) === 'closed') return false;
     const buf = this.carEngineLoopBuffers[carId];
     if (!buf) return false;
     if (this.engineSampleSrc && this.engineSampleCarId === carId) {
@@ -1429,15 +1687,23 @@ class RockAudioEngine {
       this.engineSampleSrc = null;
     }
 
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    src.loop = true;
-    src.playbackRate.setValueAtTime(CAR_ENGINE_SPECS[carId].minRate, this.ctx.currentTime);
-    src.connect(this.engineFilter);
-    src.start(this.ctx.currentTime);
-    this.engineSampleSrc = src;
-    this.engineSampleCarId = carId;
-    return true;
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.playbackRate.setValueAtTime(
+        Math.max(0.25, this.safeFinite(CAR_ENGINE_SPECS[carId].minRate, 1.0)),
+        this.ctx.currentTime,
+      );
+      src.connect(this.engineFilter);
+      src.start(this.ctx.currentTime);
+      this.engineSampleSrc = src;
+      this.engineSampleCarId = carId;
+      return true;
+    } catch {
+      this.engineSampleSrc = null;
+      return false;
+    }
   }
 
   public setCarProfile(carId: CarId): void {
@@ -1454,25 +1720,44 @@ class RockAudioEngine {
     reverbAmt = 0.14,
   ): boolean {
     if (!this.ctx || !this.sfxGain || !buffer || this.sfxMuted) return false;
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    src.playbackRate.setValueAtTime(playbackRate, now);
-
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(gainLevel, now);
-
-    src.connect(g);
-    g.connect(this.sfxGain);
-    if (this.reverbSend && reverbAmt > 0) {
-      const rs = this.ctx.createGain();
-      rs.gain.value = reverbAmt;
-      g.connect(rs);
-      rs.connect(this.reverbSend);
+    if ((this.ctx.state as string) === 'closed') return false;
+    if ((this.ctx.state as string) !== 'running') {
+      this.ensureContextRunning(false);
+    }
+    if (this.activeSfxVoices >= this.maxSfxVoices) {
+      return true;
     }
 
-    src.start(now);
-    return true;
+    const safeRate = Math.max(0.2, Math.min(4.0, this.safeFinite(playbackRate, 1.0)));
+    const safeGain = Math.max(0.001, Math.min(2.5, this.safeFinite(gainLevel, 0.5)));
+    const safeReverb = Math.max(0, Math.min(1.0, this.safeFinite(reverbAmt, 0.14)));
+
+    try {
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.setValueAtTime(safeRate, now);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(safeGain, now);
+
+      let rs: GainNode | null = null;
+      src.connect(g);
+      g.connect(this.sfxGain);
+      if (this.reverbSend && safeReverb > 0) {
+        rs = this.ctx.createGain();
+        rs.gain.value = safeReverb;
+        g.connect(rs);
+        rs.connect(this.reverbSend);
+      }
+
+      const maxHoldMs = Math.min(15000, Math.max(500, Math.ceil((buffer.duration / safeRate) * 1000) + 400));
+      this.attachAutoDisconnect(src, [g, rs], true, undefined, maxHoldMs);
+      src.start(now);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public isMuted(): boolean {
@@ -1641,6 +1926,9 @@ class RockAudioEngine {
 
   public stopMusic(): void {
     this.musicPlayToken += 1;
+    this.clearMusicRetryTimer();
+    this.musicNeedsCanPlayRetry = false;
+    this.musicStallCount = 0;
     this.musicActive = false;
     this.pendingPlay = false;
     this.pendingSeekSec = null;
@@ -1670,41 +1958,56 @@ class RockAudioEngine {
     reverbAmt = 0.25,
     useHardClip = false,
   ): void {
-    if (!this.ctx || !this.sfxGain || !buffer) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
+    if (!this.ctx || !this.sfxGain || !buffer || (this.ctx.state as string) === 'closed') return;
+    if (this.activeSfxVoices >= this.maxSfxVoices) return;
+    const safeDur = Math.max(0.02, Math.min(3.0, this.safeFinite(duration, 0.15)));
+    const safeStart = Math.max(this.ctx.currentTime, this.safeFinite(startTime, this.ctx.currentTime));
+    const safeFreqStart = Math.max(20, Math.min(20000, this.safeFinite(freqStart, 800)));
+    const safeFreqEnd = Math.max(20, Math.min(20000, this.safeFinite(freqEnd, 240)));
+    const safeGain = Math.max(0.001, Math.min(2.0, this.safeFinite(gainStart, 0.2)));
+    const safeQ = Math.max(0.001, Math.min(30, this.safeFinite(q, 1.0)));
 
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = filterType;
-    filter.Q.value = q;
-    filter.frequency.setValueAtTime(Math.max(20, freqStart), startTime);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), startTime + Math.max(0.02, duration));
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
 
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(Math.max(0.001, gainStart), startTime);
-    g.gain.exponentialRampToValueAtTime(0.001, startTime + Math.max(0.02, duration));
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = filterType;
+      filter.Q.value = safeQ;
+      filter.frequency.setValueAtTime(safeFreqStart, safeStart);
+      filter.frequency.exponentialRampToValueAtTime(safeFreqEnd, safeStart + safeDur);
 
-    if (useHardClip && this.hardClipCurve) {
-      const shaper = this.ctx.createWaveShaper();
-      shaper.curve = this.hardClipCurve;
-      src.connect(filter);
-      filter.connect(shaper);
-      shaper.connect(g);
-    } else {
-      src.connect(filter);
-      filter.connect(g);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(safeGain, safeStart);
+      g.gain.exponentialRampToValueAtTime(0.001, safeStart + safeDur);
+
+      let shaper: WaveShaperNode | null = null;
+      if (useHardClip && this.hardClipCurve) {
+        shaper = this.ctx.createWaveShaper();
+        shaper.curve = this.hardClipCurve;
+        src.connect(filter);
+        filter.connect(shaper);
+        shaper.connect(g);
+      } else {
+        src.connect(filter);
+        filter.connect(g);
+      }
+
+      let rs: GainNode | null = null;
+      g.connect(this.sfxGain);
+      if (this.reverbSend && reverbAmt > 0) {
+        rs = this.ctx.createGain();
+        rs.gain.value = Math.min(1, reverbAmt);
+        g.connect(rs);
+        rs.connect(this.reverbSend);
+      }
+
+      this.attachAutoDisconnect(src, [filter, shaper, g, rs], true, undefined, Math.ceil((safeDur + 0.5) * 1000));
+      src.start(safeStart);
+      src.stop(safeStart + safeDur + 0.03);
+    } catch {
+      // ignore
     }
-
-    g.connect(this.sfxGain);
-    if (this.reverbSend && reverbAmt > 0) {
-      const rs = this.ctx.createGain();
-      rs.gain.value = reverbAmt;
-      g.connect(rs);
-      rs.connect(this.reverbSend);
-    }
-
-    src.start(startTime);
-    src.stop(startTime + duration + 0.03);
   }
 
   // 1. Real Car Starter Ignition & Catch Sample (per-car pitch profile)
@@ -1811,9 +2114,10 @@ class RockAudioEngine {
     g.gain.setValueAtTime(level, now + Math.max(0.15, dur - 0.45));
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
+    let panner: StereoPannerNode | null = null;
     if (typeof this.ctx.createStereoPanner === 'function') {
-      const panner = this.ctx.createStereoPanner();
-      panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), now);
+      panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, this.safeFinite(pan, 0))), now);
       src.connect(g);
       g.connect(panner);
       panner.connect(this.sfxGain);
@@ -1822,14 +2126,20 @@ class RockAudioEngine {
       g.connect(this.sfxGain);
     }
 
+    let rs: GainNode | null = null;
     if (this.reverbSend) {
-      const rs = this.ctx.createGain();
+      rs = this.ctx.createGain();
       rs.gain.value = 0.16;
       g.connect(rs);
       rs.connect(this.reverbSend);
     }
 
-    src.start(now, offset, dur);
+    this.attachAutoDisconnect(src, [g, panner, rs], true, undefined, Math.ceil((dur + 0.5) * 1000));
+    try {
+      src.start(now, offset, dur);
+    } catch {
+      // ignore
+    }
   }
 
   public playDriftEntry(): void {
@@ -1848,15 +2158,21 @@ class RockAudioEngine {
     g.gain.setValueAtTime(0.42, now + 0.9);
     g.gain.exponentialRampToValueAtTime(0.001, now + 1.85);
 
+    let rs: GainNode | null = null;
     src.connect(g);
     g.connect(this.sfxGain);
     if (this.reverbSend) {
-      const rs = this.ctx.createGain();
+      rs = this.ctx.createGain();
       rs.gain.value = 0.14;
       g.connect(rs);
       rs.connect(this.reverbSend);
     }
-    src.start(now, 0.06, 1.9);
+    this.attachAutoDisconnect(src, [g, rs], true, undefined, 2500);
+    try {
+      src.start(now, 0.06, 1.9);
+    } catch {
+      // ignore
+    }
   }
 
   public playGearShift(): void {
@@ -1877,6 +2193,7 @@ class RockAudioEngine {
     nitroPct = 100,
   ): void {
     if (!this.initialized || !this.ctx || !this.engineGain || !this.engineSampleGain) return;
+    if ((this.ctx.state as string) === 'closed') return;
     const now = this.ctx.currentTime;
 
     if (!active) {
@@ -1890,6 +2207,10 @@ class RockAudioEngine {
       return;
     }
 
+    const safeRpm = Math.max(0, Math.min(1, this.safeFinite(rpmRatio, 0)));
+    const safeScrape = Math.max(0, Math.min(1, this.safeFinite(scrapeLevel, 0)));
+    const safeNitroPct = Math.max(0, Math.min(100, this.safeFinite(nitroPct, 100)));
+
     const spec = CAR_ENGINE_SPECS[this.activeCarId];
     const hasSampleLoop = this.ensureEngineSampleLoop(this.activeCarId);
 
@@ -1897,62 +2218,60 @@ class RockAudioEngine {
       // Silence old synth oscillators once real car audio buffer is active
       this.engineGain.gain.setTargetAtTime(0, now, 0.04);
 
-      const clampedRpm = Math.max(0, Math.min(1, rpmRatio));
       const rate =
         spec.minRate +
-        clampedRpm * (spec.maxRate - spec.minRate) +
+        safeRpm * (spec.maxRate - spec.minRate) +
         (boosting ? 0.18 : 0) +
         (airborne ? 0.12 : 0);
-      this.engineSampleSrc.playbackRate.setTargetAtTime(rate, now, 0.05);
+      this.engineSampleSrc.playbackRate.setTargetAtTime(Math.max(0.25, rate), now, 0.05);
 
-      const cutoff = spec.filterBaseHz + clampedRpm * spec.filterSweepHz + (boosting ? 900 : 0);
-      this.engineFilter?.frequency.setTargetAtTime(cutoff, now, 0.05);
+      const cutoff = spec.filterBaseHz + safeRpm * spec.filterSweepHz + (boosting ? 900 : 0);
+      this.engineFilter?.frequency.setTargetAtTime(Math.max(80, Math.min(18000, cutoff)), now, 0.05);
 
-      const vol = spec.baseGain * (0.62 + clampedRpm * 0.42 + (boosting ? 0.15 : 0));
-      this.engineSampleGain.gain.setTargetAtTime(vol, now, 0.06);
+      const vol = spec.baseGain * (0.62 + safeRpm * 0.42 + (boosting ? 0.15 : 0));
+      this.engineSampleGain.gain.setTargetAtTime(Math.max(0, vol), now, 0.06);
 
       // Keep subtle turbine whistle on Hover-Viper & boosted supercars
       const turboLevel =
         this.activeCarId === 'air_blade'
-          ? 0.02 + clampedRpm * 0.04 + (boosting ? 0.03 : 0)
-          : boosting || clampedRpm > 0.65
-          ? (clampedRpm - 0.55) * 0.025 + (boosting ? 0.025 : 0)
+          ? 0.02 + safeRpm * 0.04 + (boosting ? 0.03 : 0)
+          : boosting || safeRpm > 0.65
+          ? (safeRpm - 0.55) * 0.025 + (boosting ? 0.025 : 0)
           : 0;
-      this.engineTurboOsc?.frequency.setTargetAtTime(380 + clampedRpm * 900 + (boosting ? 400 : 0), now, 0.05);
+      this.engineTurboOsc?.frequency.setTargetAtTime(380 + safeRpm * 900 + (boosting ? 400 : 0), now, 0.05);
       this.engineTurboGain?.gain.setTargetAtTime(Math.max(0, turboLevel), now, 0.06);
     } else {
       // Temporary quiet fallback only while MP3 buffers finish fetching
-      const baseHz = 32 + rpmRatio * 72 + (boosting ? 24 : 0) + (airborne ? 15 : 0);
+      const baseHz = 32 + safeRpm * 72 + (boosting ? 24 : 0) + (airborne ? 15 : 0);
       this.engineOsc1?.frequency.setTargetAtTime(baseHz, now, 0.04);
       this.engineOsc2?.frequency.setTargetAtTime(baseHz * 1.007, now, 0.04);
       this.engineSubOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.04);
-      this.engineGain.gain.setTargetAtTime(0.08 + rpmRatio * 0.06, now, 0.05);
+      this.engineGain.gain.setTargetAtTime(0.08 + safeRpm * 0.06, now, 0.05);
       this.engineSampleGain.gain.setTargetAtTime(0, now, 0.04);
     }
 
     // Continuous tire screech / gravel skid layer (real MP3 squeal loop when loaded)
     if (this.driftSampleSrc && this.driftSampleGain) {
       this.driftGain?.gain.setTargetAtTime(0, now, 0.04);
-      this.driftSampleSrc.playbackRate.setTargetAtTime(0.88 + rpmRatio * 0.26, now, 0.06);
+      this.driftSampleSrc.playbackRate.setTargetAtTime(0.88 + safeRpm * 0.26, now, 0.06);
       this.driftSampleGain.gain.setTargetAtTime(drifting && !airborne ? 0.34 : 0, now, 0.05);
     } else {
-      this.driftFilter?.frequency.setTargetAtTime(980 + rpmRatio * 420, now, 0.06);
+      this.driftFilter?.frequency.setTargetAtTime(980 + safeRpm * 420, now, 0.06);
       this.driftGain?.gain.setTargetAtTime(drifting && !airborne ? 0.14 : 0, now, 0.05);
     }
 
     // Continuous guardrail metal-scrape layer
     if (this.scrapeSampleSrc && this.scrapeSampleGain) {
-      const clampedScrape = Math.max(0, Math.min(1, scrapeLevel));
-      this.scrapeSampleSrc.playbackRate.setTargetAtTime(0.85 + clampedScrape * 0.35, now, 0.05);
+      this.scrapeSampleSrc.playbackRate.setTargetAtTime(0.85 + safeScrape * 0.35, now, 0.05);
       this.scrapeSampleGain.gain.setTargetAtTime(
-        !airborne && clampedScrape > 0.02 ? 0.14 + clampedScrape * 0.38 : 0,
+        !airborne && safeScrape > 0.02 ? 0.14 + safeScrape * 0.38 : 0,
         now,
         0.04,
       );
     }
 
     // Continuous nitro jet layer (real MP3 loop when loaded, brown-noise fallback otherwise)
-    const lowNitroScale = nitroPct < 10 ? 0.25 + 0.75 * Math.max(0, nitroPct / 10) : 1.0;
+    const lowNitroScale = safeNitroPct < 10 ? 0.25 + 0.75 * Math.max(0, safeNitroPct / 10) : 1.0;
     if (this.nitroSampleSrc && this.nitroSampleGain) {
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.04);
       this.nitroSampleGain.gain.setTargetAtTime(boosting ? 0.42 * lowNitroScale : 0, now, 0.06);
@@ -2074,7 +2393,12 @@ class RockAudioEngine {
         g.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
         src.connect(g);
         g.connect(this.sfxGain);
-        src.start(now, 1.0, 1.45);
+        this.attachAutoDisconnect(src, [g], true, undefined, 2200);
+        try {
+          src.start(now, 1.0, 1.45);
+        } catch {
+          // ignore
+        }
       }
       return;
     }
@@ -2117,15 +2441,21 @@ class RockAudioEngine {
       g.gain.setValueAtTime(level * 0.7, now + dur * 0.45);
       g.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
+      let rs: GainNode | null = null;
       src.connect(g);
       g.connect(this.sfxGain);
       if (this.reverbSend) {
-        const rs = this.ctx.createGain();
+        rs = this.ctx.createGain();
         rs.gain.value = 0.16;
         g.connect(rs);
         rs.connect(this.reverbSend);
       }
-      src.start(now, 0.98, dur + 0.05);
+      this.attachAutoDisconnect(src, [g, rs], true, undefined, Math.ceil((dur + 0.5) * 1000));
+      try {
+        src.start(now, 0.98, dur + 0.05);
+      } catch {
+        // ignore
+      }
       return;
     }
 
@@ -2319,21 +2649,32 @@ class RockAudioEngine {
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(gainLevel, now);
+    let rs: GainNode | null = null;
     src.connect(g);
     g.connect(this.sfxGain);
     if (this.reverbSend) {
-      const rs = this.ctx.createGain();
+      rs = this.ctx.createGain();
       rs.gain.value = 0.14;
       g.connect(rs);
       rs.connect(this.reverbSend);
     }
 
     this.activeBombCountdownSrcs.add(src);
-    src.onended = () => {
+    this.attachAutoDisconnect(
+      src,
+      [g, rs],
+      false,
+      () => {
+        this.activeBombCountdownSrcs.delete(src);
+      },
+      6000,
+    );
+    try {
+      src.start(now);
+      src.stop(now + Math.min(5.05, this.bombCountdownBuffer.duration));
+    } catch {
       this.activeBombCountdownSrcs.delete(src);
-    };
-    src.start(now);
-    src.stop(now + Math.min(5.05, this.bombCountdownBuffer.duration));
+    }
   }
 
   public stopBombCountdowns(): void {
@@ -2867,7 +3208,10 @@ class RockAudioEngine {
     inCutscene = false,
   ): void {
     const targetDuck = active && inCutscene ? 0.52 : 1.0;
-    if (Math.abs(this.chopperCutsceneDuck - targetDuck) > 0.01) {
+    if (!active && Math.abs(this.chopperCutsceneDuck - 1.0) > 0.001) {
+      this.chopperCutsceneDuck = 1.0;
+      this.syncMusicGain();
+    } else if (Math.abs(this.chopperCutsceneDuck - targetDuck) > 0.01) {
       this.chopperCutsceneDuck += (targetDuck - this.chopperCutsceneDuck) * 0.18;
       if (Math.abs(this.chopperCutsceneDuck - targetDuck) <= 0.01) {
         this.chopperCutsceneDuck = targetDuck;
@@ -2875,7 +3219,7 @@ class RockAudioEngine {
       this.syncMusicGain();
     }
 
-    if (!this.initialized || !this.ctx || !this.chopperGain) return;
+    if (!this.initialized || !this.ctx || !this.chopperGain || (this.ctx.state as string) === 'closed') return;
     const now = this.ctx.currentTime;
     if (!active) {
       this.chopperGain.gain.setTargetAtTime(0, now, 0.08);
@@ -2887,12 +3231,16 @@ class RockAudioEngine {
 
     // Safety guard: ensure the decoded real helicopter loop is running once ready
     if (isRealHelicopter && this.chopperRealBuffer && this.chopperRealGain && !this.chopperRealSrc) {
-      const rSrc = this.ctx.createBufferSource();
-      rSrc.buffer = this.chopperRealBuffer;
-      rSrc.loop = true;
-      rSrc.connect(this.chopperRealGain);
-      rSrc.start(now);
-      this.chopperRealSrc = rSrc;
+      try {
+        const rSrc = this.ctx.createBufferSource();
+        rSrc.buffer = this.chopperRealBuffer;
+        rSrc.loop = true;
+        rSrc.connect(this.chopperRealGain);
+        rSrc.start(now);
+        this.chopperRealSrc = rSrc;
+      } catch {
+        // ignore
+      }
     }
 
     const baseProx = Math.max(0, Math.min(1, 1 - distance / 220));
@@ -3212,22 +3560,35 @@ class RockAudioEngine {
     g.gain.setValueAtTime(0.42, now + Math.max(0.3, dur - 0.55));
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
+    let rs: GainNode | null = null;
     src.connect(g);
     g.connect(this.sfxGain);
     if (this.reverbSend) {
-      const rs = this.ctx.createGain();
+      rs = this.ctx.createGain();
       rs.gain.value = 0.2;
       g.connect(rs);
       rs.connect(this.reverbSend);
     }
 
     this.activePoliceSirenSrc = src;
-    src.onended = () => {
+    this.attachAutoDisconnect(
+      src,
+      [g, rs],
+      false,
+      () => {
+        if (this.activePoliceSirenSrc === src) {
+          this.activePoliceSirenSrc = null;
+        }
+      },
+      Math.ceil((dur + 0.5) * 1000),
+    );
+    try {
+      src.start(now, 0, dur);
+    } catch {
       if (this.activePoliceSirenSrc === src) {
         this.activePoliceSirenSrc = null;
       }
-    };
-    src.start(now, 0, dur);
+    }
   }
 
   public stopPoliceSiren(): void {
@@ -3265,6 +3626,8 @@ class RockAudioEngine {
   public dispose(): void {
     this.stopMusic();
     this.unbindGestureUnlock();
+    this.unbindLifecycleRecovery();
+    this.clearMusicRetryTimer();
     this.currentMusicSrc = '';
     this.stopFallbackMusic();
     if (this.musicEl) {
@@ -3276,6 +3639,7 @@ class RockAudioEngine {
     this.activeAudio = null;
     this.musicFallbackGain = null;
     this.musicFallbackBuffers.clear();
+    this.activeSfxVoices = 0;
     this.onTrackChangeListener = null;
     try {
       this.engineSampleSrc?.stop();

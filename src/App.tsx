@@ -7,6 +7,7 @@ import { GarageModal } from './components/GarageModal';
 import { InterplanetaryCutscene } from './components/InterplanetaryCutscene';
 import { PauseModal } from './components/PauseModal';
 import { PilotSettingsModal } from './components/PilotSettingsModal';
+import { GraphicsSettings, loadGraphicsSettings } from './game/graphicsSettings';
 import { PostRaceCascade } from './components/PostRaceCascade';
 import { RaceBriefingScreen } from './components/RaceBriefingScreen';
 import { LOADING_SPLASH_IMAGES, RaceLoadingScreen } from './components/RaceLoadingScreen';
@@ -309,6 +310,9 @@ export default function App() {
   const lastLoadTipRef = useRef(-1);
 
   const [saveState, setSaveState] = useState<SaveState>(() => loadSaveState());
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() =>
+    loadGraphicsSettings(),
+  );
   const [testMode, setTestMode] = useState(false);
   const [screenStack, setScreenStack] = useState<ScreenId[]>(['title']);
   const [activeCareerWorld, setActiveCareerWorld] = useState<CareerWorldId>('terra_prime');
@@ -1234,10 +1238,15 @@ export default function App() {
       {activeScreen === 'settings' && (
         <PilotSettingsModal
           saveState={saveState}
+          graphicsSettings={graphicsSettings}
           muted={muted}
           musicTrackIdx={hud.musicTrackIdx ?? musicTrackIdx}
           onUpdatePilotName={handleUpdatePilotName}
           onChangeLanguage={handleChangeLanguage}
+          onUpdateGraphics={(next) => {
+            setGraphicsSettings(next);
+            engineRef.current?.applyGraphicsSettings(next);
+          }}
           onToggleMute={handleToggleMute}
           onCycleMusic={handleCycleMusic}
           onSelectMusic={handleSelectMusic}

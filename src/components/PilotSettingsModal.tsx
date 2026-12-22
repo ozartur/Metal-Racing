@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   Award,
   ChevronLeft,
+  Cpu,
   Crosshair,
   Download,
   Globe,
@@ -15,15 +16,24 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { MENU_MUSIC_TRACK, RACE_MUSIC_TRACKS, soundEngine } from '../game/audio';
+import {
+  createPresetSettings,
+  GraphicsPreset,
+  GraphicsSettings,
+  OverpassDetailMode,
+  ShadowQuality,
+} from '../game/graphicsSettings';
 import { getLocale, getLocalizedRank } from '../game/i18n';
 import { CAR_CATALOG, Language, PLANETS, SaveState } from '../game/types';
 
 interface PilotSettingsModalProps {
   saveState: SaveState;
+  graphicsSettings: GraphicsSettings;
   muted: boolean;
   musicTrackIdx: number;
   onUpdatePilotName: (name: string) => void;
   onChangeLanguage: (lang: Language) => void;
+  onUpdateGraphics: (next: GraphicsSettings) => void;
   onToggleMute: () => void;
   onCycleMusic: () => void;
   onSelectMusic: (idx: number) => void;
@@ -34,10 +44,12 @@ interface PilotSettingsModalProps {
 
 export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
   saveState,
+  graphicsSettings,
   muted,
   musicTrackIdx,
   onUpdatePilotName,
   onChangeLanguage,
+  onUpdateGraphics,
   onToggleMute,
   onCycleMusic,
   onSelectMusic,
@@ -402,7 +414,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                       <span className="truncate">
                         {String(idx + 1).padStart(2, '0')}. {track.name}
                       </span>
-                      {idx < 7 && (
+                      {idx >= 7 && idx < 14 && (
                         <span className="text-[9px] uppercase text-emerald-300 shrink-0">
                           {lang === 'uk' ? 'NEW' : 'NEW'}
                         </span>
@@ -427,6 +439,212 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                     <span className="text-slate-300 truncate">{action}</span>
                   </div>
                 ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Full-width Graphics & Performance controls (keeps 100% of 3D elements) */}
+          <section className="md:col-span-2 cyber-panel p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-400/30 pb-2">
+              <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-300 flex items-center gap-1.5">
+                <Cpu className="w-3.5 h-3.5" />
+                {lang === 'uk' ? 'Графіка та продуктивність (FPS)' : 'Graphics & Performance (FPS)'}
+              </span>
+              <span className="text-[10px] font-mono-tabular text-slate-400">
+                {lang === 'uk'
+                  ? 'Усі 3D моделі та мости залишаються на місці — змінюється лише якість і пам’ять'
+                  : 'All 3D models & bridges stay intact — only quality & VRAM scale change'}
+              </span>
+            </div>
+
+            {/* Presets */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(
+                [
+                  ['low', lang === 'uk' ? 'Низька (Макс FPS)' : 'Low (Max FPS)'],
+                  ['medium', lang === 'uk' ? 'Середня (Баланс)' : 'Medium (Balanced)'],
+                  ['high', lang === 'uk' ? 'Висока' : 'High'],
+                  ['ultra', lang === 'uk' ? 'Ультра (PBR)' : 'Ultra (PBR)'],
+                ] as [GraphicsPreset, string][]
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onUpdateGraphics(createPresetSettings(preset));
+                  }}
+                  className={`py-2 px-3 cyber-btn-slant font-display text-xs font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+                    graphicsSettings.preset === preset
+                      ? 'bg-emerald-400 text-slate-950 border-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.35)]'
+                      : 'bg-slate-950 text-slate-300 border-white/15 hover:border-emerald-400/50 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs font-mono-tabular">
+              {/* Shadows */}
+              <div className="p-3 bg-slate-900/75 border border-white/10 space-y-2">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  {lang === 'uk' ? 'Тіні (Shadow Map)' : 'Shadows (Shadow Map)'}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ['off', lang === 'uk' ? 'Вимк.' : 'Off'],
+                      ['standard', '1024'],
+                      ['high', '2048'],
+                    ] as [ShadowQuality, string][]
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onUpdateGraphics({ ...graphicsSettings, shadows: val })}
+                      className={`py-1.5 border text-[11px] font-bold cursor-pointer transition-colors ${
+                        graphicsSettings.shadows === val
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                          : 'bg-slate-950 text-slate-300 border-white/10 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Resolution scale */}
+              <div className="p-3 bg-slate-900/75 border border-white/10 space-y-2">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  {lang === 'uk' ? 'Масштаб рендеру' : 'Resolution Scale'}
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {[0.75, 1.0, 1.25, 1.5, 2.0].map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onUpdateGraphics({ ...graphicsSettings, resolutionScale: val })}
+                      className={`py-1.5 border text-[10px] font-bold cursor-pointer transition-colors ${
+                        Math.abs(graphicsSettings.resolutionScale - val) < 0.05
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                          : 'bg-slate-950 text-slate-300 border-white/10 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      {val}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* GLB Texture size */}
+              <div className="p-3 bg-slate-900/75 border border-white/10 space-y-2">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  {lang === 'uk' ? 'Текстури 3D GLB (VRAM)' : '3D GLB Textures (VRAM)'}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([512, 1024, 2048] as const).map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onUpdateGraphics({ ...graphicsSettings, maxGlbTextureSize: val })}
+                      className={`py-1.5 border text-[11px] font-bold cursor-pointer transition-colors ${
+                        graphicsSettings.maxGlbTextureSize === val
+                          ? 'bg-amber-400 text-slate-950 border-amber-300'
+                          : 'bg-slate-950 text-slate-300 border-white/10 hover:border-amber-400/40'
+                      }`}
+                    >
+                      {val}px
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Overpass Bridges */}
+              <div className="p-3 bg-slate-900/75 border border-white/10 space-y-2">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  {lang === 'uk' ? 'Деталізація мостів' : 'Overpass Bridges'}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ['lightweight', lang === 'uk' ? 'Легкі' : 'Light'],
+                      ['shaded_glb', 'Shaded'],
+                      ['pbr_glb', 'PBR'],
+                    ] as [OverpassDetailMode, string][]
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onUpdateGraphics({ ...graphicsSettings, overpassMode: val })}
+                      className={`py-1.5 border text-[11px] font-bold cursor-pointer transition-colors ${
+                        graphicsSettings.overpassMode === val
+                          ? 'bg-amber-400 text-slate-950 border-amber-300'
+                          : 'bg-slate-950 text-slate-300 border-white/10 hover:border-amber-400/40'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Menu 3D Hero */}
+              <div className="p-3 bg-slate-900/75 border border-white/10 space-y-2">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  {lang === 'uk' ? 'Фон меню (3D авто)' : 'Menu 3D Hero Car'}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ['lite', lang === 'uk' ? 'Легкий' : 'Lite'],
+                      ['full', lang === 'uk' ? 'Повний' : 'Full'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onUpdateGraphics({ ...graphicsSettings, menuBackdrop: val })}
+                      className={`py-1.5 border text-[11px] font-bold cursor-pointer transition-colors ${
+                        graphicsSettings.menuBackdrop === val
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                          : 'bg-slate-950 text-slate-300 border-white/10 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Startup Intro */}
+              <div className="p-3 bg-slate-900/75 border border-white/10 space-y-2">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  {lang === 'uk' ? 'Інтро при запуску' : 'Startup Intro'}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      [false, lang === 'uk' ? 'Вимк.' : 'Off'],
+                      [true, lang === 'uk' ? 'Увімк.' : 'On'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={String(val)}
+                      type="button"
+                      onClick={() => onUpdateGraphics({ ...graphicsSettings, introEnabled: val })}
+                      className={`py-1.5 border text-[11px] font-bold cursor-pointer transition-colors ${
+                        graphicsSettings.introEnabled === val
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                          : 'bg-slate-950 text-slate-300 border-white/10 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </section>

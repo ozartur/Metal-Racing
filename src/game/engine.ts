@@ -4,6 +4,14 @@ import { CinematicDirector } from './cinematic';
 import { CinematicExplosionSystem } from './cinematicExplosion';
 import { ClusterBombSystem } from './clusterBomb';
 import { CollapsingTrackManager } from './collapsingTrack';
+import { ActiveCameraView, HighwayOverpassSystem } from './highwayOverpass';
+import {
+  getActiveGraphicsSettings,
+  getEffectivePixelRatio,
+  getEffectiveShadowMapSize,
+  GraphicsSettings,
+  setActiveGraphicsSettings,
+} from './graphicsSettings';
 import { getLocale } from './i18n';
 import {
   attachCustomGlbCarModel,
@@ -404,6 +412,11 @@ export class RockRacingEngine {
   private planet: PlanetConfig;
   private track!: RaceTrack;
   private collapsingTrack: CollapsingTrackManager | null = null;
+  private highwayOverpass: HighwayOverpassSystem | null = null;
+  private overpassBoostCooldown = 0;
+  private lastOverpassBoostZone: string | null = null;
+  // Multiplayer-ready camera view list (1P now; append player 2 camera here for 2P split-screen)
+  private readonly activeCameraViews: ActiveCameraView[] = [{ mode: 'chase', isJumpCamActive: false }];
   private racers: RacerState[] = [];
   private projectiles: Projectile[] = [];
   private traps: PlacedTrap[] = [];
@@ -545,16 +558,20 @@ export class RockRacingEngine {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const gfx = getActiveGraphicsSettings();
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && gfx.preset !== 'low',
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.setPixelRatio(getEffectivePixelRatio(this.isSoftwareGl, gfx));
+    const shadowSize = getEffectiveShadowMapSize(this.isSoftwareGl, gfx);
+    this.renderer.shadowMap.enabled = shadowSize > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleWebGlContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleWebGlContextRestored);
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -639,9 +656,9 @@ export class RockRacingEngine {
 
     const sun = new THREE.DirectionalLight(0xffe7c7, 2.15);
     sun.position.set(58, 54, 38);
-    sun.castShadow = !this.isSoftwareGl;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
+    sun.castShadow = shadowSize > 0;
+    sun.shadow.mapSize.width = shadowSize > 0 ? shadowSize : 1024;
+    sun.shadow.mapSize.height = shadowSize > 0 ? shadowSize : 1024;
     const d = 82;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
@@ -835,23 +852,36 @@ export class RockRacingEngine {
 
     this.loadPlanetScene(this.planet);
 
-    try {
-      this.titleIntro = new TitleIntroTeaser(
-        this.scene.environment,
-        this.textures,
-        this.isSoftwareGl,
-        w / h,
-      );
-      this.titleIntroSnap = {
-        active: true,
-        sceneIndex: 0,
-        progress: 0,
-        blackAlpha: 0.45,
-        titleText: 'TERRA PRIME · 02:40',
-        subtitleText: this.saveState.language === 'uk' ? 'Сектор Apex Citadel' : 'Apex Citadel Sector',
-      };
-    } catch (err) {
-      console.error('[Metal Racing] Failed to initialize TitleIntroTeaser:', err);
+    const startupGfx = getActiveGraphicsSettings();
+    if (startupGfx.introEnabled) {
+      try {
+        this.titleIntro = new TitleIntroTeaser(
+          this.scene.environment,
+          this.textures,
+          this.isSoftwareGl,
+          w / h,
+        );
+        this.titleIntroSnap = {
+          active: true,
+          sceneIndex: 0,
+          progress: 0,
+          blackAlpha: 0.45,
+          titleText: 'TERRA PRIME · 02:40',
+          subtitleText: this.saveState.language === 'uk' ? 'Сектор Apex Citadel' : 'Apex Citadel Sector',
+        };
+      } catch (err) {
+        console.error('[Metal Racing] Failed to initialize TitleIntroTeaser:', err);
+        this.titleIntro = null;
+        this.titleIntroSnap = {
+          active: false,
+          sceneIndex: 4,
+          progress: 1,
+          blackAlpha: 0,
+          titleText: '',
+          subtitleText: '',
+        };
+      }
+    } else {
       this.titleIntro = null;
       this.titleIntroSnap = {
         active: false,
@@ -863,17 +893,13 @@ export class RockRacingEngine {
       };
     }
 
-    if (isDesktopShowcaseViewport()) {
+    if (isDesktopShowcaseViewport() && startupGfx.menuBackdrop === 'full') {
       this.titleShowcase = new TitleHeroShowcase(
         this.scene.environment,
         this.textures,
         this.isSoftwareGl,
         w / h,
       );
-    }
-
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
     }
 
     window.addEventListener('resize', this.handleResize);
@@ -886,6 +912,89 @@ export class RockRacingEngine {
     this.startLoop();
   }
 
+  private contextLost = false;
+
+  private handleWebGlContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    console.warn('[Metal Racing] WebGL context lost — waiting for recovery.');
+  };
+
+  private handleWebGlContextRestored = (): void => {
+    this.contextLost = false;
+    console.info('[Metal Racing] WebGL context restored.');
+    this.handleResize();
+  };
+
+  private disposeTitleIntro(): void {
+    if (!this.titleIntro) return;
+    this.titleIntro.skip();
+    this.titleIntro.dispose();
+    this.titleIntro = null;
+  }
+
+  public applyGraphicsSettings(settings: GraphicsSettings): void {
+    const prev = getActiveGraphicsSettings();
+    setActiveGraphicsSettings(settings);
+    if (this.disposed) return;
+
+    this.renderer.setPixelRatio(getEffectivePixelRatio(this.isSoftwareGl, settings));
+    const shadowSize = getEffectiveShadowMapSize(this.isSoftwareGl, settings);
+    const shadowsEnabled = shadowSize > 0;
+    this.renderer.shadowMap.enabled = shadowsEnabled;
+    this.sunLight.castShadow = shadowsEnabled;
+    if (shadowsEnabled && this.sunLight.shadow.mapSize.width !== shadowSize) {
+      this.sunLight.shadow.mapSize.width = shadowSize;
+      this.sunLight.shadow.mapSize.height = shadowSize;
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.scene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      if (mesh.userData.sharedGeometry && !mesh.userData.sharedMaterial) {
+        mesh.castShadow = shadowsEnabled;
+        mesh.receiveShadow = shadowsEnabled;
+      }
+    });
+
+    if (settings.menuBackdrop === 'lite' && this.titleShowcase) {
+      this.titleShowcase.dispose();
+      this.titleShowcase = null;
+    } else if (
+      settings.menuBackdrop === 'full' &&
+      !this.titleShowcase &&
+      isDesktopShowcaseViewport()
+    ) {
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      this.titleShowcase = new TitleHeroShowcase(
+        this.scene.environment,
+        this.textures,
+        this.isSoftwareGl,
+        w / h,
+      );
+    }
+
+    if (!settings.introEnabled && this.titleIntro) {
+      this.disposeTitleIntro();
+      this.titleIntroSnap = {
+        active: false,
+        sceneIndex: 4,
+        progress: 1,
+        blackAlpha: 0,
+        titleText: '',
+        subtitleText: '',
+      };
+    }
+
+    if (prev.overpassMode !== settings.overpassMode || prev.maxGlbTextureSize !== settings.maxGlbTextureSize) {
+      this.loadPlanetScene(this.planet);
+    }
+    this.handleResize();
+    this.emitHud();
+  }
+
   private handleResize = (): void => {
     if (this.disposed) return;
     const w = this.container.clientWidth || window.innerWidth;
@@ -894,7 +1003,7 @@ export class RockRacingEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.titleIntro?.resize(w / h);
-    if (isDesktopShowcaseViewport()) {
+    if (isDesktopShowcaseViewport() && getActiveGraphicsSettings().menuBackdrop === 'full') {
       if (!this.titleShowcase) {
         this.titleShowcase = new TitleHeroShowcase(
           this.scene.environment,
@@ -1504,6 +1613,13 @@ export class RockRacingEngine {
       this.collapsingTrack.dispose();
       this.collapsingTrack = null;
     }
+    if (this.highwayOverpass) {
+      this.scene.remove(this.highwayOverpass.group);
+      this.highwayOverpass.dispose();
+      this.highwayOverpass = null;
+    }
+    this.lastOverpassBoostZone = null;
+    this.overpassBoostCooldown = 0;
     if (this.track) {
       this.scene.remove(this.track.group);
       this.track.dispose();
@@ -1593,6 +1709,13 @@ export class RockRacingEngine {
     this.scene.add(this.track.group);
     this.collapsingTrack = new CollapsingTrackManager(this.track.collapsingSpecs, this.textures);
     this.scene.add(this.collapsingTrack.group);
+    this.highwayOverpass = new HighwayOverpassSystem(
+      this.track,
+      planet,
+      this.textures,
+      this.renderer.capabilities.getMaxAnisotropy(),
+    );
+    this.scene.add(this.highwayOverpass.group);
     this.routeChangers = new RouteChangerSystem(this.track, planet.accentHex, this.textures);
     this.scene.add(this.routeChangers.group);
     this.trafficEvents = new TrafficEventsDirector(this.scene, {
@@ -2095,7 +2218,7 @@ export class RockRacingEngine {
         this.loadPlanetScene(titleBackdrop);
       }
       if (prevPhase !== 'title') {
-        this.titleIntro?.skip();
+        this.disposeTitleIntro();
         this.titleIntroSnap = { ...this.titleIntroSnap, active: false, progress: 1, blackAlpha: 0 };
         this.titleShowcase?.resetEntrance(true);
       }
@@ -2104,8 +2227,8 @@ export class RockRacingEngine {
   }
 
   public skipTitleIntro(): void {
-    if (!this.titleIntro?.active) return;
-    this.titleIntro.skip();
+    if (!this.titleIntro) return;
+    this.disposeTitleIntro();
     this.titleIntroSnap = {
       active: false,
       sceneIndex: 4,
@@ -2309,27 +2432,32 @@ export class RockRacingEngine {
       const dt = Math.min(rawDt, 0.05);
 
       this.update(dt);
-      const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
-      if (introActive && this.titleIntro) {
-        const renderedIntro = this.titleIntro.render(this.renderer);
-        if (!renderedIntro) {
-          this.renderer.render(this.scene, this.camera);
-        }
-      } else {
-        const showHeroTrio =
-          this.phase === 'title' && Boolean(this.titleShowcase) && isDesktopShowcaseViewport();
-        if (showHeroTrio && this.titleShowcase) {
-          this.renderer.autoClear = false;
-          try {
-            this.renderer.clear();
+      if (!this.contextLost) {
+        const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
+        if (introActive && this.titleIntro) {
+          const renderedIntro = this.titleIntro.render(this.renderer);
+          if (!renderedIntro) {
             this.renderer.render(this.scene, this.camera);
-            this.renderer.clearDepth();
-            this.renderer.render(this.titleShowcase.scene, this.titleShowcase.camera);
-          } finally {
-            this.renderer.autoClear = true;
           }
         } else {
-          this.renderer.render(this.scene, this.camera);
+          const showHeroTrio =
+            this.phase === 'title' &&
+            Boolean(this.titleShowcase) &&
+            isDesktopShowcaseViewport() &&
+            getActiveGraphicsSettings().menuBackdrop === 'full';
+          if (showHeroTrio && this.titleShowcase) {
+            this.renderer.autoClear = false;
+            try {
+              this.renderer.clear();
+              this.renderer.render(this.scene, this.camera);
+              this.renderer.clearDepth();
+              this.renderer.render(this.titleShowcase.scene, this.titleShowcase.camera);
+            } finally {
+              this.renderer.autoClear = true;
+            }
+          } else {
+            this.renderer.render(this.scene, this.camera);
+          }
         }
       }
 
@@ -2416,6 +2544,7 @@ export class RockRacingEngine {
           this.camera,
           this.saveState.language,
           () => {
+            this.disposeTitleIntro();
             this.titleShowcase?.resetEntrance(true);
             this.emitHud();
           },
@@ -2540,6 +2669,27 @@ export class RockRacingEngine {
       !this.cinematic.isActive &&
       this.countdownTimer <= 0;
     this.trafficEvents?.update(simDt, this.elapsed, canTriggerTraffic, this.racers, this.camera.position);
+    if (player && this.highwayOverpass) {
+      const mappedMode: ActiveCameraView['mode'] =
+        this.cameraMode === 'hood'
+          ? 'hood'
+          : this.cameraMode === 'cockpit'
+          ? 'chase'
+          : 'isometric';
+      this.activeCameraViews[0].mode = mappedMode;
+      this.activeCameraViews[0].isJumpCamActive =
+        this.fpAirCamBlend > 0.05 || player.airborne || this.cinematic.isActive;
+      this.highwayOverpass.update(
+        simDt,
+        player.x,
+        player.y,
+        player.z,
+        this.activeCameraViews,
+      );
+    }
+    if (this.overpassBoostCooldown > 0) {
+      this.overpassBoostCooldown = Math.max(0, this.overpassBoostCooldown - simDt);
+    }
 
     // Photo-finish slow-mo orbit & fireworks before showing Podium modal
     if (player && !player.finished && this.finishCamTimer <= 0) {
@@ -3341,7 +3491,12 @@ export class RockRacingEngine {
     }
     r.onShortcut = proj.onShortcut;
 
-    const maxLat = proj.sample.halfWidth - 1.5;
+    const overpassElev = this.highwayOverpass
+      ? this.highwayOverpass.queryElevation(proj.t, proj.onShortcut)
+      : null;
+    const maxLat = overpassElev?.onElevated
+      ? Math.min(proj.sample.halfWidth - 1.5, overpassElev.guardrailHalfWidth - 1.45)
+      : proj.sample.halfWidth - 1.5;
     let scrapeIntensity = 0;
     const latSign = Math.sign(proj.lateral) as -1 | 0 | 1;
     const openForMain = !proj.onShortcut && latSign !== 0 && this.track.isShortcutMouthOpen(proj.t, latSign);
@@ -3532,9 +3687,38 @@ export class RockRacingEngine {
       }
     }
 
-    // Exact banked road height beneath car + Road Gap / Collapsing Deck detection
+    // Exact banked road height beneath car + Elevated Highway Overpass Deck + Road Gap / Collapsing Deck detection
     const clampedLatNow = THREE.MathUtils.clamp(proj.lateral, -proj.sample.halfWidth, proj.sample.halfWidth);
-    const roadSurfaceY = proj.sample.y + Math.sin(proj.sample.bankAngle) * clampedLatNow;
+    const baseRoadSurfaceY = proj.sample.y + Math.sin(proj.sample.bankAngle) * clampedLatNow;
+    const roadSurfaceY = overpassElev?.onElevated
+      ? baseRoadSurfaceY + overpassElev.deckOffsetY
+      : baseRoadSurfaceY;
+    if (
+      overpassElev?.onBoostPad &&
+      !r.airborne &&
+      r.boostPadCooldown <= 0
+    ) {
+      r.boostPadCooldown = 0.7;
+      const boostedSpeed = Math.max(speed + 18, maxSpeed * 1.24);
+      r.vx = nfx * boostedSpeed;
+      r.vz = nfz * boostedSpeed;
+      r.nitro = Math.min(100, r.nitro + 22);
+      if (r.isPlayer) {
+        soundEngine.playBoost(r.nitro);
+        this.addStrikePoints(14);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
+        if (this.overpassBoostCooldown <= 0 || this.lastOverpassBoostZone !== overpassElev.zoneId) {
+          this.lastOverpassBoostZone = overpassElev.zoneId;
+          this.overpassBoostCooldown = 6.0;
+          const uk = this.saveState.language === 'uk';
+          this.triggerCallout(
+            uk ? 'НЕБЕСНА ЕСТАКАДА! +22% НІТРО' : 'OVERPASS SKY-DECK! +22% NITRO',
+            uk ? 'Прискорення на верхньому мосту' : 'Upper highway deck boost',
+            'gold',
+          );
+        }
+      }
+    }
     const gapCheck = !proj.onShortcut
       ? this.track.isPointOverPermanentGap(proj.t, proj.lateral, proj.sample.halfWidth)
       : { overGap: false, gap: null, safeLateralSign: 0 };
@@ -4041,9 +4225,14 @@ export class RockRacingEngine {
     r.suspY = THREE.MathUtils.clamp(r.suspY + r.suspVelY * dt, -0.34, 0.24);
 
     // Visual Pitch, Bank Roll, Wheels, Thrusters
+    const overpassPitchOffset = overpassElev?.onElevated ? -Math.atan(overpassElev.pitchSlope) : 0;
     const targetPitch = r.airborne
       ? THREE.MathUtils.clamp(-r.vy * 0.032, -0.42, 0.36)
-      : -Math.asin(THREE.MathUtils.clamp(proj.sample.ty, -0.55, 0.55));
+      : THREE.MathUtils.clamp(
+          -Math.asin(THREE.MathUtils.clamp(proj.sample.ty, -0.55, 0.55)) + overpassPitchOffset,
+          -0.6,
+          0.6,
+        );
     r.pitch = THREE.MathUtils.damp(r.pitch, targetPitch, 10, dt);
 
     const targetBank = r.airborne ? 0 : proj.sample.bankAngle;
@@ -7093,7 +7282,13 @@ export class RockRacingEngine {
         const backDist = THREE.MathUtils.lerp(baseBack, airBack, eased);
         const upDist = THREE.MathUtils.lerp(baseUp, airUp, eased);
 
-        _camTarget.set(player.x - cy * backDist, player.y + upDist, player.z - cz * backDist);
+        const underCam = this.highwayOverpass
+          ? this.highwayOverpass.queryUnderpassCeiling(proj.t, proj.onShortcut)
+          : null;
+        const maxCamYUnder = underCam?.inUnderpass ? underCam.ceilingY - 1.25 : Infinity;
+        const clampedUpY = Math.min(player.y + upDist, Math.max(player.y + 2.2, maxCamYUnder));
+
+        _camTarget.set(player.x - cy * backDist, clampedUpY, player.z - cz * backDist);
 
         // Aim past the car and tilt downward onto the road whenever the track drops ahead
         const lookDist = THREE.MathUtils.lerp(13 + speed * 0.12, 18 + speed * 0.16, eased);
@@ -7175,7 +7370,17 @@ export class RockRacingEngine {
             4.1 * rigScale +
             THREE.MathUtils.clamp(Math.max(0, player.vy) * 0.075 + Math.max(0, clearance) * 0.15, 0, 2.8);
 
-          _fpChasePos.set(player.x - cy * backDist, player.y + upDist, player.z - cz * backDist);
+          const underCamHood = this.highwayOverpass
+            ? this.highwayOverpass.queryUnderpassCeiling(proj.t, proj.onShortcut)
+            : null;
+          const hoodMaxY = underCamHood?.inUnderpass
+            ? Math.max(player.y + 2.1, underCamHood.ceilingY - 1.25)
+            : Infinity;
+          _fpChasePos.set(
+            player.x - cy * backDist,
+            Math.min(player.y + upDist, hoodMaxY),
+            player.z - cz * backDist,
+          );
           const lookDist = 13 + speed * 0.12;
           const targetRoadY = Math.min(player.y + 0.6, Math.max(groundY, aheadGroundY) + 1.0);
           const lookY = THREE.MathUtils.lerp(player.y + 0.85, targetRoadY, 0.58);
@@ -7231,11 +7436,24 @@ export class RockRacingEngine {
     const baseCamZ = player.z + this.camLeadZ + 38 + speedPull;
     const baseCamY = player.y + 44 + speedPull * 0.7;
 
-    // Prevent steep terrain ridges from obstructing the camera lens or sightline midpoint
+    // Prevent steep terrain ridges or highway overpass decks from obstructing the helicopter camera lens
     const camFloor = this.track.getTerrainHeightAt(baseCamX, baseCamZ);
     const midFloor = this.track.getTerrainHeightAt((baseCamX + player.x) * 0.5, (baseCamZ + player.z) * 0.5);
+    let overpassLift = 0;
+    if (this.highwayOverpass) {
+      const pProj = this.track.projectDrivingSurface(player.x, player.z);
+      const underCam = this.highwayOverpass.queryUnderpassCeiling(pProj.t, pProj.onShortcut);
+      if (underCam.inUnderpass) {
+        overpassLift = 12;
+      } else {
+        const elevCam = this.highwayOverpass.queryElevation(pProj.t, pProj.onShortcut);
+        if (elevCam.onElevated) {
+          overpassLift = 4;
+        }
+      }
+    }
     const minSightY = Math.max(camFloor + 12, midFloor * 2 - (player.y + 1.4) + 12);
-    const clearedY = Math.min(baseCamY + 26, Math.max(baseCamY, minSightY));
+    const clearedY = Math.min(baseCamY + 30, Math.max(baseCamY + overpassLift, minSightY));
 
     _camTarget.set(baseCamX, clearedY, baseCamZ);
 
@@ -7711,14 +7929,15 @@ export class RockRacingEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleWebGlContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleWebGlContextRestored);
 
     soundEngine.stopMusic();
     soundEngine.updateEngine(false, 0, false, false);
     this.clearTrackEntities();
     this.titleShowcase?.dispose();
     this.titleShowcase = null;
-    this.titleIntro?.dispose();
-    this.titleIntro = null;
+    this.disposeTitleIntro();
     this.clusterBombs?.dispose();
     this.explosionVfx?.dispose();
     this.textures.dispose();

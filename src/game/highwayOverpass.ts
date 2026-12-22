@@ -1,0 +1,2329 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { buildSemiTruckRig, SemiTruckRig } from './models';
+import type { RaceTrack, TrackSample } from './track';
+import type { ProceduralTextures } from './textures';
+import type { PlanetConfig, PlanetId } from './types';
+import { downscaleMaterialTextures, getActiveGraphicsSettings, OverpassDetailMode } from './graphicsSettings';
+
+// Exact bounds measured directly from public/3d/Highway_overpass/base_basic_pbr.glb
+const GLB_URL_PBR = '/3d/Highway_overpass/base_basic_pbr.glb';
+const GLB_URL_SHADED = '/3d/Highway_overpass/base_basic_shaded.glb';
+const EMISSIVE_URL = '/3d/Highway_overpass/texture_emissive.png';
+
+// Optional future swap-in path for custom semi-truck GLB on overpasses (uses procedural buildSemiTruckRig when null)
+export const OVERPASS_TRUCK_GLB_URL: string | null = null;
+
+const RAW_SPAN_X = 1.7655; // bridge travel direction X: [-0.8825, +0.8830]
+const RAW_SPAN_Z = 0.8905; // bridge deck width Z: [-0.4450, +0.4455]
+const RAW_PILLAR_INNER_HALF_X = 0.668; // inner concrete face of V-pillars
+const RAW_UNDER_CLEAR_Y = 0.4167; // uniform flat soffit underside height
+const RAW_DECK_TOP_Y = 0.507; // flat upper roadway surface height
+const RAW_DECK_CLEAR_HALF_Z = 0.305; // clear lane half-width inside parapets/guardrails
+
+const UNDERPASS_CLEARANCE_HEIGHT = 9.2; // realistic 8–10m clearance above asphalt
+const UNDERPASS_DECK_WIDTH = 28.0; // monumental multi-lane highway crossing width
+const ELEVATED_DECK_HEIGHT = 10.95; // deck top height (matches ~9.0m underside clearance)
+const ELEVATED_RAMP_LEN = 82.0; // smooth cosine S-curve climb & descent length (max slope ~14%)
+
+interface OverpassGlbAsset {
+  meshes: Array<{
+    geometry: THREE.BufferGeometry;
+    material: THREE.Material;
+    localMatrix: THREE.Matrix4;
+  }>;
+  emissiveTexture: THREE.Texture | null;
+}
+
+interface OverpassInstanceTransform {
+  position: THREE.Vector3;
+  yaw: number;
+  scale: THREE.Vector3;
+  pitch?: number;
+}
+
+interface UnderpassZone {
+  id: string;
+  tCenter: number;
+  halfTSpan: number;
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  ceilingY: number;
+  deckTopY: number;
+  halfRoadWidth: number;
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+  deckWidth: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  spanWorldLen: number;
+  spanStep: number;
+  leftWingSpans: number;
+  rightWingSpans: number;
+  leftHitsTerrain: boolean;
+  rightHitsTerrain: boolean;
+  amberLights: Array<{ x: number; y: number; z: number }>;
+}
+
+interface PlacedBridgeSegment {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  halfWidth: number;
+}
+
+interface ElevatedZone {
+  id: string;
+  tStart: number;
+  tRampUpEnd: number;
+  tDeckEnd: number;
+  tEnd: number;
+  totalArcLen: number;
+  rampUpLen: number;
+  deckLen: number;
+  rampDownLen: number;
+  deckHeight: number;
+  guardrailHalfWidth: number;
+  boostTStart: number;
+  boostTEnd: number;
+  midX: number;
+  midY: number;
+  midZ: number;
+  crossLeftLen: number;
+  crossRightLen: number;
+  amberLights: Array<{ x: number; y: number; z: number }>;
+}
+
+export interface OverpassElevationQuery {
+  onElevated: boolean;
+  deckOffsetY: number;
+  pitchSlope: number; // dy / ds along track tangent
+  guardrailHalfWidth: number;
+  onBoostPad: boolean;
+  zoneId: string | null;
+  deckCenterY: number;
+}
+
+export interface UnderpassCeilingQuery {
+  inUnderpass: boolean;
+  ceilingY: number;
+  deckTopY: number;
+  zoneId: string | null;
+}
+
+/**
+ * Per-player active camera descriptor.
+ * Designed for 1P now and 2P split-screen later: pass all active player cameras into `update()`.
+ */
+export interface ActiveCameraView {
+  mode: 'isometric' | 'chase' | 'hood';
+  isJumpCamActive: boolean;
+}
+
+/**
+ * Returns true when ANY active camera can see the distant horizon (chase, hood, or jump pullback).
+ * Returns false when ALL active cameras are pure top-down isometric view, skipping horizon wing draw calls.
+ */
+export function shouldShowExtendedHorizonDetail(views: ActiveCameraView[]): boolean {
+  if (views.length === 0) return false;
+  return views.some((v) => v.mode !== 'isometric' || v.isJumpCamActive);
+}
+
+interface TrafficLightStreak {
+  originX: number;
+  originY: number;
+  originZ: number;
+  dirX: number;
+  dirZ: number;
+  normX: number;
+  normZ: number;
+  laneOffset: number;
+  minDist: number;
+  maxDist: number;
+  speed: number;
+  phase: number;
+  yaw: number;
+  isHeadlight: boolean;
+}
+
+interface BridgeSemiTruck {
+  rig: SemiTruckRig;
+  originX: number;
+  originY: number;
+  originZ: number;
+  dirX: number;
+  dirZ: number;
+  normX: number;
+  normZ: number;
+  laneOffset: number;
+  minDist: number;
+  maxDist: number;
+  speed: number;
+  phase: number;
+  wheelSpin: number;
+}
+
+interface TrackOverpassQuota {
+  underpasses: number;
+  elevated: number;
+}
+
+// Curated quotas for Planet 1 (terra_prime) — extra dual-level spectacle on flatter/open maps
+const PLANET1_OVERPASS_QUOTAS: Partial<Record<PlanetId, TrackOverpassQuota>> = {
+  // Open / flatter / fast maps prioritized for maximum viral wow effect
+  saguaro_dunes: { underpasses: 3, elevated: 2 },
+  red_dust_storm: { underpasses: 3, elevated: 2 },
+  chem_vi: { underpasses: 3, elevated: 1 },
+  drakonis: { underpasses: 3, elevated: 1 },
+  rust_gorge: { underpasses: 3, elevated: 1 },
+  neon_metropolis: { underpasses: 3, elevated: 2 },
+  fog_downtown: { underpasses: 3, elevated: 2 },
+  pine_hollow: { underpasses: 3, elevated: 1 },
+  mist_timberline: { underpasses: 3, elevated: 1 },
+  // Elevation-heavy / canyon / glacier / boss tracks
+  canyon_monolith: { underpasses: 2, elevated: 1 },
+  black_ridge_night: { underpasses: 2, elevated: 1 },
+  cryo_spire: { underpasses: 2, elevated: 1 },
+  midnight_glacier: { underpasses: 2, elevated: 1 },
+  frost_pines: { underpasses: 2, elevated: 1 },
+  terra_apex_boss: { underpasses: 2, elevated: 1 },
+};
+
+// Shared singleton loader & cached asset promise (loaded once per app session)
+let sharedDraco: DRACOLoader | null = null;
+let sharedGltf: GLTFLoader | null = null;
+const cachedAssetPromises = new Map<string, Promise<OverpassGlbAsset | null>>();
+let cachedUnderpassDecalTex: THREE.CanvasTexture | null = null;
+let cachedGlowHaloTex: THREE.CanvasTexture | null = null;
+let cachedExpresswayRoadTex: THREE.CanvasTexture | null = null;
+
+function getSharedLoaders(): GLTFLoader {
+  if (!sharedGltf) {
+    sharedDraco = new DRACOLoader();
+    sharedDraco.setDecoderPath('/draco/');
+    sharedGltf = new GLTFLoader();
+    sharedGltf.setDRACOLoader(sharedDraco);
+  }
+  return sharedGltf;
+}
+
+function loadEmissiveTextureOnce(): Promise<THREE.Texture | null> {
+  return new Promise((resolve) => {
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      EMISSIVE_URL,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.flipY = false;
+        resolve(tex);
+      },
+      undefined,
+      () => resolve(null),
+    );
+  });
+}
+
+function loadGltfOnce(url: string): Promise<THREE.Group | null> {
+  return new Promise((resolve) => {
+    getSharedLoaders().load(
+      url,
+      (gltf) => resolve(gltf.scene),
+      undefined,
+      () => resolve(null),
+    );
+  });
+}
+
+function loadOverpassAssetOnce(
+  maxAnisotropy: number,
+  mode: Exclude<OverpassDetailMode, 'lightweight'>,
+  maxTexSize: number,
+): Promise<OverpassGlbAsset | null> {
+  const cacheKey = `${mode}|${maxTexSize}`;
+  const existing = cachedAssetPromises.get(cacheKey);
+  if (existing) return existing;
+  const promise = (async () => {
+    const primaryUrl = mode === 'pbr_glb' ? GLB_URL_PBR : GLB_URL_SHADED;
+    const fallbackUrl = mode === 'pbr_glb' ? GLB_URL_SHADED : GLB_URL_PBR;
+    const [primaryScene, emissiveTex] = await Promise.all([
+      loadGltfOnce(primaryUrl),
+      loadEmissiveTextureOnce(),
+    ]);
+    const sourceScene = primaryScene ?? (await loadGltfOnce(fallbackUrl));
+    if (!sourceScene) return null;
+
+    sourceScene.updateMatrixWorld(true);
+    const meshes: OverpassGlbAsset['meshes'] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const geo = mesh.geometry;
+      if (!geo) return;
+      geo.computeBoundingBox();
+
+      const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      let mat: THREE.Material;
+      if ((rawMat as THREE.MeshStandardMaterial)?.isMeshStandardMaterial) {
+        const std = (rawMat as THREE.MeshStandardMaterial).clone();
+        downscaleMaterialTextures(std, maxTexSize);
+        if (std.map) {
+          std.map.colorSpace = THREE.SRGBColorSpace;
+          std.map.anisotropy = Math.min(mode === 'pbr_glb' ? 8 : 4, Math.max(1, maxAnisotropy));
+          std.map.needsUpdate = true;
+        }
+        if (std.normalMap) {
+          std.normalMap.anisotropy = Math.min(4, Math.max(1, maxAnisotropy));
+        }
+        std.roughness = THREE.MathUtils.clamp(std.roughness ?? 0.78, 0.58, 0.9);
+        std.metalness = THREE.MathUtils.clamp(std.metalness ?? 0.14, 0.08, 0.35);
+        std.envMapIntensity = 0.85;
+        if (emissiveTex) {
+          std.emissiveMap = emissiveTex;
+          std.emissive = new THREE.Color(0xffb55a);
+          std.emissiveIntensity = 1.9;
+        }
+        std.side = THREE.FrontSide;
+        std.needsUpdate = true;
+        mat = std;
+      } else {
+        mat = new THREE.MeshStandardMaterial({
+          color: 0x8a919b,
+          roughness: 0.78,
+          metalness: 0.18,
+          emissive: emissiveTex ? 0xffb55a : 0x000000,
+          emissiveMap: emissiveTex ?? null,
+          emissiveIntensity: emissiveTex ? 1.9 : 0,
+          side: THREE.FrontSide,
+        });
+      }
+
+      meshes.push({
+        geometry: geo,
+        material: mat,
+        localMatrix: mesh.matrixWorld.clone(),
+      });
+    });
+
+    if (meshes.length === 0) return null;
+    return { meshes, emissiveTexture: emissiveTex };
+  })();
+  cachedAssetPromises.set(cacheKey, promise);
+  return promise;
+}
+
+function getUnderpassDecalTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  if (cachedUnderpassDecalTex) return cachedUnderpassDecalTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 512, 512);
+
+  // Soft cool-dark deck shadow zone spanning the middle band
+  const shGrad = ctx.createLinearGradient(0, 0, 0, 512);
+  shGrad.addColorStop(0.0, 'rgba(6, 10, 18, 0.0)');
+  shGrad.addColorStop(0.16, 'rgba(6, 10, 18, 0.56)');
+  shGrad.addColorStop(0.32, 'rgba(6, 10, 18, 0.72)');
+  shGrad.addColorStop(0.68, 'rgba(6, 10, 18, 0.72)');
+  shGrad.addColorStop(0.84, 'rgba(6, 10, 18, 0.56)');
+  shGrad.addColorStop(1.0, 'rgba(6, 10, 18, 0.0)');
+  ctx.fillStyle = shGrad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Warm-amber sodium under-deck reflection pools on wet asphalt
+  const pools = [
+    [136, 182], [376, 182],
+    [136, 330], [376, 330],
+    [256, 256],
+  ];
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [px, py] of pools) {
+    const r = px === 256 ? 132 : 98;
+    const g = ctx.createRadialGradient(px, py, 8, px, py, r);
+    g.addColorStop(0.0, 'rgba(255, 178, 72, 0.34)');
+    g.addColorStop(0.45, 'rgba(255, 138, 36, 0.16)');
+    g.addColorStop(1.0, 'rgba(255, 110, 20, 0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(px, py, r * 0.75, r * 1.15, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Elongated specular wet-asphalt light streaks under the central light bars
+  for (const lx of [136, 256, 376]) {
+    const streak = ctx.createLinearGradient(0, 96, 0, 416);
+    streak.addColorStop(0.0, 'rgba(255, 185, 92, 0.0)');
+    streak.addColorStop(0.32, 'rgba(255, 188, 96, 0.18)');
+    streak.addColorStop(0.5, 'rgba(255, 214, 145, 0.28)');
+    streak.addColorStop(0.68, 'rgba(255, 188, 96, 0.18)');
+    streak.addColorStop(1.0, 'rgba(255, 185, 92, 0.0)');
+    ctx.fillStyle = streak;
+    ctx.fillRect(lx - 14, 96, 28, 320);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.needsUpdate = true;
+  cachedUnderpassDecalTex = tex;
+  return tex;
+}
+
+function getAmberHaloTexture(): THREE.CanvasTexture {
+  if (cachedGlowHaloTex) return cachedGlowHaloTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  g.addColorStop(0.0, 'rgba(255, 232, 178, 0.95)');
+  g.addColorStop(0.28, 'rgba(255, 168, 56, 0.48)');
+  g.addColorStop(0.65, 'rgba(255, 122, 24, 0.14)');
+  g.addColorStop(1.0, 'rgba(255, 100, 10, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedGlowHaloTex = tex;
+  return tex;
+}
+
+function getExpresswayRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  if (cachedExpresswayRoadTex) return cachedExpresswayRoadTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+
+  // Dark weathered asphalt base
+  ctx.fillStyle = '#181c24';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle aggregate grain & damp sheen streaks
+  for (let i = 0; i < 650; i++) {
+    const x = (i * 97) % 512;
+    const y = (i * 193) % 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.08)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  for (const laneY of [96, 192, 320, 416]) {
+    const g = ctx.createLinearGradient(0, laneY - 26, 0, laneY + 26);
+    g.addColorStop(0, 'rgba(10,12,18,0)');
+    g.addColorStop(0.5, 'rgba(10,12,18,0.28)');
+    g.addColorStop(1, 'rgba(10,12,18,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, laneY - 26, 512, 52);
+  }
+
+  // White shoulder edge lines (U runs along road length X, V across width)
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+  ctx.fillRect(0, 26, 512, 10);
+  ctx.fillRect(0, 476, 512, 10);
+
+  // Double amber center median stripes
+  ctx.fillStyle = 'rgba(250, 178, 52, 0.92)';
+  ctx.fillRect(0, 242, 512, 9);
+  ctx.fillRect(0, 261, 512, 9);
+
+  // Crisp dashed white lane dividers (4-lane expressway)
+  ctx.fillStyle = 'rgba(235, 241, 248, 0.78)';
+  for (const dy of [138, 366]) {
+    for (let x = 22; x < 512; x += 96) {
+      ctx.fillRect(x, dy, 48, 8);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.needsUpdate = true;
+  cachedExpresswayRoadTex = tex;
+  return tex;
+}
+
+function wrapDeltaT(a: number, b: number): number {
+  let d = a - b;
+  while (d > 0.5) d -= 1;
+  while (d < -0.5) d += 1;
+  return d;
+}
+
+function isRangeOverlapping(a0: number, a1: number, b0: number, b1: number, pad: number): boolean {
+  const s0 = a0 - pad;
+  const s1 = a1 + pad;
+  const test = (x: number, y: number, u: number, v: number) => x <= v && u <= y;
+  return (
+    test(s0, s1, b0, b1) ||
+    test(s0 + 1, s1 + 1, b0, b1) ||
+    test(s0 - 1, s1 - 1, b0, b1)
+  );
+}
+
+function pointToSegDist2D(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const lenSq = vx * vx + vz * vz;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, pz - az);
+  const t = THREE.MathUtils.clamp(((px - ax) * vx + (pz - az) * vz) / lenSq, 0, 1);
+  return Math.hypot(px - (ax + t * vx), pz - (az + t * vz));
+}
+
+function orient2D(ax: number, az: number, bx: number, bz: number, cx: number, cz: number): number {
+  return (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+}
+
+function segToSegDist2D(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  dx: number,
+  dz: number,
+): number {
+  const o1 = orient2D(ax, az, bx, bz, cx, cz);
+  const o2 = orient2D(ax, az, bx, bz, dx, dz);
+  const o3 = orient2D(cx, cz, dx, dz, ax, az);
+  const o4 = orient2D(cx, cz, dx, dz, bx, bz);
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) {
+    return 0;
+  }
+  return Math.min(
+    pointToSegDist2D(ax, az, cx, cz, dx, dz),
+    pointToSegDist2D(bx, bz, cx, cz, dx, dz),
+    pointToSegDist2D(cx, cz, ax, az, bx, bz),
+    pointToSegDist2D(dx, dz, ax, az, bx, bz),
+  );
+}
+
+// Procedural multi-part V-pillar concrete overpass fallback (matches exact normalized GLB coordinates!)
+function createProceduralOverpassFallback(): THREE.Group {
+  const g = new THREE.Group();
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x7e858f, roughness: 0.84, metalness: 0.08 });
+  const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x2b313a, roughness: 0.46, metalness: 0.72 });
+  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.65, metalness: 0.14 });
+  const lampMat = new THREE.MeshStandardMaterial({
+    color: 0xffd28a,
+    emissive: 0xffa430,
+    emissiveIntensity: 2.2,
+    roughness: 0.25,
+  });
+
+  // Main deck slab & box girder
+  const girder = new THREE.Mesh(new THREE.BoxGeometry(RAW_SPAN_X, 0.09, RAW_SPAN_Z * 0.94), concreteMat);
+  girder.position.y = (RAW_UNDER_CLEAR_Y + RAW_DECK_TOP_Y) * 0.5;
+  g.add(girder);
+
+  // Asphalt top carriageway
+  const roadTop = new THREE.Mesh(new THREE.BoxGeometry(RAW_SPAN_X, 0.014, RAW_DECK_CLEAR_HALF_Z * 2.04), asphaltMat);
+  roadTop.position.y = RAW_DECK_TOP_Y - 0.004;
+  g.add(roadTop);
+
+  // Concrete parapets & steel guardrails on both flanks
+  for (const side of [-1, 1]) {
+    const parapet = new THREE.Mesh(new THREE.BoxGeometry(RAW_SPAN_X, 0.11, 0.07), concreteMat);
+    parapet.position.set(0, RAW_DECK_TOP_Y + 0.045, side * 0.39);
+    g.add(parapet);
+
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(RAW_SPAN_X, 0.032, 0.035), darkSteelMat);
+    rail.position.set(0, RAW_DECK_TOP_Y + 0.115, side * 0.405);
+    g.add(rail);
+  }
+
+  // Twin V-shaped concrete piers sitting outside |X| >= 0.668
+  for (const sideX of [-1, 1]) {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.44), concreteMat);
+    base.position.set(sideX * 0.728, 0.025, 0);
+    g.add(base);
+
+    for (const sZ of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.43, 0.085), concreteMat);
+      leg.position.set(sideX * 0.728, 0.215, sZ * 0.15);
+      leg.rotation.x = sZ * 0.22;
+      g.add(leg);
+    }
+
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.06, RAW_SPAN_Z * 0.86), concreteMat);
+    cap.position.set(sideX * 0.728, 0.395, 0);
+    g.add(cap);
+  }
+
+  // Streetlamp masts on both edges
+  for (const lx of [-0.55, 0.0, 0.55]) {
+    for (const sideZ of [-1, 1]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.36, 8), darkSteelMat);
+      pole.position.set(lx, RAW_DECK_TOP_Y + 0.22, sideZ * 0.42);
+      g.add(pole);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.014, 0.09), darkSteelMat);
+      arm.position.set(lx, RAW_DECK_TOP_Y + 0.39, sideZ * 0.38);
+      g.add(arm);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.016, 0.045), lampMat);
+      head.position.set(lx, RAW_DECK_TOP_Y + 0.382, sideZ * 0.345);
+      g.add(head);
+    }
+  }
+
+  return g;
+}
+
+const _dummy = new THREE.Object3D();
+const _mat4 = new THREE.Matrix4();
+const _pos = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _scale = new THREE.Vector3();
+const _euler = new THREE.Euler();
+
+export class HighwayOverpassSystem {
+  public readonly group = new THREE.Group();
+  private readonly underpasses: UnderpassZone[] = [];
+  private readonly elevatedZones: ElevatedZone[] = [];
+  private readonly coreInstances: OverpassInstanceTransform[] = [];
+  private readonly wingInstances: OverpassInstanceTransform[] = [];
+  private readonly fallbackGroup = new THREE.Group();
+  private readonly instancedGlbGroup = new THREE.Group();
+  private readonly wingFallbackGroup = new THREE.Group();
+  private readonly wingInstancedGlbGroup = new THREE.Group();
+  /** Extended GLB side viaduct wings, distant portals & traffic — shown only when ANY active camera views the horizon (chase/hood/jump). */
+  private readonly horizonDetailGroup = new THREE.Group();
+  private readonly trafficStreaks: TrafficLightStreak[] = [];
+  private readonly bridgeTrucks: BridgeSemiTruck[] = [];
+  private trafficHeadInst: THREE.InstancedMesh | null = null;
+  private trafficTailInst: THREE.InstancedMesh | null = null;
+  private trafficTime = 0;
+  private horizonDetailEnabled = true;
+  private readonly disposableGeos: THREE.BufferGeometry[] = [];
+  private readonly disposableMats: THREE.Material[] = [];
+  private readonly animatedBoostMats: THREE.MeshBasicMaterial[] = [];
+  private readonly allAmberLights: Array<{ x: number; y: number; z: number }> = [];
+  private readonly dynamicAmberLight: THREE.PointLight;
+  private disposed = false;
+  private glbReady = false;
+  private boostTex: THREE.CanvasTexture | null = null;
+  private readonly track: RaceTrack;
+  private readonly planet: PlanetConfig;
+  private readonly isNightLike: boolean;
+
+  constructor(
+    track: RaceTrack,
+    planet: PlanetConfig,
+    textures: ProceduralTextures,
+    maxAnisotropy: number,
+  ) {
+    this.track = track;
+    this.planet = planet;
+    this.group.name = 'highway_overpass_system';
+    const tod = planet.timeOfDay ?? 'day';
+    const wx = planet.weather ?? 'clear';
+    this.isNightLike = tod === 'night' || tod === 'dusk' || wx === 'fog' || wx === 'sandstorm';
+
+    // Reuse the track's existing pooled streetLampLights instead of adding an extra scene-wide PointLight
+    this.dynamicAmberLight = new THREE.PointLight(0xffa638, 0, 1, 2);
+    this.dynamicAmberLight.visible = false;
+
+    this.group.add(this.fallbackGroup);
+    this.group.add(this.instancedGlbGroup);
+    this.horizonDetailGroup.name = 'highway_overpass_horizon_wings';
+    this.horizonDetailGroup.add(this.wingFallbackGroup);
+    this.horizonDetailGroup.add(this.wingInstancedGlbGroup);
+    this.group.add(this.horizonDetailGroup);
+
+    // Only enrich Planet 1 (terra_prime) tracks
+    const worldId = planet.worldId ?? 'terra_prime';
+    if (worldId !== 'terra_prime') {
+      return;
+    }
+
+    const quota = PLANET1_OVERPASS_QUOTAS[planet.id] ?? { underpasses: 2, elevated: 1 };
+    if (track.samples.length < 40 || track.totalLength < 600) {
+      return;
+    }
+
+    this.planZones(quota);
+    this.buildElevatedStructures(textures, maxAnisotropy);
+    this.buildUnderpassStructures(textures, maxAnisotropy);
+    this.buildProceduralFallbacks();
+
+    // Load & mount custom Highway_overpass .glb asynchronously with InstancedMesh (respecting Graphics Settings)
+    const gfx = getActiveGraphicsSettings();
+    if (gfx.overpassMode !== 'lightweight') {
+      void loadOverpassAssetOnce(maxAnisotropy, gfx.overpassMode, gfx.maxGlbTextureSize).then((asset) => {
+        if (this.disposed) return;
+        if (asset && (this.coreInstances.length > 0 || this.wingInstances.length > 0)) {
+          this.mountGlbInstances(asset);
+        }
+      });
+    }
+  }
+
+  public get hasElevatedZones(): boolean {
+    return this.elevatedZones.length > 0;
+  }
+
+  public get hasUnderpasses(): boolean {
+    return this.underpasses.length > 0;
+  }
+
+  private sampleAtT(t: number): TrackSample {
+    const samples = this.track.samples;
+    const n = samples.length;
+    const tw = ((t % 1) + 1) % 1;
+    const f = tw * n;
+    const i0 = Math.floor(f) % n;
+    const i1 = (i0 + 1) % n;
+    const a = f - Math.floor(f);
+    const s0 = samples[i0];
+    const s1 = samples[i1];
+    const tx = THREE.MathUtils.lerp(s0.tx, s1.tx, a);
+    const ty = THREE.MathUtils.lerp(s0.ty, s1.ty, a);
+    const tz = THREE.MathUtils.lerp(s0.tz, s1.tz, a);
+    const tLen = Math.hypot(tx, tz) || 1;
+    const nx = THREE.MathUtils.lerp(s0.nx, s1.nx, a);
+    const nz = THREE.MathUtils.lerp(s0.nz, s1.nz, a);
+    const nLen = Math.hypot(nx, nz) || 1;
+    return {
+      t: tw,
+      x: THREE.MathUtils.lerp(s0.x, s1.x, a),
+      y: THREE.MathUtils.lerp(s0.y, s1.y, a),
+      z: THREE.MathUtils.lerp(s0.z, s1.z, a),
+      tx: tx / tLen,
+      ty,
+      tz: tz / tLen,
+      nx: nx / nLen,
+      nz: nz / nLen,
+      bankAngle: THREE.MathUtils.lerp(s0.bankAngle, s1.bankAngle, a),
+      halfWidth: THREE.MathUtils.lerp(s0.halfWidth, s1.halfWidth, a),
+      lanes: s0.lanes,
+    };
+  }
+
+  private isSegmentClear(t0: number, t1: number, pad: number): boolean {
+    // Keep start/finish straight, gantry & opening sightline completely clean
+    if (isRangeOverlapping(t0, t1, 0.92, 1.08, pad * 0.5)) return false;
+
+    for (const g of this.track.roadGaps) {
+      if (isRangeOverlapping(t0, t1, g.tStart, g.tEnd, pad + 0.022)) return false;
+    }
+    for (const c of this.track.collapsingSpecs) {
+      if (isRangeOverlapping(t0, t1, c.tStart, c.tEnd, pad + 0.025)) return false;
+    }
+    for (const sc of this.track.shortcuts) {
+      const a = Math.min(sc.tEntry, sc.tExit);
+      const b = Math.max(sc.tEntry, sc.tExit);
+      if (isRangeOverlapping(t0, t1, a, b, pad + 0.024)) return false;
+    }
+    for (const r of this.track.ramps) {
+      if (isRangeOverlapping(t0, t1, r.t - 0.036, r.t + 0.036, pad)) return false;
+    }
+    return true;
+  }
+
+  private isWorldPointClear(
+    px: number,
+    pz: number,
+    ignoreTCenter: number,
+    ignoreHalfT: number,
+    trackExtraPad: number,
+    placedBridges: PlacedBridgeSegment[],
+    bridgeClearDist: number,
+  ): boolean {
+    // 1. Keep clear of all other track centerline segments
+    const samples = this.track.samples;
+    for (let i = 0; i < samples.length; i += 2) {
+      const s = samples[i];
+      if (ignoreHalfT >= 0 && Math.abs(wrapDeltaT(s.t, ignoreTCenter)) <= ignoreHalfT) continue;
+      if (Math.hypot(px - s.x, pz - s.z) < s.halfWidth + trackExtraPad) {
+        return false;
+      }
+    }
+
+    // 2. Keep clear of all shortcuts & route changers (hangar/overpass branches)
+    for (const sc of this.track.shortcuts) {
+      for (let i = 0; i < sc.samples.length; i += 2) {
+        const sp = sc.samples[i];
+        if (Math.hypot(px - sp.x, pz - sp.z) < sc.halfWidth + trackExtraPad) {
+          return false;
+        }
+      }
+    }
+
+    // 3. Keep clear of jump ramps and their 58m forward launch sightline/landing cone
+    for (const r of this.track.ramps) {
+      const rHalfW = r.halfWidth ?? 12;
+      const dCenter = Math.hypot(px - r.x, pz - r.z);
+      if (dCenter < rHalfW + 16) return false;
+      const rEndX = r.x + r.tx * 58;
+      const rEndZ = r.z + r.tz * 58;
+      if (pointToSegDist2D(px, pz, r.x, r.z, rEndX, rEndZ) < rHalfW + 12) {
+        return false;
+      }
+    }
+
+    // 4. Keep clear of already placed bridge centerlines & wings (zero bridge-on-bridge!)
+    for (const b of placedBridges) {
+      if (pointToSegDist2D(px, pz, b.ax, b.az, b.bx, b.bz) < b.halfWidth + bridgeClearDist) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private isWorldSegmentClear(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    ignoreTCenter: number,
+    ignoreHalfT: number,
+    trackExtraPad: number,
+    placedBridges: PlacedBridgeSegment[],
+    bridgeClearDist: number,
+  ): boolean {
+    const len = Math.hypot(bx - ax, bz - az);
+    const steps = Math.max(2, Math.ceil(len / 9));
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const px = ax + (bx - ax) * u;
+      const pz = az + (bz - az) * u;
+      if (!this.isWorldPointClear(px, pz, ignoreTCenter, ignoreHalfT, trackExtraPad, placedBridges, bridgeClearDist)) {
+        return false;
+      }
+    }
+    for (const b of placedBridges) {
+      if (segToSegDist2D(ax, az, bx, bz, b.ax, b.az, b.bx, b.bz) < b.halfWidth + bridgeClearDist) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private measureCurvature(t0: number, t1: number): { maxTurn: number; maxGrade: number; avgBank: number } {
+    const steps = 16;
+    let maxTurn = 0;
+    let maxGrade = 0;
+    let sumBank = 0;
+    const prev = this.sampleAtT(t0);
+    let ptx = prev.tx;
+    let ptz = prev.tz;
+    for (let i = 1; i <= steps; i++) {
+      const u = i / steps;
+      const s = this.sampleAtT(t0 + (t1 - t0) * u);
+      const dot = THREE.MathUtils.clamp(ptx * s.tx + ptz * s.tz, -1, 1);
+      maxTurn += Math.acos(dot);
+      maxGrade = Math.max(maxGrade, Math.abs(s.ty));
+      sumBank += Math.abs(s.bankAngle);
+      ptx = s.tx;
+      ptz = s.tz;
+    }
+    return { maxTurn, maxGrade, avgBank: sumBank / steps };
+  }
+
+  private computeSideWingSpans(
+    originX: number,
+    originZ: number,
+    dirX: number,
+    dirZ: number,
+    deckTopY: number,
+    spanWorldLen: number,
+    spanStep: number,
+    ignoreTCenter: number,
+    ignoreHalfT: number,
+    placedBridges: PlacedBridgeSegment[],
+    maxSpans: number,
+  ): { spans: number; hitTerrain: boolean } {
+    let spans = 0;
+    let hitTerrain = false;
+    const prevEdge = spanWorldLen * 0.5;
+
+    for (let k = 1; k <= maxSpans; k++) {
+      const startD = prevEdge + (k - 1) * spanStep;
+      const endD = k * spanStep + spanWorldLen * 0.5;
+      const ax = originX + dirX * startD;
+      const az = originZ + dirZ * startD;
+      const bx = originX + dirX * (endD + 18); // reserve room for portal collar & earthen berm skirt
+      const bz = originZ + dirZ * (endD + 18);
+
+      if (!this.isWorldSegmentClear(ax, az, bx, bz, ignoreTCenter, ignoreHalfT, 14, placedBridges, 24)) {
+        break;
+      }
+
+      spans = k;
+      const terrainAtEnd = this.track.getTerrainHeightAt(originX + dirX * endD, originZ + dirZ * endD);
+      if (terrainAtEnd >= deckTopY - 2.2) {
+        hitTerrain = true;
+        break;
+      }
+    }
+
+    return { spans, hitTerrain };
+  }
+
+  private computeCrossRoadHalfLen(
+    originX: number,
+    originZ: number,
+    originY: number,
+    dirX: number,
+    dirZ: number,
+    ignoreTCenter: number,
+    ignoreHalfT: number,
+    placedBridges: PlacedBridgeSegment[],
+  ): number {
+    let validLen = 24;
+    const maxLen = 128;
+    const step = 13;
+    for (let d = 24; d <= maxLen; d += step) {
+      const px = originX + dirX * d;
+      const pz = originZ + dirZ * d;
+      if (d > 28) {
+        if (!this.isWorldPointClear(px, pz, ignoreTCenter, ignoreHalfT, 14, placedBridges, 24)) {
+          break;
+        }
+        const terrainY = this.track.getTerrainHeightAt(px, pz);
+        if (terrainY >= originY + 6.5) {
+          validLen = d;
+          break;
+        }
+      }
+      validLen = d;
+    }
+    return validLen;
+  }
+
+  private planZones(quota: TrackOverpassQuota): void {
+    const L = this.track.totalLength;
+    const blocked: Array<[number, number]> = [];
+    const placedBridges: PlacedBridgeSegment[] = [];
+
+    const conflictsWithBlocked = (t0: number, t1: number, pad: number) =>
+      blocked.some(([b0, b1]) => isRangeOverlapping(t0, t1, b0, b1, pad));
+
+    // 1. Select flattest, straightest, 2D-conflict-free segments for ELEVATED SKY-DECK overpasses
+    const deckLen = 84.0;
+    const totalElevLen = ELEVATED_RAMP_LEN * 2 + deckLen;
+    const elevSpanT = totalElevLen / L;
+
+    if (quota.elevated > 0 && elevSpanT < 0.36) {
+      const candidates: Array<{ t0: number; score: number }> = [];
+      const scanSteps = 96;
+      for (let i = 0; i < scanSteps; i++) {
+        const t0 = i / scanSteps;
+        const t1 = t0 + elevSpanT;
+        if (t1 >= 0.91 || t0 <= 0.085) continue;
+        if (!this.isSegmentClear(t0, t1, 0.012)) continue;
+        const { maxTurn, maxGrade, avgBank } = this.measureCurvature(t0, t1);
+        if (maxTurn > 1.05 || maxGrade > 0.22) continue;
+        const score = maxTurn * 2.4 + maxGrade * 1.6 + avgBank * 1.2;
+        candidates.push({ t0, score });
+      }
+      candidates.sort((a, b) => a.score - b.score);
+
+      for (const cand of candidates) {
+        if (this.elevatedZones.length >= quota.elevated) break;
+        const t0 = cand.t0;
+        const t1 = t0 + elevSpanT;
+        if (conflictsWithBlocked(t0, t1, 0.08)) continue;
+
+        const tRampUpEnd = t0 + ELEVATED_RAMP_LEN / L;
+        const tDeckEnd = tRampUpEnd + deckLen / L;
+        const midT = (tRampUpEnd + tDeckEnd) * 0.5;
+        const sA = this.sampleAtT(tRampUpEnd);
+        const sB = this.sampleAtT(tDeckEnd);
+        const midS = this.sampleAtT(midT);
+
+        // Verify 2D separation from any previously placed elevated deck or overpass
+        if (!this.isWorldSegmentClear(sA.x, sA.z, sB.x, sB.z, midT, elevSpanT * 0.55 + 0.02, 12, placedBridges, 32)) {
+          continue;
+        }
+
+        const crossLeftLen = this.computeCrossRoadHalfLen(
+          midS.x,
+          midS.z,
+          midS.y,
+          -midS.nx,
+          -midS.nz,
+          midT,
+          0.055,
+          placedBridges,
+        );
+        const crossRightLen = this.computeCrossRoadHalfLen(
+          midS.x,
+          midS.z,
+          midS.y,
+          midS.nx,
+          midS.nz,
+          midT,
+          0.055,
+          placedBridges,
+        );
+
+        const zoneId = `${this.planet.id}_elev_${this.elevatedZones.length}`;
+        let minHalfW = 14;
+        for (let k = 0; k <= 8; k++) {
+          const sk = this.sampleAtT(tRampUpEnd + (tDeckEnd - tRampUpEnd) * (k / 8));
+          minHalfW = Math.min(minHalfW, sk.halfWidth);
+        }
+
+        const zone: ElevatedZone = {
+          id: zoneId,
+          tStart: t0,
+          tRampUpEnd,
+          tDeckEnd,
+          tEnd: t1,
+          totalArcLen: totalElevLen,
+          rampUpLen: ELEVATED_RAMP_LEN,
+          deckLen,
+          rampDownLen: ELEVATED_RAMP_LEN,
+          deckHeight: ELEVATED_DECK_HEIGHT,
+          guardrailHalfWidth: Math.max(7.6, minHalfW - 0.15),
+          boostTStart: tRampUpEnd + (deckLen * 0.22) / L,
+          boostTEnd: tRampUpEnd + (deckLen * 0.72) / L,
+          midX: midS.x,
+          midY: midS.y + ELEVATED_DECK_HEIGHT,
+          midZ: midS.z,
+          crossLeftLen,
+          crossRightLen,
+          amberLights: [],
+        };
+        this.elevatedZones.push(zone);
+        blocked.push([t0, t1]);
+        placedBridges.push({
+          ax: sA.x,
+          az: sA.z,
+          bx: sB.x,
+          bz: sB.z,
+          halfWidth: 16,
+        });
+        placedBridges.push({
+          ax: midS.x - midS.nx * crossLeftLen,
+          az: midS.z - midS.nz * crossLeftLen,
+          bx: midS.x + midS.nx * crossRightLen,
+          bz: midS.z + midS.nz * crossRightLen,
+          halfWidth: 14,
+        });
+      }
+    }
+
+    // 2. Select straight / sweeping highway crossings for UNDERPASS bridges with strict 2D wing clearance
+    const underCandidates: Array<{ t: number; score: number }> = [];
+    const scanSteps = 140;
+    const underHalfT = 18 / L;
+    for (let i = 0; i < scanSteps; i++) {
+      const t = i / scanSteps;
+      if (t < 0.085 || t > 0.905) continue;
+      if (!this.isSegmentClear(t - underHalfT, t + underHalfT, 0.01)) continue;
+      if (conflictsWithBlocked(t - underHalfT, t + underHalfT, 0.055)) continue;
+      const { maxTurn, maxGrade } = this.measureCurvature(t - underHalfT, t + underHalfT);
+      if (maxTurn > 0.75) continue;
+      const s = this.sampleAtT(t);
+      const score = maxTurn * 2.2 + maxGrade * 1.4 - s.halfWidth * 0.04;
+      underCandidates.push({ t, score });
+    }
+    underCandidates.sort((a, b) => a.score - b.score);
+
+    const MAX_WING_SPANS = 3;
+    for (const cand of underCandidates) {
+      if (this.underpasses.length >= quota.underpasses) break;
+      const t0 = cand.t - underHalfT;
+      const t1 = cand.t + underHalfT;
+      if (conflictsWithBlocked(t0, t1, 0.085)) continue;
+
+      const s = this.sampleAtT(cand.t);
+      const innerClearHalfW = s.halfWidth + 3.8;
+      const scaleX = innerClearHalfW / RAW_PILLAR_INNER_HALF_X;
+      const scaleY = UNDERPASS_CLEARANCE_HEIGHT / RAW_UNDER_CLEAR_Y;
+      const scaleZ = UNDERPASS_DECK_WIDTH / RAW_SPAN_Z;
+      const spanWorldLen = RAW_SPAN_X * scaleX;
+      const spanStep = spanWorldLen * 0.985;
+      const clearanceY = s.y + UNDERPASS_CLEARANCE_HEIGHT;
+      const deckTopY = s.y - 0.35 + RAW_DECK_TOP_Y * scaleY;
+      const ignoreHalfT = Math.max(0.048, underHalfT * 1.85);
+
+      // Center span + portal collar & berm skirt clearance check (never cross another road, shortcut, ramp, or bridge!)
+      const coreHalfReach = spanWorldLen * 0.5 + 16;
+      const coreAx = s.x - s.nx * coreHalfReach;
+      const coreAz = s.z - s.nz * coreHalfReach;
+      const coreBx = s.x + s.nx * coreHalfReach;
+      const coreBz = s.z + s.nz * coreHalfReach;
+      if (!this.isWorldSegmentClear(coreAx, coreAz, coreBx, coreBz, cand.t, ignoreHalfT, 13, placedBridges, 28)) {
+        continue;
+      }
+
+      // Compute asymmetric GLB wing span counts independently for left (-1) and right (+1)
+      const leftRes = this.computeSideWingSpans(
+        s.x,
+        s.z,
+        -s.nx,
+        -s.nz,
+        deckTopY,
+        spanWorldLen,
+        spanStep,
+        cand.t,
+        ignoreHalfT,
+        placedBridges,
+        MAX_WING_SPANS,
+      );
+      const rightRes = this.computeSideWingSpans(
+        s.x,
+        s.z,
+        s.nx,
+        s.nz,
+        deckTopY,
+        spanWorldLen,
+        spanStep,
+        cand.t,
+        ignoreHalfT,
+        placedBridges,
+        MAX_WING_SPANS,
+      );
+
+      // Reject cramped pinch spots where neither side can extend naturally into a viaduct/hillside
+      if (leftRes.spans + rightRes.spans < 1 && !leftRes.hitTerrain && !rightRes.hitTerrain) {
+        continue;
+      }
+
+      const zone: UnderpassZone = {
+        id: `${this.planet.id}_under_${this.underpasses.length}`,
+        tCenter: cand.t,
+        halfTSpan: (UNDERPASS_DECK_WIDTH * 0.62) / L,
+        centerX: s.x,
+        centerY: s.y,
+        centerZ: s.z,
+        ceilingY: clearanceY - 0.35,
+        deckTopY,
+        halfRoadWidth: s.halfWidth,
+        tx: s.tx,
+        tz: s.tz,
+        nx: s.nx,
+        nz: s.nz,
+        deckWidth: UNDERPASS_DECK_WIDTH,
+        scaleX,
+        scaleY,
+        scaleZ,
+        spanWorldLen,
+        spanStep,
+        leftWingSpans: leftRes.spans,
+        rightWingSpans: rightRes.spans,
+        leftHitsTerrain: leftRes.hitTerrain,
+        rightHitsTerrain: rightRes.hitTerrain,
+        amberLights: [],
+      };
+      this.underpasses.push(zone);
+      blocked.push([t0, t1]);
+
+      const leftEnd = leftRes.spans * spanStep + spanWorldLen * 0.5 + 14;
+      const rightEnd = rightRes.spans * spanStep + spanWorldLen * 0.5 + 14;
+      placedBridges.push({
+        ax: s.x - s.nx * leftEnd,
+        az: s.z - s.nz * leftEnd,
+        bx: s.x + s.nx * rightEnd,
+        bz: s.z + s.nz * rightEnd,
+        halfWidth: UNDERPASS_DECK_WIDTH * 0.52,
+      });
+    }
+  }
+
+  /**
+   * Builds a grounded concrete tunnel portal frame + darkened tunnel mouth + sloped earthen/rock
+   * abutment embankment matching the current planet's cliff/ground colors so no bridge end ever floats.
+   */
+  private buildPortalAndBerm(
+    parent: THREE.Group,
+    portalX: number,
+    portalZ: number,
+    deckTopY: number,
+    baseRefY: number,
+    dirX: number,
+    dirZ: number,
+    normX: number,
+    normZ: number,
+    yaw: number,
+    deckWidth: number,
+    portalMat: THREE.Material,
+    mouthMat: THREE.Material,
+    bermMat: THREE.Material,
+    accentMat: THREE.Material,
+    haloMat: THREE.SpriteMaterial,
+    isGroundRoad: boolean,
+  ): void {
+    const openingW = deckWidth * 0.72;
+    const openingH = isGroundRoad ? 7.4 : 8.4;
+    const collarDepth = 5.4;
+    const wallThick = 2.4;
+    const roofThick = 2.8;
+    const collarTopY = deckTopY + openingH + roofThick;
+    const collarBaseY = deckTopY - 0.8;
+
+    const px = portalX + dirX * (collarDepth * 0.35);
+    const pz = portalZ + dirZ * (collarDepth * 0.35);
+
+    const wallH = collarTopY - collarBaseY;
+    const groundBelowPortal = this.track.getTerrainHeightAt(px, pz);
+    const subWallBottom = Math.min(groundBelowPortal, baseRefY) - 5.5;
+    const subWallH = Math.max(2.5, collarBaseY - subWallBottom);
+
+    // Side wing walls + grounded sub-abutment foundation
+    const wallGeo = new THREE.BoxGeometry(collarDepth, wallH, wallThick);
+    const lintelGeo = new THREE.BoxGeometry(collarDepth + 0.6, roofThick, openingW + wallThick * 2.1);
+    const mouthGeo = new THREE.BoxGeometry(2.2, openingH + 0.4, openingW + 0.4);
+    const subGeo = new THREE.BoxGeometry(collarDepth + 1.2, subWallH, openingW + wallThick * 2.6);
+    const stripGeo = new THREE.BoxGeometry(0.35, 0.38, openingW + 1.2);
+    this.disposableGeos.push(wallGeo, lintelGeo, mouthGeo, subGeo, stripGeo);
+
+    for (const side of [-1, 1]) {
+      const wOff = side * (openingW * 0.5 + wallThick * 0.5);
+      const wall = new THREE.Mesh(wallGeo, portalMat);
+      wall.position.set(px + normX * wOff, collarBaseY + wallH * 0.5, pz + normZ * wOff);
+      wall.rotation.y = yaw;
+      parent.add(wall);
+    }
+
+    const lintel = new THREE.Mesh(lintelGeo, portalMat);
+    lintel.position.set(px, deckTopY + openingH + roofThick * 0.5, pz);
+    lintel.rotation.y = yaw;
+    parent.add(lintel);
+
+    const mouth = new THREE.Mesh(mouthGeo, mouthMat);
+    mouth.position.set(px + dirX * (collarDepth * 0.25), deckTopY + openingH * 0.5, pz + dirZ * (collarDepth * 0.25));
+    mouth.rotation.y = yaw;
+    parent.add(mouth);
+
+    const sub = new THREE.Mesh(subGeo, portalMat);
+    sub.position.set(px, subWallBottom + subWallH * 0.5, pz);
+    sub.rotation.y = yaw;
+    parent.add(sub);
+
+    const strip = new THREE.Mesh(stripGeo, accentMat);
+    strip.position.set(px - dirX * (collarDepth * 0.5 + 0.12), deckTopY + openingH + 0.55, pz - dirZ * (collarDepth * 0.5 + 0.12));
+    strip.rotation.y = yaw;
+    parent.add(strip);
+
+    if (this.isNightLike && !isGroundRoad) {
+      for (const side of [-1, 1]) {
+        const halo = new THREE.Sprite(haloMat);
+        halo.position.set(
+          px - dirX * (collarDepth * 0.55) + normX * side * (openingW * 0.36),
+          deckTopY + openingH - 0.6,
+          pz - dirZ * (collarDepth * 0.55) + normZ * side * (openingW * 0.36),
+        );
+        halo.scale.set(5.2, 5.2, 1);
+        parent.add(halo);
+      }
+    }
+
+    // Sloped rock/earthen embankment mound behind the tunnel portal matching planet terrain colors
+    const bermDepth = isGroundRoad ? 24 : 34;
+    const bermX = px + dirX * (collarDepth * 0.5 + bermDepth * 0.36);
+    const bermZ = pz + dirZ * (collarDepth * 0.5 + bermDepth * 0.36);
+    const groundAtBerm = Math.min(
+      groundBelowPortal,
+      this.track.getTerrainHeightAt(bermX, bermZ),
+      this.track.getTerrainHeightAt(px + dirX * bermDepth, pz + dirZ * bermDepth),
+      baseRefY,
+    );
+    const bermBottomY = groundAtBerm - 7.0;
+    const bermTopY = collarTopY + (isGroundRoad ? 2.2 : 3.2);
+    const bermH = Math.max(12, bermTopY - bermBottomY);
+
+    // Tapered trapezoidal rock ridge (compact footprint so embankments never clip nearby asphalt)
+    const bermTopR = Math.max(deckWidth * 0.52, 11);
+    const bermBotR = bermTopR + bermH * 0.48;
+    const bermGeo = new THREE.CylinderGeometry(bermTopR, bermBotR, bermH, 7, 1);
+    this.disposableGeos.push(bermGeo);
+    const berm = new THREE.Mesh(bermGeo, bermMat);
+    berm.position.set(bermX, bermBottomY + bermH * 0.5, bermZ);
+    berm.rotation.y = yaw + 0.35;
+    berm.scale.set(bermDepth / (bermTopR * 1.55), 1, 1.22);
+    berm.receiveShadow = true;
+    parent.add(berm);
+  }
+
+  private buildUnderpassStructures(textures: ProceduralTextures, maxAnisotropy: number): void {
+    if (this.underpasses.length === 0) return;
+
+    const decalTex = getUnderpassDecalTexture(maxAnisotropy);
+    const haloTex = getAmberHaloTexture();
+
+    const decalMat = new THREE.MeshBasicMaterial({
+      map: decalTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const fixtureMat = new THREE.MeshBasicMaterial({ color: 0xffc66e });
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x1b2029, roughness: 0.55, metalness: 0.72 });
+    const volShaftMat = new THREE.MeshBasicMaterial({
+      color: 0xffa638,
+      transparent: true,
+      opacity: this.isNightLike ? 0.12 : 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
+
+    // Concrete footings & tunnel portals tuned to blend with the Highway_overpass GLB concrete tone
+    const plinthConcreteMat = new THREE.MeshStandardMaterial({
+      color: this.isNightLike ? 0x3b414c : 0x6f757f,
+      roughness: 0.88,
+      metalness: 0.06,
+    });
+    const tunnelMouthMat = new THREE.MeshBasicMaterial({ color: 0x090c12 });
+    const bermColor = new THREE.Color(this.planet.cliffHex ?? 0x451c14).lerp(
+      new THREE.Color(this.planet.groundHex ?? 0x6b2f20),
+      0.38,
+    );
+    const bermMat = new THREE.MeshStandardMaterial({
+      color: bermColor,
+      roughness: 0.94,
+      metalness: 0.04,
+      flatShading: true,
+    });
+    const accentMat = new THREE.MeshBasicMaterial({
+      color: this.planet.accentHex ?? 0xf59e0b,
+    });
+    const headLightMat = new THREE.MeshBasicMaterial({ color: 0xfff3d4 });
+    const tailLightMat = new THREE.MeshBasicMaterial({ color: 0xff3b4e });
+    const haloMat = new THREE.SpriteMaterial({
+      map: haloTex,
+      color: 0xffb24c,
+      transparent: true,
+      opacity: this.isNightLike ? 0.85 : 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.disposableMats.push(
+      decalMat,
+      fixtureMat,
+      housingMat,
+      volShaftMat,
+      plinthConcreteMat,
+      tunnelMouthMat,
+      bermMat,
+      accentMat,
+      headLightMat,
+      tailLightMat,
+      haloMat,
+    );
+
+    const fixturesPerBridge = 6;
+    const totalFixtures = this.underpasses.length * fixturesPerBridge;
+    const housingGeo = new THREE.BoxGeometry(0.95, 0.32, 3.8);
+    const bulbGeo = new THREE.BoxGeometry(0.72, 0.16, 3.4);
+    const trafficBarGeo = new THREE.BoxGeometry(4.2, 0.48, 0.92);
+    const shaftGeo = new THREE.PlaneGeometry(9.5, UNDERPASS_CLEARANCE_HEIGHT * 0.92);
+    this.disposableGeos.push(housingGeo, bulbGeo, trafficBarGeo, shaftGeo);
+
+    const housingInst = new THREE.InstancedMesh(housingGeo, housingMat, totalFixtures);
+    const bulbInst = new THREE.InstancedMesh(bulbGeo, fixtureMat, totalFixtures);
+    housingInst.userData.sharedGeometry = true;
+    housingInst.userData.sharedMaterial = true;
+    bulbInst.userData.sharedGeometry = true;
+    bulbInst.userData.sharedMaterial = true;
+
+    let fIdx = 0;
+
+    for (const up of this.underpasses) {
+      // Align GLB X-axis (bridge span) perpendicular across the track along (nx, nz)
+      const yaw = Math.atan2(-up.nz, up.nx);
+      const { scaleX, scaleY, scaleZ, spanWorldLen, spanStep } = up;
+      const baseSpanPosY = up.centerY - 0.35;
+
+      // Center span (always visible in coreInstances)
+      this.coreInstances.push({
+        position: new THREE.Vector3(up.centerX, baseSpanPosY, up.centerZ),
+        yaw,
+        scale: new THREE.Vector3(scaleX, scaleY, scaleZ),
+      });
+
+      // Helper to add grounded foundation plinths directly beneath a GLB span's V-pillars if terrain dips
+      const addSpanPlinths = (parent: THREE.Group, sx: number, sz: number) => {
+        for (const pSide of [-1, 1]) {
+          const legOff = pSide * 0.728 * scaleX;
+          const px = sx + up.nx * legOff;
+          const pz = sz + up.nz * legOff;
+          const terrainY = this.track.getTerrainHeightAt(px, pz);
+          const footingTopY = baseSpanPosY + 0.08 * scaleY;
+          const footingBottomY = terrainY - 4.5;
+          if (footingBottomY < footingTopY - 0.8) {
+            const h = footingTopY - footingBottomY;
+            const plinthGeo = new THREE.BoxGeometry(0.14 * scaleX, h, 0.56 * scaleZ);
+            this.disposableGeos.push(plinthGeo);
+            const plinth = new THREE.Mesh(plinthGeo, plinthConcreteMat);
+            plinth.position.set(px, footingBottomY + h * 0.5, pz);
+            plinth.rotation.y = yaw;
+            parent.add(plinth);
+          }
+        }
+      };
+
+      addSpanPlinths(this.group, up.centerX, up.centerZ);
+
+      // Tile seamless GLB Highway_overpass blocks left (-1) and right (+1) — zero flat procedural boxes!
+      for (const side of [-1, 1] as const) {
+        const wingCount = side === -1 ? up.leftWingSpans : up.rightWingSpans;
+        const dirX = up.nx * side;
+        const dirZ = up.nz * side;
+
+        for (let k = 1; k <= wingCount; k++) {
+          const d = k * spanStep;
+          const wx = up.centerX + dirX * d;
+          const wz = up.centerZ + dirZ * d;
+          this.wingInstances.push({
+            position: new THREE.Vector3(wx, baseSpanPosY, wz),
+            yaw,
+            scale: new THREE.Vector3(scaleX, scaleY, scaleZ),
+          });
+          addSpanPlinths(this.horizonDetailGroup, wx, wz);
+        }
+
+        const outerDist = wingCount * spanStep + spanWorldLen * 0.5 - 1.0;
+        const portalX = up.centerX + dirX * outerDist;
+        const portalZ = up.centerZ + dirZ * outerDist;
+        const portalParent = wingCount === 0 ? this.group : this.horizonDetailGroup;
+
+        // Always cap each outer end with a grounded concrete tunnel portal & planet-matched earthen/rock berm
+        this.buildPortalAndBerm(
+          portalParent,
+          portalX,
+          portalZ,
+          up.deckTopY,
+          up.centerY,
+          dirX,
+          dirZ,
+          up.tx,
+          up.tz,
+          yaw,
+          up.deckWidth,
+          plinthConcreteMat,
+          tunnelMouthMat,
+          bermMat,
+          accentMat,
+          haloMat,
+          false,
+        );
+      }
+
+      // Single continuous lane-marking asphalt ribbon inside GLB clear deck width from portal to portal (zero seam between center & wings)
+      const fullLeftOuter = -(up.leftWingSpans * spanStep + spanWorldLen * 0.5) + 0.8;
+      const fullRightOuter = +(up.rightWingSpans * spanStep + spanWorldLen * 0.5) - 0.8;
+      const ribbonLen = Math.max(10, fullRightOuter - fullLeftOuter);
+      const ribbonCenterD = (fullLeftOuter + fullRightOuter) * 0.5;
+      const roadW = RAW_DECK_CLEAR_HALF_Z * scaleZ * 1.92;
+      const ribbonTex = getExpresswayRoadTexture(maxAnisotropy).clone();
+      ribbonTex.repeat.set(Math.max(1.5, ribbonLen / 28), 1);
+      ribbonTex.needsUpdate = true;
+      const ribbonMat = new THREE.MeshStandardMaterial({
+        map: ribbonTex,
+        roughness: this.isNightLike ? 0.52 : 0.78,
+        metalness: this.isNightLike ? 0.22 : 0.08,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      this.disposableMats.push(ribbonMat);
+      const ribbonGeo = new THREE.PlaneGeometry(ribbonLen, roadW);
+      this.disposableGeos.push(ribbonGeo);
+      const ribbon = new THREE.Mesh(ribbonGeo, ribbonMat);
+      ribbon.position.set(
+        up.centerX + up.nx * ribbonCenterD,
+        up.deckTopY + 0.05,
+        up.centerZ + up.nz * ribbonCenterD,
+      );
+      ribbon.rotation.order = 'YXZ';
+      ribbon.rotation.y = yaw;
+      ribbon.rotation.x = -Math.PI / 2;
+      this.horizonDetailGroup.add(ribbon);
+
+      // Compute exact asymmetric viaduct bounds so traffic & semi-trucks spawn/vanish INSIDE tunnel portals
+      const leftEdge = -(up.leftWingSpans * spanStep + spanWorldLen * 0.5) + 4;
+      const rightEdge = +(up.rightWingSpans * spanStep + spanWorldLen * 0.5) - 4;
+      const deckClearHalfW = RAW_DECK_CLEAR_HALF_Z * scaleZ;
+      const innerLane = Math.min(3.3, deckClearHalfW * 0.36);
+      const outerLane = Math.min(6.1, deckClearHalfW * 0.65);
+
+      const totalViaductLen = rightEdge - leftEdge;
+      if (totalViaductLen >= 34) {
+        const numCarsPerDir = Math.max(2, Math.min(4, Math.floor(totalViaductLen / 52)));
+        for (let k = 0; k < numCarsPerDir; k++) {
+          // Eastbound headlights along +nx/+nz
+          this.trafficStreaks.push({
+            originX: up.centerX,
+            originY: up.deckTopY + 1.05,
+            originZ: up.centerZ,
+            dirX: up.nx,
+            dirZ: up.nz,
+            normX: up.tx,
+            normZ: up.tz,
+            laneOffset: innerLane + (k % 2) * 0.35,
+            minDist: leftEdge,
+            maxDist: rightEdge,
+            speed: 32 + (k % 3) * 6,
+            phase: k / numCarsPerDir,
+            yaw,
+            isHeadlight: true,
+          });
+          // Westbound taillights along -nx/-nz (mirror interval!)
+          this.trafficStreaks.push({
+            originX: up.centerX,
+            originY: up.deckTopY + 1.05,
+            originZ: up.centerZ,
+            dirX: -up.nx,
+            dirZ: -up.nz,
+            normX: up.tx,
+            normZ: up.tz,
+            laneOffset: -(innerLane + (k % 2) * 0.35),
+            minDist: -rightEdge,
+            maxDist: -leftEdge,
+            speed: 30 + (k % 3) * 7,
+            phase: (k + 0.41) / numCarsPerDir,
+            yaw,
+            isHeadlight: false,
+          });
+        }
+      }
+
+      // Spawn existing block semi-trucks (buildSemiTruckRig) cruising inside opposing outer lanes
+      if (totalViaductLen >= 58) {
+        const truckConfigs =
+          totalViaductLen >= 135
+            ? [
+                { dirSign: 1, laneOffset: outerLane, speed: 18, phase: 0.18 + (this.bridgeTrucks.length % 3) * 0.11 },
+                { dirSign: -1, laneOffset: -outerLane, speed: 20, phase: 0.62 + (this.bridgeTrucks.length % 2) * 0.12 },
+                { dirSign: 1, laneOffset: outerLane, speed: 16, phase: 0.72 },
+              ]
+            : [
+                { dirSign: 1, laneOffset: outerLane, speed: 18, phase: 0.25 },
+                { dirSign: -1, laneOffset: -outerLane, speed: 19, phase: 0.74 },
+              ];
+        const cabColors = [0xb91c1c, 0xd97706, 0x1d4ed8, 0x334155, 0x0f766e];
+        for (let tIdx = 0; tIdx < truckConfigs.length; tIdx++) {
+          const cfg = truckConfigs[tIdx];
+          const rig = buildSemiTruckRig(textures);
+          const dirX = up.nx * cfg.dirSign;
+          const dirZ = up.nz * cfg.dirSign;
+          rig.root.rotation.y = Math.atan2(dirX, dirZ);
+          rig.root.scale.setScalar(1.04);
+
+          const cabTint = cabColors[(this.bridgeTrucks.length + tIdx) % cabColors.length];
+          let tintApplied = false;
+          rig.root.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh) {
+              const m = obj as THREE.Mesh;
+              m.castShadow = false;
+              m.receiveShadow = false;
+              const std = m.material as THREE.MeshStandardMaterial;
+              if (!tintApplied && std?.isMeshStandardMaterial && std.color.getHex() === 0xb91c1c) {
+                std.color.setHex(cabTint);
+                tintApplied = true;
+              }
+            }
+          });
+
+          const rearLightGeo = new THREE.BoxGeometry(2.35, 0.24, 0.16);
+          this.disposableGeos.push(rearLightGeo);
+          const rearLight = new THREE.Mesh(rearLightGeo, tailLightMat);
+          rearLight.position.set(0, 1.05, -6.02);
+          rig.root.add(rearLight);
+
+          this.horizonDetailGroup.add(rig.root);
+          const minD = cfg.dirSign === 1 ? leftEdge + 5 : -rightEdge + 5;
+          const maxD = cfg.dirSign === 1 ? rightEdge - 5 : -leftEdge - 5;
+          this.bridgeTrucks.push({
+            rig,
+            originX: up.centerX,
+            originY: up.deckTopY + 0.08,
+            originZ: up.centerZ,
+            dirX,
+            dirZ,
+            normX: up.tx,
+            normZ: up.tz,
+            laneOffset: cfg.laneOffset,
+            minDist: minD,
+            maxDist: maxD,
+            speed: cfg.speed,
+            phase: cfg.phase % 1,
+            wheelSpin: 0,
+          });
+        }
+      }
+
+      // Warm-amber under-deck shadow & wet-asphalt reflection decal
+      const decalW = up.halfRoadWidth * 2.08;
+      const decalL = up.deckWidth * 1.9;
+      const decalGeo = new THREE.PlaneGeometry(decalW, decalL);
+      this.disposableGeos.push(decalGeo);
+      const decalMesh = new THREE.Mesh(decalGeo, decalMat);
+      const roadYaw = Math.atan2(up.tx, up.tz);
+      decalMesh.position.set(up.centerX, up.centerY + 0.08, up.centerZ);
+      decalMesh.rotation.order = 'YXZ';
+      decalMesh.rotation.y = roadYaw;
+      decalMesh.rotation.x = -Math.PI / 2;
+      decalMesh.renderOrder = 2;
+      this.group.add(decalMesh);
+
+      // Recessed linear amber soffit luminaires + subtle volumetric shafts
+      const lateralOffsets = [-up.halfRoadWidth * 0.52, 0, up.halfRoadWidth * 0.52];
+      const longOffsets = [-up.deckWidth * 0.26, up.deckWidth * 0.26];
+      for (const lz of longOffsets) {
+        for (const lx of lateralOffsets) {
+          const fx = up.centerX + up.nx * lx + up.tx * lz;
+          const fz = up.centerZ + up.nz * lx + up.tz * lz;
+          const fy = up.ceilingY - 0.14;
+
+          _dummy.position.set(fx, fy, fz);
+          _dummy.rotation.set(0, roadYaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          housingInst.setMatrixAt(fIdx, _dummy.matrix);
+
+          _dummy.position.set(fx, fy - 0.16, fz);
+          _dummy.updateMatrix();
+          bulbInst.setMatrixAt(fIdx, _dummy.matrix);
+          fIdx++;
+
+          const halo = new THREE.Sprite(haloMat);
+          halo.position.set(fx, fy - 0.45, fz);
+          halo.scale.set(this.isNightLike ? 11.5 : 7.5, this.isNightLike ? 11.5 : 7.5, 1);
+          this.group.add(halo);
+
+          const lightPos = { x: fx, y: fy - 0.5, z: fz };
+          up.amberLights.push(lightPos);
+          this.allAmberLights.push(lightPos);
+
+          if (this.isNightLike && Math.abs(lx) < 0.5) {
+            const shaft = new THREE.Mesh(shaftGeo, volShaftMat);
+            shaft.position.set(fx, up.centerY + UNDERPASS_CLEARANCE_HEIGHT * 0.44, fz);
+            shaft.rotation.y = roadYaw;
+            this.group.add(shaft);
+          }
+
+          if (Math.abs(lx) < 0.5) {
+            this.track.streetLampLights.push({
+              x: fx,
+              y: fy + 2.5,
+              z: fz,
+              color: 0xffa638,
+              t: up.tCenter,
+            });
+          }
+        }
+      }
+    }
+
+    housingInst.count = fIdx;
+    bulbInst.count = fIdx;
+    housingInst.instanceMatrix.needsUpdate = true;
+    bulbInst.instanceMatrix.needsUpdate = true;
+    housingInst.computeBoundingSphere();
+    bulbInst.computeBoundingSphere();
+    this.group.add(housingInst);
+    this.group.add(bulbInst);
+
+    // Batch distant gliding highway traffic headlights & taillights
+    const headCount = this.trafficStreaks.filter((t) => t.isHeadlight).length;
+    const tailCount = this.trafficStreaks.length - headCount;
+    if (headCount > 0) {
+      this.trafficHeadInst = new THREE.InstancedMesh(trafficBarGeo, headLightMat, headCount);
+      this.trafficHeadInst.userData.sharedGeometry = true;
+      this.trafficHeadInst.userData.sharedMaterial = true;
+      this.trafficHeadInst.frustumCulled = false;
+      this.horizonDetailGroup.add(this.trafficHeadInst);
+    }
+    if (tailCount > 0) {
+      this.trafficTailInst = new THREE.InstancedMesh(trafficBarGeo, tailLightMat, tailCount);
+      this.trafficTailInst.userData.sharedGeometry = true;
+      this.trafficTailInst.userData.sharedMaterial = true;
+      this.trafficTailInst.frustumCulled = false;
+      this.horizonDetailGroup.add(this.trafficTailInst);
+    }
+  }
+
+  private buildElevatedStructures(textures: ProceduralTextures, maxAnisotropy: number): void {
+    if (this.elevatedZones.length === 0) return;
+
+    const roadMat = new THREE.MeshStandardMaterial({
+      map: this.isNightLike ? textures.trackRoad : textures.trackRoadDay,
+      bumpMap: textures.trackRoadBump,
+      bumpScale: 0.08,
+      roughnessMap: textures.trackRoadRoughness,
+      roughness: this.isNightLike ? 0.58 : 0.78,
+      metalness: this.isNightLike ? 0.24 : 0.1,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: 0x7b828d,
+      roughness: 0.85,
+      metalness: 0.09,
+    });
+    const barrierMat = new THREE.MeshStandardMaterial({
+      map: textures.barrierSide,
+      roughness: 0.58,
+      metalness: 0.28,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x374151,
+      roughness: 0.42,
+      metalness: 0.78,
+    });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffb340 });
+    const soffitMat = new THREE.MeshBasicMaterial({ color: 0xffad42 });
+    const boostTex = textures.boostChevron.clone();
+    boostTex.needsUpdate = true;
+    boostTex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+    boostTex.wrapS = THREE.RepeatWrapping;
+    boostTex.wrapT = THREE.RepeatWrapping;
+    boostTex.repeat.set(1, 3.2);
+    this.boostTex = boostTex;
+    const boostMat = new THREE.MeshBasicMaterial({
+      map: boostTex,
+      color: 0xffd270,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    this.animatedBoostMats.push(boostMat);
+
+    const crossRoadMat = new THREE.MeshStandardMaterial({
+      map: this.isNightLike ? textures.trackRoad : textures.trackRoadDay,
+      roughness: 0.72,
+      metalness: 0.16,
+    });
+    const decalMat = new THREE.MeshBasicMaterial({
+      map: getUnderpassDecalTexture(maxAnisotropy),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+    this.disposableMats.push(roadMat, concreteMat, barrierMat, steelMat, beaconMat, soffitMat, boostMat, crossRoadMat, decalMat);
+
+    // Collect instanced bollards along all ramps
+    const bollardMatrices: THREE.Matrix4[] = [];
+    const bollardTopMatrices: THREE.Matrix4[] = [];
+
+    for (const ez of this.elevatedZones) {
+      const L = this.track.totalLength;
+      const numRampSteps = 22;
+
+      // Build curved approach ramp + exit descent ramp (seamless cosine S-curve!)
+      const buildRampSegment = (tA: number, tB: number, isClimb: boolean) => {
+        const positions: number[] = [];
+        const uvs: number[] = [];
+        const indices: number[] = [];
+
+        const soffitPositions: number[] = [];
+        const soffitIndices: number[] = [];
+
+        const railLPos: number[] = [];
+        const railRPos: number[] = [];
+        const railIdx: number[] = [];
+
+        for (let i = 0; i <= numRampSteps; i++) {
+          const u = i / numRampSteps;
+          const t = tA + (tB - tA) * u;
+          const s = this.sampleAtT(t);
+          const elev = isClimb
+            ? ez.deckHeight * 0.5 * (1 - Math.cos(Math.PI * u))
+            : ez.deckHeight * 0.5 * (1 + Math.cos(Math.PI * u));
+          const hw = Math.min(s.halfWidth, ez.guardrailHalfWidth + 0.35);
+          const yC = s.y + elev + 0.04;
+          const lx = s.x - s.nx * hw;
+          const lz = s.z - s.nz * hw;
+          const rx = s.x + s.nx * hw;
+          const rz = s.z + s.nz * hw;
+
+          positions.push(lx, yC, lz, rx, yC, rz);
+          uvs.push(0, u * 5.2, 1, u * 5.2);
+
+          // Box-girder concrete underside & walls
+          const deckThick = 1.65;
+          soffitPositions.push(
+            lx - s.nx * 0.7, yC, lz - s.nz * 0.7,
+            rx + s.nx * 0.7, yC, rz + s.nz * 0.7,
+            lx - s.nx * 0.55, yC - deckThick, lz - s.nz * 0.55,
+            rx + s.nx * 0.55, yC - deckThick, rz + s.nz * 0.55,
+          );
+
+          // Side jersey barrier walls
+          const wallH = 1.35;
+          const wallOut = 0.78;
+          railLPos.push(
+            lx, yC - 0.1, lz,
+            lx, yC + wallH, lz,
+            lx - s.nx * wallOut, yC + wallH, lz - s.nz * wallOut,
+            lx - s.nx * wallOut, yC - 0.6, lz - s.nz * wallOut,
+          );
+          railRPos.push(
+            rx, yC - 0.1, rz,
+            rx + s.nx * wallOut, yC - 0.6, rz + s.nz * wallOut,
+            rx + s.nx * wallOut, yC + wallH, rz + s.nz * wallOut,
+            rx, yC + wallH, rz,
+          );
+
+          if (i < numRampSteps) {
+            const bi = i * 2;
+            indices.push(bi, bi + 2, bi + 1, bi + 1, bi + 2, bi + 3);
+
+            const si = i * 4;
+            const sn = (i + 1) * 4;
+            // left wall, right wall, underside
+            soffitIndices.push(
+              si, si + 2, sn, sn, si + 2, sn + 2,
+              si + 1, sn + 1, si + 3, si + 3, sn + 1, sn + 3,
+              si + 2, si + 3, sn + 2, sn + 2, si + 3, sn + 3,
+            );
+
+            const ri = i * 4;
+            const rn = (i + 1) * 4;
+            for (let k = 0; k < 3; k++) {
+              railIdx.push(ri + k, rn + k, ri + k + 1, ri + k + 1, rn + k, rn + k + 1);
+            }
+          }
+
+          // Place glowing amber edge bollards & concrete support piers periodically
+          if (i > 0 && i < numRampSteps && i % 4 === 0) {
+            for (const side of [-1, 1]) {
+              const bx = s.x + s.nx * side * (hw + 0.42);
+              const bz = s.z + s.nz * side * (hw + 0.42);
+              _dummy.position.set(bx, yC + 1.55, bz);
+              _dummy.rotation.set(0, Math.atan2(s.tx, s.tz), 0);
+              _dummy.scale.set(1, 1, 1);
+              _dummy.updateMatrix();
+              bollardMatrices.push(_dummy.matrix.clone());
+
+              _dummy.position.set(bx, yC + 2.02, bz);
+              _dummy.updateMatrix();
+              bollardTopMatrices.push(_dummy.matrix.clone());
+            }
+
+            // Support concrete column beneath ramp midpoint & upper climb grounded into terrain
+            if (elev > 2.2) {
+              const groundBelow = this.track.getTerrainHeightAt(s.x, s.z);
+              const pierBottom = Math.min(s.y, groundBelow) - 3.0;
+              const pierTop = yC - 1.2;
+              const pierH = Math.max(2.0, pierTop - pierBottom);
+              const pierGeo = new THREE.BoxGeometry(2.6, pierH, hw * 1.45);
+              this.disposableGeos.push(pierGeo);
+              const pier = new THREE.Mesh(pierGeo, concreteMat);
+              pier.position.set(s.x, pierBottom + pierH * 0.5, s.z);
+              pier.rotation.y = Math.atan2(-s.nz, s.nx) + Math.PI * 0.5;
+              this.group.add(pier);
+            }
+          }
+        }
+
+        const roadGeo = new THREE.BufferGeometry();
+        roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        roadGeo.setIndex(indices);
+        roadGeo.computeVertexNormals();
+        this.disposableGeos.push(roadGeo);
+        const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+        roadMesh.receiveShadow = true;
+        this.group.add(roadMesh);
+
+        const soffitGeo = new THREE.BufferGeometry();
+        soffitGeo.setAttribute('position', new THREE.Float32BufferAttribute(soffitPositions, 3));
+        soffitGeo.setIndex(soffitIndices);
+        soffitGeo.computeVertexNormals();
+        this.disposableGeos.push(soffitGeo);
+        const soffitMesh = new THREE.Mesh(soffitGeo, concreteMat);
+        soffitMesh.castShadow = false;
+        soffitMesh.receiveShadow = true;
+        this.group.add(soffitMesh);
+
+        for (const rPos of [railLPos, railRPos]) {
+          const rGeo = new THREE.BufferGeometry();
+          rGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+          rGeo.setIndex(railIdx);
+          rGeo.computeVertexNormals();
+          this.disposableGeos.push(rGeo);
+          const rMesh = new THREE.Mesh(rGeo, barrierMat);
+          rMesh.receiveShadow = true;
+          this.group.add(rMesh);
+        }
+      };
+
+      buildRampSegment(ez.tStart, ez.tRampUpEnd, true);
+      buildRampSegment(ez.tDeckEnd, ez.tEnd, false);
+
+      // Build seamless top HIGHWAY OVERPASS .glb deck spans (2 or 3 spans end-to-end)
+      const numSpans = 2;
+      const spanLen = ez.deckLen / numSpans;
+      const scaleY = ez.deckHeight / RAW_DECK_TOP_Y;
+      const deckRoadHalfW = ez.guardrailHalfWidth + 0.55;
+      const scaleZ = deckRoadHalfW / RAW_DECK_CLEAR_HALF_Z;
+      const scaleX = (spanLen * 1.035) / RAW_SPAN_X; // slight overlap eliminates any hairline seam
+
+      for (let sIdx = 0; sIdx < numSpans; sIdx++) {
+        const u0 = sIdx / numSpans;
+        const u1 = (sIdx + 1) / numSpans;
+        const tMid = ez.tRampUpEnd + (ez.tDeckEnd - ez.tRampUpEnd) * ((u0 + u1) * 0.5);
+        const sA = this.sampleAtT(ez.tRampUpEnd + (ez.tDeckEnd - ez.tRampUpEnd) * u0);
+        const sB = this.sampleAtT(ez.tRampUpEnd + (ez.tDeckEnd - ez.tRampUpEnd) * u1);
+        const sM = this.sampleAtT(tMid);
+
+        const dirX = sB.x - sA.x;
+        const dirY = sB.y - sA.y;
+        const dirZ = sB.z - sA.z;
+        const hLen = Math.hypot(dirX, dirZ) || 1;
+        // Align GLB X-axis along travel tangent (dirX, dirZ)
+        const yaw = Math.atan2(-dirZ, dirX);
+        const pitch = Math.atan2(dirY, hLen);
+
+        this.coreInstances.push({
+          position: new THREE.Vector3(sM.x, sM.y + 0.04, sM.z),
+          yaw,
+          pitch,
+          scale: new THREE.Vector3(scaleX, scaleY, scaleZ),
+        });
+
+        // Register amber luminaire coordinates above elevated deck for dynamic night clearcoat sweeps
+        ez.amberLights.push({ x: sM.x, y: sM.y + ez.deckHeight + 5.5, z: sM.z });
+        this.allAmberLights.push({ x: sM.x, y: sM.y + ez.deckHeight + 4.0, z: sM.z });
+        this.track.streetLampLights.push({
+          x: sM.x,
+          y: sM.y + ez.deckHeight + 6.5,
+          z: sM.z,
+          color: 0xffb347,
+          t: tMid,
+        });
+      }
+
+      // Smooth elevated asphalt overlay strip flush over the GLB deck top so tire contact & visuals match 100%
+      const deckSteps = 14;
+      const dPos: number[] = [];
+      const dUvs: number[] = [];
+      const dIdx: number[] = [];
+      for (let i = 0; i <= deckSteps; i++) {
+        const u = i / deckSteps;
+        const t = ez.tRampUpEnd + (ez.tDeckEnd - ez.tRampUpEnd) * u;
+        const s = this.sampleAtT(t);
+        const hw = Math.min(s.halfWidth, ez.guardrailHalfWidth + 0.35);
+        const yD = s.y + ez.deckHeight + 0.08;
+        dPos.push(s.x - s.nx * hw, yD, s.z - s.nz * hw, s.x + s.nx * hw, yD, s.z + s.nz * hw);
+        dUvs.push(0, u * 5.0, 1, u * 5.0);
+        if (i < deckSteps) {
+          const b = i * 2;
+          dIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+        }
+      }
+      const deckOverlayGeo = new THREE.BufferGeometry();
+      deckOverlayGeo.setAttribute('position', new THREE.Float32BufferAttribute(dPos, 3));
+      deckOverlayGeo.setAttribute('uv', new THREE.Float32BufferAttribute(dUvs, 2));
+      deckOverlayGeo.setIndex(dIdx);
+      deckOverlayGeo.computeVertexNormals();
+      this.disposableGeos.push(deckOverlayGeo);
+      const deckOverlay = new THREE.Mesh(deckOverlayGeo, roadMat);
+      deckOverlay.receiveShadow = true;
+      this.group.add(deckOverlay);
+
+      // Glowing boost chevron strip centered along the elevated sky-deck crest
+      const midT = (ez.boostTStart + ez.boostTEnd) * 0.5;
+      const ms = this.sampleAtT(midT);
+      const boostLen = Math.max(26, (ez.boostTEnd - ez.boostTStart) * L);
+      const boostGeo = new THREE.PlaneGeometry(Math.min(10.5, ez.guardrailHalfWidth * 1.15), boostLen);
+      this.disposableGeos.push(boostGeo);
+      const boostMesh = new THREE.Mesh(boostGeo, boostMat);
+      boostMesh.position.set(ms.x, ms.y + ez.deckHeight + 0.16, ms.z);
+      boostMesh.rotation.order = 'YXZ';
+      boostMesh.rotation.y = Math.atan2(ms.tx, ms.tz);
+      boostMesh.rotation.x = -Math.PI / 2;
+      this.group.add(boostMesh);
+
+      // Ground-level multi-lane cross-highway passing *underneath* the elevated bridge deck
+      // Clamped per-side so it never cuts across other tracks or floats off cliffs
+      const crossS = this.sampleAtT((ez.tRampUpEnd + ez.tDeckEnd) * 0.5);
+      const crossYaw = Math.atan2(-crossS.nz, crossS.nx);
+      const totalCrossLen = ez.crossLeftLen + ez.crossRightLen;
+      const crossCenterOffset = (ez.crossRightLen - ez.crossLeftLen) * 0.5;
+      const crossCX = crossS.x + crossS.nx * crossCenterOffset;
+      const crossCZ = crossS.z + crossS.nz * crossCenterOffset;
+
+      const crossTex = getExpresswayRoadTexture(maxAnisotropy).clone();
+      crossTex.repeat.set(Math.max(2.0, totalCrossLen / 30), 1);
+      crossTex.needsUpdate = true;
+      const crossRichMat = new THREE.MeshStandardMaterial({
+        map: crossTex,
+        roughness: this.isNightLike ? 0.54 : 0.78,
+        metalness: this.isNightLike ? 0.22 : 0.08,
+      });
+      const crossMouthMat = new THREE.MeshBasicMaterial({ color: 0x090c12 });
+      const crossBermColor = new THREE.Color(this.planet.cliffHex ?? 0x451c14).lerp(
+        new THREE.Color(this.planet.groundHex ?? 0x6b2f20),
+        0.38,
+      );
+      const crossBermMat = new THREE.MeshStandardMaterial({
+        color: crossBermColor,
+        roughness: 0.94,
+        metalness: 0.04,
+        flatShading: true,
+      });
+      const crossAccentMat = new THREE.MeshBasicMaterial({ color: this.planet.accentHex ?? 0xf59e0b });
+      const crossHaloMat = new THREE.SpriteMaterial({
+        map: getAmberHaloTexture(),
+        color: 0xffb24c,
+        transparent: true,
+        opacity: this.isNightLike ? 0.7 : 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.disposableMats.push(crossRichMat, crossMouthMat, crossBermMat, crossAccentMat, crossHaloMat);
+
+      const crossGeo = new THREE.PlaneGeometry(totalCrossLen, 22);
+      this.disposableGeos.push(crossGeo);
+      const crossRoad = new THREE.Mesh(crossGeo, crossRichMat);
+      crossRoad.position.set(crossCX, crossS.y + 0.03, crossCZ);
+      crossRoad.rotation.order = 'YXZ';
+      crossRoad.rotation.y = crossYaw;
+      crossRoad.rotation.x = -Math.PI / 2;
+      crossRoad.receiveShadow = true;
+      this.horizonDetailGroup.add(crossRoad);
+
+      const crossCurbGeo = new THREE.BoxGeometry(totalCrossLen, 0.9, 0.8);
+      this.disposableGeos.push(crossCurbGeo);
+      for (const edge of [-1, 1]) {
+        const curb = new THREE.Mesh(crossCurbGeo, barrierMat);
+        curb.position.set(
+          crossCX + crossS.tx * edge * 11.4,
+          crossS.y + 0.45,
+          crossCZ + crossS.tz * edge * 11.4,
+        );
+        curb.rotation.y = crossYaw;
+        this.horizonDetailGroup.add(curb);
+      }
+
+      // Cap both outer ends of the ground-level cross-highway with tunnel portals & earthen berms
+      for (const side of [-1, 1] as const) {
+        const len = side === -1 ? ez.crossLeftLen : ez.crossRightLen;
+        this.buildPortalAndBerm(
+          this.horizonDetailGroup,
+          crossS.x + crossS.nx * side * (len - 1.5),
+          crossS.z + crossS.nz * side * (len - 1.5),
+          crossS.y,
+          crossS.y,
+          crossS.nx * side,
+          crossS.nz * side,
+          crossS.tx,
+          crossS.tz,
+          crossYaw,
+          24,
+          concreteMat,
+          crossMouthMat,
+          crossBermMat,
+          crossAccentMat,
+          crossHaloMat,
+          true,
+        );
+      }
+
+      const decalGeo = new THREE.PlaneGeometry(34, 48);
+      this.disposableGeos.push(decalGeo);
+      const underDecal = new THREE.Mesh(decalGeo, decalMat);
+      underDecal.position.set(crossS.x, crossS.y + 0.07, crossS.z);
+      underDecal.rotation.order = 'YXZ';
+      underDecal.rotation.y = crossYaw + Math.PI * 0.5;
+      underDecal.rotation.x = -Math.PI / 2;
+      this.group.add(underDecal);
+
+      // Under-deck amber light bar beneath elevated crossing
+      const stripGeo = new THREE.BoxGeometry(10, 0.25, 0.8);
+      this.disposableGeos.push(stripGeo);
+      const strip = new THREE.Mesh(stripGeo, soffitMat);
+      strip.position.set(crossS.x, crossS.y + ez.deckHeight - 2.05, crossS.z);
+      strip.rotation.y = crossYaw + Math.PI * 0.5;
+      this.group.add(strip);
+    }
+
+    if (bollardMatrices.length > 0) {
+      const postGeo = new THREE.BoxGeometry(0.28, 0.85, 0.28);
+      const topGeo = new THREE.BoxGeometry(0.32, 0.24, 0.32);
+      this.disposableGeos.push(postGeo, topGeo);
+      const postInst = new THREE.InstancedMesh(postGeo, steelMat, bollardMatrices.length);
+      const topInst = new THREE.InstancedMesh(topGeo, beaconMat, bollardTopMatrices.length);
+      postInst.userData.sharedGeometry = true;
+      postInst.userData.sharedMaterial = true;
+      topInst.userData.sharedGeometry = true;
+      topInst.userData.sharedMaterial = true;
+      for (let i = 0; i < bollardMatrices.length; i++) {
+        postInst.setMatrixAt(i, bollardMatrices[i]);
+        topInst.setMatrixAt(i, bollardTopMatrices[i]);
+      }
+      postInst.instanceMatrix.needsUpdate = true;
+      topInst.instanceMatrix.needsUpdate = true;
+      postInst.computeBoundingSphere();
+      topInst.computeBoundingSphere();
+      this.group.add(postInst);
+      this.group.add(topInst);
+    }
+  }
+
+  private buildInstanceBatch(
+    targetGroup: THREE.Group,
+    instances: OverpassInstanceTransform[],
+    parts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material; localMatrix: THREE.Matrix4 }>,
+  ): void {
+    if (instances.length === 0) return;
+    for (const part of parts) {
+      const inst = new THREE.InstancedMesh(part.geometry, part.material, instances.length);
+      inst.castShadow = false;
+      inst.receiveShadow = true;
+      inst.userData.sharedGeometry = true;
+      inst.userData.sharedMaterial = true;
+
+      for (let i = 0; i < instances.length; i++) {
+        const tf = instances[i];
+        _euler.set(0, tf.yaw, tf.pitch ?? 0, 'YXZ');
+        _quat.setFromEuler(_euler);
+        _pos.copy(tf.position);
+        _scale.copy(tf.scale);
+        _mat4.compose(_pos, _quat, _scale);
+        _mat4.multiply(part.localMatrix);
+        inst.setMatrixAt(i, _mat4);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      targetGroup.add(inst);
+    }
+  }
+
+  private buildProceduralFallbacks(): void {
+    if (this.coreInstances.length === 0 && this.wingInstances.length === 0) return;
+    const proto = createProceduralOverpassFallback();
+    proto.updateMatrixWorld(true);
+
+    const parts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material; localMatrix: THREE.Matrix4 }> = [];
+    proto.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      this.disposableGeos.push(mesh.geometry);
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach((m) => this.disposableMats.push(m));
+      } else {
+        this.disposableMats.push(mesh.material);
+      }
+      parts.push({
+        geometry: mesh.geometry,
+        material: Array.isArray(mesh.material) ? mesh.material[0] : mesh.material,
+        localMatrix: mesh.matrixWorld.clone(),
+      });
+    });
+
+    this.buildInstanceBatch(this.fallbackGroup, this.coreInstances, parts);
+    this.buildInstanceBatch(this.wingFallbackGroup, this.wingInstances, parts);
+  }
+
+  private mountGlbInstances(asset: OverpassGlbAsset): void {
+    if (this.glbReady || this.disposed) return;
+    this.glbReady = true;
+
+    this.buildInstanceBatch(this.instancedGlbGroup, this.coreInstances, asset.meshes);
+    this.buildInstanceBatch(this.wingInstancedGlbGroup, this.wingInstances, asset.meshes);
+
+    this.fallbackGroup.visible = false;
+    this.wingFallbackGroup.visible = false;
+  }
+
+  /**
+   * Synchronized elevation, pitch slope, and guardrail bounds for any racer at normalized `t`.
+   * Returns zero-cost default when not on an elevated overpass segment.
+   */
+  public queryElevation(t: number, onShortcut: boolean): OverpassElevationQuery {
+    if (onShortcut || this.elevatedZones.length === 0) {
+      return {
+        onElevated: false,
+        deckOffsetY: 0,
+        pitchSlope: 0,
+        guardrailHalfWidth: Infinity,
+        onBoostPad: false,
+        zoneId: null,
+        deckCenterY: 0,
+      };
+    }
+
+    const tw = ((t % 1) + 1) % 1;
+    for (let i = 0; i < this.elevatedZones.length; i++) {
+      const ez = this.elevatedZones[i];
+      if (tw < ez.tStart || tw > ez.tEnd) continue;
+
+      if (tw <= ez.tRampUpEnd) {
+        const u = THREE.MathUtils.clamp((tw - ez.tStart) / Math.max(0.0001, ez.tRampUpEnd - ez.tStart), 0, 1);
+        const deckOffsetY = ez.deckHeight * 0.5 * (1 - Math.cos(Math.PI * u));
+        const pitchSlope = (ez.deckHeight * 0.5 * Math.PI * Math.sin(Math.PI * u)) / ez.rampUpLen;
+        return {
+          onElevated: true,
+          deckOffsetY,
+          pitchSlope,
+          guardrailHalfWidth: ez.guardrailHalfWidth,
+          onBoostPad: false,
+          zoneId: ez.id,
+          deckCenterY: ez.midY,
+        };
+      }
+
+      if (tw <= ez.tDeckEnd) {
+        return {
+          onElevated: true,
+          deckOffsetY: ez.deckHeight,
+          pitchSlope: 0,
+          guardrailHalfWidth: ez.guardrailHalfWidth,
+          onBoostPad: tw >= ez.boostTStart && tw <= ez.boostTEnd,
+          zoneId: ez.id,
+          deckCenterY: ez.midY,
+        };
+      }
+
+      const u = THREE.MathUtils.clamp((tw - ez.tDeckEnd) / Math.max(0.0001, ez.tEnd - ez.tDeckEnd), 0, 1);
+      const deckOffsetY = ez.deckHeight * 0.5 * (1 + Math.cos(Math.PI * u));
+      const pitchSlope = -(ez.deckHeight * 0.5 * Math.PI * Math.sin(Math.PI * u)) / ez.rampDownLen;
+      return {
+        onElevated: true,
+        deckOffsetY,
+        pitchSlope,
+        guardrailHalfWidth: ez.guardrailHalfWidth,
+        onBoostPad: false,
+        zoneId: ez.id,
+        deckCenterY: ez.midY,
+      };
+    }
+
+    return {
+      onElevated: false,
+      deckOffsetY: 0,
+      pitchSlope: 0,
+      guardrailHalfWidth: Infinity,
+      onBoostPad: false,
+      zoneId: null,
+      deckCenterY: 0,
+    };
+  }
+
+  /**
+   * Used by chase / hood cameras to smoothly avoid clipping inside the underpass deck soffit.
+   */
+  public queryUnderpassCeiling(t: number, onShortcut: boolean): UnderpassCeilingQuery {
+    if (onShortcut || this.underpasses.length === 0) {
+      return { inUnderpass: false, ceilingY: Infinity, deckTopY: 0, zoneId: null };
+    }
+    const tw = ((t % 1) + 1) % 1;
+    for (let i = 0; i < this.underpasses.length; i++) {
+      const up = this.underpasses[i];
+      if (Math.abs(wrapDeltaT(tw, up.tCenter)) <= up.halfTSpan) {
+        return {
+          inUnderpass: true,
+          ceilingY: up.ceilingY,
+          deckTopY: up.deckTopY,
+          zoneId: up.id,
+        };
+      }
+    }
+    return { inUnderpass: false, ceilingY: Infinity, deckTopY: 0, zoneId: null };
+  }
+
+  /**
+   * Updates animated boost chevrons, distant highway traffic streaks, and toggles extended horizon
+   * wing expressway detail based on ALL active player cameras (1P today, 2P split-screen ready).
+   */
+  public update(
+    dt: number,
+    _playerX: number,
+    _playerY: number,
+    _playerZ: number,
+    activeCameraViews?: ActiveCameraView[],
+  ): void {
+    // Scroll boost pad chevrons along the elevated sky-deck
+    if (this.boostTex) {
+      this.boostTex.offset.y -= dt * 1.65;
+    }
+
+    // Multiplayer-ready horizon LOD: render full distant side expressways iff ANY player sees horizon
+    const showDetail = activeCameraViews
+      ? shouldShowExtendedHorizonDetail(activeCameraViews)
+      : true;
+    if (showDetail !== this.horizonDetailEnabled) {
+      this.horizonDetailEnabled = showDetail;
+      this.horizonDetailGroup.visible = showDetail;
+    }
+
+    // Only animate distant overpass traffic streaks & semi-trucks when horizon detail is visible
+    if (!showDetail) return;
+    this.trafficTime += dt;
+
+    if (this.trafficStreaks.length > 0) {
+      let hi = 0;
+      let ti = 0;
+      for (let i = 0; i < this.trafficStreaks.length; i++) {
+        const tr = this.trafficStreaks[i];
+        const travelLen = Math.max(10, tr.maxDist - tr.minDist);
+        const u = (tr.phase + (this.trafficTime * tr.speed) / travelLen) % 1;
+        const dist = tr.minDist + u * travelLen;
+        _dummy.position.set(
+          tr.originX + tr.dirX * dist + tr.normX * tr.laneOffset,
+          tr.originY,
+          tr.originZ + tr.dirZ * dist + tr.normZ * tr.laneOffset,
+        );
+        _dummy.rotation.set(0, tr.yaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        if (tr.isHeadlight && this.trafficHeadInst) {
+          this.trafficHeadInst.setMatrixAt(hi++, _dummy.matrix);
+        } else if (!tr.isHeadlight && this.trafficTailInst) {
+          this.trafficTailInst.setMatrixAt(ti++, _dummy.matrix);
+        }
+      }
+      if (this.trafficHeadInst) this.trafficHeadInst.instanceMatrix.needsUpdate = true;
+      if (this.trafficTailInst) this.trafficTailInst.instanceMatrix.needsUpdate = true;
+    }
+
+    for (let i = 0; i < this.bridgeTrucks.length; i++) {
+      const bt = this.bridgeTrucks[i];
+      const travelLen = Math.max(16, bt.maxDist - bt.minDist);
+      const u = (bt.phase + (this.trafficTime * bt.speed) / travelLen) % 1;
+      const dist = bt.minDist + u * travelLen;
+      bt.rig.root.position.set(
+        bt.originX + bt.dirX * dist + bt.normX * bt.laneOffset,
+        bt.originY,
+        bt.originZ + bt.dirZ * dist + bt.normZ * bt.laneOffset,
+      );
+      bt.wheelSpin += bt.speed * dt * 1.1;
+      for (let w = 0; w < bt.rig.wheels.length; w++) {
+        bt.rig.wheels[w].rotation.x = bt.wheelSpin;
+      }
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    for (const geo of this.disposableGeos) {
+      geo.dispose();
+    }
+    this.disposableGeos.length = 0;
+    for (const mat of this.disposableMats) {
+      mat.dispose();
+    }
+    this.disposableMats.length = 0;
+    if (this.boostTex) {
+      this.boostTex.dispose();
+      this.boostTex = null;
+    }
+  }
+}

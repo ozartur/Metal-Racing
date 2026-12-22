@@ -4,6 +4,11 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import { buildCombatCar, CombatCarRig, isCustomGlbCar } from '../game/models';
 import { createProceduralTextures } from '../game/textures';
 import { CAR_CATALOG, CarId, FrontWeaponId, HullFinish, PAINT_OPTIONS, PaintId } from '../game/types';
+import {
+  getActiveGraphicsSettings,
+  getEffectivePixelRatio,
+  getEffectiveShadowMapSize,
+} from '../game/graphicsSettings';
 
 export type { HullFinish };
 
@@ -367,16 +372,18 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    const gfx = getActiveGraphicsSettings();
+    const shadowSize = getEffectiveShadowMapSize(isSoftwareGl, gfx);
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: !isSoftwareGl && gfx.preset !== 'low',
       alpha: false,
       powerPreference: 'high-performance',
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.96;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.setPixelRatio(getEffectivePixelRatio(isSoftwareGl, gfx));
+    renderer.shadowMap.enabled = shadowSize > 0;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const width = container.clientWidth || 480;
@@ -411,9 +418,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
     const keyLight = new THREE.DirectionalLight(0xfff0d8, 2.08);
     keyLight.position.set(6.5, 10.5, 6.5);
-    keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.width = isSoftwareGl ? 1024 : 2048;
-    keyLight.shadow.mapSize.height = isSoftwareGl ? 1024 : 2048;
+    keyLight.castShadow = shadowSize > 0;
+    keyLight.shadow.mapSize.width = shadowSize > 0 ? shadowSize : 1024;
+    keyLight.shadow.mapSize.height = shadowSize > 0 ? shadowSize : 1024;
     keyLight.shadow.camera.left = -6.5;
     keyLight.shadow.camera.right = 6.5;
     keyLight.shadow.camera.top = 6.5;

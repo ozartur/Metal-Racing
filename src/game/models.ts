@@ -9,6 +9,7 @@ import {
   buildShoulderBarrelPalletAAA,
 } from './realisticProps';
 import { buildRoadsideWarningSignAAA, RoadSignVariant } from './realisticSigns';
+import { downscaleMaterialTextures, getActiveGraphicsSettings } from './graphicsSettings';
 
 export interface CombatCarRig {
   root: THREE.Group;
@@ -2821,16 +2822,55 @@ const sharedGltfLoader = new GLTFLoader();
 sharedGltfLoader.setDRACOLoader(sharedDracoLoader);
 const sharedTexLoader = new THREE.TextureLoader();
 
+let activeGlbLoads = 0;
+const MAX_CONCURRENT_GLB_LOADS = 2;
+const glbLoadQueue: Array<() => void> = [];
+
+function pumpGlbQueue(): void {
+  while (activeGlbLoads < MAX_CONCURRENT_GLB_LOADS && glbLoadQueue.length > 0) {
+    const start = glbLoadQueue.shift();
+    if (!start) break;
+    activeGlbLoads += 1;
+    start();
+  }
+}
+
 function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
   const existing = glbSceneCache.get(url);
   if (existing) return existing;
   const promise = new Promise<THREE.Group | null>((resolve) => {
-    sharedGltfLoader.load(
-      url,
-      (gltf) => resolve(gltf.scene),
-      undefined,
-      () => resolve(null),
-    );
+    const run = () => {
+      sharedGltfLoader.load(
+        url,
+        (gltf) => {
+          const maxTexSize = getActiveGraphicsSettings().maxGlbTextureSize;
+          if (maxTexSize < 2048) {
+            gltf.scene.traverse((obj) => {
+              if (!(obj as THREE.Mesh).isMesh) return;
+              const mesh = obj as THREE.Mesh;
+              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              for (const mat of mats) {
+                if (mat instanceof THREE.MeshStandardMaterial) {
+                  downscaleMaterialTextures(mat, maxTexSize);
+                }
+              }
+            });
+          }
+          resolve(gltf.scene);
+          activeGlbLoads = Math.max(0, activeGlbLoads - 1);
+          // Yield one frame so Chrome paints UI & responds to clicks between heavy GLB decodes
+          window.setTimeout(pumpGlbQueue, 16);
+        },
+        undefined,
+        () => {
+          resolve(null);
+          activeGlbLoads = Math.max(0, activeGlbLoads - 1);
+          window.setTimeout(pumpGlbQueue, 16);
+        },
+      );
+    };
+    glbLoadQueue.push(run);
+    pumpGlbQueue();
   });
   glbSceneCache.set(url, promise);
   return promise;
@@ -3075,8 +3115,8 @@ export function attachCustomGlbCarModel(
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.userData.sharedGeometry = true;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
+        mesh.castShadow = getActiveGraphicsSettings().shadows !== 'off';
+        mesh.receiveShadow = getActiveGraphicsSettings().shadows !== 'off';
         const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const clonedMats = srcMats.map((m) => {
           if (m instanceof THREE.MeshStandardMaterial) {
@@ -4345,8 +4385,9 @@ export function attachGlbToRig(
         const mesh = obj as THREE.Mesh;
         const idx = meshIdx++;
         mesh.userData.sharedGeometry = true;
-        mesh.castShadow = !options.shareMaterials;
-        mesh.receiveShadow = !options.disableReceiveShadow;
+        const shadowsOn = getActiveGraphicsSettings().shadows !== 'off';
+        mesh.castShadow = !options.shareMaterials && shadowsOn;
+        mesh.receiveShadow = !options.disableReceiveShadow && shadowsOn;
 
         if (options.shareMaterials) {
           mesh.userData.sharedMaterial = true;
