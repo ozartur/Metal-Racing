@@ -489,6 +489,7 @@ export class RockRacingEngine {
     hoverZ: number;
     blastX: number;
     blastZ: number;
+    takedownTimer?: number;
   } | null = null;
   private chopperCutsceneToggle = false;
   private hostileChopperTimer = 0;
@@ -1142,27 +1143,63 @@ export class RockRacingEngine {
             'gold',
           );
         } else if (info?.chopperResult === 'destroyed' && this.activeChopper) {
-          const cx = this.activeChopper.x;
-          const cy = this.activeChopper.y;
-          const cz = this.activeChopper.z;
-          this.spawnExplosion(cx, cy, cz, 56, 2.0, 'car');
-          this.clearActiveChopper();
-          this.triggerSlowMo(0.42, 0.32);
-          if (attackerId === 'player') {
-            this.cash += 650;
-            this.raceEarnings += 650;
-            this.addStrikePoints(45);
+          const canPlayTakedown =
+            attackerId === 'player' &&
+            this.phase === 'playing' &&
+            this.finishCamTimer <= 0 &&
+            !this.cinematic.isActive;
+          if (canPlayTakedown) {
+            const ch = this.activeChopper;
+            const hoverX = rc.blastX + (ch.x - rc.blastX) * 0.35;
+            const hoverZ = rc.blastZ + (ch.z - rc.blastZ) * 0.35;
+            const hoverY = Math.max(rc.blastY + 14, ch.y);
+            const dx = hoverX - rc.blastX;
+            const dz = hoverZ - rc.blastZ;
+            const dLen = Math.hypot(dx, dz) || 1;
+            const finalHoverX = dLen < 12 ? rc.blastX + (dx / dLen) * 14 : hoverX;
+            const finalHoverZ = dLen < 12 ? rc.blastZ + (dz / dLen) * 14 : hoverZ;
+            this.doomedChopper = {
+              rcId: rc.id,
+              detonated: false,
+              attackerId,
+              hoverX: finalHoverX,
+              hoverY,
+              hoverZ: finalHoverZ,
+              blastX: rc.blastX,
+              blastZ: rc.blastZ,
+              takedownTimer: 1.25,
+            };
+            framedChopperPos = new THREE.Vector3(finalHoverX, hoverY, finalHoverZ);
+            this.triggerCallout(
+              uk ? 'ЕСТАКАДА ПІДБИЛА ВЕРТОЛІТ!' : 'OVERPASS HIT THE CHOPPER!',
+              uk ? 'Ударна хвиля розриває ціль у повітрі (60%)' : 'Shockwave tearing target apart mid-air (60% roll)',
+              'gold',
+            );
+          } else {
+            const cx = this.activeChopper.x;
+            const cy = this.activeChopper.y;
+            const cz = this.activeChopper.z;
+            this.spawnExplosion(cx, cy, cz, 78, 2.7, 'car');
+            this.spawnSparks(cx, cy, cz, 0, 0, 48, 2.0);
+            soundEngine.playDemolitionBlast();
+            this.clearActiveChopper();
+            this.triggerSlowMo(0.42, 0.32);
+            if (attackerId === 'player') {
+              this.cash += 650;
+              this.raceEarnings += 650;
+              this.addStrikePoints(45);
+            }
+            this.triggerCallout(
+              uk ? 'ВЕРТОЛІТ ЗБИТО ВИБУХОМ! +$650' : 'HOSTILE CHOPPER BLASTED! +$650',
+              uk ? 'Пряме влучання обвалом естакади (60%)' : 'Direct overpass blast strike (60% roll)',
+              'gold',
+            );
           }
-          this.triggerCallout(
-            uk ? 'ВЕРТОЛІТ ЗБИТО ВИБУХОМ! +$650' : 'HOSTILE CHOPPER BLASTED! +$650',
-            uk ? 'Пряме влучання обвалом конструкції (50%)' : 'Direct collapse strike (50% roll)',
-            'gold',
-          );
         } else if (info?.chopperResult === 'missed' && this.activeChopper) {
           this.spawnExplosion(this.activeChopper.x, this.activeChopper.y - 3, this.activeChopper.z, 28, 1.3);
           this.triggerCallout(
             uk ? 'ВИБУХ МИМО! ВЕРТОЛІТ УХИЛИВСЯ' : 'CHOPPER EVADED BLAST!',
-            uk ? 'Уламки пройшли поруч — шанс був 50%' : 'Debris narrowly missed (50% roll)',
+            uk ? 'Уламки пройшли поруч — шанс був 60%' : 'Debris narrowly missed (60% roll)',
             'cyan',
           );
         } else if (rc.isBuildingCollapse) {
@@ -1230,38 +1267,52 @@ export class RockRacingEngine {
             ? 78
             : 42;
 
-          this.cinematic.playRouteChangerBlast(
-            new THREE.Vector3(rc.blastX, rc.blastY, rc.blastZ),
-            new THREE.Vector3(rc.approachTx, 0, rc.approachTz),
-            collapseCaption,
-            () => {
-              // Safety net: ensure doomed chopper always detonates even if camera skipped mid-fall
-              if (this.doomedChopper && !this.doomedChopper.detonated && this.activeChopper) {
-                const cx = this.activeChopper.x;
-                const cy = this.activeChopper.y;
-                const cz = this.activeChopper.z;
-                const aid = this.doomedChopper.attackerId;
-                this.doomedChopper.detonated = true;
-                this.spawnExplosion(cx, cy, cz, 78, 2.8, 'car');
-                this.spawnSparks(cx, cy, cz, 0, 0, 48, 2.0);
-                soundEngine.playDemolitionBlast();
-                this.clearActiveChopper();
-                if (aid === 'player') {
-                  this.cash += 650;
-                  this.raceEarnings += 650;
-                  this.addStrikePoints(45);
-                }
+          const finishDoomedChopperSafetyNet = () => {
+            // Safety net: ensure doomed chopper always detonates even if camera skipped mid-fall
+            if (this.doomedChopper && !this.doomedChopper.detonated && this.activeChopper) {
+              const cx = this.activeChopper.x;
+              const cy = this.activeChopper.y;
+              const cz = this.activeChopper.z;
+              const aid = this.doomedChopper.attackerId;
+              this.doomedChopper.detonated = true;
+              this.spawnExplosion(cx, cy, cz, 78, 2.7, 'car');
+              this.spawnSparks(cx, cy, cz, 0, 0, 48, 2.0);
+              soundEngine.playDemolitionBlast();
+              this.clearActiveChopper();
+              if (aid === 'player') {
+                this.cash += 650;
+                this.raceEarnings += 650;
+                this.addStrikePoints(45);
               }
-            },
-            isMajor
-              ? {
-                  isMajorCollapse: true,
-                  side: rc.side,
-                  structureHeight,
-                  chopperPos: framedChopperPos,
-                }
-              : undefined,
-          );
+            }
+          };
+
+          if (!isMajor && framedChopperPos) {
+            this.cinematic.playChopperTakedown(
+              new THREE.Vector3(rc.blastX, rc.blastY, rc.blastZ),
+              framedChopperPos,
+              new THREE.Vector3(rc.approachTx, 0, rc.approachTz),
+              uk
+                ? 'УДАРНА ХВИЛЯ ЕСТАКАДИ ЗНИЩУЄ ВЕРТОЛІТ!'
+                : 'OVERPASS BLAST TAKES DOWN THE CHOPPER!',
+              finishDoomedChopperSafetyNet,
+            );
+          } else {
+            this.cinematic.playRouteChangerBlast(
+              new THREE.Vector3(rc.blastX, rc.blastY, rc.blastZ),
+              new THREE.Vector3(rc.approachTx, 0, rc.approachTz),
+              collapseCaption,
+              finishDoomedChopperSafetyNet,
+              isMajor
+                ? {
+                    isMajorCollapse: true,
+                    side: rc.side,
+                    structureHeight,
+                    chopperPos: framedChopperPos,
+                  }
+                : undefined,
+            );
+          }
         }
       },
       onCollapseStage: (rc, stage, x, y, z) => {
@@ -5075,6 +5126,7 @@ export class RockRacingEngine {
   private isAlliedAutopilotActive(): boolean {
     if (!this.cinematic.isActive) return false;
     if (this.cinematic.mode === 'route_changer') return !this.cinematic.isMajorCollapse;
+    if (this.cinematic.mode === 'chopper_takedown') return false;
     return (
       !!this.activeChopper?.friendly &&
       (this.cinematic.mode === 'threat_intro' ||
@@ -5261,6 +5313,37 @@ export class RockRacingEngine {
       ch.rig.root.position.set(ch.x, ch.y, ch.z);
       ch.rig.root.rotation.y = ch.yaw;
       soundEngine.updateChopperAudio(true, 32, ch.rig.isHelicopter !== false, true);
+
+      // Regular overpass takedown: detonate mid-air right inside Beat 2 of the chopper_takedown cutscene!
+      if (dc.takedownTimer !== undefined && !dc.detonated) {
+        dc.takedownTimer -= realHoldDt;
+        if (Math.random() < realHoldDt * 8) {
+          this.spawnSparks(ch.x, ch.y - 0.5, ch.z, 0, 0, 6, 0.85);
+        }
+        if (dc.takedownTimer <= 0) {
+          const cx = ch.x;
+          const cy = ch.y;
+          const cz = ch.z;
+          const aid = dc.attackerId;
+          const uk = this.saveState.language === 'uk';
+          dc.detonated = true;
+          soundEngine.playDemolitionBlast();
+          this.spawnExplosion(cx, cy, cz, 78, 2.7, 'car');
+          this.spawnSparks(cx, cy, cz, 0, 0, 48, 2.0);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 1.0);
+          this.clearActiveChopper();
+          if (aid === 'player') {
+            this.cash += 650;
+            this.raceEarnings += 650;
+            this.addStrikePoints(45);
+          }
+          this.triggerCallout(
+            uk ? 'ВЕРТОЛІТ ЗБИТО ВИБУХОМ! +$650' : 'HOSTILE CHOPPER BLASTED! +$650',
+            uk ? 'Ефектний підрив у повітрі!' : 'Cinematic mid-air overpass takedown!',
+            'gold',
+          );
+        }
+      }
       return;
     }
 

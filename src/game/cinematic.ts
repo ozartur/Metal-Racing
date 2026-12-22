@@ -9,7 +9,8 @@ export type CinematicMode =
   | 'wrecked'
   | 'victory'
   | 'artillery_deploy'
-  | 'route_changer';
+  | 'route_changer'
+  | 'chopper_takedown';
 export type CinematicTone = 'amber' | 'red' | 'cyan';
 
 export interface CinematicTargetCar {
@@ -300,6 +301,38 @@ export class CinematicDirector {
     this.timer = dur;
     this.duration = dur;
     this.timeScale = this.isMajorCollapse ? 0.25 : 0.36;
+    this.onComplete = onComplete ?? null;
+    this.onStateChange?.();
+  }
+
+  public playChopperTakedown(
+    blastPos: THREE.Vector3,
+    chopperPos: THREE.Vector3,
+    approachDir: THREE.Vector3,
+    caption: string,
+    onComplete?: (() => void) | null,
+  ): void {
+    this.isActive = true;
+    this.showLetterbox = true;
+    this.mode = 'chopper_takedown';
+    this.threatObject = null;
+    this.getThreatAimTarget = null;
+    this.wreckPos.copy(blastPos);
+    this.majorCollapseChopperPos.copy(chopperPos);
+    this.majorCollapseHasChopper = true;
+    this.isMajorCollapse = false;
+    this.artilleryRoadDir.copy(approachDir);
+    this.artilleryRoadDir.y = 0;
+    if (this.artilleryRoadDir.lengthSq() < 0.01) {
+      this.artilleryRoadDir.set(0, 0, 1);
+    }
+    this.artilleryRoadDir.normalize();
+    this.majorCollapseStartCam.copy(this.camera.position);
+    this.caption = caption;
+    this.tone = 'amber';
+    this.timer = 3.25;
+    this.duration = 3.25;
+    this.timeScale = 0.28;
     this.onComplete = onComplete ?? null;
     this.onStateChange?.();
   }
@@ -607,6 +640,76 @@ export class CinematicDirector {
         this.camera.updateProjectionMatrix();
         this.camera.lookAt(_desiredLook);
       }
+    } else if (this.mode === 'chopper_takedown') {
+      // Viral 3-beat overpass -> mid-air helicopter takedown cutscene:
+      // Beat 1 (0.00 -> 0.28): Low dramatic 3-plane shot framing exploding overpass & chopper above
+      // Beat 2 (0.28 -> 0.74): Close hero orbit right beside the doomed spinning chopper as it detonates!
+      // Beat 3 (0.74 -> 1.00): Clean glide back behind the player's speeding car!
+      _sideVec.set(-this.artilleryRoadDir.z, 0, this.artilleryRoadDir.x).normalize();
+      const player = this.getPlayer();
+      const chop = this.majorCollapseChopperPos;
+      const blast = this.wreckPos;
+      const camSide = player
+        ? Math.sign((player.x - blast.x) * _sideVec.x + (player.z - blast.z) * _sideVec.z) || 1
+        : 1;
+
+      if (progress < 0.28) {
+        this.timeScale = 0.3;
+        const u = progress / 0.28;
+        const s = u * u * (3 - 2 * u);
+        _desiredCam
+          .copy(blast)
+          .addScaledVector(this.artilleryRoadDir, -24 + u * 4)
+          .addScaledVector(_sideVec, camSide * (14.5 - u * 2.5));
+        _desiredCam.y = Math.max(
+          this.getTerrainHeight(_desiredCam.x, _desiredCam.z) + 3.2,
+          blast.y + THREE.MathUtils.lerp(4.5, 8.2, s),
+        );
+        _desiredLook.set(
+          THREE.MathUtils.lerp(blast.x, chop.x, s * 0.65),
+          THREE.MathUtils.lerp(blast.y + 3.0, chop.y, s * 0.75),
+          THREE.MathUtils.lerp(blast.z, chop.z, s * 0.65),
+        );
+        const damp = 1 - Math.exp(-10 * rawDt);
+        this.camera.position.lerp(_desiredCam, damp);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 46, 8, rawDt);
+      } else if (progress < 0.74) {
+        this.timeScale = 0.24;
+        const u = (progress - 0.28) / 0.46;
+        const orbitAngle = Math.atan2(blast.z - chop.z, blast.x - chop.x) + camSide * (0.45 + u * 1.45);
+        const radius = THREE.MathUtils.lerp(18.5, 13.5, Math.sin(u * Math.PI));
+        const shake = u >= 0.14 && u <= 0.5 ? (1 - Math.abs(u - 0.28) / 0.22) * 1.25 : 0;
+        const cx = chop.x + Math.cos(orbitAngle) * radius + (Math.random() - 0.5) * shake;
+        const cz = chop.z + Math.sin(orbitAngle) * radius + (Math.random() - 0.5) * shake;
+        const floorY = this.getTerrainHeight(cx, cz);
+        _desiredCam.set(cx, Math.max(floorY + 3.5, chop.y - 1.2 + u * 3.8 + (Math.random() - 0.5) * shake), cz);
+        _desiredLook.set(chop.x, chop.y - 0.4, chop.z);
+        const damp = 1 - Math.exp(-11 * rawDt);
+        this.camera.position.lerp(_desiredCam, damp);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 41, 9, rawDt);
+      } else if (player) {
+        this.timeScale = 0.62;
+        const u = (progress - 0.74) / 0.26;
+        const s = u * u * (3 - 2 * u);
+        const returnX = player.x - Math.sin(player.heading) * 10.5;
+        const returnZ = player.z - Math.cos(player.heading) * 10.5;
+        const returnY = Math.max(this.getTerrainHeight(returnX, returnZ) + 2.8, player.y + 4.4);
+        _desiredCam.set(
+          THREE.MathUtils.lerp(this.camera.position.x, returnX, s),
+          THREE.MathUtils.lerp(this.camera.position.y, returnY, s),
+          THREE.MathUtils.lerp(this.camera.position.z, returnZ, s),
+        );
+        _desiredLook.set(
+          THREE.MathUtils.lerp(chop.x, player.x + Math.sin(player.heading) * 26, s),
+          THREE.MathUtils.lerp(chop.y, player.y + 1.8, s),
+          THREE.MathUtils.lerp(chop.z, player.z + Math.cos(player.heading) * 26, s),
+        );
+        const damp = 1 - Math.exp(-11 * rawDt);
+        this.camera.position.lerp(_desiredCam, damp);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 58, 8, rawDt);
+      }
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(_desiredLook);
     } else if (this.mode === 'victory') {
       const player = this.getPlayer();
       if (player) {

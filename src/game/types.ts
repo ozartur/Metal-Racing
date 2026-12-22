@@ -3709,6 +3709,7 @@ export interface HudSnapshot {
       | 'victory'
       | 'artillery_deploy'
       | 'route_changer'
+      | 'chopper_takedown'
       | null;
     caption: string;
     tone: 'amber' | 'red' | 'cyan';

@@ -1125,16 +1125,16 @@ export class RouteChangerSystem {
     }
 
     // Major boss collapse guarantees destroying a nearby hostile/police chopper inside the cutscene!
-    // Regular small overpasses keep a 50% takedown roll.
+    // Regular overpasses on every track have a thrilling 60% takedown roll inside the takedown cutscene.
     let chopperResult: 'none' | 'destroyed' | 'missed' = 'none';
-    const chopperRadius = rc.isMajorCollapse ? 115 : 82;
+    const chopperRadius = rc.isMajorCollapse ? 120 : 96;
     if (
       activeChopper &&
       !activeChopper.friendly &&
       rc.kind === 'overpass' &&
       Math.hypot(activeChopper.x - rc.blastX, activeChopper.z - rc.blastZ) <= chopperRadius
     ) {
-      chopperResult = rc.isMajorCollapse || Math.random() < 0.5 ? 'destroyed' : 'missed';
+      chopperResult = rc.isMajorCollapse || Math.random() < 0.6 ? 'destroyed' : 'missed';
     }
 
     callbacks.onRouteChangerDetonated(rc, attackerId, { chopperResult, hitRivalCount });

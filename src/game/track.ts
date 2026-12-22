@@ -7680,41 +7680,78 @@ export class RaceTrack {
       placed++;
     }
 
-    // Scenic Alpine Roadside Pine Groves: frame BOTH sides of snow & forest tracks
-    // with dense staggered evergreen clusters climbing up the slopes (0 extra draw calls!)
-    if (isFrost || isForest) {
-      const sampleStep = Math.max(8, Math.floor(this.samples.length / 68));
+    // Scenic Alpine Roadside Pine Groves (frost/forest) + curated urban park & ridge pines on Terra tracks
+    // (0 extra draw calls — every tree shares the single cached InstancedMesh batch!)
+    const isTerraNonAlpine = planet.biomeTheme === 'terra' && !isFrost && !isForest;
+    if (isFrost || isForest || isTerraNonAlpine) {
+      const sampleStep = isFrost || isForest
+        ? Math.max(8, Math.floor(this.samples.length / 68))
+        : isCity
+        ? Math.max(12, Math.floor(this.samples.length / 32))
+        : Math.max(14, Math.floor(this.samples.length / 26));
       let groveIdx = 0;
       for (let si = 6; si < this.samples.length - 6; si += sampleStep) {
         const s = this.samples[si];
         // Skip tight start-line arch clearance
-        if (s.t < 0.025 || s.t > 0.975) continue;
-        // Alternate single/double/triple groves on left & right shoulders
+        if (s.t < 0.03 || s.t > 0.97) continue;
+        // Skip Route-Changer shortcut entrances so sightlines stay clean
+        if (this.shortcuts.some((sc) => Math.abs(sc.tEntry - s.t) < 0.025)) continue;
+
         for (const side of [-1, 1] as const) {
           groveIdx++;
           const jitter = Math.sin(si * 12.9898 + side * 78.233) * 43758.5453;
           const rand01 = jitter - Math.floor(jitter);
-          if (rand01 < 0.14) continue; // organic clearings so vistas open up to mountain peaks
+          const skipChance = isFrost || isForest ? 0.14 : isCity ? 0.42 : 0.34;
+          if (rand01 < skipChance) continue;
 
-          const clusterCount = rand01 > 0.68 ? 3 : rand01 > 0.36 ? 2 : 1;
+          const clusterCount =
+            isFrost || isForest
+              ? rand01 > 0.68
+                ? 3
+                : rand01 > 0.36
+                ? 2
+                : 1
+              : rand01 > 0.72
+              ? 2
+              : 1;
           for (let ci = 0; ci < clusterCount; ci++) {
             const h2 = Math.sin((groveIdx * 7 + ci * 13) * 41.31) * 19423.17;
             const r2 = h2 - Math.floor(h2);
             const h3 = Math.sin((groveIdx * 11 + ci * 29) * 17.73) * 28411.91;
             const r3 = h3 - Math.floor(h3);
 
-            const lateralOffset = s.halfWidth + 7.5 + ci * 6.8 + r2 * 10.5;
-            const alongShift = (r3 - 0.5) * 12.0;
+            const lateralOffset = isCity
+              ? s.halfWidth + 5.8 + ci * 4.2 + r2 * 5.6
+              : s.halfWidth + 7.5 + ci * 6.8 + r2 * 10.5;
+            const alongShift = (r3 - 0.5) * (isCity ? 9.5 : 12.0);
             const px = s.x + s.nx * side * lateralOffset + s.tx * alongShift;
             const pz = s.z + s.nz * side * lateralOffset + s.tz * alongShift;
 
             const proj = this.projectDrivingSurface(px, pz);
-            const minRoadClear = proj.sample.halfWidth + 6.4;
+            const minRoadClear = proj.sample.halfWidth + (isCity ? 5.1 : 6.4);
             if (proj.distSq < minRoadClear * minRoadClear) continue;
 
-            const baseY = this.getTerrainFloorAt(px, pz, proj) - 0.85;
-            // Towering hero trees further up the slope, sleek framing pines near the guardrail
-            const treeScale = 0.82 + ci * 0.16 + r2 * 0.58;
+            // Keep urban/roadside pines outside building & cliff footprints
+            if (isCity) {
+              let blockedByProp = false;
+              for (let oi = 0; oi < this.occluders.length; oi++) {
+                const oc = this.occluders[oi];
+                const minD = oc.radius + 3.2;
+                const dx = px - oc.x;
+                const dz = pz - oc.z;
+                if (dx * dx + dz * dz < minD * minD) {
+                  blockedByProp = true;
+                  break;
+                }
+              }
+              if (blockedByProp) continue;
+            }
+
+            const baseY = this.getTerrainFloorAt(px, pz, proj) - 0.75;
+            // Urban boulevard pines are sleek & sculptural; alpine slope pines tower higher
+            const treeScale = isCity
+              ? 0.68 + ci * 0.12 + r2 * 0.36
+              : 0.82 + ci * 0.16 + r2 * 0.58;
             const rotY = r3 * Math.PI * 2;
             const variant = groveIdx * 3 + ci;
 

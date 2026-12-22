@@ -20,11 +20,11 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
  *     buoyancy, curl turbulence, ember underglow cooling to soot + trauma-based smooth value-noise camera shake.
  */
 
-const EXPLOSION_DURATION = 2.5;
-const POOL_SLOTS = 6;
-const SHRAPNEL_COUNT = 320;
-const SPARK_COUNT = 560;
-const SMOKE_COUNT = 240;
+const EXPLOSION_DURATION = 2.4;
+const POOL_SLOTS = 5;
+const SHRAPNEL_COUNT = 160;
+const SPARK_COUNT = 280;
+const SMOKE_COUNT = 110;
 
 const _dummy = new THREE.Object3D();
 const _v = new THREE.Vector3();
@@ -80,14 +80,18 @@ float snoise(vec3 v) {
 
 float fbm(vec3 p) {
   float val = 0.0;
-  float amp = 0.52;
+  float amp = 0.54;
   float freq = 1.0;
   for (int i = 0; i < 3; i++) {
     val += amp * (snoise(p * freq) * 0.5 + 0.5);
     freq *= 2.08;
-    amp *= 0.48;
+    amp *= 0.46;
   }
   return val;
+}
+
+float fbm2(vec3 p) {
+  return 0.62 * (snoise(p) * 0.5 + 0.5) + 0.38 * (snoise(p * 2.1) * 0.5 + 0.5);
 }
 `;
 
@@ -274,22 +278,19 @@ export class CinematicExplosionSystem {
     this.group.name = 'cinematic_explosion_vfx';
     scene.add(this.group);
 
-    // Shared geometries across all 6 pooled explosion slots
-    const coreGeo = new THREE.SphereGeometry(1, isSoftwareGl ? 14 : 24, isSoftwareGl ? 12 : 18);
-    const implosionGeo = new THREE.SphereGeometry(1, isSoftwareGl ? 12 : 20, isSoftwareGl ? 10 : 16);
-    const fireballGeo = new THREE.IcosahedronGeometry(1, isSoftwareGl ? 3 : 4);
-    const groundRingGeo = new THREE.RingGeometry(0.68, 1.0, 48, 1);
+    // Shared geometries across all pooled explosion slots (balanced for silky 60fps)
+    const coreGeo = new THREE.SphereGeometry(1, isSoftwareGl ? 12 : 18, isSoftwareGl ? 10 : 14);
+    const implosionGeo = new THREE.SphereGeometry(1, isSoftwareGl ? 10 : 16, isSoftwareGl ? 8 : 12);
+    const fireballGeo = new THREE.IcosahedronGeometry(1, isSoftwareGl ? 2 : 3);
+    const groundRingGeo = new THREE.RingGeometry(0.68, 1.0, 40, 1);
     groundRingGeo.rotateX(-Math.PI / 2);
-    const refractGeo = new THREE.SphereGeometry(1, isSoftwareGl ? 18 : 32, isSoftwareGl ? 14 : 24);
+    const refractGeo = new THREE.SphereGeometry(1, isSoftwareGl ? 14 : 22, isSoftwareGl ? 12 : 16);
     this.sharedGeos.push(coreGeo, implosionGeo, fireballGeo, groundRingGeo, refractGeo);
 
     for (let i = 0; i < POOL_SLOTS; i++) {
-      const light = new THREE.PointLight(0xdff2ff, 0, 52, 1.75);
-      light.castShadow = !isSoftwareGl && i === 0;
-      if (light.castShadow) {
-        light.shadow.mapSize.set(512, 512);
-        light.shadow.bias = -0.002;
-      }
+      // Shadowless HDR blast flash avoids catastrophic 6-face cube shadow-map re-renders every frame
+      const light = new THREE.PointLight(0xdff2ff, 0, 56, 1.75);
+      light.castShadow = false;
       this.group.add(light);
 
       const coreMat = new THREE.MeshBasicMaterial({
@@ -338,7 +339,7 @@ export class CinematicExplosionSystem {
           void main() {
             vec3 nPos = position * (1.55 + uProgress * 0.9) + vec3(uSeed, uTime * 1.45, -uTime * 0.85);
             float n = fbm(nPos);
-            float detail = fbm(nPos * 2.15 - vec3(0.0, uTime * 2.2, 0.0));
+            float detail = fbm2(nPos * 2.15 - vec3(0.0, uTime * 2.2, 0.0));
             float disp = (n * 0.72 + detail * 0.38);
             // Slightly elongated mushroom-upward buoyancy displacement
             vec3 displaced = position * (0.72 + disp * (0.68 + uProgress * 0.42));
@@ -616,7 +617,7 @@ export class CinematicExplosionSystem {
           vColor = color;
           vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = clamp(aSize * (360.0 / max(-mv.z, 1.0)), 0.0, 260.0);
+          gl_PointSize = clamp(aSize * (320.0 / max(-mv.z, 1.0)), 0.0, 165.0);
           gl_Position = projectionMatrix * mv;
         }
       `,
@@ -810,11 +811,15 @@ export class CinematicExplosionSystem {
         continue;
       }
 
-      // STAGE 1: Initial HDR Flash & Micro-Implosion (0.00s - 0.16s)
-      const lightDecay = Math.exp(-t * 14.5);
-      slot.light.intensity = 65.0 * s * lightDecay;
-      if (t > 0.06) {
-        slot.light.color.setHex(0xffb35c);
+      // STAGE 1: Initial HDR Flash & Micro-Implosion (0.00s - 0.16s; kill light quickly after flash)
+      if (t < 0.55) {
+        const lightDecay = Math.exp(-t * 14.0);
+        slot.light.intensity = 58.0 * s * lightDecay;
+        if (t > 0.06) {
+          slot.light.color.setHex(0xffb35c);
+        }
+      } else {
+        slot.light.intensity = 0;
       }
 
       if (t < 0.055) {
