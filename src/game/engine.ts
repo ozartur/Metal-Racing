@@ -186,6 +186,7 @@ interface ActiveChopper {
   rig: ChopperRig;
   friendly: boolean;
   isPolice: boolean;
+  policeVoiceTimer: number;
   attackMode: 'classic' | ThreatAttackMode;
   targetId: string;
   phase: 'approach' | 'orbit' | 'strafe' | 'retreat';
@@ -540,6 +541,7 @@ export class RockRacingEngine {
   ) {
     this.container = container;
     this.saveState = initialSave;
+    soundEngine.setLanguage(initialSave.language);
     this.cash = initialSave.cash;
     this.onHudUpdate = onHudUpdate;
     this.onPhaseRequest = onPhaseRequest;
@@ -1514,6 +1516,9 @@ export class RockRacingEngine {
   private clearActiveChopper(): void {
     this.doomedChopper = null;
     if (this.activeChopper) {
+      if (this.activeChopper.isPolice) {
+        soundEngine.stopPoliceVoice('heli');
+      }
       this.scene.remove(this.activeChopper.rig.root);
       disposeObject3D(this.activeChopper.rig.root);
       this.activeChopper = null;
@@ -1768,6 +1773,8 @@ export class RockRacingEngine {
       playTruckHorn: (includeHorn = true) => soundEngine.playTruckHorn(includeHorn),
       playPoliceSiren: () => soundEngine.playPoliceSiren(),
       stopPoliceSiren: () => soundEngine.stopPoliceSiren(),
+      playPoliceCarVoice: () => soundEngine.playPoliceVoice('car', this.saveState.language),
+      stopPoliceVoice: () => soundEngine.stopPoliceVoice('car'),
       playMetalCrash: (heavy) => soundEngine.playCarCollision(heavy ? 48 : 22),
       playConeHit: () => soundEngine.playCarCollision(12),
       hasRoadblockNearT: (t) =>
@@ -2057,6 +2064,7 @@ export class RockRacingEngine {
       this.phase !== 'title' && (selectedChanged || save.selectedPlanet !== this.planet.id);
     const carChanged = save.selectedCar !== this.saveState.selectedCar;
     this.saveState = save;
+    soundEngine.setLanguage(save.language);
     this.cash = save.cash;
 
     if (planetChanged) {
@@ -2104,6 +2112,7 @@ export class RockRacingEngine {
     this.clusterBombs?.clear();
     soundEngine.stopBombCountdowns();
     soundEngine.stopCountdownBeeps();
+    soundEngine.stopPoliceVoice();
     const targetPlanet = PLANETS.find((p) => p.id === this.saveState.selectedPlanet) ?? PLANETS[0];
     if (this.planet.id !== targetPlanet.id) {
       this.loadPlanetScene(targetPlanet);
@@ -2196,6 +2205,7 @@ export class RockRacingEngine {
       soundEngine.updateEngine(false, 0, false, false);
       soundEngine.updateChopperAudio(false, 999);
       soundEngine.stopCountdownBeeps();
+      soundEngine.stopPoliceVoice();
     }
     if (phase === 'shop' && prevPhase !== 'shop') {
       soundEngine.startGarageMusic();
@@ -3865,6 +3875,13 @@ export class RockRacingEngine {
       r.vy -= 30 * this.planet.gravityScale * dt;
       r.y += r.vy * dt;
 
+      const underCeil = this.highwayOverpass?.queryUnderpassCeiling(proj.t, proj.onShortcut);
+      if (underCeil?.inUnderpass && r.y < underCeil.ceilingY + 2.5 && r.y + 1.8 > underCeil.ceilingY && r.vy > 0) {
+        r.y = underCeil.ceilingY - 1.8;
+        r.vy = -2.5;
+        this.spawnSparks(r.x, underCeil.ceilingY - 0.15, r.z, -nfx * 6, -nfz * 6, 8, 0.7);
+      }
+
       if (overAbyss && r.y < roadSurfaceY - 3.6 && !r.abyssFallTriggered) {
         r.abyssFallTriggered = true;
         r.rig.root.visible = false;
@@ -5443,10 +5460,13 @@ export class RockRacingEngine {
     rig.root.position.set(startX, startY, startZ);
     this.scene.add(rig.root);
 
+    const isTruePoliceHeli = !friendly && isPolice && rig.isHelicopter === true;
+
     this.activeChopper = {
       rig,
       friendly,
       isPolice,
+      policeVoiceTimer: isTruePoliceHeli ? 1.15 : -1,
       attackMode,
       targetId: target.id,
       phase: 'approach',
@@ -5521,6 +5541,23 @@ export class RockRacingEngine {
     if (ch.muzzleTimer > 0) {
       ch.muzzleTimer -= dt;
       if (ch.muzzleTimer <= 0) ch.rig.muzzleFlash.visible = false;
+    }
+
+    if (ch.policeVoiceTimer > 0) {
+      const voiceDt = this.cinematic.isActive ? dt / Math.max(0.15, this.cinematic.timeScale) : dt;
+      ch.policeVoiceTimer -= voiceDt;
+      if (ch.policeVoiceTimer <= 0) {
+        ch.policeVoiceTimer = -1;
+        if (
+          !ch.friendly &&
+          ch.isPolice &&
+          ch.rig.isHelicopter === true &&
+          ch.phase !== 'retreat' &&
+          !this.doomedChopper
+        ) {
+          soundEngine.playPoliceVoice('heli', this.saveState.language);
+        }
+      }
     }
 
     // Hold doomed chopper dramatically beside the collapsing landmark so it explodes visibly in the cutscene!

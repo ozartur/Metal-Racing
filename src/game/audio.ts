@@ -1,4 +1,4 @@
-import { CarId, FrontWeaponId } from './types';
+import { CarId, FrontWeaponId, Language } from './types';
 
 // Multi-Track MP3 Music Player + Sample-Driven Engine & Combat Audio Engine
 
@@ -226,6 +226,16 @@ const TRUCK_REVERSE_BEEP_SFX_SRC = '/assets/aistudio/pwlpl-truck-reversing-beep-
 const TRUCK_HORN_SFX_SRC = '/assets/aistudio/universfield-truck-horn-153263_5096511a.mp3';
 const HELICOPTER_AMBIENCE_SFX_SRC = '/assets/aistudio/gd_salman-helicopter-ambience-353004_d208d09f.mp3';
 const ROCKET_LAUNCH_SFX_SRC = '/assets/aistudio/freesound_community-rocket-launch-collage-34311_787678c1.mp3';
+const POLICE_VOICE_SRCS: Record<'car' | 'heli', Record<Language, string>> = {
+  car: {
+    uk: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__calm__deep_low_2026-12-22T00_27_46___________________________8bbaad9c.mp3',
+    en: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__calm__deep_low_2026-12-22T00_28_26___________________________9c812ece.mp3',
+  },
+  heli: {
+    uk: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__calm__deep_low_2026-12-22T00_32_44_______________________________597826d3.mp3',
+    en: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__calm__deep_low_2026-12-22T00_32_45______________________________d6bf061d.mp3',
+  },
+};
 
 interface CarEngineSampleSpec {
   url: string;
@@ -539,6 +549,7 @@ class RockAudioEngine {
   private sfxVolumeScale = 1.0;
   private musicVolumeScale = 1.0;
   private chopperCutsceneDuck = 1.0;
+  private policeVoiceDuck = 1.0;
   private aerialExplosionToggle = false;
   private lastAerialExplosionAt = -10;
   private musicActive = false;
@@ -554,6 +565,7 @@ class RockAudioEngine {
   private activeSfxVoices = 0;
   private readonly maxSfxVoices = 24;
   private lastResumeAttemptAt = 0;
+  private activeLanguage: Language = 'en';
 
   // Sample-based Realistic SFX & Engine Buffers
   private missileFireBuffer: AudioBuffer | null = null;
@@ -585,10 +597,15 @@ class RockAudioEngine {
   private truckHornBuffer: AudioBuffer | null = null;
   private chopperRealBuffer: AudioBuffer | null = null;
   private rocketLaunchBuffer: AudioBuffer | null = null;
+  private policeVoiceBuffers: Partial<Record<'car' | 'heli', { lang: Language; buffer: AudioBuffer }>> = {};
   private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
   private activeBombCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private activeCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private activePoliceSirenSrc: AudioBufferSourceNode | null = null;
+  private activePoliceVoiceSrc: AudioBufferSourceNode | null = null;
+  private activePoliceVoiceKind: 'car' | 'heli' | null = null;
+  private policeVoiceRequestToken = 0;
+  private policeVoicePreloadTimer: number | null = null;
   private activeTruckReverseSrc: AudioBufferSourceNode | null = null;
   private activeTruckHornSrc: AudioBufferSourceNode | null = null;
   private activeRocketLaunchSrc: AudioBufferSourceNode | null = null;
@@ -609,6 +626,7 @@ class RockAudioEngine {
   private lastBoostAt = 0;
   private lastDriftEntryAt = 0;
   private lastLandAt = 0;
+  private lastPoliceVoiceAt: Record<'car' | 'heli', number> = { car: -60, heli: -60 };
 
   private safeFinite(value: number, fallback: number): number {
     return Number.isFinite(value) ? value : fallback;
@@ -762,7 +780,7 @@ class RockAudioEngine {
   }
 
   private getEffectiveMusicVolume(): number {
-    return MUSIC_VOLUME * this.musicVolumeScale * this.chopperCutsceneDuck;
+    return MUSIC_VOLUME * this.musicVolumeScale * this.chopperCutsceneDuck * this.policeVoiceDuck;
   }
 
   private syncMusicGain(): void {
@@ -1667,6 +1685,52 @@ class RockAudioEngine {
     });
 
     this.ensureEngineSampleLoop(this.activeCarId);
+    // Defer single-language police voice decoding until core SFX/engines finish so frame pacing never spikes
+    this.schedulePoliceVoicePrewarm(1200);
+  }
+
+  private schedulePoliceVoicePrewarm(delayMs = 1200): void {
+    if (typeof window === 'undefined') return;
+    if (this.policeVoicePreloadTimer !== null) {
+      window.clearTimeout(this.policeVoicePreloadTimer);
+      this.policeVoicePreloadTimer = null;
+    }
+    const ctx = this.ctx;
+    if (!this.initialized || !ctx || (ctx.state as string) === 'closed') return;
+    const lang = this.activeLanguage;
+    this.policeVoicePreloadTimer = window.setTimeout(() => {
+      this.policeVoicePreloadTimer = null;
+      void this.prewarmPoliceVoices(ctx, lang);
+    }, delayMs);
+  }
+
+  private async prewarmPoliceVoices(ctx: AudioContext, lang: Language): Promise<void> {
+    const kinds: Array<'car' | 'heli'> = ['car', 'heli'];
+    for (const kind of kinds) {
+      if (this.ctx !== ctx || (ctx.state as string) === 'closed' || this.activeLanguage !== lang) return;
+      const cached = this.policeVoiceBuffers[kind];
+      if (cached && cached.lang === lang) continue;
+      const buf = await this.loadAudioBuffer(ctx, POLICE_VOICE_SRCS[kind][lang]);
+      if (buf && this.ctx === ctx && (ctx.state as string) !== 'closed' && this.activeLanguage === lang) {
+        this.policeVoiceBuffers[kind] = { lang, buffer: buf };
+      }
+      // Yield cleanly between decodes so audio/render threads keep full FPS
+      await new Promise<void>((r) => window.setTimeout(r, 140));
+    }
+  }
+
+  public setLanguage(lang: Language): void {
+    if (this.activeLanguage === lang) return;
+    this.activeLanguage = lang;
+    // Evict unused-language PCM buffers immediately to keep RAM & GC pressure minimal
+    (['car', 'heli'] as const).forEach((k) => {
+      if (this.policeVoiceBuffers[k]?.lang !== lang) {
+        delete this.policeVoiceBuffers[k];
+      }
+    });
+    if (this.initialized && this.ctx && (this.ctx.state as string) !== 'closed') {
+      this.schedulePoliceVoicePrewarm(650);
+    }
   }
 
   private ensureEngineSampleLoop(carId: CarId): boolean {
@@ -3602,6 +3666,129 @@ class RockAudioEngine {
     this.activePoliceSirenSrc = null;
   }
 
+  public playPoliceVoice(kind: 'car' | 'heli', lang: Language = this.activeLanguage): void {
+    if (this.activeLanguage !== lang) {
+      this.setLanguage(lang);
+    }
+    const ctx = this.ctx;
+    if (!ctx || !this.sfxGain || this.sfxMuted || (ctx.state as string) === 'closed') return;
+    if ((ctx.state as string) !== 'running') {
+      this.ensureContextRunning(false);
+    }
+
+    const nowSec = ctx.currentTime;
+    const minCooldown = kind === 'heli' ? 18.0 : 14.0;
+    if (nowSec - this.lastPoliceVoiceAt[kind] < minCooldown) return;
+    // Never stack two police radio lines on top of each other
+    if (this.activePoliceVoiceSrc) return;
+
+    const token = ++this.policeVoiceRequestToken;
+
+    const startVoice = (buf: AudioBuffer): void => {
+      if (
+        token !== this.policeVoiceRequestToken ||
+        this.ctx !== ctx ||
+        !this.sfxGain ||
+        this.sfxMuted ||
+        (ctx.state as string) === 'closed' ||
+        this.activePoliceVoiceSrc ||
+        this.activeSfxVoices >= this.maxSfxVoices
+      ) {
+        return;
+      }
+      const t = ctx.currentTime;
+      if (t - this.lastPoliceVoiceAt[kind] < minCooldown) return;
+      this.lastPoliceVoiceAt[kind] = t;
+
+      const dur = Math.max(0.4, buf.duration);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+
+      const g = ctx.createGain();
+      const level = kind === 'heli' ? 1.28 : 1.22;
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(level, t + 0.03);
+      g.gain.setValueAtTime(level, t + Math.max(0.08, dur - 0.12));
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+      let rs: GainNode | null = null;
+      src.connect(g);
+      g.connect(this.sfxGain);
+      if (this.reverbSend) {
+        rs = ctx.createGain();
+        rs.gain.value = 0.1;
+        g.connect(rs);
+        rs.connect(this.reverbSend);
+      }
+
+      this.activePoliceVoiceSrc = src;
+      this.activePoliceVoiceKind = kind;
+      this.policeVoiceDuck = 0.62;
+      this.syncMusicGain();
+
+      this.attachAutoDisconnect(
+        src,
+        [g, rs],
+        true,
+        () => {
+          if (this.activePoliceVoiceSrc === src) {
+            this.activePoliceVoiceSrc = null;
+            this.activePoliceVoiceKind = null;
+            this.policeVoiceDuck = 1.0;
+            this.syncMusicGain();
+          }
+        },
+        Math.ceil((dur + 0.8) * 1000),
+      );
+
+      try {
+        src.start(t, 0, dur);
+      } catch {
+        if (this.activePoliceVoiceSrc === src) {
+          this.activePoliceVoiceSrc = null;
+          this.activePoliceVoiceKind = null;
+          this.policeVoiceDuck = 1.0;
+          this.syncMusicGain();
+        }
+      }
+    };
+
+    const cached = this.policeVoiceBuffers[kind];
+    if (cached && cached.lang === lang) {
+      startVoice(cached.buffer);
+      return;
+    }
+
+    void this.loadAudioBuffer(ctx, POLICE_VOICE_SRCS[kind][lang]).then((buf) => {
+      if (!buf || this.ctx !== ctx || (ctx.state as string) === 'closed') return;
+      if (this.activeLanguage === lang) {
+        this.policeVoiceBuffers[kind] = { lang, buffer: buf };
+      }
+      startVoice(buf);
+    });
+  }
+
+  public stopPoliceVoice(onlyKind?: 'car' | 'heli'): void {
+    if (onlyKind && this.activePoliceVoiceKind && this.activePoliceVoiceKind !== onlyKind) {
+      return;
+    }
+    this.policeVoiceRequestToken += 1;
+    if (this.activePoliceVoiceSrc) {
+      try {
+        this.activePoliceVoiceSrc.stop();
+        this.activePoliceVoiceSrc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.activePoliceVoiceSrc = null;
+    }
+    this.activePoliceVoiceKind = null;
+    if (this.policeVoiceDuck !== 1.0) {
+      this.policeVoiceDuck = 1.0;
+      this.syncMusicGain();
+    }
+  }
+
   public announce(text: string, priority = false, lang: 'en' | 'uk' = 'en'): void {
     if (this.sfxMuted) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -3670,6 +3857,11 @@ class RockAudioEngine {
     this.chopperRealSrc = null;
     this.chopperRealGain = null;
     this.chopperCutsceneDuck = 1.0;
+    this.policeVoiceDuck = 1.0;
+    if (this.policeVoicePreloadTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.policeVoicePreloadTimer);
+      this.policeVoicePreloadTimer = null;
+    }
     this.sfxPreloadStarted = false;
     this.missileFireBuffer = null;
     this.carHitExplosionBuffer = null;
@@ -3691,6 +3883,7 @@ class RockAudioEngine {
     this.stopBombCountdowns();
     this.stopCountdownBeeps();
     this.stopPoliceSiren();
+    this.stopPoliceVoice();
     this.stopRocketLaunch();
     if (this.activeTruckReverseSrc) {
       try {
@@ -3720,6 +3913,7 @@ class RockAudioEngine {
     this.truckHornBuffer = null;
     this.chopperRealBuffer = null;
     this.rocketLaunchBuffer = null;
+    this.policeVoiceBuffers = {};
     this.carEngineLoopBuffers = {};
   }
 }

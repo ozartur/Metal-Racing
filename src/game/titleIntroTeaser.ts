@@ -475,6 +475,7 @@ export class TitleIntroTeaser {
   private assetsReady = false;
   private lastSceneIdx = -1;
   private soundTriggers = new Set<number>();
+  private chaseVoiceTriggered = false;
   private disposed = false;
   private textures: ProceduralTextures;
   private environmentTex: THREE.Texture | null;
@@ -877,6 +878,10 @@ export class TitleIntroTeaser {
       liveCamera.updateProjectionMatrix();
     } else if (idx === 1) {
       // Scene 1: High-Speed Street Pursuit (low tracking camera + evenly wrapped real GLB skyscrapers)
+      if (!this.chaseVoiceTriggered && localT >= 0.72 && soundEngine.isUnlocked()) {
+        this.chaseVoiceTriggered = true;
+        soundEngine.playPoliceVoice('car', language);
+      }
       const speed = 38;
       this.chaseRoad.position.z = ((this.elapsed * speed) % 17.0) - 8.5;
       for (const b of this.chaseBuildings) {
@@ -1042,6 +1047,7 @@ export class TitleIntroTeaser {
     if (this.disposed) return;
     this.disposed = true;
     this.active = false;
+    soundEngine.stopPoliceVoice('car');
     this.omegaShadowTex?.dispose();
     this.omegaShadowTex = null;
     if (!this.chaseDisposed) {

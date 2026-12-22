@@ -43,6 +43,31 @@ interface OverpassInstanceTransform {
   pitch?: number;
 }
 
+interface TunnelContinuation {
+  startD: number;
+  endD: number;
+  tunnelTStart: number;
+  tunnelTEnd: number;
+  tunnelTCenter: number;
+}
+
+interface CanyonTunnelZone {
+  id: string;
+  tStart: number;
+  tEnd: number;
+  tCenter: number;
+  vaultHeight: number;
+  deckTopY: number;
+  crossOriginX: number;
+  crossOriginZ: number;
+  crossDirX: number;
+  crossDirZ: number;
+  crossNormX: number;
+  crossNormZ: number;
+  startDist: number;
+  endDist: number;
+}
+
 interface UnderpassZone {
   id: string;
   tCenter: number;
@@ -67,6 +92,8 @@ interface UnderpassZone {
   rightWingSpans: number;
   leftHitsTerrain: boolean;
   rightHitsTerrain: boolean;
+  leftTunnelCont?: TunnelContinuation;
+  rightTunnelCont?: TunnelContinuation;
   amberLights: Array<{ x: number; y: number; z: number }>;
 }
 
@@ -585,6 +612,7 @@ const _euler = new THREE.Euler();
 export class HighwayOverpassSystem {
   public readonly group = new THREE.Group();
   private readonly underpasses: UnderpassZone[] = [];
+  private readonly canyonTunnels: CanyonTunnelZone[] = [];
   private readonly elevatedZones: ElevatedZone[] = [];
   private readonly coreInstances: OverpassInstanceTransform[] = [];
   private readonly wingInstances: OverpassInstanceTransform[] = [];
@@ -650,6 +678,7 @@ export class HighwayOverpassSystem {
     this.planZones(quota);
     this.buildElevatedStructures(textures, maxAnisotropy);
     this.buildUnderpassStructures(textures, maxAnisotropy);
+    this.buildCanyonTunnels(textures, maxAnisotropy);
     this.buildProceduralFallbacks();
 
     // Load & mount custom Highway_overpass .glb asynchronously with InstancedMesh (respecting Graphics Settings)
@@ -827,6 +856,51 @@ export class HighwayOverpassSystem {
     return { maxTurn, maxGrade, avgBank: sumBank / steps };
   }
 
+  private isBermFootprintClear(
+    bermX: number,
+    bermZ: number,
+    ignoreTCenter: number,
+    ignoreHalfT: number,
+    bermRadius: number,
+    placedBridges: PlacedBridgeSegment[],
+    extraIgnoreRange?: [number, number],
+  ): boolean {
+    const samples = this.track.samples;
+    for (let i = 0; i < samples.length; i += 2) {
+      const s = samples[i];
+      if (ignoreHalfT >= 0 && Math.abs(wrapDeltaT(s.t, ignoreTCenter)) <= ignoreHalfT) continue;
+      if (extraIgnoreRange && isRangeOverlapping(s.t, s.t, extraIgnoreRange[0], extraIgnoreRange[1], 0.015)) {
+        continue;
+      }
+      if (Math.hypot(bermX - s.x, bermZ - s.z) < s.halfWidth + bermRadius) {
+        return false;
+      }
+    }
+    for (const sc of this.track.shortcuts) {
+      for (let i = 0; i < sc.samples.length; i += 2) {
+        const sp = sc.samples[i];
+        if (Math.hypot(bermX - sp.x, bermZ - sp.z) < sc.halfWidth + bermRadius) {
+          return false;
+        }
+      }
+    }
+    for (const r of this.track.ramps) {
+      const rHalfW = r.halfWidth ?? 12;
+      if (Math.hypot(bermX - r.x, bermZ - r.z) < rHalfW + bermRadius) return false;
+      const rEndX = r.x + r.tx * 62;
+      const rEndZ = r.z + r.tz * 62;
+      if (pointToSegDist2D(bermX, bermZ, r.x, r.z, rEndX, rEndZ) < rHalfW + bermRadius * 0.8) {
+        return false;
+      }
+    }
+    for (const b of placedBridges) {
+      if (pointToSegDist2D(bermX, bermZ, b.ax, b.az, b.bx, b.bz) < b.halfWidth + bermRadius * 0.55) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private computeSideWingSpans(
     originX: number,
     originZ: number,
@@ -865,6 +939,104 @@ export class HighwayOverpassSystem {
     }
 
     return { spans, hitTerrain };
+  }
+
+  private tryPlanCanyonTunnelContinuation(
+    originX: number,
+    originZ: number,
+    dirX: number,
+    dirZ: number,
+    deckTopY: number,
+    baseSpans: number,
+    spanWorldLen: number,
+    spanStep: number,
+    underTCenter: number,
+    ignoreHalfT: number,
+    placedBridges: PlacedBridgeSegment[],
+    blocked: Array<[number, number]>,
+  ): TunnelContinuation | undefined {
+    const startD = baseSpans * spanStep + spanWorldLen * 0.5 - 1.0;
+    const L = this.track.totalLength;
+    const samples = this.track.samples;
+
+    let crossD = -1;
+    let crossSample: TrackSample | null = null;
+    for (let d = startD + 18; d <= startD + 96; d += 4) {
+      const px = originX + dirX * d;
+      const pz = originZ + dirZ * d;
+      let bestDist = Infinity;
+      let bestS: TrackSample | null = null;
+      for (let i = 0; i < samples.length; i += 2) {
+        const s = samples[i];
+        if (Math.abs(wrapDeltaT(s.t, underTCenter)) <= ignoreHalfT) continue;
+        const dist = Math.hypot(px - s.x, pz - s.z);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestS = s;
+        }
+      }
+      if (bestS && bestDist <= bestS.halfWidth + 4.5) {
+        crossD = d;
+        crossSample = bestS;
+        break;
+      }
+    }
+
+    if (!crossSample || crossD < 0) return undefined;
+    if (deckTopY - crossSample.y < 19.5) return undefined;
+    if (Math.abs(dirX * crossSample.tx + dirZ * crossSample.tz) > 0.72) return undefined;
+
+    const tunnelHalfT = 28 / L;
+    const t0 = ((crossSample.t - tunnelHalfT) % 1 + 1) % 1;
+    const t1 = ((crossSample.t + tunnelHalfT) % 1 + 1) % 1;
+    if (t1 < t0) return undefined;
+    if (!this.isSegmentClear(t0, t1, 0.015)) return undefined;
+    if (blocked.some(([b0, b1]) => isRangeOverlapping(t0, t1, b0, b1, 0.035))) return undefined;
+
+    if (
+      crossD - 18 > startD + 4 &&
+      !this.isWorldSegmentClear(
+        originX + dirX * (startD + 4),
+        originZ + dirZ * (startD + 4),
+        originX + dirX * (crossD - 18),
+        originZ + dirZ * (crossD - 18),
+        underTCenter,
+        ignoreHalfT,
+        13,
+        placedBridges,
+        24,
+      )
+    ) {
+      return undefined;
+    }
+
+    for (let farD = crossD + 26; farD <= crossD + 110; farD += 8) {
+      const fx = originX + dirX * farD;
+      const fz = originZ + dirZ * farD;
+      const clearSpan = this.isWorldSegmentClear(
+        originX + dirX * (crossD + 16),
+        originZ + dirZ * (crossD + 16),
+        fx,
+        fz,
+        crossSample.t,
+        tunnelHalfT + 0.025,
+        13,
+        placedBridges,
+        24,
+      );
+      if (!clearSpan) continue;
+      if (this.isWorldPointClear(fx + dirX * 14, fz + dirZ * 14, underTCenter, ignoreHalfT, 16, placedBridges, 24)) {
+        return {
+          startD,
+          endD: farD,
+          tunnelTStart: t0,
+          tunnelTEnd: t1,
+          tunnelTCenter: crossSample.t,
+        };
+      }
+    }
+
+    return undefined;
   }
 
   private computeCrossRoadHalfLen(
@@ -1085,13 +1257,56 @@ export class HighwayOverpassSystem {
         MAX_WING_SPANS,
       );
 
+      const isChemVi = this.planet.id === 'chem_vi';
+      const leftTunnelCont =
+        isChemVi && !leftRes.hitTerrain
+          ? this.tryPlanCanyonTunnelContinuation(
+              s.x,
+              s.z,
+              -s.nx,
+              -s.nz,
+              deckTopY,
+              leftRes.spans,
+              spanWorldLen,
+              spanStep,
+              cand.t,
+              ignoreHalfT,
+              placedBridges,
+              blocked,
+            )
+          : undefined;
+      const rightTunnelCont =
+        isChemVi && !rightRes.hitTerrain
+          ? this.tryPlanCanyonTunnelContinuation(
+              s.x,
+              s.z,
+              s.nx,
+              s.nz,
+              deckTopY,
+              rightRes.spans,
+              spanWorldLen,
+              spanStep,
+              cand.t,
+              ignoreHalfT,
+              placedBridges,
+              blocked,
+            )
+          : undefined;
+
       // Reject cramped pinch spots where neither side can extend naturally into a viaduct/hillside
-      if (leftRes.spans + rightRes.spans < 1 && !leftRes.hitTerrain && !rightRes.hitTerrain) {
+      if (
+        leftRes.spans + rightRes.spans < 1 &&
+        !leftRes.hitTerrain &&
+        !rightRes.hitTerrain &&
+        !leftTunnelCont &&
+        !rightTunnelCont
+      ) {
         continue;
       }
 
+      const zoneId = `${this.planet.id}_under_${this.underpasses.length}`;
       const zone: UnderpassZone = {
-        id: `${this.planet.id}_under_${this.underpasses.length}`,
+        id: zoneId,
         tCenter: cand.t,
         halfTSpan: (UNDERPASS_DECK_WIDTH * 0.62) / L,
         centerX: s.x,
@@ -1114,13 +1329,55 @@ export class HighwayOverpassSystem {
         rightWingSpans: rightRes.spans,
         leftHitsTerrain: leftRes.hitTerrain,
         rightHitsTerrain: rightRes.hitTerrain,
+        leftTunnelCont,
+        rightTunnelCont,
         amberLights: [],
       };
       this.underpasses.push(zone);
       blocked.push([t0, t1]);
 
-      const leftEnd = leftRes.spans * spanStep + spanWorldLen * 0.5 + 14;
-      const rightEnd = rightRes.spans * spanStep + spanWorldLen * 0.5 + 14;
+      if (leftTunnelCont) {
+        this.canyonTunnels.push({
+          id: `${zoneId}_tunL`,
+          tStart: leftTunnelCont.tunnelTStart,
+          tEnd: leftTunnelCont.tunnelTEnd,
+          tCenter: leftTunnelCont.tunnelTCenter,
+          vaultHeight: 16.0,
+          deckTopY,
+          crossOriginX: s.x,
+          crossOriginZ: s.z,
+          crossDirX: -s.nx,
+          crossDirZ: -s.nz,
+          crossNormX: s.tx,
+          crossNormZ: s.tz,
+          startDist: leftTunnelCont.startD,
+          endDist: leftTunnelCont.endD,
+        });
+        blocked.push([leftTunnelCont.tunnelTStart, leftTunnelCont.tunnelTEnd]);
+      }
+
+      if (rightTunnelCont) {
+        this.canyonTunnels.push({
+          id: `${zoneId}_tunR`,
+          tStart: rightTunnelCont.tunnelTStart,
+          tEnd: rightTunnelCont.tunnelTEnd,
+          tCenter: rightTunnelCont.tunnelTCenter,
+          vaultHeight: 16.0,
+          deckTopY,
+          crossOriginX: s.x,
+          crossOriginZ: s.z,
+          crossDirX: s.nx,
+          crossDirZ: s.nz,
+          crossNormX: s.tx,
+          crossNormZ: s.tz,
+          startDist: rightTunnelCont.startD,
+          endDist: rightTunnelCont.endD,
+        });
+        blocked.push([rightTunnelCont.tunnelTStart, rightTunnelCont.tunnelTEnd]);
+      }
+
+      const leftEnd = (leftTunnelCont ? leftTunnelCont.endD : leftRes.spans * spanStep + spanWorldLen * 0.5) + 14;
+      const rightEnd = (rightTunnelCont ? rightTunnelCont.endD : rightRes.spans * spanStep + spanWorldLen * 0.5) + 14;
       placedBridges.push({
         ax: s.x - s.nx * leftEnd,
         az: s.z - s.nz * leftEnd,
@@ -1129,6 +1386,243 @@ export class HighwayOverpassSystem {
         halfWidth: UNDERPASS_DECK_WIDTH * 0.52,
       });
     }
+  }
+
+  /**
+   * Builds a long, continuous, semi-rounded textured canyon mountain massif extending smoothly
+   * behind an outer tunnel portal so vehicles never appear to drive into an isolated floating rock.
+   * Uses the planet's exact terrainGrit + terrainBump material & smooth road-safe lateral clamping.
+   */
+  private buildContinuousMountainRidge(
+    parent: THREE.Group,
+    portalX: number,
+    portalZ: number,
+    collarTopY: number,
+    baseRefY: number,
+    collarBaseY: number,
+    collarDepth: number,
+    dirX: number,
+    dirZ: number,
+    openingW: number,
+    wallThick: number,
+    ridgeMat: THREE.Material,
+    ignoreTCenter: number,
+    ignoreHalfT: number,
+  ): void {
+    const pointClearanceToRoads = (px: number, pz: number, ignoreRoad: boolean): number => {
+      let minClear = Infinity;
+      const samples = this.track.samples;
+      for (let i = 0; i < samples.length; i += 2) {
+        const s = samples[i];
+        if (ignoreRoad && ignoreHalfT >= 0 && Math.abs(wrapDeltaT(s.t, ignoreTCenter)) <= ignoreHalfT) continue;
+        const c = Math.hypot(px - s.x, pz - s.z) - s.halfWidth;
+        if (c < minClear) minClear = c;
+      }
+      for (const sc of this.track.shortcuts) {
+        for (let i = 0; i < sc.samples.length; i += 2) {
+          const sp = sc.samples[i];
+          const c = Math.hypot(px - sp.x, pz - sp.z) - sc.halfWidth;
+          if (c < minClear) minClear = c;
+        }
+      }
+      for (const r of this.track.ramps) {
+        const rHalfW = r.halfWidth ?? 12;
+        const rEndX = r.x + r.tx * 58;
+        const rEndZ = r.z + r.tz * 58;
+        const c = pointToSegDist2D(px, pz, r.x, r.z, rEndX, rEndZ) - rHalfW;
+        if (c < minClear) minClear = c;
+      }
+      return minClear;
+    };
+
+    // 1. Plan smooth canyon ridge spine up to 144m outward from the portal mouth
+    const stepLen = 12.0;
+    const maxSteps = 12;
+    const spine: Array<{ x: number; z: number; dx: number; dz: number; dist: number }> = [];
+    const startX = portalX + dirX * (collarDepth * 0.45);
+    const startZ = portalZ + dirZ * (collarDepth * 0.45);
+    spine.push({ x: startX, z: startZ, dx: dirX, dz: dirZ, dist: 0 });
+
+    let curX = startX;
+    let curZ = startZ;
+    let curDx = dirX;
+    let curDz = dirZ;
+    const baseAngle = Math.atan2(dirZ, dirX);
+
+    const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+    for (let step = 1; step <= maxSteps; step++) {
+      let bestAngle = Math.atan2(curDz, curDx);
+      if (step >= 2) {
+        const curAng = bestAngle;
+        const candOffsets = [0, -10, 10, -20, 20, -28, 28];
+        let bestScore = -Infinity;
+        for (const deg of candOffsets) {
+          const rad = curAng + (deg * Math.PI) / 180;
+          const cumTurnDeg = Math.abs((wrapAngle(rad - baseAngle) * 180) / Math.PI);
+          if (cumTurnDeg > 55) continue;
+          const vx = Math.cos(rad);
+          const vz = Math.sin(rad);
+
+          const c1 = pointClearanceToRoads(curX + vx * stepLen, curZ + vz * stepLen, false);
+          if (c1 < 13.0) continue;
+          const c2 = pointClearanceToRoads(curX + vx * (stepLen * 2.1), curZ + vz * (stepLen * 2.1), false);
+          const c3 = pointClearanceToRoads(curX + vx * (stepLen * 3.4), curZ + vz * (stepLen * 3.4), false);
+          const minFwd = Math.min(c1, c2, c3 * 1.15);
+          const score = Math.min(minFwd, 52) - Math.abs(deg) * 0.36 - cumTurnDeg * 0.14;
+          if (score > bestScore) {
+            bestScore = score;
+            bestAngle = rad;
+          }
+        }
+        if (bestScore === -Infinity) break;
+      }
+
+      const ndx = Math.cos(bestAngle);
+      const ndz = Math.sin(bestAngle);
+      const nxPos = curX + ndx * stepLen;
+      const nzPos = curZ + ndz * stepLen;
+      if (step >= 2 && pointClearanceToRoads(nxPos, nzPos, false) < 11.5) {
+        break;
+      }
+      curX = nxPos;
+      curZ = nzPos;
+      curDx = ndx;
+      curDz = ndz;
+      spine.push({ x: curX, z: curZ, dx: curDx, dz: curDz, dist: step * stepLen });
+    }
+
+    // Fallback: if tightly pinched, always build at least a 2-station portal cap
+    if (spine.length < 2) {
+      spine.push({
+        x: startX + dirX * 14,
+        z: startZ + dirZ * 14,
+        dx: dirX,
+        dz: dirZ,
+        dist: 14,
+      });
+    }
+
+    // 2. Build continuous 9-point semi-round textured mountain cross-section along spine
+    const profCols = 9;
+    const tNorms = [-1.0, -0.78, -0.52, -0.26, 0.0, 0.26, 0.52, 0.78, 1.0];
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const seed = Math.abs(Math.sin(portalX * 0.071 + portalZ * 0.113)) * Math.PI * 2;
+    const minPortalHalf = Math.max(openingW * 0.5 + wallThick + 1.8, 13.5);
+    const totalLen = Math.max(18, spine[spine.length - 1].dist);
+
+    const clampSideReach = (sx: number, sz: number, rx: number, rz: number, desiredW: number, minW: number, stepIdx: number) => {
+      if (stepIdx === 0) return Math.max(minW, desiredW * 0.85);
+      let safe = minW;
+      for (let probe = minW; probe <= desiredW; probe += 3.5) {
+        const c = pointClearanceToRoads(sx + rx * probe, sz + rz * probe, stepIdx <= 1);
+        if (c < 5.5) break;
+        safe = probe;
+      }
+      return safe;
+    };
+
+    for (let i = 0; i < spine.length; i++) {
+      const st = spine[i];
+      const u = i / Math.max(1, spine.length - 1);
+      // Outward lateral right vector = (-dz, dx)
+      const rx = -st.dz;
+      const rz = st.dx;
+
+      const bodySwell = Math.sin(Math.PI * Math.min(1, u * 0.92));
+      const desiredW = i === 0 ? minPortalHalf + 5.5 : 22.0 + bodySwell * 13.0 - Math.max(0, u - 0.72) * 18.0;
+      const leftW = clampSideReach(st.x, st.z, -rx, -rz, desiredW, i === 0 ? minPortalHalf : 11.0, i);
+      const rightW = clampSideReach(st.x, st.z, rx, rz, desiredW, i === 0 ? minPortalHalf : 11.0, i);
+
+      const terCenter = this.track.getTerrainHeightAt(st.x, st.z);
+      const rawPeak =
+        Math.max(collarTopY + 2.6, terCenter + 18.0) +
+        Math.sin(u * Math.PI * 2.2 + seed) * 2.8 +
+        Math.sin(u * Math.PI) * 4.2;
+
+      let crestY: number;
+      if (i === 0) {
+        crestY = collarTopY + 3.2;
+      } else if (u < 0.12) {
+        const k = u / 0.12;
+        crestY = THREE.MathUtils.lerp(collarTopY + 3.2, rawPeak, k);
+      } else if (u <= 0.72) {
+        crestY = rawPeak;
+      } else {
+        const k = (u - 0.72) / 0.28;
+        const fade = 0.5 * (1 + Math.cos(Math.PI * k));
+        crestY = THREE.MathUtils.lerp(terCenter - 2.0, rawPeak, fade);
+      }
+
+      const terLeft = this.track.getTerrainHeightAt(st.x - rx * leftW, st.z - rz * leftW);
+      const terRight = this.track.getTerrainHeightAt(st.x + rx * rightW, st.z + rz * rightW);
+      const leftFootY = Math.min(terLeft, i === 0 ? collarBaseY : terCenter) - 6.5;
+      const rightFootY = Math.min(terRight, i === 0 ? collarBaseY : terCenter) - 6.5;
+
+      for (let j = 0; j < profCols; j++) {
+        const tn = tNorms[j];
+        const lat = tn < 0 ? tn * leftW : tn * rightW;
+        const footY = tn < 0 ? THREE.MathUtils.lerp(terCenter - 5.0, leftFootY, -tn) : THREE.MathUtils.lerp(terCenter - 5.0, rightFootY, tn);
+        const hFac = Math.pow(Math.cos(tn * Math.PI * 0.5), 0.72);
+        const crag =
+          i === 0 || Math.abs(tn) > 0.95
+            ? 0
+            : Math.sin(i * 1.85 + j * 2.15 + seed) * 1.35 * (1 - Math.abs(tn) * 0.65);
+        const py = Math.max(footY, footY + Math.max(0, crestY - footY) * hFac + crag);
+
+        positions.push(st.x + rx * lat, py, st.z + rz * lat);
+        uvs.push(st.dist / 26.0, (lat + 32.0) / 26.0);
+      }
+
+      if (i < spine.length - 1) {
+        const r0 = i * profCols;
+        const r1 = (i + 1) * profCols;
+        for (let j = 0; j < profCols - 1; j++) {
+          const a = r0 + j;
+          const b = r0 + j + 1;
+          const c = r1 + j;
+          const d = r1 + j + 1;
+          indices.push(a, b, c, b, d, c);
+        }
+      }
+    }
+
+    // Seal front skirt at i=0 cleanly down below portal foundation behind portal mouth
+    const skirtRowStart = positions.length / 3;
+    const st0 = spine[0];
+    const rx0 = -st0.dz;
+    const rz0 = st0.dx;
+    const skirtDepthOffset = 2.6; // slightly behind front portal mouth so dark mouth & neon strip render cleanly in front
+    const frontLeftW = minPortalHalf + 4.0;
+    const frontRightW = minPortalHalf + 4.0;
+    for (let j = 0; j < profCols; j++) {
+      const tn = tNorms[j];
+      const lat = tn < 0 ? tn * frontLeftW : tn * frontRightW;
+      const baseFoot = Math.min(collarBaseY - 7.5, baseRefY - 9.5);
+      positions.push(
+        st0.x + st0.dx * skirtDepthOffset + rx0 * lat,
+        baseFoot,
+        st0.z + st0.dz * skirtDepthOffset + rz0 * lat,
+      );
+      uvs.push(0, (lat + 32.0) / 26.0);
+    }
+    for (let j = 0; j < profCols - 1; j++) {
+      indices.push(j, skirtRowStart + j, j + 1, j + 1, skirtRowStart + j, skirtRowStart + j + 1);
+    }
+
+    void totalLen;
+    const ridgeGeo = new THREE.BufferGeometry();
+    ridgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    ridgeGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    ridgeGeo.setIndex(indices);
+    ridgeGeo.computeVertexNormals();
+    this.disposableGeos.push(ridgeGeo);
+
+    const ridgeMesh = new THREE.Mesh(ridgeGeo, ridgeMat);
+    ridgeMesh.receiveShadow = true;
+    parent.add(ridgeMesh);
   }
 
   /**
@@ -1153,6 +1647,7 @@ export class HighwayOverpassSystem {
     accentMat: THREE.Material,
     haloMat: THREE.SpriteMaterial,
     isGroundRoad: boolean,
+    bermIgnore?: { ignoreTCenter: number; ignoreHalfT: number },
   ): void {
     const openingW = deckWidth * 0.72;
     const openingH = isGroundRoad ? 7.4 : 8.4;
@@ -1219,6 +1714,27 @@ export class HighwayOverpassSystem {
       }
     }
 
+    if (this.planet.id === 'chem_vi' && !isGroundRoad) {
+      // Build a long, semi-round, canyon-textured mountain range extending continuously behind the portal!
+      this.buildContinuousMountainRidge(
+        parent,
+        px,
+        pz,
+        collarTopY,
+        baseRefY,
+        collarBaseY,
+        collarDepth,
+        dirX,
+        dirZ,
+        openingW,
+        wallThick,
+        bermMat,
+        bermIgnore?.ignoreTCenter ?? -1,
+        bermIgnore?.ignoreHalfT ?? -1,
+      );
+      return;
+    }
+
     // Sloped rock/earthen embankment mound behind the tunnel portal matching planet terrain colors
     const bermDepth = isGroundRoad ? 24 : 34;
     const bermX = px + dirX * (collarDepth * 0.5 + bermDepth * 0.36);
@@ -1278,15 +1794,25 @@ export class HighwayOverpassSystem {
       metalness: 0.06,
     });
     const tunnelMouthMat = new THREE.MeshBasicMaterial({ color: 0x090c12 });
-    const bermColor = new THREE.Color(this.planet.cliffHex ?? 0x451c14).lerp(
-      new THREE.Color(this.planet.groundHex ?? 0x6b2f20),
-      0.38,
-    );
+    const isChemVi = this.planet.id === 'chem_vi';
+    const bermColor = isChemVi
+      ? new THREE.Color(this.planet.groundHex ?? 0x6b2f20).lerp(
+          new THREE.Color(this.planet.cliffHex ?? 0x451c14),
+          0.18,
+        )
+      : new THREE.Color(this.planet.cliffHex ?? 0x451c14).lerp(
+          new THREE.Color(this.planet.groundHex ?? 0x6b2f20),
+          0.38,
+        );
     const bermMat = new THREE.MeshStandardMaterial({
       color: bermColor,
+      map: isChemVi ? textures.terrainGrit : undefined,
+      bumpMap: isChemVi ? textures.terrainBump : undefined,
+      bumpScale: isChemVi ? 0.45 : 0,
       roughness: 0.94,
-      metalness: 0.04,
+      metalness: isChemVi ? 0.06 : 0.04,
       flatShading: true,
+      side: isChemVi ? THREE.DoubleSide : THREE.FrontSide,
     });
     const accentMat = new THREE.MeshBasicMaterial({
       color: this.planet.accentHex ?? 0xf59e0b,
@@ -1369,9 +1895,13 @@ export class HighwayOverpassSystem {
 
       addSpanPlinths(this.group, up.centerX, up.centerZ);
 
-      // Tile seamless GLB Highway_overpass blocks left (-1) and right (+1) — zero flat procedural boxes!
+      const deckClearHalfW = RAW_DECK_CLEAR_HALF_Z * scaleZ;
+      const roadW = deckClearHalfW * 1.92;
+
+      // Tile seamless GLB Highway_overpass blocks left (-1) and right (+1)
       for (const side of [-1, 1] as const) {
         const wingCount = side === -1 ? up.leftWingSpans : up.rightWingSpans;
+        const tunnelCont = side === -1 ? up.leftTunnelCont : up.rightTunnelCont;
         const dirX = up.nx * side;
         const dirZ = up.nz * side;
 
@@ -1387,39 +1917,115 @@ export class HighwayOverpassSystem {
           addSpanPlinths(this.horizonDetailGroup, wx, wz);
         }
 
-        const outerDist = wingCount * spanStep + spanWorldLen * 0.5 - 1.0;
-        const portalX = up.centerX + dirX * outerDist;
-        const portalZ = up.centerZ + dirZ * outerDist;
-        const portalParent = wingCount === 0 ? this.group : this.horizonDetailGroup;
+        if (tunnelCont) {
+          const contLen = tunnelCont.endD - tunnelCont.startD + 1.4;
+          const contMidD = (tunnelCont.startD + tunnelCont.endD) * 0.5;
+          const contCX = up.centerX + dirX * contMidD;
+          const contCZ = up.centerZ + dirZ * contMidD;
+          const girderH = 2.6;
+          const girderW = deckClearHalfW * 2.15;
 
-        // Always cap each outer end with a grounded concrete tunnel portal & planet-matched earthen/rock berm
-        this.buildPortalAndBerm(
-          portalParent,
-          portalX,
-          portalZ,
-          up.deckTopY,
-          up.centerY,
-          dirX,
-          dirZ,
-          up.tx,
-          up.tz,
-          yaw,
-          up.deckWidth,
-          plinthConcreteMat,
-          tunnelMouthMat,
-          bermMat,
-          accentMat,
-          haloMat,
-          false,
-        );
+          const deckBoxGeo = new THREE.BoxGeometry(contLen, girderH, girderW);
+          const parapetGeo = new THREE.BoxGeometry(contLen, 1.35, 0.85);
+          this.disposableGeos.push(deckBoxGeo, parapetGeo);
+
+          const deckBox = new THREE.Mesh(deckBoxGeo, plinthConcreteMat);
+          deckBox.position.set(contCX, up.deckTopY - girderH * 0.5, contCZ);
+          deckBox.rotation.y = yaw;
+          deckBox.receiveShadow = true;
+          this.horizonDetailGroup.add(deckBox);
+
+          for (const pSide of [-1, 1]) {
+            const pOff = pSide * (deckClearHalfW + 0.45);
+            const parapet = new THREE.Mesh(parapetGeo, plinthConcreteMat);
+            parapet.position.set(contCX + up.tx * pOff, up.deckTopY + 0.65, contCZ + up.tz * pOff);
+            parapet.rotation.y = yaw;
+            this.horizonDetailGroup.add(parapet);
+          }
+
+          const numPiers = Math.max(2, Math.round(contLen / 34));
+          for (let p = 1; p < numPiers; p++) {
+            const pd = tunnelCont.startD + (contLen - 2) * (p / numPiers);
+            const px = up.centerX + dirX * pd;
+            const pz = up.centerZ + dirZ * pd;
+            if (!this.isWorldPointClear(px, pz, -1, -1, 13.5, [], 0)) continue;
+            const groundBelow = this.track.getTerrainHeightAt(px, pz);
+            const pierBottom = groundBelow - 5.0;
+            const pierTop = up.deckTopY - girderH + 0.2;
+            const pierH = pierTop - pierBottom;
+            if (pierH > 1.5) {
+              const pierGeo = new THREE.BoxGeometry(3.2, pierH, girderW * 0.62);
+              this.disposableGeos.push(pierGeo);
+              const pier = new THREE.Mesh(pierGeo, plinthConcreteMat);
+              pier.position.set(px, pierBottom + pierH * 0.5, pz);
+              pier.rotation.y = yaw;
+              this.horizonDetailGroup.add(pier);
+            }
+          }
+
+          const portalX = up.centerX + dirX * tunnelCont.endD;
+          const portalZ = up.centerZ + dirZ * tunnelCont.endD;
+          this.buildPortalAndBerm(
+            this.horizonDetailGroup,
+            portalX,
+            portalZ,
+            up.deckTopY,
+            up.centerY,
+            dirX,
+            dirZ,
+            up.tx,
+            up.tz,
+            yaw,
+            up.deckWidth,
+            plinthConcreteMat,
+            tunnelMouthMat,
+            bermMat,
+            accentMat,
+            haloMat,
+            false,
+            { ignoreTCenter: up.tCenter, ignoreHalfT: Math.max(0.048, up.halfTSpan * 2) },
+          );
+        } else {
+          const outerDist = wingCount * spanStep + spanWorldLen * 0.5 - 1.0;
+          const portalX = up.centerX + dirX * outerDist;
+          const portalZ = up.centerZ + dirZ * outerDist;
+          const portalParent = wingCount === 0 ? this.group : this.horizonDetailGroup;
+
+          // Always cap each outer end with a grounded concrete tunnel portal & mountain ridge
+          this.buildPortalAndBerm(
+            portalParent,
+            portalX,
+            portalZ,
+            up.deckTopY,
+            up.centerY,
+            dirX,
+            dirZ,
+            up.tx,
+            up.tz,
+            yaw,
+            up.deckWidth,
+            plinthConcreteMat,
+            tunnelMouthMat,
+            bermMat,
+            accentMat,
+            haloMat,
+            false,
+            { ignoreTCenter: up.tCenter, ignoreHalfT: Math.max(0.048, up.halfTSpan * 2) },
+          );
+        }
       }
 
-      // Single continuous lane-marking asphalt ribbon inside GLB clear deck width from portal to portal (zero seam between center & wings)
-      const fullLeftOuter = -(up.leftWingSpans * spanStep + spanWorldLen * 0.5) + 0.8;
-      const fullRightOuter = +(up.rightWingSpans * spanStep + spanWorldLen * 0.5) - 0.8;
+      // Single continuous lane-marking asphalt ribbon inside GLB clear deck width from portal to portal
+      const leftOuterDist = up.leftTunnelCont
+        ? up.leftTunnelCont.endD
+        : up.leftWingSpans * spanStep + spanWorldLen * 0.5;
+      const rightOuterDist = up.rightTunnelCont
+        ? up.rightTunnelCont.endD
+        : up.rightWingSpans * spanStep + spanWorldLen * 0.5;
+      const fullLeftOuter = -leftOuterDist + 0.8;
+      const fullRightOuter = +rightOuterDist - 0.8;
       const ribbonLen = Math.max(10, fullRightOuter - fullLeftOuter);
       const ribbonCenterD = (fullLeftOuter + fullRightOuter) * 0.5;
-      const roadW = RAW_DECK_CLEAR_HALF_Z * scaleZ * 1.92;
       const ribbonTex = getExpresswayRoadTexture(maxAnisotropy).clone();
       ribbonTex.repeat.set(Math.max(1.5, ribbonLen / 28), 1);
       ribbonTex.needsUpdate = true;
@@ -1446,9 +2052,8 @@ export class HighwayOverpassSystem {
       this.horizonDetailGroup.add(ribbon);
 
       // Compute exact asymmetric viaduct bounds so traffic & semi-trucks spawn/vanish INSIDE tunnel portals
-      const leftEdge = -(up.leftWingSpans * spanStep + spanWorldLen * 0.5) + 4;
-      const rightEdge = +(up.rightWingSpans * spanStep + spanWorldLen * 0.5) - 4;
-      const deckClearHalfW = RAW_DECK_CLEAR_HALF_Z * scaleZ;
+      const leftEdge = -leftOuterDist + 4;
+      const rightEdge = +rightOuterDist - 4;
       const innerLane = Math.min(3.3, deckClearHalfW * 0.36);
       const outerLane = Math.min(6.1, deckClearHalfW * 0.65);
 
@@ -1646,6 +2251,408 @@ export class HighwayOverpassSystem {
       this.trafficTailInst.userData.sharedMaterial = true;
       this.trafficTailInst.frustumCulled = false;
       this.horizonDetailGroup.add(this.trafficTailInst);
+    }
+  }
+
+  /**
+   * Builds monumental 16m high-vaulted Canyon Tunnels wherever an elevated viaduct ridge crosses
+   * over a lower track curve (Chem VI): concrete interior arch vault, entry/exit portals,
+   * overhead luminaires, and canyon-textured exterior mountain flanks clear of all nearby asphalt.
+   */
+  private buildCanyonTunnels(textures: ProceduralTextures, maxAnisotropy: number): void {
+    if (this.canyonTunnels.length === 0) return;
+
+    const haloTex = getAmberHaloTexture();
+    const decalTex = getUnderpassDecalTexture(maxAnisotropy);
+
+    const liningMat = new THREE.MeshStandardMaterial({
+      color: this.isNightLike ? 0x222731 : 0x353b45,
+      roughness: 0.9,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+    });
+    const portalConcreteMat = new THREE.MeshStandardMaterial({
+      color: this.isNightLike ? 0x3b414c : 0x6f757f,
+      roughness: 0.86,
+      metalness: 0.08,
+    });
+    const ribConcreteMat = new THREE.MeshStandardMaterial({
+      color: this.isNightLike ? 0x2d333d : 0x525864,
+      roughness: 0.84,
+      metalness: 0.12,
+    });
+    const rockColor = new THREE.Color(this.planet.groundHex ?? 0x6b2f20).lerp(
+      new THREE.Color(this.planet.cliffHex ?? 0x451c14),
+      0.18,
+    );
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: rockColor,
+      map: textures.terrainGrit,
+      bumpMap: textures.terrainBump,
+      bumpScale: 0.45,
+      roughness: 0.94,
+      metalness: 0.06,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+    const accentMat = new THREE.MeshBasicMaterial({
+      color: this.planet.accentHex ?? 0xf59e0b,
+    });
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffc66e });
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x1a1f28, roughness: 0.52, metalness: 0.72 });
+    const haloMat = new THREE.SpriteMaterial({
+      map: haloTex,
+      color: 0xffb24c,
+      transparent: true,
+      opacity: this.isNightLike ? 0.82 : 0.4,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const decalMat = new THREE.MeshBasicMaterial({
+      map: decalTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+
+    this.disposableMats.push(
+      liningMat,
+      portalConcreteMat,
+      ribConcreteMat,
+      rockMat,
+      accentMat,
+      bulbMat,
+      housingMat,
+      haloMat,
+      decalMat,
+    );
+
+    const lampHousingGeo = new THREE.BoxGeometry(4.4, 0.36, 1.05);
+    const lampBulbGeo = new THREE.BoxGeometry(3.8, 0.18, 0.82);
+    this.disposableGeos.push(lampHousingGeo, lampBulbGeo);
+
+    const lampMatrices: THREE.Matrix4[] = [];
+    const bulbMatrices: THREE.Matrix4[] = [];
+
+    const computeSafeFlankReach = (
+      sx: number,
+      sz: number,
+      dirX: number,
+      dirZ: number,
+      inW: number,
+      desiredExtra: number,
+      tStart: number,
+      tEnd: number,
+    ): number => {
+      let maxAllowed = desiredExtra;
+      const samples = this.track.samples;
+      for (let probe = 4; probe <= desiredExtra; probe += 4) {
+        const px = sx + dirX * (inW + probe);
+        const pz = sz + dirZ * (inW + probe);
+        let hit = false;
+        for (let i = 0; i < samples.length; i += 2) {
+          const sp = samples[i];
+          if (sp.t >= tStart - 0.032 && sp.t <= tEnd + 0.032) continue;
+          if (Math.hypot(px - sp.x, pz - sp.z) < sp.halfWidth + 6.0) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) {
+          for (const sc of this.track.shortcuts) {
+            for (let i = 0; i < sc.samples.length; i += 2) {
+              const sp = sc.samples[i];
+              if (Math.hypot(px - sp.x, pz - sp.z) < sc.halfWidth + 6.0) {
+                hit = true;
+                break;
+              }
+            }
+            if (hit) break;
+          }
+        }
+        if (hit) {
+          maxAllowed = Math.max(3.6, probe - 4);
+          break;
+        }
+      }
+      return maxAllowed;
+    };
+
+    for (const ct of this.canyonTunnels) {
+      const steps = 12;
+      const V = ct.vaultHeight;
+
+      const inPos: number[] = [];
+      const inIdx: number[] = [];
+      const profCount = 8;
+
+      const rockPos: number[] = [];
+      const rockUvs: number[] = [];
+      const rockIdx: number[] = [];
+      const rockProfCount = 8;
+
+      const sliceSamples: TrackSample[] = [];
+      const sliceInW: number[] = [];
+
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const t = ct.tStart + (ct.tEnd - ct.tStart) * u;
+        const s = this.sampleAtT(t);
+        sliceSamples.push(s);
+
+        const inW = s.halfWidth + 3.1;
+        sliceInW.push(inW);
+
+        const wallTop = V * 0.66;
+        const shoulderY = V * 0.9;
+        const crownY = V;
+        const yB = s.y - 3.5;
+
+        const pts: Array<[number, number]> = [
+          [-inW, yB],
+          [-inW, s.y + wallTop],
+          [-inW * 0.72, s.y + shoulderY],
+          [-inW * 0.32, s.y + crownY],
+          [+inW * 0.32, s.y + crownY],
+          [+inW * 0.72, s.y + shoulderY],
+          [+inW, s.y + wallTop],
+          [+inW, yB],
+        ];
+        for (const [lat, py] of pts) {
+          inPos.push(s.x + s.nx * lat, py, s.z + s.nz * lat);
+        }
+
+        if (i < steps) {
+          const b = i * profCount;
+          const n = (i + 1) * profCount;
+          for (let k = 0; k < profCount - 1; k++) {
+            inIdx.push(b + k, n + k, b + k + 1, b + k + 1, n + k, n + k + 1);
+          }
+        }
+
+        const sinU = Math.sin(Math.PI * u);
+        const rawSkirt = 13.0 + sinU * 15.0;
+        const lSkirt = computeSafeFlankReach(s.x, s.z, -s.nx, -s.nz, inW, rawSkirt, ct.tStart, ct.tEnd);
+        const rSkirt = computeSafeFlankReach(s.x, s.z, +s.nx, +s.nz, inW, rawSkirt, ct.tStart, ct.tEnd);
+
+        const tL = this.track.getTerrainHeightAt(s.x - s.nx * (inW + lSkirt), s.z - s.nz * (inW + lSkirt));
+        const tR = this.track.getTerrainHeightAt(s.x + s.nx * (inW + rSkirt), s.z + s.nz * (inW + rSkirt));
+        const jitL = Math.sin(i * 2.1 + 0.5) * 1.35;
+        const jitR = Math.cos(i * 1.9 + 0.8) * 1.35;
+
+        const maxRockTop = ct.deckTopY - 0.35;
+        const shoulderRockY = Math.min(maxRockTop - 0.6, s.y + V + 1.4 + sinU * 4.8);
+        const crestRockY = Math.min(maxRockTop, s.y + V + 2.4 + sinU * 8.2);
+
+        const rPts: Array<[number, number]> = [
+          [-(inW + lSkirt), Math.min(s.y, tL) - 5.5],
+          [-(inW + lSkirt * 0.52), s.y + wallTop * 0.92 + jitL],
+          [-(inW + 2.5), shoulderRockY + jitL * 0.45],
+          [-inW * 0.42, crestRockY],
+          [+inW * 0.42, crestRockY],
+          [+(inW + 2.5), shoulderRockY + jitR * 0.45],
+          [+(inW + rSkirt * 0.52), s.y + wallTop * 0.92 + jitR],
+          [+(inW + rSkirt), Math.min(s.y, tR) - 5.5],
+        ];
+        const longU = (u * (ct.tEnd - ct.tStart) * this.track.totalLength) / 26.0;
+        for (const [lat, py] of rPts) {
+          rockPos.push(s.x + s.nx * lat, py, s.z + s.nz * lat);
+          rockUvs.push(longU, (lat + 32.0) / 26.0);
+        }
+
+        if (i < steps) {
+          const b = i * rockProfCount;
+          const n = (i + 1) * rockProfCount;
+          for (let k = 0; k < rockProfCount - 1; k++) {
+            rockIdx.push(b + k, b + k + 1, n + k, b + k + 1, n + k + 1, n + k);
+          }
+        }
+      }
+
+      for (const endIdx of [0, steps]) {
+        const s = sliceSamples[endIdx];
+        const inW = sliceInW[endIdx];
+        const ringBase = endIdx * rockProfCount;
+        const vInnerStart = rockPos.length / 3;
+        const yBot = s.y - 4.0;
+        const yLintTop = s.y + V + 2.4;
+
+        rockPos.push(
+          s.x - s.nx * inW, yBot, s.z - s.nz * inW,
+          s.x - s.nx * inW, yLintTop, s.z - s.nz * inW,
+          s.x + s.nx * inW, yLintTop, s.z + s.nz * inW,
+          s.x + s.nx * inW, yBot, s.z + s.nz * inW,
+        );
+        rockUvs.push(0, 0, 0, 0.7, 1, 0.7, 1, 0);
+        rockIdx.push(
+          ringBase + 0, ringBase + 1, vInnerStart + 0,
+          ringBase + 1, vInnerStart + 1, vInnerStart + 0,
+          ringBase + 1, ringBase + 2, vInnerStart + 1,
+          ringBase + 2, ringBase + 3, vInnerStart + 1,
+          vInnerStart + 1, ringBase + 3, ringBase + 4,
+          vInnerStart + 1, ringBase + 4, vInnerStart + 2,
+          ringBase + 4, ringBase + 5, vInnerStart + 2,
+          ringBase + 5, ringBase + 6, vInnerStart + 2,
+          ringBase + 6, ringBase + 7, vInnerStart + 3,
+          ringBase + 6, vInnerStart + 3, vInnerStart + 2,
+        );
+      }
+
+      const liningGeo = new THREE.BufferGeometry();
+      liningGeo.setAttribute('position', new THREE.Float32BufferAttribute(inPos, 3));
+      liningGeo.setIndex(inIdx);
+      liningGeo.computeVertexNormals();
+      this.disposableGeos.push(liningGeo);
+      const liningMesh = new THREE.Mesh(liningGeo, liningMat);
+      liningMesh.receiveShadow = true;
+      this.group.add(liningMesh);
+
+      const rockGeo = new THREE.BufferGeometry();
+      rockGeo.setAttribute('position', new THREE.Float32BufferAttribute(rockPos, 3));
+      rockGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rockUvs, 2));
+      rockGeo.setIndex(rockIdx);
+      rockGeo.computeVertexNormals();
+      this.disposableGeos.push(rockGeo);
+      const rockMesh = new THREE.Mesh(rockGeo, rockMat);
+      rockMesh.receiveShadow = true;
+      this.group.add(rockMesh);
+
+      for (const endIdx of [0, steps]) {
+        const s = sliceSamples[endIdx];
+        const inW = sliceInW[endIdx];
+        const yaw = Math.atan2(s.tx, s.tz);
+        const portalH = V + 3.2;
+        const pierW = 2.9;
+        const pierDepth = 4.6;
+        const lintelH = 3.2;
+        const spanW = inW * 2 + pierW * 2;
+
+        const pierGeo = new THREE.BoxGeometry(pierW, portalH + 4.0, pierDepth);
+        const lintelGeo = new THREE.BoxGeometry(spanW, lintelH, pierDepth + 0.5);
+        const barGeo = new THREE.BoxGeometry(inW * 1.68, 0.42, 0.32);
+        this.disposableGeos.push(pierGeo, lintelGeo, barGeo);
+
+        for (const pSide of [-1, 1]) {
+          const pier = new THREE.Mesh(pierGeo, portalConcreteMat);
+          pier.position.set(
+            s.x + s.nx * pSide * (inW + pierW * 0.5),
+            s.y + portalH * 0.5 - 2.0,
+            s.z + s.nz * pSide * (inW + pierW * 0.5),
+          );
+          pier.rotation.y = yaw;
+          this.group.add(pier);
+        }
+
+        const lintel = new THREE.Mesh(lintelGeo, portalConcreteMat);
+        lintel.position.set(s.x, s.y + V + lintelH * 0.5, s.z);
+        lintel.rotation.y = yaw;
+        this.group.add(lintel);
+
+        const outSign = endIdx === 0 ? -1 : 1;
+        const accentBar = new THREE.Mesh(barGeo, accentMat);
+        accentBar.position.set(
+          s.x + s.tx * outSign * (pierDepth * 0.5 + 0.14),
+          s.y + V + 0.65,
+          s.z + s.tz * outSign * (pierDepth * 0.5 + 0.14),
+        );
+        accentBar.rotation.y = yaw;
+        this.group.add(accentBar);
+
+        for (const hSide of [-1, 1]) {
+          const halo = new THREE.Sprite(haloMat);
+          halo.position.set(
+            s.x + s.tx * outSign * (pierDepth * 0.62) + s.nx * hSide * (inW * 0.72),
+            s.y + V - 1.1,
+            s.z + s.tz * outSign * (pierDepth * 0.62) + s.nz * hSide * (inW * 0.72),
+          );
+          halo.scale.set(this.isNightLike ? 7.5 : 4.5, this.isNightLike ? 7.5 : 4.5, 1);
+          this.group.add(halo);
+        }
+      }
+
+      for (const ribStep of [2, 4, 6, 8, 10]) {
+        const s = sliceSamples[ribStep];
+        const inW = sliceInW[ribStep];
+        const yaw = Math.atan2(s.tx, s.tz);
+
+        const ribColGeo = new THREE.BoxGeometry(0.9, V * 0.68 + 3.0, 1.35);
+        const ribBeamGeo = new THREE.BoxGeometry(inW * 1.45, 0.95, 1.35);
+        this.disposableGeos.push(ribColGeo, ribBeamGeo);
+
+        for (const side of [-1, 1]) {
+          const col = new THREE.Mesh(ribColGeo, ribConcreteMat);
+          col.position.set(
+            s.x + s.nx * side * (inW - 0.35),
+            s.y + V * 0.34 - 1.5,
+            s.z + s.nz * side * (inW - 0.35),
+          );
+          col.rotation.y = yaw;
+          this.group.add(col);
+        }
+
+        const beam = new THREE.Mesh(ribBeamGeo, ribConcreteMat);
+        beam.position.set(s.x, s.y + V - 0.38, s.z);
+        beam.rotation.y = yaw;
+        this.group.add(beam);
+
+        _dummy.position.set(s.x, s.y + V - 0.92, s.z);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        lampMatrices.push(_dummy.matrix.clone());
+
+        _dummy.position.set(s.x, s.y + V - 1.1, s.z);
+        _dummy.updateMatrix();
+        bulbMatrices.push(_dummy.matrix.clone());
+
+        const lightPos = { x: s.x, y: s.y + V - 1.4, z: s.z };
+        this.allAmberLights.push(lightPos);
+        this.track.streetLampLights.push({
+          x: s.x,
+          y: s.y + V - 1.5,
+          z: s.z,
+          color: 0xffa83c,
+          t: s.t,
+        });
+
+        const halo = new THREE.Sprite(haloMat);
+        halo.position.set(s.x, s.y + V - 1.5, s.z);
+        halo.scale.set(this.isNightLike ? 13.5 : 8.0, this.isNightLike ? 13.5 : 8.0, 1);
+        this.group.add(halo);
+      }
+
+      const midS = sliceSamples[Math.floor(steps * 0.5)];
+      const tunnelLen = (ct.tEnd - ct.tStart) * this.track.totalLength;
+      const tDecalGeo = new THREE.PlaneGeometry(midS.halfWidth * 1.95, tunnelLen * 0.86);
+      this.disposableGeos.push(tDecalGeo);
+      const tDecal = new THREE.Mesh(tDecalGeo, decalMat);
+      tDecal.position.set(midS.x, midS.y + 0.08, midS.z);
+      tDecal.rotation.order = 'YXZ';
+      tDecal.rotation.y = Math.atan2(midS.tx, midS.tz);
+      tDecal.rotation.x = -Math.PI / 2;
+      tDecal.renderOrder = 2;
+      this.group.add(tDecal);
+    }
+
+    if (lampMatrices.length > 0) {
+      const hInst = new THREE.InstancedMesh(lampHousingGeo, housingMat, lampMatrices.length);
+      const bInst = new THREE.InstancedMesh(lampBulbGeo, bulbMat, bulbMatrices.length);
+      hInst.userData.sharedGeometry = true;
+      hInst.userData.sharedMaterial = true;
+      bInst.userData.sharedGeometry = true;
+      bInst.userData.sharedMaterial = true;
+      for (let i = 0; i < lampMatrices.length; i++) {
+        hInst.setMatrixAt(i, lampMatrices[i]);
+        bInst.setMatrixAt(i, bulbMatrices[i]);
+      }
+      hInst.instanceMatrix.needsUpdate = true;
+      bInst.instanceMatrix.needsUpdate = true;
+      hInst.computeBoundingSphere();
+      bInst.computeBoundingSphere();
+      this.group.add(hInst);
+      this.group.add(bInst);
     }
   }
 
@@ -2218,10 +3225,11 @@ export class HighwayOverpassSystem {
   }
 
   /**
-   * Used by chase / hood cameras to smoothly avoid clipping inside the underpass deck soffit.
+   * Used by chase / hood cameras and airborne jump physics to stay cleanly inside
+   * both underpass deck soffits and high-vaulted canyon tunnel roofs.
    */
   public queryUnderpassCeiling(t: number, onShortcut: boolean): UnderpassCeilingQuery {
-    if (onShortcut || this.underpasses.length === 0) {
+    if (onShortcut || (this.underpasses.length === 0 && this.canyonTunnels.length === 0)) {
       return { inUnderpass: false, ceilingY: Infinity, deckTopY: 0, zoneId: null };
     }
     const tw = ((t % 1) + 1) % 1;
@@ -2233,6 +3241,18 @@ export class HighwayOverpassSystem {
           ceilingY: up.ceilingY,
           deckTopY: up.deckTopY,
           zoneId: up.id,
+        };
+      }
+    }
+    for (let i = 0; i < this.canyonTunnels.length; i++) {
+      const ct = this.canyonTunnels[i];
+      if (tw >= ct.tStart && tw <= ct.tEnd) {
+        const roadY = this.sampleAtT(tw).y;
+        return {
+          inUnderpass: true,
+          ceilingY: roadY + ct.vaultHeight - 0.35,
+          deckTopY: ct.deckTopY,
+          zoneId: ct.id,
         };
       }
     }

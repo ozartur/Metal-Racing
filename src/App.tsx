@@ -421,6 +421,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.lang = saveState.language;
+    soundEngine.setLanguage(saveState.language);
     if (testMode) return;
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(saveState));

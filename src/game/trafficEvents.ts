@@ -98,6 +98,8 @@ export interface TrafficEventsCallbacks {
   playTruckHorn: (includeHorn?: boolean) => void;
   playPoliceSiren: () => void;
   stopPoliceSiren?: () => void;
+  playPoliceCarVoice?: () => void;
+  stopPoliceVoice?: () => void;
   playMetalCrash: (heavy: boolean) => void;
   playConeHit: () => void;
   hasRoadblockNearT?: (t: number) => boolean;
@@ -210,6 +212,8 @@ export class TrafficEventsDirector {
   private eventTimer = 10.5;
   private lastEventType: TrafficEventType | null = null;
   private copIdCounter = 0;
+  private pursuitVoiceTimer = 0;
+  private pursuitVoiceRepeatCooldown = 0;
 
   private trucks: ActiveTruckHazard[] = [];
   private roadworks: ActiveRoadworkZone[] = [];
@@ -244,7 +248,10 @@ export class TrafficEventsDirector {
       disposeObjectTree(cop.rig.root);
     }
     this.cops = [];
+    this.pursuitVoiceTimer = 0;
+    this.pursuitVoiceRepeatCooldown = 0;
     this.cb.stopPoliceSiren?.();
+    this.cb.stopPoliceVoice?.();
 
     this.eventTimer = 9.5 + Math.random() * 3.5;
     this.lastEventType = null;
@@ -557,6 +564,7 @@ export class TrafficEventsDirector {
 
     if (spawned > 0) {
       this.cb.playPoliceSiren();
+      this.pursuitVoiceTimer = 0.95;
       this.cb.onPursuitSpawn?.(spawned);
       return true;
     }
@@ -825,6 +833,30 @@ export class TrafficEventsDirector {
     player: TrafficRacerProxy | null,
     cameraPos: THREE.Vector3,
   ): void {
+    if (this.pursuitVoiceRepeatCooldown > 0) {
+      this.pursuitVoiceRepeatCooldown = Math.max(0, this.pursuitVoiceRepeatCooldown - dt);
+    }
+    if (this.pursuitVoiceTimer > 0 && this.cops.length > 0) {
+      this.pursuitVoiceTimer -= dt;
+      if (this.pursuitVoiceTimer <= 0) {
+        let nearDist = Infinity;
+        if (player) {
+          for (let ci = 0; ci < this.cops.length; ci++) {
+            const c = this.cops[ci];
+            const d = Math.hypot(c.x - player.x, c.z - player.z);
+            if (d < nearDist) nearDist = d;
+          }
+        }
+        if (player && player.respawnTimer <= 0 && nearDist < 78) {
+          this.cb.playPoliceCarVoice?.();
+          this.pursuitVoiceRepeatCooldown = 16.0;
+        } else if (player && nearDist >= 78 && nearDist < 175) {
+          // Wait briefly until interceptors close within audible megaphone range
+          this.pursuitVoiceTimer = 0.25;
+        }
+      }
+    }
+
     for (let i = this.cops.length - 1; i >= 0; i--) {
       const cop = this.cops[i];
       cop.life -= dt;
@@ -838,6 +870,9 @@ export class TrafficEventsDirector {
       if (cop.sirenTimer <= 0 && player && Math.hypot(cop.x - player.x, cop.z - player.z) < 42) {
         cop.sirenTimer = 5.5 + Math.random() * 2.5;
         this.cb.playPoliceSiren();
+        if (this.pursuitVoiceRepeatCooldown <= 0 && this.pursuitVoiceTimer <= 0) {
+          this.pursuitVoiceTimer = 0.85;
+        }
       }
 
       // Flashing AAA optical lightbar & overhead HP bar billboard
@@ -1309,6 +1344,7 @@ export class TrafficEventsDirector {
     disposeObjectTree(cop.rig.root);
     this.cops.splice(index, 1);
     if (this.cops.length === 0) {
+      this.pursuitVoiceTimer = 0;
       this.cb.stopPoliceSiren?.();
     }
   }
