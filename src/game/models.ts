@@ -47,6 +47,7 @@ export interface CombatCarRig {
   setNemesis: (active: boolean) => void;
   setHeadlightMode?: (lowVis: boolean) => void;
   setWheelSpinBlur?: (speedRatio: number) => void;
+  setHoverThrust?: (thrust: number) => void;
   onAnimate?: (dt: number, elapsed: number, steerAngle: number) => void;
 }
 
@@ -108,6 +109,13 @@ let cachedRotorBlurMainTex: THREE.CanvasTexture | null = null;
 let cachedRotorBlurTailTex: THREE.CanvasTexture | null = null;
 let cachedSearchConeAlphaTex: THREE.CanvasTexture | null = null;
 let cachedWheelSpinBlurTex: THREE.CanvasTexture | null = null;
+let cachedHoverRotorTex: THREE.CanvasTexture | null = null;
+let cachedHoverRingTex: THREE.CanvasTexture | null = null;
+let cachedPlumeLatheGeo: THREE.LatheGeometry | null = null;
+let cachedPlumeOuterMat: THREE.ShaderMaterial | null = null;
+let cachedPlumeInnerMat: THREE.ShaderMaterial | null = null;
+let cachedRotorGeo: THREE.CircleGeometry | null = null;
+let cachedShockGeo: THREE.PlaneGeometry | null = null;
 
 interface GlbWheelAxleSpec {
   z: number;
@@ -494,6 +502,291 @@ function createPoliceStrobeRig(
     pointLight,
     pointLightBaseIntensity,
     phaseOffset,
+  };
+}
+
+function getHoverRotorTex(): THREE.CanvasTexture {
+  if (cachedHoverRotorTex) return cachedHoverRotorTex;
+  const size = 256;
+  const half = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const glow = ctx.createRadialGradient(half, half, 4, half, half, half);
+  glow.addColorStop(0.0, 'rgba(255, 240, 252, 0.96)');
+  glow.addColorStop(0.24, 'rgba(255, 72, 214, 0.88)');
+  glow.addColorStop(0.62, 'rgba(168, 85, 247, 0.42)');
+  glow.addColorStop(0.88, 'rgba(56, 189, 248, 0.28)');
+  glow.addColorStop(1.0, 'rgba(56, 189, 248, 0.0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(half, half);
+  const blades = 8;
+  for (let i = 0; i < blades; i++) {
+    const a = (i * Math.PI * 2) / blades;
+    ctx.rotate((Math.PI * 2) / blades);
+    const g = ctx.createLinearGradient(0, 0, half * 0.9, 0);
+    g.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+    g.addColorStop(0.45, 'rgba(255, 90, 224, 0.72)');
+    g.addColorStop(1.0, 'rgba(56, 189, 248, 0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(half * 0.14, -4);
+    ctx.quadraticCurveTo(half * 0.52, -16, half * 0.88, -3);
+    ctx.lineTo(half * 0.84, 7);
+    ctx.quadraticCurveTo(half * 0.48, -2, half * 0.14, 4);
+    ctx.closePath();
+    ctx.fill();
+    void a;
+  }
+  ctx.restore();
+
+  cachedHoverRotorTex = new THREE.CanvasTexture(c);
+  cachedHoverRotorTex.colorSpace = THREE.SRGBColorSpace;
+  return cachedHoverRotorTex;
+}
+
+function getHoverRingTex(): THREE.CanvasTexture {
+  if (cachedHoverRingTex) return cachedHoverRingTex;
+  const size = 128;
+  const half = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const g = ctx.createRadialGradient(half, half, half * 0.25, half, half, half);
+  g.addColorStop(0.0, 'rgba(255, 80, 220, 0.0)');
+  g.addColorStop(0.48, 'rgba(255, 70, 215, 0.18)');
+  g.addColorStop(0.68, 'rgba(255, 220, 250, 0.92)');
+  g.addColorStop(0.82, 'rgba(139, 92, 246, 0.55)');
+  g.addColorStop(0.94, 'rgba(56, 189, 248, 0.24)');
+  g.addColorStop(1.0, 'rgba(56, 189, 248, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  cachedHoverRingTex = new THREE.CanvasTexture(c);
+  cachedHoverRingTex.colorSpace = THREE.SRGBColorSpace;
+  return cachedHoverRingTex;
+}
+
+function makeOmegaPlumeShaderMaterial(coreMix: number): THREE.ShaderMaterial {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uCoreMix: { value: coreMix },
+      uColorOuter: { value: new THREE.Color(0xff2ad4) },
+      uColorInner: { value: new THREE.Color(0xfff0fc) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vViewNormal;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewNormal = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uCoreMix;
+      uniform vec3 uColorOuter;
+      uniform vec3 uColorInner;
+      varying vec2 vUv;
+      varying vec3 vViewNormal;
+      varying vec3 vViewDir;
+      void main() {
+        float ndv = clamp(abs(dot(normalize(vViewNormal), normalize(vViewDir))), 0.0, 1.0);
+        float edgeFade = pow(ndv, mix(1.5, 1.12, uCoreMix));
+
+        float tipFade = smoothstep(0.0, 0.26, vUv.y);
+        float topFade = smoothstep(1.0, 0.90, vUv.y);
+        float env = tipFade * topFade;
+
+        float swirl = 0.5 + 0.5 * sin(vUv.x * 18.84955 + vUv.y * 8.0 + uTime * 17.0);
+        float streak = 0.5 + 0.5 * cos(vUv.x * 31.4159 - vUv.y * 10.5 + uTime * 22.0);
+        float turb = mix(0.72, 1.34, 0.6 * swirl + 0.4 * streak);
+        float shock = pow(0.5 + 0.5 * sin(vUv.y * 24.0 + uTime * 32.0), 4.0);
+
+        vec3 baseCol = mix(uColorOuter, uColorInner, clamp(vUv.y * 0.65 + shock * 0.45 + uCoreMix * 0.42, 0.0, 1.0));
+        vec3 cyanHalo = vec3(0.28, 0.86, 1.0) * (1.0 - ndv) * 0.24 * (1.0 - uCoreMix);
+        vec3 col = baseCol * mix(1.28, 1.72, uCoreMix) + cyanHalo;
+
+        float alpha = clamp(env * edgeFade * turb * mix(0.84, 1.08, uCoreMix) + shock * env * 0.24, 0.0, 1.0);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  mat.customProgramCacheKey = () => 'mr_omega_turbine_plume_v1';
+  return mat;
+}
+
+function attachOmegaHoverTurbineFx(modelRoot: THREE.Object3D): {
+  update: (dt: number, elapsed: number) => void;
+  setThrust: (thrust: number) => void;
+} {
+  if (!cachedPlumeLatheGeo) {
+    const profile = [
+      new THREE.Vector2(0.014, -1.0),
+      new THREE.Vector2(0.11, -0.86),
+      new THREE.Vector2(0.22, -0.68),
+      new THREE.Vector2(0.32, -0.46),
+      new THREE.Vector2(0.39, -0.25),
+      new THREE.Vector2(0.41, -0.1),
+      new THREE.Vector2(0.36, 0.0),
+    ];
+    cachedPlumeLatheGeo = new THREE.LatheGeometry(profile, 18);
+  }
+  if (!cachedPlumeOuterMat) cachedPlumeOuterMat = makeOmegaPlumeShaderMaterial(0.0);
+  if (!cachedPlumeInnerMat) cachedPlumeInnerMat = makeOmegaPlumeShaderMaterial(1.0);
+  if (!cachedRotorGeo) cachedRotorGeo = new THREE.CircleGeometry(0.37, 16);
+  if (!cachedShockGeo) cachedShockGeo = new THREE.PlaneGeometry(0.96, 0.96);
+
+  const rotorMat = new THREE.MeshBasicMaterial({
+    map: getHoverRotorTex(),
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+
+  const ringTex = getHoverRingTex();
+  const ringMats = [0, 1, 2, 3].map(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: ringTex,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+  );
+
+  // Exact calibrated quad hover-pod nozzle positions on Omega-Archon GLB
+  const podSpecs = [
+    { x: -1.24, y: 0.27, z: 1.93, rScale: 1.06, len: 0.86, spinDir: 1 },
+    { x: 1.26, y: 0.27, z: 1.93, rScale: 1.06, len: 0.86, spinDir: -1 },
+    { x: -1.18, y: 0.48, z: -2.02, rScale: 0.96, len: 0.82, spinDir: -1 },
+    { x: 1.28, y: 0.48, z: -2.02, rScale: 0.96, len: 0.82, spinDir: 1 },
+  ];
+
+  const pods: Array<{
+    outer: THREE.Mesh;
+    inner: THREE.Mesh;
+    rotor: THREE.Mesh;
+    rings: THREE.Mesh[];
+    rScale: number;
+    len: number;
+    spinDir: number;
+  }> = [];
+
+  for (let i = 0; i < podSpecs.length; i++) {
+    const spec = podSpecs[i];
+    const group = new THREE.Group();
+    group.position.set(spec.x, spec.y, spec.z);
+
+    const outer = new THREE.Mesh(cachedPlumeLatheGeo, cachedPlumeOuterMat);
+    outer.scale.set(spec.rScale, spec.len, spec.rScale);
+    outer.userData.sharedGeometry = true;
+    outer.userData.sharedMaterial = true;
+    outer.renderOrder = 6;
+
+    const inner = new THREE.Mesh(cachedPlumeLatheGeo, cachedPlumeInnerMat);
+    inner.scale.set(spec.rScale * 0.56, spec.len * 0.78, spec.rScale * 0.56);
+    inner.userData.sharedGeometry = true;
+    inner.userData.sharedMaterial = true;
+    inner.renderOrder = 7;
+
+    const rotor = new THREE.Mesh(cachedRotorGeo, rotorMat);
+    rotor.rotation.x = Math.PI / 2;
+    rotor.position.y = -0.02;
+    rotor.scale.setScalar(spec.rScale);
+    rotor.userData.sharedGeometry = true;
+    rotor.renderOrder = 8;
+
+    const ringA = new THREE.Mesh(cachedShockGeo, ringMats[i % 2]);
+    ringA.rotation.x = -Math.PI / 2;
+    ringA.userData.sharedGeometry = true;
+    ringA.renderOrder = 7;
+
+    const ringB = new THREE.Mesh(cachedShockGeo, ringMats[2 + (i % 2)]);
+    ringB.rotation.x = -Math.PI / 2;
+    ringB.userData.sharedGeometry = true;
+    ringB.renderOrder = 7;
+
+    group.add(outer, inner, rotor, ringA, ringB);
+    modelRoot.add(group);
+    pods.push({
+      outer,
+      inner,
+      rotor,
+      rings: [ringA, ringB],
+      rScale: spec.rScale,
+      len: spec.len,
+      spinDir: spec.spinDir,
+    });
+  }
+
+  let targetThrust = 1.0;
+  let currentThrust = 1.0;
+
+  return {
+    setThrust: (thrust: number) => {
+      targetThrust = THREE.MathUtils.clamp(thrust, 0.8, 1.65);
+    },
+    update: (dt: number, elapsed: number) => {
+      currentThrust = THREE.MathUtils.damp(currentThrust, targetThrust, 7.5, dt);
+      const lenMul = 0.92 + (currentThrust - 1.0) * 0.42;
+      const radMul = 1.0 + (currentThrust - 1.0) * 0.18;
+      const spinSpeed = 19.0 * (0.88 + currentThrust * 0.28);
+
+      if (cachedPlumeOuterMat) cachedPlumeOuterMat.uniforms.uTime.value = elapsed;
+      if (cachedPlumeInnerMat) cachedPlumeInnerMat.uniforms.uTime.value = elapsed * 1.18 + 2.3;
+
+      for (let i = 0; i < pods.length; i++) {
+        const pod = pods[i];
+        pod.rotor.rotation.z += dt * spinSpeed * pod.spinDir;
+
+        const flicker = 0.94 + Math.sin(elapsed * 29.0 + i * 1.7) * 0.08 + Math.cos(elapsed * 41.0 + i * 2.9) * 0.05;
+        const radialPulse = (0.97 + Math.sin(elapsed * 24.0 + i * 2.1) * 0.05) * radMul;
+        const activeLen = pod.len * lenMul;
+        pod.outer.scale.set(pod.rScale * radialPulse, activeLen * flicker, pod.rScale * radialPulse);
+        pod.inner.scale.set(
+          pod.rScale * 0.58 * radialPulse,
+          activeLen * 0.8 * (0.95 + flicker * 0.08),
+          pod.rScale * 0.58 * radialPulse,
+        );
+
+        for (let r = 0; r < 2; r++) {
+          const phase = (elapsed * (1.85 + currentThrust * 0.35) + r * 0.5 + i * 0.13) % 1.0;
+          const ring = pod.rings[r];
+          ring.position.y = -0.14 - phase * (activeLen * 0.78);
+          ring.scale.setScalar(pod.rScale * radMul * (0.64 + phase * 0.56));
+        }
+      }
+
+      const ringPeak = THREE.MathUtils.clamp(0.56 + (currentThrust - 1.0) * 0.22, 0.45, 0.76);
+      for (let m = 0; m < ringMats.length; m++) {
+        const rIdx = m >= 2 ? 1 : 0;
+        const pIdx = m % 2;
+        const phase = (elapsed * (1.85 + currentThrust * 0.35) + rIdx * 0.5 + pIdx * 0.13) % 1.0;
+        ringMats[m].opacity = Math.sin(phase * Math.PI) * ringPeak;
+      }
+    },
   };
 }
 
@@ -2793,6 +3086,7 @@ export function buildCombatCar(
         targetLength: 6.35,
         yaw: 0,
         emissiveIntensity: 1.85,
+        enableHoverTurbines: true,
       },
     );
   }
@@ -3040,6 +3334,7 @@ export function attachCustomGlbCarModel(
     emissiveIntensity?: number;
     recolorBlueTo?: string | number;
     recolorSource?: 'blue' | 'red';
+    enableHoverTurbines?: boolean;
   },
 ): void {
   const targetLength = options?.targetLength ?? 5.2;
@@ -3239,6 +3534,16 @@ export function attachCustomGlbCarModel(
     const wheelBlurFn = attachGlbWheelSpinOverlays(modelRoot, glbUrl, rig.allWheelSpinners);
     if (wheelBlurFn) {
       rig.setWheelSpinBlur = wheelBlurFn;
+    }
+
+    if (options?.enableHoverTurbines) {
+      const hoverFx = attachOmegaHoverTurbineFx(modelRoot);
+      const prevAnimate = rig.onAnimate;
+      rig.onAnimate = (dt, elapsed, steerAngle) => {
+        prevAnimate?.(dt, elapsed, steerAngle);
+        hoverFx.update(dt, elapsed);
+      };
+      rig.setHoverThrust = hoverFx.setThrust;
     }
 
     // Route damage flashes onto the GLB materials while preserving base emissive glow

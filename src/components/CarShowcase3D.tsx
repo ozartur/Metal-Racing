@@ -529,7 +529,32 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     floor.position.y = -0.34;
     floor.receiveShadow = true;
 
-    turntableGroup.add(deck, bezelRing, rimRing, outerCyanRing, floor);
+    const glowCanvas = document.createElement('canvas');
+    glowCanvas.width = 128;
+    glowCanvas.height = 128;
+    const gCtx = glowCanvas.getContext('2d')!;
+    const gGrad = gCtx.createRadialGradient(64, 64, 4, 64, 64, 64);
+    gGrad.addColorStop(0.0, 'rgba(255, 210, 248, 0.52)');
+    gGrad.addColorStop(0.32, 'rgba(255, 42, 212, 0.44)');
+    gGrad.addColorStop(0.68, 'rgba(139, 92, 246, 0.16)');
+    gGrad.addColorStop(1.0, 'rgba(56, 189, 248, 0.0)');
+    gCtx.fillStyle = gGrad;
+    gCtx.fillRect(0, 0, 128, 128);
+    const omegaFloorGlowTex = new THREE.CanvasTexture(glowCanvas);
+    omegaFloorGlowTex.colorSpace = THREE.SRGBColorSpace;
+    const omegaFloorGlowMat = new THREE.MeshBasicMaterial({
+      map: omegaFloorGlowTex,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const omegaFloorGlow = new THREE.Mesh(new THREE.CircleGeometry(4.4, 32), omegaFloorGlowMat);
+    omegaFloorGlow.rotation.x = -Math.PI / 2;
+    omegaFloorGlow.position.y = 0.022;
+    omegaFloorGlow.visible = false;
+
+    turntableGroup.add(deck, bezelRing, rimRing, outerCyanRing, omegaFloorGlow, floor);
     scene.add(turntableGroup);
 
     // Crisp Additive Exhaust Sparks/Glow in Showroom (zero muddy yellow bubbles)
@@ -566,8 +591,10 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         if ((child as THREE.Mesh).isMesh) {
           const m = child as THREE.Mesh;
           if (!m.userData.sharedGeometry) m.geometry?.dispose();
-          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-          else m.material?.dispose();
+          if (!m.userData.sharedMaterial) {
+            if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+            else m.material?.dispose();
+          }
         }
       });
     };
@@ -604,6 +631,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       bezelRing.scale.set(tScale, tScale, 1);
       rimRing.scale.set(tScale, tScale, 1);
       outerCyanRing.scale.set(tScale, tScale, 1);
+      omegaFloorGlow.visible = spec.id === 'omega_archon';
       carAnchor.add(rig.root);
       activeRig = rig;
     };
@@ -634,8 +662,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     let lastY = 0;
     let targetYaw = 0.65;
     let currentYaw = 0.65;
-    let targetPitch = 0.3;
-    let currentPitch = 0.3;
+    let targetPitch = carIdRef.current === 'omega_archon' ? 0.21 : 0.3;
+    let currentPitch = targetPitch;
     let userDistOffset = MAX_USER_DIST_OFFSET;
     let currentDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 22.0);
 
@@ -652,7 +680,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       lastX = e.clientX;
       lastY = e.clientY;
       targetYaw -= dx * 0.011;
-      targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.008, 0.12, 0.95);
+      targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.008, 0.02, 0.95);
     };
     const onPointerUp = (e: PointerEvent) => {
       dragging = false;
@@ -742,8 +770,22 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
       if (activeRig) {
         const spec = CAR_CATALOG.find((c) => c.id === carIdRef.current) ?? CAR_CATALOG[0];
-        const hoverBob = spec.hoverHeight > 0 ? Math.sin(elapsed * 4.5) * 0.09 : 0;
+        const isOmega = spec.id === 'omega_archon';
+        const hoverBob =
+          spec.hoverHeight > 0
+            ? isOmega
+              ? Math.sin(elapsed * 2.35) * 0.075
+              : Math.sin(elapsed * 4.5) * 0.09
+            : 0;
         activeRig.root.position.y = spec.hoverHeight + hoverBob;
+        if (isOmega) {
+          activeRig.bodyGroup.rotation.z = Math.cos(elapsed * 1.8) * 0.014;
+          activeRig.bodyGroup.rotation.x = Math.sin(elapsed * 1.55) * 0.011;
+          omegaFloorGlowMat.opacity = 0.64 + (demoActiveRef.current ? 0.22 : 0) - Math.sin(elapsed * 2.35) * 0.08;
+        } else {
+          activeRig.bodyGroup.rotation.z = 0;
+          activeRig.bodyGroup.rotation.x = 0;
+        }
 
         const isDemo = demoActiveRef.current;
         const steerSweep = isDemo ? Math.sin(elapsed * 1.9) * 0.42 : 0;
@@ -756,6 +798,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
           w.rotation.x = wheelSpin;
         });
 
+        activeRig.setHoverThrust?.(isDemo ? 1.34 : 1.0);
         activeRig.onAnimate?.(dt, elapsed, steerSweep);
 
         activeRig.nitroFlames.forEach((fl) => {
@@ -768,6 +811,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
         if (isDemo && Math.random() < 0.62) {
           const isPlasma = carIdRef.current === 'air_blade';
+          const isOmegaPlasma = carIdRef.current === 'omega_archon';
           const isStack = carIdRef.current === 'battle_trak';
           activeRig.exhaustOffsets.forEach((off) => {
             const p = particles[pCursor];
@@ -781,9 +825,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
             p.vz = isStack ? -0.6 : -4.4 - Math.random() * 2.0;
             p.life = 0.26;
             p.maxLife = 0.26;
-            p.r = isPlasma ? 0.25 : 1.0;
-            p.g = isPlasma ? 0.78 : 0.45 + Math.random() * 0.35;
-            p.b = isPlasma ? 1.0 : 0.1;
+            p.r = isOmegaPlasma ? 1.0 : isPlasma ? 0.25 : 1.0;
+            p.g = isOmegaPlasma ? 0.24 : isPlasma ? 0.78 : 0.45 + Math.random() * 0.35;
+            p.b = isOmegaPlasma ? 0.88 : isPlasma ? 1.0 : 0.1;
           });
         }
       }
@@ -839,6 +883,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       envRT.dispose();
       turntableTex.map.dispose();
       turntableTex.roughnessMap.dispose();
+      omegaFloorGlowTex.dispose();
       textures.dispose();
       pGeo.dispose();
       pMat.dispose();

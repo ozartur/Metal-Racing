@@ -216,7 +216,7 @@ export class TitleHeroShowcase {
     };
   }
 
-  public update(dt: number, _elapsed: number, visible: boolean): void {
+  public update(dt: number, elapsed: number, visible: boolean): void {
     const canShow = visible && isDesktopShowcaseViewport();
     this.active = canShow;
     if (!canShow) return;
@@ -231,28 +231,38 @@ export class TitleHeroShowcase {
       soundEngine.playCarPassBy('omega_archon', 62, 0.45);
     }
 
-    // One-shot smooth entrance into the circled zone, then 100% still!
+    // One-shot smooth entrance into the right-side hero zone, then subtle anti-gravity hover suspension
     const p = THREE.MathUtils.clamp(t / 1.05, 0, 1);
     const ease = easeOutExpo(p);
+    const hoverWave = Math.sin(elapsed * 2.25);
+    const hoverLift = hoverWave * 0.085 * ease;
+
     if (p < 1) {
       this.omegaHolder.position.set(
         THREE.MathUtils.lerp(this.omegaRest.x + 14.0, this.omegaRest.x, ease),
-        this.omegaRest.y,
+        this.omegaRest.y + hoverLift,
         this.omegaRest.z,
       );
       this.omegaHolder.rotation.set(
-        this.omegaRestRot.x,
+        this.omegaRestRot.x + Math.sin(elapsed * 1.55) * 0.011 * ease,
         THREE.MathUtils.lerp(this.omegaRestRot.y - 0.22, this.omegaRestRot.y, ease),
-        this.omegaRestRot.z + (1 - ease) * 0.04,
+        this.omegaRestRot.z + (1 - ease) * 0.04 + Math.cos(elapsed * 1.85) * 0.014 * ease,
       );
       for (const w of this.omegaRig.allWheelSpinners) w.rotation.x += (1 - ease) * 24 * dt;
     } else {
-      this.omegaHolder.position.copy(this.omegaRest);
-      this.omegaHolder.rotation.copy(this.omegaRestRot);
+      this.omegaHolder.position.set(this.omegaRest.x, this.omegaRest.y + hoverLift, this.omegaRest.z);
+      this.omegaHolder.rotation.set(
+        this.omegaRestRot.x + Math.sin(elapsed * 1.55) * 0.011,
+        this.omegaRestRot.y,
+        this.omegaRestRot.z + Math.cos(elapsed * 1.85) * 0.014,
+      );
     }
 
+    // Drive quad hover-turbine shader plumes, ion rotors, and shockwave rings
+    this.omegaRig.onAnimate?.(dt, elapsed, 0);
+
     // Fade the feathered oval 0.5 black shadow gently in sync under Omega-Archon
-    this.shadowMat.opacity = ease;
+    this.shadowMat.opacity = ease * (0.94 - hoverWave * 0.06);
     this.shadowMesh.position.set(
       this.omegaHolder.position.x,
       this.omegaRest.y - 0.6,

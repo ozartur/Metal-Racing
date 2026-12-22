@@ -1963,7 +1963,7 @@ export class RockRacingEngine {
           rig,
           '/3d/base_basic_pbr.glb',
           ['/3d/texture_emissive.png', '/assets/aistudio/texture_emissive_67be0355.png'],
-          { targetLength: 5.2, yaw: 0, emissiveIntensity: 1.85 },
+          { targetLength: 5.2, yaw: 0, emissiveIntensity: 1.85, enableHoverTurbines: true },
         );
       }
 
@@ -2614,6 +2614,17 @@ export class RockRacingEngine {
           uk ? 'Вперед! Бій розпочато!' : 'Let the carnage begin!',
           true,
         );
+      }
+      for (let ri = 0; ri < this.racers.length; ri++) {
+        const r = this.racers[ri];
+        if (r.spec.hoverHeight > 0) {
+          const gridBob = Math.sin(this.elapsed * 2.5 + ri * 1.37) * 0.075;
+          r.rig.root.position.y = r.y + gridBob;
+          r.rig.bodyGroup.rotation.z = Math.cos(this.elapsed * 1.8 + ri) * 0.013;
+          r.rig.bodyGroup.rotation.x = Math.sin(this.elapsed * 1.55 + ri) * 0.01;
+          r.rig.setHoverThrust?.(1.06);
+        }
+        r.rig.onAnimate?.(dt, this.elapsed, r.steerAngle);
       }
       this.updateCamera(dt);
       this.hudEmitAccum += dt;
@@ -4254,7 +4265,8 @@ export class RockRacingEngine {
     const targetBank = r.airborne ? 0 : proj.sample.bankAngle;
     r.bankRoll = THREE.MathUtils.damp(r.bankRoll, targetBank, 9, dt);
 
-    const bob = r.spec.hoverHeight > 0 ? Math.sin(this.elapsed * 6 + r.x) * 0.12 : 0;
+    const hoverPhase = (r.id.charCodeAt(r.id.length - 1) || 0) * 1.37;
+    const bob = r.spec.hoverHeight > 0 ? Math.sin(this.elapsed * 2.8 + hoverPhase) * 0.085 : 0;
     r.rig.root.position.set(r.x, r.y + bob, r.z);
     r.rig.root.rotation.y = r.heading;
 
@@ -4279,6 +4291,13 @@ export class RockRacingEngine {
       w.rotation.x = r.wheelSpin;
     });
     r.rig.setWheelSpinBlur?.(Math.min(1, Math.abs(newForward) / 36));
+    const hoverSpeedRatio = Math.min(1, Math.abs(newForward) / Math.max(1, maxSpeed));
+    const hoverThrust =
+      1.0 +
+      hoverSpeedRatio * 0.22 +
+      (boosting ? 0.28 : 0) +
+      (r.airborne || r.jumpJetTimer > 0 ? 0.32 : 0);
+    r.rig.setHoverThrust?.(hoverThrust);
     r.rig.onAnimate?.(dt, this.elapsed, r.steerAngle);
     if (r.isPlayer) {
       const liveSpd = Math.hypot(r.vx, r.vz);
@@ -4319,6 +4338,7 @@ export class RockRacingEngine {
       const hSin = Math.sin(r.heading);
       const hCos = Math.cos(r.heading);
       const isPlasma = r.spec.id === 'air_blade' || miniTurboActive;
+      const isOmegaPlasma = r.spec.id === 'omega_archon';
       const isVerticalStack = r.spec.id === 'battle_trak';
       for (let ei = 0; ei < r.rig.exhaustOffsets.length; ei++) {
         const off = r.rig.exhaustOffsets[ei];
@@ -4333,9 +4353,9 @@ export class RockRacingEngine {
           isVerticalStack ? 8 + Math.random() * 4 : 1.2 + Math.random() * 2.2,
           -hCos * (isVerticalStack ? 4 : 13) + (Math.random() - 0.5) * 2.5,
           0.26 + Math.random() * 0.14,
-          isPlasma ? 0.25 : 1.0,
-          isPlasma ? 0.82 : 0.45 + Math.random() * 0.45,
-          isPlasma ? 1.0 : 0.12,
+          isOmegaPlasma ? 1.0 : isPlasma ? 0.25 : 1.0,
+          isOmegaPlasma ? 0.24 : isPlasma ? 0.82 : 0.45 + Math.random() * 0.45,
+          isOmegaPlasma ? 0.88 : isPlasma ? 1.0 : 0.12,
         );
       }
     }

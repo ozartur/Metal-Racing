@@ -42,6 +42,8 @@ const OMEGA_PAINT: PaintOption = {
 const INTRO_GLB_URLS = [
   '/3d/v8_interceptor/base_basic_pbr.glb',
   '/3d/police_interceptor_spec/base_basic_pbr.glb',
+  '/3d/home_13_night/base_basic_pbr.glb',
+  '/3d/home_7_night/base_basic_pbr.glb',
 ];
 
 // Scene durations (seconds) — crisp NFS-style teaser short film
@@ -110,58 +112,261 @@ function spawnCityBuilding(
   });
 }
 
-function createRoadDashStrip(length: number): THREE.Group {
-  const g = new THREE.Group();
+function cloneRepeatTex(src: THREE.Texture, rx: number, ry: number): THREE.Texture {
+  const tex = src.clone();
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(rx, ry);
+  tex.userData.introOwnedTex = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function addRoadwayAndShoulders(
+  parent: THREE.Group,
+  length: number,
+  width: number,
+  textures: ProceduralTextures,
+  repeatY: number,
+  withGantries: boolean,
+): void {
+  // Rain-slicked wet asphalt main roadway with micro-bump & puddle roughness
   const roadMat = new THREE.MeshStandardMaterial({
-    color: 0x111726,
-    roughness: 0.42,
+    map: cloneRepeatTex(textures.trackRoad, 1, repeatY),
+    bumpMap: cloneRepeatTex(textures.trackRoadBump, 1, repeatY),
+    bumpScale: 0.08,
+    roughnessMap: cloneRepeatTex(textures.trackRoadRoughness, 1, repeatY),
+    roughness: 0.72,
+    metalness: 0.28,
+  });
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(width, length), roadMat);
+  road.rotation.x = -Math.PI / 2;
+  parent.add(road);
+
+  const halfW = width * 0.5;
+
+  // Wide textured urban sidewalks & ground aprons on both sides so blue void never shows
+  const sidewalkMat = new THREE.MeshStandardMaterial({
+    map: cloneRepeatTex(textures.metalPanel, 2, repeatY),
+    bumpMap: cloneRepeatTex(textures.metalBump, 2, repeatY),
+    bumpScale: 0.04,
+    color: 0x334155,
+    roughness: 0.65,
+    metalness: 0.35,
+  });
+  const leftSidewalk = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.34, length), sidewalkMat);
+  leftSidewalk.position.set(-(halfW + 5.75), 0.16, 0);
+  const rightSidewalk = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.34, length), sidewalkMat);
+  rightSidewalk.position.set(halfW + 5.75, 0.16, 0);
+  parent.add(leftSidewalk, rightSidewalk);
+
+  const apronMat = new THREE.MeshStandardMaterial({
+    map: cloneRepeatTex(textures.terrainGrit, 6, repeatY),
+    bumpMap: cloneRepeatTex(textures.terrainBump, 6, repeatY),
+    bumpScale: 0.05,
+    color: 0x161f30,
+    roughness: 0.85,
+    metalness: 0.12,
+  });
+  const leftApron = new THREE.Mesh(new THREE.PlaneGeometry(88, length), apronMat);
+  leftApron.rotation.x = -Math.PI / 2;
+  leftApron.position.set(-(halfW + 55), -0.02, 0);
+  const rightApron = new THREE.Mesh(new THREE.PlaneGeometry(88, length), apronMat);
+  rightApron.rotation.x = -Math.PI / 2;
+  rightApron.position.set(halfW + 55, -0.02, 0);
+  parent.add(leftApron, rightApron);
+
+  // Hazard-painted curbs along both highway edges
+  const curbMat = new THREE.MeshStandardMaterial({
+    map: cloneRepeatTex(textures.curbStripe, 1, repeatY * 2),
+    roughness: 0.52,
     metalness: 0.25,
   });
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(24, length), roadMat);
-  road.rotation.x = -Math.PI / 2;
-  g.add(road);
+  const leftCurb = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.44, length), curbMat);
+  leftCurb.position.set(-halfW, 0.22, 0);
+  const rightCurb = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.44, length), curbMat);
+  rightCurb.position.set(halfW, 0.22, 0);
+  parent.add(leftCurb, rightCurb);
 
-  const curbMat = new THREE.MeshStandardMaterial({ color: 0x243248, roughness: 0.5, metalness: 0.3 });
-  const leftCurb = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, length), curbMat);
-  leftCurb.position.set(-11.8, 0.22, 0);
-  const rightCurb = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, length), curbMat);
-  rightCurb.position.set(11.8, 0.22, 0);
-  g.add(leftCurb, rightCurb);
+  // Metallic side guardrails
+  const railMat = new THREE.MeshStandardMaterial({
+    map: cloneRepeatTex(textures.barrierSide, 1, repeatY * 2),
+    color: 0x94a3b8,
+    roughness: 0.38,
+    metalness: 0.7,
+  });
+  const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, length), railMat);
+  leftRail.position.set(-(halfW + 0.42), 0.86, 0);
+  const rightRail = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, length), railMat);
+  rightRail.position.set(halfW + 0.42, 0.86, 0);
+  parent.add(leftRail, rightRail);
 
+  // Center lane dashes + glowing edge studs (instanced, 2 draw calls)
+  const stepZ = 8.5;
+  const dashCount = Math.floor(length / stepZ);
   const dashGeo = new THREE.PlaneGeometry(0.32, 3.8);
   dashGeo.rotateX(-Math.PI / 2);
-  const dashMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8 });
-  const dashCount = Math.floor(length / 8.5);
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1 });
   const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < dashCount; i++) {
-    dummy.position.set(0, 0.03, -length * 0.5 + i * 8.5 + 2);
+    dummy.position.set(0, 0.03, -length * 0.5 + i * stepZ + 2.0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     dashes.setMatrixAt(i, dummy.matrix);
   }
   dashes.instanceMatrix.needsUpdate = true;
   dashes.frustumCulled = false;
-  g.add(dashes);
+  parent.add(dashes);
 
-  // Subtle side amber road markers for speed depth cue (no glare cones!)
-  const markerGeo = new THREE.BoxGeometry(0.2, 0.14, 0.85);
+  const markerGeo = new THREE.BoxGeometry(0.22, 0.14, 0.85);
   const markerMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
   const markers = new THREE.InstancedMesh(markerGeo, markerMat, dashCount * 2);
   let idx = 0;
   for (let i = 0; i < dashCount; i++) {
-    const z = -length * 0.5 + i * 8.5 + 2;
-    dummy.position.set(-10.8, 0.08, z);
+    const z = -length * 0.5 + i * stepZ + 2.0;
+    dummy.position.set(-(halfW - 1.15), 0.08, z);
     dummy.updateMatrix();
     markers.setMatrixAt(idx++, dummy.matrix);
-    dummy.position.set(10.8, 0.08, z);
+    dummy.position.set(halfW - 1.15, 0.08, z);
     dummy.updateMatrix();
     markers.setMatrixAt(idx++, dummy.matrix);
   }
   markers.instanceMatrix.needsUpdate = true;
   markers.frustumCulled = false;
-  g.add(markers);
+  parent.add(markers);
 
+  // Rhythmic highway streetlamp poles + warm-amber heads (3 InstancedMesh draw calls, 0 dynamic lights)
+  const lampStep = 17.0;
+  const lampCount = Math.floor(length / lampStep);
+  const poleGeo = new THREE.CylinderGeometry(0.11, 0.15, 7.6, 6);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.35 });
+  const armGeo = new THREE.BoxGeometry(2.6, 0.14, 0.18);
+  const headGeo = new THREE.BoxGeometry(1.05, 0.16, 0.42);
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+
+  const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampCount * 2);
+  const arms = new THREE.InstancedMesh(armGeo, poleMat, lampCount * 2);
+  const heads = new THREE.InstancedMesh(headGeo, headMat, lampCount * 2);
+  let li = 0;
+  for (let i = 0; i < lampCount; i++) {
+    const z = -length * 0.5 + i * lampStep + 4.25;
+    for (const side of [-1, 1]) {
+      dummy.position.set(side * (halfW + 1.05), 3.8, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      poles.setMatrixAt(li, dummy.matrix);
+
+      dummy.position.set(side * (halfW - 0.15), 7.55, z);
+      dummy.updateMatrix();
+      arms.setMatrixAt(li, dummy.matrix);
+
+      dummy.position.set(side * (halfW - 1.15), 7.45, z);
+      dummy.updateMatrix();
+      heads.setMatrixAt(li, dummy.matrix);
+      li++;
+    }
+  }
+  poles.instanceMatrix.needsUpdate = true;
+  arms.instanceMatrix.needsUpdate = true;
+  heads.instanceMatrix.needsUpdate = true;
+  poles.frustumCulled = false;
+  arms.frustumCulled = false;
+  heads.frustumCulled = false;
+  parent.add(poles, arms, heads);
+
+  if (withGantries) {
+    for (const gz of [-51, 51]) {
+      const gantry = buildHighwayGantry(width, textures);
+      gantry.position.set(0, 0, gz);
+      parent.add(gantry);
+    }
+  }
+}
+
+function buildHighwayGantry(width: number, textures: ProceduralTextures): THREE.Group {
+  const halfW = width * 0.5;
+  const trussMat = new THREE.MeshStandardMaterial({
+    map: cloneRepeatTex(textures.metalPanel, 4, 1),
+    color: 0x1e293b,
+    metalness: 0.78,
+    roughness: 0.35,
+  });
+  const bannerMat = new THREE.MeshBasicMaterial({ map: textures.scoreboardBanner });
+  const glowTrimMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const pillarH = 9.4;
+  const spanW = width + 3.2;
+
+  const gantry = new THREE.Group();
+  const pL = new THREE.Mesh(new THREE.BoxGeometry(0.95, pillarH, 0.95), trussMat);
+  pL.position.set(-(halfW + 1.3), pillarH * 0.5, 0);
+  const pR = new THREE.Mesh(new THREE.BoxGeometry(0.95, pillarH, 0.95), trussMat);
+  pR.position.set(halfW + 1.3, pillarH * 0.5, 0);
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(spanW, 1.35, 1.1), trussMat);
+  beam.position.set(0, pillarH - 0.55, 0);
+  const signFace = new THREE.Mesh(new THREE.PlaneGeometry(spanW * 0.56, 1.45), bannerMat);
+  signFace.position.set(0, pillarH - 0.55, 0.58);
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(spanW * 0.9, 0.14, 1.18), glowTrimMat);
+  trim.position.set(0, pillarH - 1.26, 0);
+
+  gantry.add(pL, pR, beam, signFace, trim);
+  return gantry;
+}
+
+function createRoadDashStrip(length: number, textures: ProceduralTextures): THREE.Group {
+  const g = new THREE.Group();
+  // length = 221m (= 13 * 17m) so asphalt repeat(1,13), dashes(8.5m), and lamps(17m) loop seamlessly
+  addRoadwayAndShoulders(g, length, 24, textures, 13, false);
   return g;
+}
+
+function addSkylineSilhouetteRing(
+  scene: THREE.Scene,
+  textures: ProceduralTextures,
+  radius: number,
+  baseY: number,
+  count = 34,
+): void {
+  const towerGeo = new THREE.BoxGeometry(1, 1, 1);
+  const towerMat = new THREE.MeshStandardMaterial({
+    map: cloneRepeatTex(textures.metalPanel, 2, 5),
+    color: 0x0f172a,
+    roughness: 0.72,
+    metalness: 0.35,
+  });
+  const towers = new THREE.InstancedMesh(towerGeo, towerMat, count);
+
+  const beaconGeo = new THREE.BoxGeometry(1, 1, 1);
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const beacons = new THREE.InstancedMesh(beaconGeo, beaconMat, count);
+
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < count; i++) {
+    const ang = (i / count) * Math.PI * 2;
+    const dist = radius + ((i * 37) % 24);
+    const w = 13 + ((i * 19) % 12);
+    const d = 13 + ((i * 23) % 11);
+    const h = 42 + ((i * 29) % 66);
+    const x = Math.cos(ang) * dist;
+    const z = Math.sin(ang) * dist;
+
+    dummy.position.set(x, baseY + h * 0.5, z);
+    dummy.rotation.set(0, -ang, 0);
+    dummy.scale.set(w, h, d);
+    dummy.updateMatrix();
+    towers.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(x, baseY + h + 0.45, z);
+    dummy.scale.set(w * 0.72, 0.55, d * 0.72);
+    dummy.updateMatrix();
+    beacons.setMatrixAt(i, dummy.matrix);
+  }
+  towers.instanceMatrix.needsUpdate = true;
+  beacons.instanceMatrix.needsUpdate = true;
+  towers.frustumCulled = false;
+  beacons.frustumCulled = false;
+  scene.add(towers, beacons);
 }
 
 function createSoftOvalShadowTexture(): THREE.CanvasTexture {
@@ -193,9 +398,52 @@ function createSoftOvalShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function addCleanNightLighting(scene: THREE.Scene): void {
+function addCleanNightLighting(
+  scene: THREE.Scene,
+  textures: ProceduralTextures,
+  skylineRadius = 150,
+  skylineBaseY = -4,
+  withSkylineRing = true,
+): void {
   scene.background = new THREE.Color(0x0a1020);
-  scene.fog = new THREE.FogExp2(0x0a1020, 0.0062);
+  scene.fog = new THREE.FogExp2(0x0a1020, withSkylineRing ? 0.0048 : 0.0062);
+
+  if (withSkylineRing) {
+    // Rich night gradient skyDome + subtle starfield so there is never an empty solid-blue sky void
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(280, 20, 12),
+      new THREE.MeshBasicMaterial({
+        map: textures.skyDome,
+        color: 0x2a3b5f,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    scene.add(skyDome);
+
+    const starVerts: number[] = [];
+    for (let s = 0; s < 160; s++) {
+      const theta = (s * 2.39996) % (Math.PI * 2);
+      const phi = Math.acos(THREE.MathUtils.clamp(0.12 + ((s * 0.61803) % 0.8), 0.1, 0.94));
+      const r = 240;
+      starVerts.push(
+        r * Math.sin(phi) * Math.cos(theta),
+        r * Math.cos(phi),
+        r * Math.sin(phi) * Math.sin(theta),
+      );
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
+    scene.add(
+      new THREE.Points(
+        starGeo,
+        new THREE.PointsMaterial({ color: 0xdbeafe, size: 1.5, fog: false }),
+      ),
+    );
+
+    addSkylineSilhouetteRing(scene, textures, skylineRadius, skylineBaseY, 34);
+  }
 
   const hemi = new THREE.HemisphereLight(0xa8c8ff, 0x151e34, 1.15);
   scene.add(hemi);
@@ -277,26 +525,50 @@ export class TitleIntroTeaser {
     // ─── SCENE 1: Street Pursuit (3-plane real GLB skyscraper canyon highway chase) ───
     this.chaseScene = new THREE.Scene();
     if (environmentTex) this.chaseScene.environment = environmentTex;
-    addCleanNightLighting(this.chaseScene);
+    addCleanNightLighting(this.chaseScene, textures, 148, -4);
 
-    this.chaseRoad = createRoadDashStrip(220);
+    this.chaseRoad = createRoadDashStrip(221, textures);
     this.chaseScene.add(this.chaseRoad);
 
-    // 6 real GLB skyscrapers flanking the highway cleanly on alternating depth planes
-    const canyonRowZ = [-56, -8, 40];
+    // 8 real GLB skyscrapers flanking the highway closely (4 left + 4 right, 36m spacing)
+    // plus mid-tier urban blocks behind them so no bare blue void appears between towers
+    const canyonRowZ = [-68, -32, 4, 40];
+    const midBlockGeo = new THREE.BoxGeometry(1, 1, 1);
+    const midBlockMat = new THREE.MeshStandardMaterial({
+      map: cloneRepeatTex(textures.metalPanel, 2, 4),
+      color: 0x162033,
+      roughness: 0.62,
+      metalness: 0.35,
+    });
     for (let i = 0; i < canyonRowZ.length; i++) {
       const z = canyonRowZ[i];
       const leftG = new THREE.Group();
-      leftG.position.set(-25, 0, z);
+      leftG.position.set(-24, 0, z);
       this.chaseScene.add(leftG);
-      spawnCityBuilding(leftG, i === 1 ? '15' : '13', 0, 0, 0, 56 + i * 10, 21, 0, 1.45);
+      spawnCityBuilding(leftG, i % 3 === 1 ? '15' : i % 3 === 2 ? '7' : '13', 0, 0, 0, 56 + (i % 3) * 10, 21, 0, 1.45);
+      const leftBack = new THREE.Mesh(midBlockGeo, midBlockMat);
+      leftBack.scale.set(22, 44 + (i % 2) * 16, 26);
+      leftBack.position.set(-18, leftBack.scale.y * 0.5, 4);
+      leftG.add(leftBack);
       this.chaseBuildings.push(leftG);
 
       const rightG = new THREE.Group();
-      rightG.position.set(25, 0, z - 16);
+      rightG.position.set(24, 0, z - 16);
       this.chaseScene.add(rightG);
-      spawnCityBuilding(rightG, i === 1 ? '13' : '7', 0, 0, 0, 50 + (i % 2) * 18, 21, Math.PI, 1.45);
+      spawnCityBuilding(rightG, i % 3 === 1 ? '13' : i % 3 === 2 ? '15' : '7', 0, 0, 0, 50 + (i % 2) * 18, 21, Math.PI, 1.45);
+      const rightBack = new THREE.Mesh(midBlockGeo, midBlockMat);
+      rightBack.scale.set(22, 42 + ((i + 1) % 2) * 18, 26);
+      rightBack.position.set(18, rightBack.scale.y * 0.5, -4);
+      rightG.add(rightBack);
       this.chaseBuildings.push(rightG);
+    }
+
+    // Two scrolling overhead highway gantries gliding at full pursuit speed along the 144m corridor
+    for (const gz of [-46, 26]) {
+      const gantry = buildHighwayGantry(24, textures);
+      gantry.position.set(0, 0, gz);
+      this.chaseScene.add(gantry);
+      this.chaseBuildings.push(gantry);
     }
 
     // Hero fleeing V8 Interceptor (real GLB, midground right third)
@@ -324,7 +596,7 @@ export class TitleIntroTeaser {
 
     this.aerialScene = new THREE.Scene();
     if (this.environmentTex) this.aerialScene.environment = this.environmentTex;
-    addCleanNightLighting(this.aerialScene);
+    addCleanNightLighting(this.aerialScene, this.textures, 152, -26, false);
 
     // Foreground right framing tower (Plane 1)
     spawnCityBuilding(this.aerialScene, '13', 20, -24, 16, 68, 22, -0.25, 1.35);
@@ -355,17 +627,45 @@ export class TitleIntroTeaser {
 
     this.omegaScene = new THREE.Scene();
     if (this.environmentTex) this.omegaScene.environment = this.environmentTex;
-    addCleanNightLighting(this.omegaScene);
+    addCleanNightLighting(this.omegaScene, this.textures, 134, -4);
 
-    // Dark wet highway edge grounding Omega-Archon
-    const stageDeck = new THREE.Mesh(
-      new THREE.PlaneGeometry(70, 90),
-      new THREE.MeshStandardMaterial({ color: 0x0b101d, roughness: 0.36, metalness: 0.32 }),
+    // Wide textured dark urban plaza + wet rain-slicked highway boulevard (replaces the flat blue plane!)
+    const urbanGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(280, 280),
+      new THREE.MeshStandardMaterial({
+        map: cloneRepeatTex(this.textures.terrainGrit, 18, 18),
+        bumpMap: cloneRepeatTex(this.textures.terrainBump, 18, 18),
+        bumpScale: 0.05,
+        color: 0x131b2b,
+        roughness: 0.85,
+        metalness: 0.14,
+      }),
     );
-    stageDeck.rotation.x = -Math.PI / 2;
-    this.omegaScene.add(stageDeck);
+    urbanGround.rotation.x = -Math.PI / 2;
+    urbanGround.position.y = -0.14;
+    this.omegaScene.add(urbanGround);
 
-    // Soft feathered oval ground shadow beneath Omega-Archon
+    const heroRoadGroup = new THREE.Group();
+    heroRoadGroup.position.set(1.3, 0.01, 0);
+    heroRoadGroup.rotation.y = -0.52;
+    addRoadwayAndShoulders(heroRoadGroup, 204, 24, this.textures, 12, true);
+
+    // Subtle glowing boost chevrons behind Omega-Archon on the tarmac
+    const chevronStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 7.2),
+      new THREE.MeshBasicMaterial({
+        map: this.textures.boostChevron,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      }),
+    );
+    chevronStrip.rotation.x = -Math.PI / 2;
+    chevronStrip.position.set(0, 0.025, -8.5);
+    heroRoadGroup.add(chevronStrip);
+    this.omegaScene.add(heroRoadGroup);
+
+    // Soft feathered oval ground shadow directly on top of the wet road under Omega-Archon
     this.omegaShadowTex = createSoftOvalShadowTexture();
     const ovalShadow = new THREE.Mesh(
       new THREE.PlaneGeometry(11.5, 6.8),
@@ -377,14 +677,16 @@ export class TitleIntroTeaser {
       }),
     );
     ovalShadow.rotation.x = -Math.PI / 2;
-    ovalShadow.position.set(1.3, 0.02, 0);
+    ovalShadow.position.set(1.3, 0.045, 0);
     ovalShadow.rotation.z = -0.52;
     this.omegaScene.add(ovalShadow);
 
-    // 3-plane real GLB skyscrapers behind Omega-Archon
+    // 5 real GLB skyscrapers + flanking urban blocks framing left, center, and right skyline
     spawnCityBuilding(this.omegaScene, '15', -21, -2, -16, 56, 24, 0.2, 1.35);
     spawnCityBuilding(this.omegaScene, '13', 24, -4, -36, 74, 22, -0.18, 1.5);
     spawnCityBuilding(this.omegaScene, '7', -4, -6, -56, 62, 24, 0.05, 1.45);
+    spawnCityBuilding(this.omegaScene, '7', -36, -4, -42, 58, 22, 0.35, 1.35);
+    spawnCityBuilding(this.omegaScene, '13', 38, -4, -14, 60, 22, -0.45, 1.4);
 
     this.omegaHero = buildCombatCar('omega_archon', OMEGA_PAINT, this.textures, this.isSoftwareGl, false, false);
     this.omegaHero.hpBarGroup.visible = false;
@@ -392,7 +694,7 @@ export class TitleIntroTeaser {
     this.omegaHero.jumpJets.forEach((j) => { j.visible = false; });
     this.omegaHero.headlightLights.forEach((l) => { l.visible = false; });
     this.omegaHero.frontWheels.forEach((w) => { w.rotation.y = 0.22; });
-    this.omegaHero.root.position.set(1.3, 0.25, 0);
+    this.omegaHero.root.position.set(1.3, 0.62, 0);
     this.omegaHero.root.rotation.y = -0.52;
     this.omegaHero.root.scale.setScalar(1.22);
     this.omegaScene.add(this.omegaHero.root);
@@ -458,12 +760,22 @@ export class TitleIntroTeaser {
 
   private disposeSubScene(sc: THREE.Scene): void {
     sc.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
+      if ((obj as THREE.Mesh).isMesh || (obj as THREE.Points).isPoints) {
         const m = obj as THREE.Mesh;
         if (!m.userData.sharedGeometry) m.geometry?.dispose();
         if (!m.userData.sharedMaterial) {
-          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-          else m.material?.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if (!mat) continue;
+            const std = mat as THREE.MeshStandardMaterial;
+            for (const slot of ['map', 'bumpMap', 'roughnessMap', 'emissiveMap'] as const) {
+              const t = std[slot];
+              if (t && t.userData?.introOwnedTex) {
+                t.dispose();
+              }
+            }
+            mat.dispose();
+          }
         }
       }
     });
@@ -566,10 +878,10 @@ export class TitleIntroTeaser {
     } else if (idx === 1) {
       // Scene 1: High-Speed Street Pursuit (low tracking camera + evenly wrapped real GLB skyscrapers)
       const speed = 38;
-      this.chaseRoad.position.z = ((this.elapsed * speed) % 8.5) - 4.25;
+      this.chaseRoad.position.z = ((this.elapsed * speed) % 17.0) - 8.5;
       for (const b of this.chaseBuildings) {
         b.position.z -= speed * dt;
-        if (b.position.z < -80) b.position.z += 144;
+        if (b.position.z < -86) b.position.z += 144;
       }
 
       // Spin wheels fast with speed-reactive motion-blur overlays
@@ -670,13 +982,20 @@ export class TitleIntroTeaser {
         this.omegaBgChopper.root.rotation.set(0.18, 0.55, -0.15);
       }
 
+      if (this.omegaHero) {
+        this.omegaHero.root.position.y = 0.62 + Math.sin(localT * 2.5) * 0.065;
+        this.omegaHero.root.rotation.z = Math.sin(localT * 1.8) * 0.018;
+        this.omegaHero.root.rotation.x = Math.cos(localT * 1.5) * 0.012;
+        this.omegaHero.onAnimate?.(dt, strobeT, 0);
+      }
+
       this.camera.fov = 34;
       this.camera.position.set(
         THREE.MathUtils.lerp(-4.8, -1.8, u),
         THREE.MathUtils.lerp(1.45, 2.15, u),
         THREE.MathUtils.lerp(11.5, 13.8, u),
       );
-      this.camera.lookAt(0.85, 1.15, -1.2);
+      this.camera.lookAt(0.85, 1.12, -1.2);
       this.camera.updateProjectionMatrix();
     } else {
       // Scene 4: Smooth settle onto the live Terra Prime main menu orbit shot
