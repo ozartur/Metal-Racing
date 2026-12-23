@@ -983,7 +983,7 @@ export class TitleIntroTeaser {
         }
         this.omegaBgChopper.root.position.set(
           THREE.MathUtils.lerp(-12, -5.5, u),
-          9.5 + Math.sin(localT * 1.4) * 0.4,
+          5.2 + Math.sin(localT * 1.4) * 0.35,
           -24,
         );
         this.omegaBgChopper.root.rotation.set(0.18, 0.55, -0.15);

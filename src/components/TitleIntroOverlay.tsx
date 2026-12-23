@@ -47,7 +47,7 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
       )}
 
       {/* Top cinema letterbox bar */}
-      <div className="absolute top-0 inset-x-0 z-50 h-[9vh] min-h-[48px] max-h-[82px] bg-black/95 flex items-center justify-end px-4 sm:px-7 pointer-events-auto">
+      <div className="absolute top-0 inset-x-0 z-50 h-[9vh] min-h-[48px] max-h-[82px] bg-black flex items-center justify-end px-4 sm:px-7 pointer-events-auto">
         <button
           type="button"
           onPointerDown={(e) => {
@@ -68,7 +68,7 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
       </div>
 
       {/* Bottom cinema letterbox bar with scene caption + hairline progress */}
-      <div className="absolute bottom-0 inset-x-0 z-30 h-[10vh] min-h-[52px] max-h-[92px] bg-black flex flex-col items-center justify-center px-6">
+      <div className="absolute bottom-0 inset-x-0 z-50 h-[10vh] min-h-[52px] max-h-[92px] bg-black flex flex-col items-center justify-center px-6">
         {!isTitleCard && (
           <div
             className="text-center transition-opacity duration-200"
@@ -87,7 +87,7 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
       </div>
 
       {/* Thin bottom teaser progress hairline */}
-      <div className="absolute bottom-0 inset-x-0 z-40 h-[2px] bg-slate-900 pointer-events-none">
+      <div className="absolute bottom-0 inset-x-0 z-[60] h-[2px] bg-slate-900 pointer-events-none">
         <div
           className="h-full bg-amber-400"
           style={{ width: `${Math.round(intro.progress * 1000) / 10}%` }}
