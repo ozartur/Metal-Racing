@@ -46,6 +46,9 @@ interface OverpassInstanceTransform {
 interface TunnelContinuation {
   startD: number;
   endD: number;
+  crossD: number;
+  crossHalfWidth: number;
+  crossAlignDot: number;
   tunnelTStart: number;
   tunnelTEnd: number;
   tunnelTCenter: number;
@@ -269,15 +272,16 @@ function loadGltfOnce(url: string): Promise<THREE.Group | null> {
 
 function loadOverpassAssetOnce(
   maxAnisotropy: number,
-  mode: Exclude<OverpassDetailMode, 'lightweight'>,
+  mode: OverpassDetailMode,
   maxTexSize: number,
 ): Promise<OverpassGlbAsset | null> {
-  const cacheKey = `${mode}|${maxTexSize}`;
+  const effectiveMode: 'shaded_glb' | 'pbr_glb' = mode === 'pbr_glb' ? 'pbr_glb' : 'shaded_glb';
+  const cacheKey = `${effectiveMode}|${maxTexSize}`;
   const existing = cachedAssetPromises.get(cacheKey);
   if (existing) return existing;
   const promise = (async () => {
-    const primaryUrl = mode === 'pbr_glb' ? GLB_URL_PBR : GLB_URL_SHADED;
-    const fallbackUrl = mode === 'pbr_glb' ? GLB_URL_SHADED : GLB_URL_PBR;
+    const primaryUrl = effectiveMode === 'pbr_glb' ? GLB_URL_PBR : GLB_URL_SHADED;
+    const fallbackUrl = effectiveMode === 'pbr_glb' ? GLB_URL_SHADED : GLB_URL_PBR;
     const [primaryScene, emissiveTex] = await Promise.all([
       loadGltfOnce(primaryUrl),
       loadEmissiveTextureOnce(),
@@ -299,9 +303,18 @@ function loadOverpassAssetOnce(
       if ((rawMat as THREE.MeshStandardMaterial)?.isMeshStandardMaterial) {
         const std = (rawMat as THREE.MeshStandardMaterial).clone();
         downscaleMaterialTextures(std, maxTexSize);
+        // base_basic_shaded.glb stores its full 2048x2048 albedo inside emissiveMap with black baseColorFactor (0,0,0).
+        // Promote it to `map` with white color so applying `texture_emissive.png` doesn't turn the entire bridge black.
+        if (!std.map && std.emissiveMap) {
+          std.map = std.emissiveMap;
+          std.color.setHex(0xffffff);
+          std.emissiveMap = null;
+          std.emissive.setHex(0x000000);
+          std.emissiveIntensity = 0;
+        }
         if (std.map) {
           std.map.colorSpace = THREE.SRGBColorSpace;
-          std.map.anisotropy = Math.min(mode === 'pbr_glb' ? 8 : 4, Math.max(1, maxAnisotropy));
+          std.map.anisotropy = Math.min(effectiveMode === 'pbr_glb' ? 8 : 4, Math.max(1, maxAnisotropy));
           std.map.needsUpdate = true;
         }
         if (std.normalMap) {
@@ -315,7 +328,7 @@ function loadOverpassAssetOnce(
           std.emissive = new THREE.Color(0xffb55a);
           std.emissiveIntensity = 1.9;
         }
-        std.side = THREE.FrontSide;
+        std.side = rawMat.side === THREE.DoubleSide ? THREE.DoubleSide : THREE.FrontSide;
         std.needsUpdate = true;
         mat = std;
       } else {
@@ -681,16 +694,16 @@ export class HighwayOverpassSystem {
     this.buildCanyonTunnels(textures, maxAnisotropy);
     this.buildProceduralFallbacks();
 
-    // Load & mount custom Highway_overpass .glb asynchronously with InstancedMesh (respecting Graphics Settings)
+    // Load & mount custom Highway_overpass .glb asynchronously with InstancedMesh
     const gfx = getActiveGraphicsSettings();
-    if (gfx.overpassMode !== 'lightweight') {
-      void loadOverpassAssetOnce(maxAnisotropy, gfx.overpassMode, gfx.maxGlbTextureSize).then((asset) => {
-        if (this.disposed) return;
-        if (asset && (this.coreInstances.length > 0 || this.wingInstances.length > 0)) {
-          this.mountGlbInstances(asset);
-        }
-      });
-    }
+    const effectiveMode: OverpassDetailMode =
+      gfx.overpassMode === 'pbr_glb' ? 'pbr_glb' : 'shaded_glb';
+    void loadOverpassAssetOnce(maxAnisotropy, effectiveMode, gfx.maxGlbTextureSize).then((asset) => {
+      if (this.disposed) return;
+      if (asset && (this.coreInstances.length > 0 || this.wingInstances.length > 0)) {
+        this.mountGlbInstances(asset);
+      }
+    });
   }
 
   public get hasElevatedZones(): boolean {
@@ -1029,6 +1042,9 @@ export class HighwayOverpassSystem {
         return {
           startD,
           endD: farD,
+          crossD,
+          crossHalfWidth: crossSample.halfWidth,
+          crossAlignDot: Math.abs(dirX * crossSample.tx + dirZ * crossSample.tz),
           tunnelTStart: t0,
           tunnelTEnd: t1,
           tunnelTCenter: crossSample.t,
@@ -1898,6 +1914,10 @@ export class HighwayOverpassSystem {
       const deckClearHalfW = RAW_DECK_CLEAR_HALF_Z * scaleZ;
       const roadW = deckClearHalfW * 1.92;
 
+      // Track exact outer portal distance per side (matches GLB end faces cleanly)
+      let leftOuterDist = up.leftWingSpans * spanStep + spanWorldLen * 0.5;
+      let rightOuterDist = up.rightWingSpans * spanStep + spanWorldLen * 0.5;
+
       // Tile seamless GLB Highway_overpass blocks left (-1) and right (+1)
       for (const side of [-1, 1] as const) {
         const wingCount = side === -1 ? up.leftWingSpans : up.rightWingSpans;
@@ -1918,53 +1938,83 @@ export class HighwayOverpassSystem {
         }
 
         if (tunnelCont) {
-          const contLen = tunnelCont.endD - tunnelCont.startD + 1.4;
-          const contMidD = (tunnelCont.startD + tunnelCont.endD) * 0.5;
-          const contCX = up.centerX + dirX * contMidD;
-          const contCZ = up.centerZ + dirZ * contMidD;
-          const girderH = 2.6;
-          const girderW = deckClearHalfW * 2.15;
-
-          const deckBoxGeo = new THREE.BoxGeometry(contLen, girderH, girderW);
-          const parapetGeo = new THREE.BoxGeometry(contLen, 1.35, 0.85);
-          this.disposableGeos.push(deckBoxGeo, parapetGeo);
-
-          const deckBox = new THREE.Mesh(deckBoxGeo, plinthConcreteMat);
-          deckBox.position.set(contCX, up.deckTopY - girderH * 0.5, contCZ);
-          deckBox.rotation.y = yaw;
-          deckBox.receiveShadow = true;
-          this.horizonDetailGroup.add(deckBox);
-
-          for (const pSide of [-1, 1]) {
-            const pOff = pSide * (deckClearHalfW + 0.45);
-            const parapet = new THREE.Mesh(parapetGeo, plinthConcreteMat);
-            parapet.position.set(contCX + up.tx * pOff, up.deckTopY + 0.65, contCZ + up.tz * pOff);
-            parapet.rotation.y = yaw;
-            this.horizonDetailGroup.add(parapet);
-          }
-
-          const numPiers = Math.max(2, Math.round(contLen / 34));
-          for (let p = 1; p < numPiers; p++) {
-            const pd = tunnelCont.startD + (contLen - 2) * (p / numPiers);
-            const px = up.centerX + dirX * pd;
-            const pz = up.centerZ + dirZ * pd;
-            if (!this.isWorldPointClear(px, pz, -1, -1, 13.5, [], 0)) continue;
-            const groundBelow = this.track.getTerrainHeightAt(px, pz);
-            const pierBottom = groundBelow - 5.0;
-            const pierTop = up.deckTopY - girderH + 0.2;
-            const pierH = pierTop - pierBottom;
-            if (pierH > 1.5) {
-              const pierGeo = new THREE.BoxGeometry(3.2, pierH, girderW * 0.62);
-              this.disposableGeos.push(pierGeo);
-              const pier = new THREE.Mesh(pierGeo, plinthConcreteMat);
-              pier.position.set(px, pierBottom + pierH * 0.5, pz);
-              pier.rotation.y = yaw;
-              this.horizonDetailGroup.add(pier);
+          // Helper to add grounded foundation plinths beneath a scaled GLB span only on clear terrain
+          const addScaledClearPlinths = (
+            parent: THREE.Group,
+            sx: number,
+            sz: number,
+            sX: number,
+          ) => {
+            for (const pSide of [-1, 1]) {
+              const legOff = pSide * 0.728 * sX;
+              const px = sx + dirX * legOff;
+              const pz = sz + dirZ * legOff;
+              if (!this.isWorldPointClear(px, pz, -1, -1, 13.5, [], 0)) continue;
+              const terrainY = this.track.getTerrainHeightAt(px, pz);
+              const footingTopY = baseSpanPosY + 0.08 * scaleY;
+              const footingBottomY = terrainY - 4.5;
+              if (footingBottomY < footingTopY - 0.8) {
+                const h = footingTopY - footingBottomY;
+                const plinthGeo = new THREE.BoxGeometry(0.14 * sX, h, 0.56 * scaleZ);
+                this.disposableGeos.push(plinthGeo);
+                const plinth = new THREE.Mesh(plinthGeo, plinthConcreteMat);
+                plinth.position.set(px, footingBottomY + h * 0.5, pz);
+                plinth.rotation.y = yaw;
+                parent.add(plinth);
+              }
             }
-          }
+          };
 
-          const portalX = up.centerX + dirX * tunnelCont.endD;
-          const portalZ = up.centerZ + dirZ * tunnelCont.endD;
+          // Center a real Highway_overpass GLB span directly over the canyon tunnel crossing so
+          // its V-pillars straddle outside the tunnel walls (never hanging into the roadway).
+          const sinCross = Math.sqrt(Math.max(0.45, 1 - tunnelCont.crossAlignDot * tunnelCont.crossAlignDot));
+          const requiredInnerHalf = (tunnelCont.crossHalfWidth + 4.2) / sinCross;
+          const heroScaleX = Math.max(scaleX, requiredInnerHalf / RAW_PILLAR_INNER_HALF_X);
+          const heroWorldLen = RAW_SPAN_X * heroScaleX;
+          const crossStart = tunnelCont.crossD - heroWorldLen * 0.5;
+          const crossEnd = tunnelCont.crossD + heroWorldLen * 0.5;
+          const effectiveEndD = Math.max(tunnelCont.endD, crossEnd - 1.0);
+
+          if (side === -1) leftOuterDist = effectiveEndD;
+          else rightOuterDist = effectiveEndD;
+
+          const placeConnectorGlbSpans = (segStart: number, segEnd: number) => {
+            const segLen = segEnd - segStart;
+            if (segLen <= 2.0) return;
+            const numSpans = Math.max(1, Math.round(segLen / spanStep));
+            const pieceLen = segLen / numSpans;
+            const pieceScaleX = (pieceLen * 1.035) / RAW_SPAN_X;
+            for (let sIdx = 0; sIdx < numSpans; sIdx++) {
+              const d = segStart + pieceLen * (sIdx + 0.5);
+              const wx = up.centerX + dirX * d;
+              const wz = up.centerZ + dirZ * d;
+              this.wingInstances.push({
+                position: new THREE.Vector3(wx, baseSpanPosY, wz),
+                yaw,
+                scale: new THREE.Vector3(pieceScaleX, scaleY, scaleZ),
+              });
+              addScaledClearPlinths(this.horizonDetailGroup, wx, wz, pieceScaleX);
+            }
+          };
+
+          // Approach GLB connector spans (from last wing span to the canyon tunnel hero span)
+          placeConnectorGlbSpans(tunnelCont.startD, crossStart);
+
+          // Hero GLB overpass span directly above the canyon tunnel (placed in coreInstances so it is always visible)
+          const heroX = up.centerX + dirX * tunnelCont.crossD;
+          const heroZ = up.centerZ + dirZ * tunnelCont.crossD;
+          this.coreInstances.push({
+            position: new THREE.Vector3(heroX, baseSpanPosY, heroZ),
+            yaw,
+            scale: new THREE.Vector3(heroScaleX, scaleY, scaleZ),
+          });
+          addScaledClearPlinths(this.group, heroX, heroZ, heroScaleX);
+
+          // Exit GLB connector spans (from canyon tunnel hero span to the far portal)
+          placeConnectorGlbSpans(crossEnd, effectiveEndD);
+
+          const portalX = up.centerX + dirX * effectiveEndD;
+          const portalZ = up.centerZ + dirZ * effectiveEndD;
           this.buildPortalAndBerm(
             this.horizonDetailGroup,
             portalX,
@@ -2016,12 +2066,6 @@ export class HighwayOverpassSystem {
       }
 
       // Single continuous lane-marking asphalt ribbon inside GLB clear deck width from portal to portal
-      const leftOuterDist = up.leftTunnelCont
-        ? up.leftTunnelCont.endD
-        : up.leftWingSpans * spanStep + spanWorldLen * 0.5;
-      const rightOuterDist = up.rightTunnelCont
-        ? up.rightTunnelCont.endD
-        : up.rightWingSpans * spanStep + spanWorldLen * 0.5;
       const fullLeftOuter = -leftOuterDist + 0.8;
       const fullRightOuter = +rightOuterDist - 0.8;
       const ribbonLen = Math.max(10, fullRightOuter - fullLeftOuter);
