@@ -4686,9 +4686,49 @@ export class RaceTrack {
     const isTerraSnowHdr = planet.biomeTheme === 'terra' && planet.envBiome === 'snow';
     const isTerraCanyonHdr = planet.biomeTheme === 'terra' && (planet.envBiome === 'desert' || planet.envBiome === 'cliffs');
     const isTerraCityHdr = planet.biomeTheme === 'terra' && planet.envBiome === 'city';
-    if (!isPineHollowHdr && !isTerraSnowHdr && !isTerraCanyonHdr && !isTerraCityHdr) {
+    const isMarsHdr = planet.biomeTheme === 'mars';
+    if (!isPineHollowHdr && !isTerraSnowHdr && !isTerraCanyonHdr && !isTerraCityHdr && !isKronos && !isMarsHdr) {
       const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520 * ws, 32, 20), skyMat);
       this.group.add(skyDome);
+    } else if (isMarsHdr) {
+      // Equirectangular Ares IV panorama renders directly as scene.background;
+      // on foggy Mars tracks, add a fog-matched vertical veil so lower horizons melt into fog
+      if (isFoggy) {
+        const fr = (planet.skyHex >> 16) & 255;
+        const fg = (planet.skyHex >> 8) & 255;
+        const fb = planet.skyHex & 255;
+        const fogCanvas = document.createElement('canvas');
+        fogCanvas.width = 16;
+        fogCanvas.height = 256;
+        const fCtx = fogCanvas.getContext('2d');
+        if (fCtx) {
+          const grad = fCtx.createLinearGradient(0, 0, 0, 256);
+          grad.addColorStop(0.0, `rgba(${fr}, ${fg}, ${fb}, 0.42)`);
+          grad.addColorStop(0.36, `rgba(${fr}, ${fg}, ${fb}, 0.62)`);
+          grad.addColorStop(0.5, `rgba(${fr}, ${fg}, ${fb}, 0.86)`);
+          grad.addColorStop(0.62, `rgba(${fr}, ${fg}, ${fb}, 0.96)`);
+          grad.addColorStop(1.0, `rgba(${fr}, ${fg}, ${fb}, 0.98)`);
+          fCtx.fillStyle = grad;
+          fCtx.fillRect(0, 0, 16, 256);
+        }
+        const fogTex = new THREE.CanvasTexture(fogCanvas);
+        fogTex.colorSpace = THREE.SRGBColorSpace;
+        this.ownedTextures.push(fogTex);
+        const fogDome = new THREE.Mesh(
+          new THREE.SphereGeometry(520 * ws, 32, 20),
+          new THREE.MeshBasicMaterial({
+            map: fogTex,
+            side: THREE.BackSide,
+            transparent: true,
+            depthWrite: false,
+            fog: false,
+          }),
+        );
+        fogDome.renderOrder = -10;
+        this.group.add(fogDome);
+      }
+    } else if (isKronos) {
+      // Equirectangular Kronos-V panorama renders directly as scene.background
     } else if (isTerraCityHdr) {
       // On foggy city maps, scene.fog does not affect scene.background (HDRI),
       // so add a fog-colored vertical veil dome that hides the sharp lower city base seamlessly into fog
@@ -5144,9 +5184,7 @@ export class RaceTrack {
       );
       iceRingOuter.rotation.x = Math.PI * 0.42;
       iceRingOuter.rotation.y = 0.24;
-      giantGroup.add(giantOrb, giantHalo, iceRingInner, iceRingOuter);
-      giantGroup.position.set(-140 * ws, 138 * ws * 0.58, -370 * ws);
-      this.group.add(giantGroup);
+      // Procedural gas-giant sphere skipped so Kronos-V equirectangular panoramas show unobstructed
 
       // Flickering electric cyan & violet lightning bolts slashing across the storm giant
       for (let lb = 0; lb < 5; lb++) {
@@ -5313,55 +5351,7 @@ export class RaceTrack {
       this.orbitalShuttlesGroup = satGroup;
       this.group.add(satGroup);
 
-      // Companion crimson moon (Phobos / Deimos) on the eastern sky quadrant
-      const phobos = new THREE.Mesh(
-        new THREE.SphereGeometry(28 * ws * 0.68, 20, 14),
-        new THREE.MeshStandardMaterial({
-          color: 0xc2593b,
-          emissive: 0x7c2d12,
-          emissiveIntensity: 0.35,
-          roughness: 0.9,
-          fog: false,
-        }),
-      );
-      phobos.position.set(275 * ws, 168 * ws * 0.78, -325 * ws);
-      this.group.add(phobos);
-
-      // Distant warm dust cloud horizon ring
-      const cloudGroup = new THREE.Group();
-      const cloudMat = new THREE.MeshBasicMaterial({
-        color: envBiome === 'mars_polar' ? 0xfce7f3 : envBiome === 'mars_biodomes' ? 0xfed7aa : 0xfb923c,
-        transparent: true,
-        opacity: isNight ? 0.1 : 0.16,
-        depthWrite: false,
-        fog: false,
-      });
-      for (let c = 0; c < 18; c++) {
-        const a = (c / 18) * Math.PI * 2;
-        const dist = (340 + (c % 3) * 28) * ws;
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(26 + (c % 4) * 9, 1), cloudMat);
-        puff.scale.set(2.8, 0.42, 1.5);
-        puff.position.set(Math.cos(a) * dist, 102 + (c % 5) * 16, Math.sin(a) * dist);
-        puff.rotation.y = -a;
-        cloudGroup.add(puff);
-      }
-      this.cloudLayer = cloudGroup;
-      this.group.add(cloudGroup);
-
-      // Colossal smoking Olympus super-volcano silhouette on the northern horizon
-      const olympus = new THREE.Group();
-      const volMat = new THREE.MeshStandardMaterial({ color: 0x2a100c, roughness: 0.95, flatShading: true, fog: false });
-      const volCone = new THREE.Mesh(new THREE.CylinderGeometry(36 * ws * 0.7, 130 * ws * 0.7, 145 * ws * 0.65, 10), volMat);
-      volCone.position.y = 48 * ws * 0.65;
-      const volGlow = new THREE.Mesh(
-        new THREE.CircleGeometry(33 * ws * 0.7, 12),
-        new THREE.MeshBasicMaterial({ color: planet.id === 'obsidian_core' ? 0xec4899 : 0xf97316, fog: false }),
-      );
-      volGlow.rotation.x = -Math.PI / 2;
-      volGlow.position.y = 119 * ws * 0.65;
-      olympus.add(volCone, volGlow);
-      olympus.position.set(-195 * ws, -12, -335 * ws);
-      this.group.add(olympus);
+      // Duplicate Phobos sphere, pancake cloud puffs & flat Olympus volcano cone skipped so Ares IV panoramas show cleanly
     } else {
       // 2. Giant Distant Planet + Planetary Ring in Upper Sky
       const planetGroup = new THREE.Group();
@@ -5408,7 +5398,7 @@ export class RaceTrack {
 
     // 4. 360° Distant Industrial Skyline & Jagged Mountain Silhouettes on Horizon
     // Skip giant horizon pyramids/towers on HDR tracks so real HDR horizons stay unobstructed
-    if (isKronos || isPineHollowHdr || isTerraSnowHdr || isTerraCityHdr) return;
+    if (isKronos || isPineHollowHdr || isTerraSnowHdr || isTerraCityHdr || isMarsHdr) return;
     const canyonHorizonPbr = isTerraCanyonHdr ? this.createPhotorealCanyonRockPbrTextures(10) : null;
     const silhouetteMat = canyonHorizonPbr
       ? new THREE.MeshStandardMaterial({

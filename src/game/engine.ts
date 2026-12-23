@@ -406,7 +406,7 @@ export class RockRacingEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private defaultEnvironmentTex: THREE.Texture | null = null;
-  private hdrCache = new Map<string, { bgTex: THREE.DataTexture; envRT: THREE.WebGLRenderTarget }>();
+  private hdrCache = new Map<string, { bgTex: THREE.Texture; envRT: THREE.WebGLRenderTarget }>();
   private hdrLoading = new Set<string>();
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
@@ -1682,11 +1682,11 @@ export class RockRacingEngine {
     envIntensity: number,
     bgBlurriness = 0,
   ): void {
-    const applyLoaded = (hdrTex: THREE.DataTexture, envRT: THREE.WebGLRenderTarget) => {
+    const applyLoaded = (bgTex: THREE.Texture, envRT: THREE.WebGLRenderTarget) => {
       if (this.disposed || this.planet.id !== planetId) return;
-      this.scene.background = hdrTex;
+      this.scene.background = bgTex;
       this.scene.backgroundBlurriness = bgBlurriness;
-      // Keep bright daytime HDRIs heavily dimmed so original dark mood & contrast stay intact
+      // Keep bright panoramas dimmed so original mood & contrast stay intact
       this.scene.backgroundIntensity = bgIntensity;
       this.scene.environment = envRT.texture;
       this.scene.environmentIntensity = envIntensity;
@@ -1700,29 +1700,35 @@ export class RockRacingEngine {
     if (this.hdrLoading.has(url)) return;
     this.hdrLoading.add(url);
 
-    const rgbeLoader = new RGBELoader();
-    rgbeLoader.load(
-      url,
-      (hdrTex) => {
-        this.hdrLoading.delete(url);
-        if (this.disposed) {
-          hdrTex.dispose();
-          return;
-        }
-        hdrTex.mapping = THREE.EquirectangularReflectionMapping;
-        const pmrem = new THREE.PMREMGenerator(this.renderer);
-        pmrem.compileEquirectangularShader();
-        const envRT = pmrem.fromEquirectangular(hdrTex);
-        pmrem.dispose();
-        this.hdrCache.set(url, { bgTex: hdrTex, envRT });
-        applyLoaded(hdrTex, envRT);
-      },
-      undefined,
-      (err) => {
-        this.hdrLoading.delete(url);
-        console.warn(`[Metal Racing] Failed to load ${url}:`, err);
-      },
-    );
+    const onLoaded = (tex: THREE.Texture, isLdrColor: boolean) => {
+      this.hdrLoading.delete(url);
+      if (this.disposed) {
+        tex.dispose();
+        return;
+      }
+      if (isLdrColor) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+      }
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      pmrem.compileEquirectangularShader();
+      const envRT = pmrem.fromEquirectangular(tex);
+      pmrem.dispose();
+      this.hdrCache.set(url, { bgTex: tex, envRT });
+      applyLoaded(tex, envRT);
+    };
+    const onError = (err: unknown) => {
+      this.hdrLoading.delete(url);
+      console.warn(`[Metal Racing] Failed to load ${url}:`, err);
+    };
+
+    if (/\.(jpe?g|png|webp)$/i.test(url)) {
+      const texLoader = new THREE.TextureLoader();
+      texLoader.load(url, (tex) => onLoaded(tex, true), undefined, onError);
+    } else {
+      const rgbeLoader = new RGBELoader();
+      rgbeLoader.load(url, (hdrTex) => onLoaded(hdrTex, false), undefined, onError);
+    }
   }
 
   private loadPlanetScene(planet: PlanetConfig): void {
@@ -1831,6 +1837,62 @@ export class RockRacingEngine {
         isFoggyCity ? 0.26 : 0.32,
         isFoggyCity ? 0.08 : 0,
       );
+    } else if (planet.biomeTheme === 'kronos') {
+      const id = planet.id;
+      const kronosEnv = planet.envBiome;
+      let kronosUrl: string;
+      if (id === 'kronos_storm_archon' || id === 'kronos_omega_sovereign') {
+        // Exclusive personal panorama for Kronos-V bosses only
+        kronosUrl = '/3d/kronos_apex_boss.jpg';
+      } else if (kronosEnv === 'kronos_rings' || kronosEnv === 'kronos_hyperrail') {
+        // 8 tracks
+        kronosUrl = '/3d/kronos_hdri_1.jpg';
+      } else if (kronosEnv === 'kronos_prism' || kronosEnv === 'kronos_storm') {
+        // 8 tracks
+        kronosUrl = '/3d/kronos_hdri_2.jpg';
+      } else if (kronosEnv === 'kronos_citadel' || id === 'kronos_eclipse_gate' || id === 'kronos_nexus_abyss') {
+        // 7 tracks
+        kronosUrl = '/3d/kronos_metro_fog.jpg';
+      } else {
+        // kronos_dock (4) + kronos_turbine (3) + kronos_void_arch (1) = 8 tracks
+        kronosUrl = '/3d/kronos_hdri_3.jpg';
+      }
+      const bgInt = tod === 'night' ? 0.34 : tod === 'dusk' ? 0.44 : 0.50;
+      const envInt = tod === 'night' ? 0.24 : tod === 'dusk' ? 0.30 : 0.34;
+      this.applyDimmedHdrEnvironment(planet.id, kronosUrl, bgInt, envInt);
+    } else if (planet.biomeTheme === 'mars') {
+      const id = planet.id;
+      let aresUrl: string;
+      let bgInt: number;
+      let envInt: number;
+      const bgBlur = wx === 'fog' ? 0.06 : 0;
+      if (id === 'ares_olympus_boss') {
+        // Exclusive personal panorama for Ares IV boss (Olympus Citadel · BOSS)
+        aresUrl = '/3d/ares_olympus_boss.jpg';
+        bgInt = 0.50;
+        envInt = 0.32;
+      } else if (tod === 'night') {
+        // All 6 nocturnal Mars tracks
+        aresUrl = '/3d/ares_night_storm.jpg';
+        bgInt = wx === 'fog' ? 0.40 : 0.48;
+        envInt = wx === 'fog' ? 0.24 : 0.30;
+      } else if (id === 'phobos_plains' || id === 'iron_foundry' || id === 'marineris_rift_rev') {
+        // 3 dusty sandstorm Mars tracks
+        aresUrl = '/3d/ares_dune.jpg';
+        bgInt = 0.28;
+        envInt = 0.22;
+      } else if (id === 'olympus_domes' || id === 'emerald_corridor' || id === 'elevator_ring') {
+        // 3 geodesic biodome & orbital elevator ring tracks
+        aresUrl = '/3d/ares_biodomes_dawn.jpg';
+        bgInt = tod === 'day' ? 0.32 : 0.28;
+        envInt = tod === 'day' ? 0.24 : 0.22;
+      } else {
+        // Remaining 3 canyon/caldera/polar tracks (marineris_rift, new_mojave, tharsis_frost)
+        aresUrl = '/3d/ares_crystal_canyon.jpg';
+        bgInt = 0.24;
+        envInt = 0.22;
+      }
+      this.applyDimmedHdrEnvironment(planet.id, aresUrl, bgInt, envInt, bgBlur);
     }
     this.baseSunIntensity = this.sunLight.intensity;
     for (let i = 0; i < this.lampLightPool.length; i++) {
