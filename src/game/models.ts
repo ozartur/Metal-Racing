@@ -10,6 +10,14 @@ import {
 } from './realisticProps';
 import { buildRoadsideWarningSignAAA, RoadSignVariant } from './realisticSigns';
 import { buildOverheadGantryAAA } from './realisticGantry';
+import {
+  buildDetourArrowSignAAA,
+  buildExcavatorAAA,
+  buildRoadsideWreckAAA,
+  buildRoadworkConeAAA,
+  buildSemiTruckAAA,
+  buildTacticalCraneOrTowerAAA,
+} from './realisticRoadAssets';
 import { downscaleMaterialTextures, getActiveGraphicsSettings } from './graphicsSettings';
 
 export interface CombatCarRig {
@@ -4634,28 +4642,8 @@ export function buildShoulderProp(
     return buildRoadsideWarningSignAAA(pick);
   }
 
-  // 'wreck' — burned-out salvaged buggy hull on shoulder
-  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.55, 3.1), darkMat);
-  hull.position.set(0, 0.45, 0);
-  hull.rotation.set(0.08, 0.15, 0.22);
-  hull.castShadow = true;
-  const eng = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.95), metalMat);
-  eng.position.set(0.1, 0.88, -0.9);
-  eng.rotation.z = 0.22;
-  addTubeSegment(g, -0.7, 0.7, 0.6, -0.5, 1.45, -0.2, 0.06, metalMat, 6);
-  addTubeSegment(g, 0.65, 0.8, 0.6, 0.45, 1.42, -0.3, 0.06, metalMat, 6);
-  addTubeSegment(g, -0.5, 1.45, -0.2, 0.45, 1.42, -0.3, 0.06, metalMat, 6);
-  [-0.95, 0.95].forEach((wx, i) => {
-    const wheel = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.46, 0.46, 0.36, 10),
-      new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.95 }),
-    );
-    wheel.rotation.z = Math.PI / 2;
-    wheel.position.set(wx, 0.42, i === 0 ? 1.05 : -1.05);
-    g.add(wheel);
-  });
-  g.add(hull, eng);
-  return g;
+  // 'wreck' — AAA burned-out salvaged buggy hull on shoulder
+  return buildRoadsideWreckAAA(textures?.metalPanel?.anisotropy || 8);
 }
 
 
@@ -6385,63 +6373,7 @@ export function buildTacticalCraneOrTower(
   accentHex: number,
   textures: ProceduralTextures,
 ): TacticalCraneOrTowerRig {
-  const root = new THREE.Group();
-  const baseMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 });
-  const craneYellowMat = new THREE.MeshStandardMaterial({
-    color: variant === 'crane' ? 0xf59e0b : 0x475569,
-    map: textures.metalPanel,
-    roughness: 0.45,
-    metalness: 0.65,
-  });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.78 });
-  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.45 });
-  const containerMat = new THREE.MeshStandardMaterial({
-    color: variant === 'crane' ? 0xdc2626 : accentHex,
-    roughness: 0.42,
-    metalness: 0.52,
-  });
-  const strobeMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
-
-  const footing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.45, 2.8), baseMat);
-  footing.position.y = 0.22;
-  root.add(footing);
-
-  const toppleGroup = new THREE.Group();
-
-  // Tall steel column (~10.8m tall so when toppled sideways it spans ~1.5 lanes!)
-  const mast = new THREE.Mesh(new THREE.BoxGeometry(1.15, 10.6, 1.15), craneYellowMat);
-  mast.position.set(0, 5.3, 0);
-  mast.castShadow = true;
-
-  const baseHaz = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.4, 1.35), hazMat);
-  baseHaz.position.set(0, 0.9, 0);
-  toppleGroup.add(mast, baseHaz);
-
-  if (variant === 'crane') {
-    const boom = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 6.2), craneYellowMat);
-    boom.position.set(0, 9.8, 0.4);
-    const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.6, 5.4), containerMat);
-    cargo.position.set(0, 7.3, 0);
-    cargo.castShadow = true;
-    const counterweight = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.4, 2.0), darkMat);
-    counterweight.position.set(0, 9.7, -2.5);
-    toppleGroup.add(boom, cargo, counterweight);
-  } else {
-    [4.4, 7.4, 9.8].forEach((hy, idx) => {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.45, 4.6 - idx * 0.8), darkMat);
-      arm.position.set(0, hy, 0);
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.3, 10), containerMat);
-      pod.position.set(0, hy + 0.5, (idx % 2 === 0 ? 1 : -1) * 1.4);
-      toppleGroup.add(arm, pod);
-    });
-  }
-
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.48, 8, 8), strobeMat);
-  beacon.position.set(0, 10.9, 0);
-  toppleGroup.add(beacon);
-
-  root.add(toppleGroup);
-  return { root, toppleGroup };
+  return buildTacticalCraneOrTowerAAA(variant, accentHex, textures?.metalPanel?.anisotropy || 8);
 }
 
 export interface SemiTruckRig {
@@ -6453,136 +6385,7 @@ export interface SemiTruckRig {
 }
 
 export function buildSemiTruckRig(textures: ProceduralTextures): SemiTruckRig {
-  const root = new THREE.Group();
-
-  const cabPaintMat = new THREE.MeshStandardMaterial({
-    color: 0xb91c1c,
-    map: textures.metalPanel,
-    roughness: 0.36,
-    metalness: 0.58,
-  });
-  const trailerMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    map: textures.metalPanel,
-    bumpMap: textures.metalBump,
-    bumpScale: 0.04,
-    roughness: 0.45,
-    metalness: 0.32,
-  });
-  const chassisMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65, metalness: 0.72 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.16, metalness: 0.94 });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.92, metalness: 0.06 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x09111e, roughness: 0.12, metalness: 0.75 });
-  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.45 });
-
-  // Heavy lower steel frame spanning cab & trailer
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.42, 11.4), chassisMat);
-  frame.position.set(0, 0.72, -0.1);
-  frame.castShadow = true;
-  root.add(frame);
-
-  // Freight Cab at +Z (+2.95 to +5.65)
-  const cabBody = new THREE.Mesh(new THREE.BoxGeometry(2.48, 1.95, 2.55), cabPaintMat);
-  cabBody.position.set(0, 1.85, 3.95);
-  cabBody.castShadow = true;
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.25, 1.42), cabPaintMat);
-  hood.position.set(0, 1.48, 5.18);
-  hood.castShadow = true;
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.76, 0.16), glassMat);
-  windshield.position.set(0, 2.32, 4.72);
-  windshield.rotation.x = -0.18;
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.96, 0.14), chromeMat);
-  grille.position.set(0, 1.45, 5.9);
-  const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.44, 0.34), chromeMat);
-  bumper.position.set(0, 0.74, 5.92);
-  const sleeper = new THREE.Mesh(new THREE.BoxGeometry(2.44, 2.25, 1.05), cabPaintMat);
-  sleeper.position.set(0, 2.02, 2.95);
-  sleeper.castShadow = true;
-  root.add(cabBody, hood, windshield, grille, bumper, sleeper);
-
-  // Dual vertical chrome exhaust stacks behind sleeper
-  [-1.12, 1.12].forEach((ex) => {
-    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 2.55, 8), chromeMat);
-    stack.position.set(ex, 2.75, 2.52);
-    root.add(stack);
-  });
-
-  // Headlights & amber roof beacon
-  const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
-  [-0.86, 0.86].forEach((hx) => {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.1), hlMat);
-    hl.position.set(hx, 1.16, 5.91);
-    root.add(hl);
-  });
-  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.28, 10), beaconMat);
-  beacon.position.set(0, 3.24, 3.7);
-  root.add(beacon);
-
-  // Long box semi-trailer (-5.95 to +2.45)
-  const trailer = new THREE.Mesh(new THREE.BoxGeometry(2.68, 2.78, 8.4), trailerMat);
-  trailer.position.set(0, 2.38, -1.75);
-  trailer.castShadow = true;
-  trailer.receiveShadow = true;
-
-  // Side accent stripe & hazard under-ride rear bumper
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.34, 8.35), cabPaintMat);
-  stripe.position.set(0, 2.28, -1.75);
-  const rearUnderride = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.38, 0.32), hazMat);
-  rearUnderride.position.set(0, 0.72, -5.98);
-  const sideSkirtL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 4.6), hazMat);
-  sideSkirtL.position.set(-1.32, 0.85, -1.3);
-  const sideSkirtR = sideSkirtL.clone();
-  sideSkirtR.position.x = 1.32;
-  root.add(trailer, stripe, rearUnderride, sideSkirtL, sideSkirtR);
-
-  // Blinking amber hazard lamps & bright white reverse lights on rear/sides
-  const hazardMats: THREE.MeshBasicMaterial[] = [];
-  const reverseMats: THREE.MeshBasicMaterial[] = [];
-  const hazPositions: [number, number, number][] = [
-    [-1.12, 1.32, -5.99],
-    [1.12, 1.32, -5.99],
-    [-1.36, 1.25, -4.6],
-    [1.36, 1.25, -4.6],
-    [-1.36, 1.25, 0.6],
-    [1.36, 1.25, 0.6],
-  ];
-  hazPositions.forEach(([hx, hy, hz]) => {
-    const hm = new THREE.MeshBasicMaterial({ color: 0xffa800 });
-    hazardMats.push(hm);
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.16), hm);
-    lamp.position.set(hx, hy, hz);
-    root.add(lamp);
-  });
-
-  [-0.65, 0.65].forEach((rx) => {
-    const rm = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-    reverseMats.push(rm);
-    const revLamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.1), rm);
-    revLamp.position.set(rx, 1.15, -5.98);
-    root.add(revLamp);
-  });
-
-  // Heavy truck wheels (front steer + 2 drive axles + 2 trailer axles)
-  const wheels: THREE.Group[] = [];
-  const axleZs = [4.9, 2.75, 1.55, -3.7, -4.95];
-  axleZs.forEach((wz) => {
-    [-1.22, 1.22].forEach((wx) => {
-      const wg = new THREE.Group();
-      wg.position.set(wx, 0.54, wz);
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 0.44, 14), tireMat);
-      tire.rotation.z = Math.PI / 2;
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.46, 10), chromeMat);
-      rim.rotation.z = Math.PI / 2;
-      wg.add(tire, rim);
-      root.add(wg);
-      wheels.push(wg);
-    });
-  });
-
-  // True highway 18-wheeler proportions (~14.8m long vs ~5.1-5.35m sedans)
-  root.scale.setScalar(1.26);
-  return { root, hazardMats, reverseMats, beaconMat, wheels };
+  return buildSemiTruckAAA(textures?.metalPanel?.anisotropy || 8);
 }
 
 function buildLunarCargoRover(textures: ProceduralTextures): SemiTruckRig {
@@ -6745,108 +6548,7 @@ export interface ExcavatorRig {
 }
 
 export function buildExcavatorRig(textures: ProceduralTextures): ExcavatorRig {
-  const root = new THREE.Group();
-
-  const yellowMat = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    map: textures.metalPanel,
-    roughness: 0.4,
-    metalness: 0.48,
-  });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.58, metalness: 0.72 });
-  const trackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.88, metalness: 0.24 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.34, metalness: 0.85 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x09111e, roughness: 0.14, metalness: 0.78 });
-  const gravelMat = new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.96, metalness: 0.04 });
-  const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazardStripe, roughness: 0.48 });
-
-  // Dug-up road work gravel patch underneath/beside excavator
-  const pitPatch = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.14, 7.6), gravelMat);
-  pitPatch.position.set(0, 0.06, -0.6);
-  pitPatch.receiveShadow = true;
-  const pitTrim = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.08, 7.9), hazMat);
-  pitTrim.position.set(0, 0.02, -0.6);
-  root.add(pitTrim, pitPatch);
-
-  // Heavy tracked undercarriage
-  [-1.18, 1.18].forEach((tx) => {
-    const trackBelt = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.78, 4.15), trackMat);
-    trackBelt.position.set(tx, 0.42, 0);
-    trackBelt.castShadow = true;
-    const rollerFrame = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.36, 3.55), darkMat);
-    rollerFrame.position.set(tx, 0.42, 0);
-    root.add(trackBelt, rollerFrame);
-  });
-  const chassisCross = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.38, 1.85), darkMat);
-  chassisCross.position.set(0, 0.56, 0);
-  const slewRing = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.0, 0.32, 16), steelMat);
-  slewRing.position.set(0, 0.88, 0);
-  root.add(chassisCross, slewRing);
-
-  // Rotating excavator upper turret
-  const turretGroup = new THREE.Group();
-  turretGroup.position.set(0, 1.04, 0);
-
-  const engineHull = new THREE.Mesh(new THREE.BoxGeometry(2.45, 1.25, 2.9), yellowMat);
-  engineHull.position.set(0, 0.65, -0.28);
-  engineHull.castShadow = true;
-  const counterweight = new THREE.Mesh(new THREE.BoxGeometry(2.48, 1.15, 0.82), darkMat);
-  counterweight.position.set(0, 0.72, -1.65);
-  counterweight.castShadow = true;
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.06, 1.65, 1.58), darkMat);
-  cab.position.set(-0.64, 1.05, 0.42);
-  cab.castShadow = true;
-  const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.18, 1.66), yellowMat);
-  cabRoof.position.set(-0.64, 1.92, 0.42);
-  const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.95, 1.25), glassMat);
-  cabGlass.position.set(-0.64, 1.22, 0.48);
-
-  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffa800 });
-  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.28, 10), beaconMat);
-  beacon.position.set(-0.64, 2.12, 0.15);
-
-  turretGroup.add(engineHull, counterweight, cab, cabRoof, cabGlass, beacon);
-
-  // Articulated Boom -> Stick -> Bucket arm
-  const boomGroup = new THREE.Group();
-  boomGroup.position.set(0.38, 0.85, 0.72);
-  const boomLower = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 3.35), yellowMat);
-  boomLower.position.set(0, 0.85, 1.35);
-  boomLower.rotation.x = -0.58;
-  boomLower.castShadow = true;
-  const hydroPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 2.1, 8), steelMat);
-  hydroPiston.position.set(0, 0.42, 1.05);
-  hydroPiston.rotation.x = 1.08;
-  boomGroup.add(boomLower, hydroPiston);
-
-  const stickGroup = new THREE.Group();
-  stickGroup.position.set(0, 1.72, 2.68);
-  const stickArm = new THREE.Mesh(new THREE.BoxGeometry(0.38, 2.45, 0.42), yellowMat);
-  stickArm.position.set(0, -1.05, 0.36);
-  stickArm.rotation.x = 0.34;
-  stickArm.castShadow = true;
-  stickGroup.add(stickArm);
-
-  const bucketGroup = new THREE.Group();
-  bucketGroup.position.set(0, -2.18, 0.74);
-  const bucketScoop = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.82, 0.96), steelMat);
-  bucketScoop.position.set(0, -0.22, 0.2);
-  bucketScoop.castShadow = true;
-  bucketGroup.add(bucketScoop);
-  // Bucket teeth
-  for (let i = -2; i <= 2; i++) {
-    const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.34, 4), steelMat);
-    tooth.rotation.x = Math.PI * 0.65;
-    tooth.position.set(i * 0.22, -0.58, 0.62);
-    bucketGroup.add(tooth);
-  }
-
-  stickGroup.add(bucketGroup);
-  boomGroup.add(stickGroup);
-  turretGroup.add(boomGroup);
-  root.add(turretGroup);
-
-  return { root, turretGroup, boomGroup, stickGroup, bucketGroup, beaconMat };
+  return buildExcavatorAAA(textures?.metalPanel?.anisotropy || 8);
 }
 
 function buildLunarMiningHarvester(textures: ProceduralTextures): ExcavatorRig {
@@ -6990,25 +6692,7 @@ export function buildPlanetRoadworkRig(
 }
 
 export function buildRoadworkConeMesh(): THREE.Group {
-  const g = new THREE.Group();
-  const baseMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8 });
-  const orangeMat = new THREE.MeshStandardMaterial({
-    color: 0xf97316,
-    emissive: 0xea580c,
-    emissiveIntensity: 0.35,
-    roughness: 0.45,
-  });
-  const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.1, 0.68), baseMat);
-  base.position.y = 0.05;
-  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.92, 10), orangeMat);
-  cone.position.y = 0.52;
-  cone.castShadow = true;
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.22, 10), stripeMat);
-  collar.position.y = 0.56;
-  g.add(base, cone, collar);
-  return g;
+  return buildRoadworkConeAAA(8);
 }
 
 export interface DetourSignRig {
@@ -7017,44 +6701,7 @@ export interface DetourSignRig {
 }
 
 export function buildDetourArrowSignRig(safeDir: -1 | 1): DetourSignRig {
-  const root = new THREE.Group();
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.75 });
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
-
-  const stand = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.22, 0.95), darkMat);
-  stand.position.y = 0.11;
-  const postL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 0.14), darkMat);
-  postL.position.set(-0.7, 0.85, 0);
-  const postR = postL.clone();
-  postR.position.x = 0.7;
-
-  const board = new THREE.Mesh(new THREE.BoxGeometry(2.55, 1.25, 0.18), darkMat);
-  board.position.set(0, 1.95, 0);
-  board.castShadow = true;
-  const border = new THREE.Mesh(new THREE.BoxGeometry(2.68, 1.38, 0.12), frameMat);
-  border.position.set(0, 1.95, 0);
-
-  root.add(stand, postL, postR, border, board);
-
-  // 3 illuminated chevron arrows pointing toward safeDir (-1 = left, +1 = right in local X)
-  const chevronMats: THREE.MeshBasicMaterial[] = [];
-  [-0.7, 0, 0.7].forEach((cx) => {
-    const cm = new THREE.MeshBasicMaterial({ color: 0xffb703 });
-    chevronMats.push(cm);
-    const arrowGroup = new THREE.Group();
-    arrowGroup.position.set(cx, 1.95, 0);
-    const dirSign = safeDir;
-    const armTop = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.24), cm);
-    armTop.position.set(0, 0.14, 0);
-    armTop.rotation.z = -dirSign * 0.65;
-    const armBot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.24), cm);
-    armBot.position.set(0, -0.14, 0);
-    armBot.rotation.z = dirSign * 0.65;
-    arrowGroup.add(armTop, armBot);
-    root.add(arrowGroup);
-  });
-
-  return { root, chevronMats };
+  return buildDetourArrowSignAAA(safeDir, 8);
 }
 
 export interface PursuitInterceptorRig {
