@@ -1,6 +1,9 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import {
+  loadFirstEmissiveTexture,
+  loadGlbSceneOnce,
+  whenGlbAssetsReady,
+} from './glbLoader';
 import { CameraMode, CarId, FrontWeaponId, HullFinish, PaintOption, PlanetBiomeTheme, PlanetId, RearWeaponId } from './types';
 import { ProceduralTextures } from './textures';
 import {
@@ -18,7 +21,7 @@ import {
   buildSemiTruckAAA,
   buildTacticalCraneOrTowerAAA,
 } from './realisticRoadAssets';
-import { downscaleMaterialTextures, getActiveGraphicsSettings } from './graphicsSettings';
+import { getActiveGraphicsSettings } from './graphicsSettings';
 
 export interface CombatCarRig {
   root: THREE.Group;
@@ -3259,138 +3262,7 @@ export function isCustomGlbCar(carId: CarId): boolean {
 // One-line yaw adjustment if an imported GLB faces -Z instead of +Z (use Math.PI to flip)
 const CUSTOM_BOSS_GLB_YAW = 0;
 
-const glbSceneCache = new Map<string, Promise<THREE.Group | null>>();
-const glbEmissiveCache = new Map<string, Promise<THREE.Texture | null>>();
-const sharedDracoLoader = new DRACOLoader();
-sharedDracoLoader.setDecoderPath('/draco/');
-const sharedGltfLoader = new GLTFLoader();
-sharedGltfLoader.setDRACOLoader(sharedDracoLoader);
-const sharedTexLoader = new THREE.TextureLoader();
-
-let activeGlbLoads = 0;
-const MAX_CONCURRENT_GLB_LOADS = 2;
-const glbLoadQueue: Array<() => void> = [];
-
-function pumpGlbQueue(): void {
-  while (activeGlbLoads < MAX_CONCURRENT_GLB_LOADS && glbLoadQueue.length > 0) {
-    const start = glbLoadQueue.shift();
-    if (!start) break;
-    activeGlbLoads += 1;
-    start();
-  }
-}
-
-const GLB_FALLBACK_MAP: Record<string, string[]> = {
-  '/3d/dune_crusher/base_basic_pbr.glb': ['/3d/dune_crusher/base_basic_pbr.glb', '/3d/DUNE CRUSHER/base_basic_shaded.glb'],
-  '/3d/iron_rhino/base_basic_pbr.glb': ['/3d/iron_rhino/base_basic_pbr.glb', '/3d/IRON RHINO/base_basic_shaded.glb'],
-  '/3d/hover_viper/base_basic_pbr.glb': ['/3d/hover_viper/base_basic_pbr.glb', '/3d/HOVER-VIPER/base_basic_shaded.glb'],
-  '/3d/havoc_titan/base_basic_pbr.glb': ['/3d/havoc_titan/base_basic_pbr.glb', '/3d/HAVOC TITAN/base_basic_shaded.glb'],
-  '/3d/gunship_spec/base_basic_pbr.glb': ['/3d/gunship_spec/base_basic_pbr.glb', '/3d/GUNSHIP SPEC/base_basic_shaded.glb'],
-  '/3d/police_gunship_spec/base_basic_pbr.glb': ['/3d/police_gunship_spec/base_basic_pbr.glb', '/3d/POLICE GUNSHIP SPEC/base_basic_shaded.glb'],
-  '/3d/orbital_dropship_spec/base_basic_pbr.glb': ['/3d/orbital_dropship_spec/base_basic_pbr.glb', '/3d/ORBITAL DROPSHIP SPEC/base_basic_shaded.glb'],
-  '/3d/mars_tiltjet_spec/base_basic_pbr.glb': ['/3d/mars_tiltjet_spec/base_basic_pbr.glb', '/3d/MARS TILT-JET SPEC/base_basic_shaded.glb'],
-  '/3d/police_interceptor_spec/base_basic_pbr.glb': ['/3d/police_interceptor_spec/base_basic_pbr.glb', '/3d/POLICE INTERCEPTOR SPEC/base_basic_shaded.glb'],
-  '/3d/home_13_night/base_basic_pbr.glb': ['/3d/home_13_night/base_basic_pbr.glb', '/3d/Home 13 Night/base_basic_shaded.glb'],
-  '/3d/home_7_night/base_basic_pbr.glb': ['/3d/home_7_night/base_basic_pbr.glb', '/3d/Home 7 Night/base_basic_shaded.glb'],
-  '/3d/home_15_office/base_basic_pbr.glb': ['/3d/home_15_office/base_basic_pbr.glb', '/3d/Home 15 office building/base_basic_shaded.glb'],
-  '/3d/home_white_5_day/base_basic_pbr.glb': ['/3d/home_white_5_day/base_basic_pbr.glb', '/3d/Home white 5 day/base_basic_shaded.glb'],
-  '/3d/Highway_overpass/base_basic_pbr.glb': ['/3d/Highway_overpass/base_basic_pbr.glb', '/3d/Highway_overpass/base_basic_shaded.glb'],
-};
-
-function expandGlbCandidates(url: string): string[] {
-  const clean = url.split('?')[0];
-  const mapped = GLB_FALLBACK_MAP[clean];
-  // Prefer existing verified shaded/PBR paths from public/3d/ directly to prevent 404 stalls
-  if (mapped && mapped.length > 0) {
-    return Array.from(new Set(mapped));
-  }
-  return [url];
-}
-
-function loadSingleGlb(url: string): Promise<THREE.Group | null> {
-  return new Promise((resolve) => {
-    const run = () => {
-      sharedGltfLoader.load(
-        encodeURI(url),
-        (gltf) => {
-          const maxTexSize = getActiveGraphicsSettings().maxGlbTextureSize;
-          if (maxTexSize < 2048) {
-            gltf.scene.traverse((obj) => {
-              if (!(obj as THREE.Mesh).isMesh) return;
-              const mesh = obj as THREE.Mesh;
-              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-              for (const mat of mats) {
-                if (mat instanceof THREE.MeshStandardMaterial) {
-                  downscaleMaterialTextures(mat, maxTexSize);
-                }
-              }
-            });
-          }
-          resolve(gltf.scene);
-          activeGlbLoads = Math.max(0, activeGlbLoads - 1);
-          // Yield one frame so Chrome paints UI & responds to clicks between heavy GLB decodes
-          window.setTimeout(pumpGlbQueue, 16);
-        },
-        undefined,
-        () => {
-          resolve(null);
-          activeGlbLoads = Math.max(0, activeGlbLoads - 1);
-          window.setTimeout(pumpGlbQueue, 16);
-        },
-      );
-    };
-    glbLoadQueue.push(run);
-    pumpGlbQueue();
-  });
-}
-
-function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
-  const cleanKey = expandGlbCandidates(url).join('|');
-  const existing = glbSceneCache.get(cleanKey);
-  if (existing) return existing;
-  const candidates = expandGlbCandidates(url);
-  const promise = (async () => {
-    for (const candidate of candidates) {
-      const scene = await loadSingleGlb(candidate);
-      if (scene) return scene;
-    }
-    return null;
-  })();
-  glbSceneCache.set(cleanKey, promise);
-  return promise;
-}
-
-export function whenGlbAssetsReady(urls: string[]): Promise<void> {
-  return Promise.all(urls.map((u) => loadGlbSceneOnce(u).catch(() => null))).then(() => undefined);
-}
-
-function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture | null> {
-  const cacheKey = urls.join('|');
-  const existing = glbEmissiveCache.get(cacheKey);
-  if (existing) return existing;
-
-  const promise = (async () => {
-    for (const url of urls) {
-      const tex = await new Promise<THREE.Texture | null>((resolve) => {
-        sharedTexLoader.load(
-          encodeURI(url),
-          (loaded) => {
-            loaded.flipY = false;
-            loaded.colorSpace = THREE.SRGBColorSpace;
-            resolve(loaded);
-          },
-          undefined,
-          () => resolve(null),
-        );
-      });
-      if (tex) return tex;
-    }
-    return null;
-  })();
-
-  glbEmissiveCache.set(cacheKey, promise);
-  return promise;
-}
+export { whenGlbAssetsReady };
 
 function finishToModeNumber(finish: HullFinish): number {
   if (finish === 'matte') return 1.0;
@@ -3677,7 +3549,6 @@ export function attachCustomGlbCarModel(
     emissiveUrls.length > 0 ? loadFirstEmissiveTexture(emissiveUrls) : Promise.resolve(null),
   ]).then(([sourceScene, emissiveTex]) => {
     if (!sourceScene) {
-      console.warn(`[Metal Racing] Custom GLB not found at ${glbUrl} — using default mesh.`);
       return;
     }
     // Guard in case the rig was already detached/disposed before the async load completed
@@ -7252,10 +7123,24 @@ export function loadWhiteDayHouseTemplate(): Promise<WhiteDayHousePartTemplate[]
       if (!(obj as THREE.Mesh).isMesh) return;
       const mesh = obj as THREE.Mesh;
       const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        if (!mat.roughnessMap) {
+          mat.roughness = 0.82;
+          mat.metalness = 0.05;
+        }
+        mat.envMapIntensity = 0.72;
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+          mat.map.anisotropy = 4;
+          mat.map.needsUpdate = true;
+        }
+        mat.needsUpdate = true;
+      }
       const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
       parts.push({
         geometry: mesh.geometry,
-        material: srcMat,
+        material: mat,
         localMatrix,
       });
     });

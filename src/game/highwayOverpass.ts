@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { loadFirstEmissiveTexture, loadGlbSceneOnce } from './glbLoader';
 import { buildSemiTruckRig, SemiTruckRig } from './models';
 import {
   createTruckRoadGlowMesh,
@@ -217,50 +216,11 @@ const PLANET1_OVERPASS_QUOTAS: Partial<Record<PlanetId, TrackOverpassQuota>> = {
   terra_apex_boss: { underpasses: 2, elevated: 1 },
 };
 
-// Shared singleton loader & cached asset promise (loaded once per app session)
-let sharedDraco: DRACOLoader | null = null;
-let sharedGltf: GLTFLoader | null = null;
+// Cached asset promise (loaded once per app session via shared glbLoader)
 const cachedAssetPromises = new Map<string, Promise<OverpassGlbAsset | null>>();
 let cachedUnderpassDecalTex: THREE.CanvasTexture | null = null;
 let cachedGlowHaloTex: THREE.CanvasTexture | null = null;
 let cachedExpresswayRoadTex: THREE.CanvasTexture | null = null;
-
-function getSharedLoaders(): GLTFLoader {
-  if (!sharedGltf) {
-    sharedDraco = new DRACOLoader();
-    sharedDraco.setDecoderPath('/draco/');
-    sharedGltf = new GLTFLoader();
-    sharedGltf.setDRACOLoader(sharedDraco);
-  }
-  return sharedGltf;
-}
-
-function loadEmissiveTextureOnce(): Promise<THREE.Texture | null> {
-  return new Promise((resolve) => {
-    const loader = new THREE.TextureLoader();
-    loader.load(
-      EMISSIVE_URL,
-      (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.flipY = false;
-        resolve(tex);
-      },
-      undefined,
-      () => resolve(null),
-    );
-  });
-}
-
-function loadGltfOnce(url: string): Promise<THREE.Group | null> {
-  return new Promise((resolve) => {
-    getSharedLoaders().load(
-      url,
-      (gltf) => resolve(gltf.scene),
-      undefined,
-      () => resolve(null),
-    );
-  });
-}
 
 function loadOverpassAssetOnce(
   maxAnisotropy: number,
@@ -273,12 +233,10 @@ function loadOverpassAssetOnce(
   if (existing) return existing;
   const promise = (async () => {
     const primaryUrl = effectiveMode === 'pbr_glb' ? GLB_URL_PBR : GLB_URL_SHADED;
-    const fallbackUrl = effectiveMode === 'pbr_glb' ? GLB_URL_SHADED : GLB_URL_PBR;
-    const [primaryScene, emissiveTex] = await Promise.all([
-      loadGltfOnce(primaryUrl),
-      loadEmissiveTextureOnce(),
+    const [sourceScene, emissiveTex] = await Promise.all([
+      loadGlbSceneOnce(primaryUrl),
+      loadFirstEmissiveTexture([EMISSIVE_URL]),
     ]);
-    const sourceScene = primaryScene ?? (await loadGltfOnce(fallbackUrl));
     if (!sourceScene) return null;
 
     sourceScene.updateMatrixWorld(true);
