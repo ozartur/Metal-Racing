@@ -22,6 +22,7 @@ import { MENU_MUSIC_TRACK, RACE_MUSIC_TRACKS, soundEngine } from '../game/audio'
 import { ConnectedGamepadInfo, getConnectedGamepadInfo, rumbleGamepad } from '../game/gamepad';
 import {
   createPresetSettings,
+  GRAPHICS_PRESETS,
   GraphicsPreset,
   GraphicsSettings,
   OverpassDetailMode,
@@ -515,7 +516,20 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   onClick={() => {
                     soundEngine.unlock();
                     soundEngine.playUiClick();
-                    onUpdateGraphics(createPresetSettings(preset));
+                    const next: GraphicsSettings =
+                      preset === 'low'
+                        ? { ...graphicsSettings, preset, resolutionScale: 0.75, shadows: 'off' }
+                        : preset === 'medium'
+                          ? { ...graphicsSettings, preset, resolutionScale: 1.0 }
+                          : preset === 'high'
+                            ? {
+                                ...graphicsSettings,
+                                preset,
+                                resolutionScale: GRAPHICS_PRESETS.high.resolutionScale,
+                                shadows: GRAPHICS_PRESETS.high.shadows,
+                              }
+                            : createPresetSettings(preset);
+                    onUpdateGraphics(next);
                   }}
                   className={`py-2 px-3 cyber-btn-slant font-display text-xs font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
                     graphicsSettings.preset === preset

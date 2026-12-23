@@ -110,14 +110,17 @@ export class TitleHeroShowcase {
 
     const keyLight = new THREE.DirectionalLight(0xf1f5f9, 1.9);
     keyLight.position.set(-10, 12, 16);
+    keyLight.castShadow = false;
     this.scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight(0x93c5fd, 1.35);
     rimLight.position.set(14, 9, -12);
+    rimLight.castShadow = false;
     this.scene.add(rimLight);
 
     const kickerLight = new THREE.DirectionalLight(0xe2e8f0, 0.65);
     kickerLight.position.set(-14, 3, -8);
+    kickerLight.castShadow = false;
     this.scene.add(kickerLight);
 
     this.scene.add(this.stageRoot);

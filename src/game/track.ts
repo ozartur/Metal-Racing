@@ -49,7 +49,9 @@ import {
   buildStreetLampRig,
   buildThermalHazardMesh,
   buildVentilationShaft,
+  loadGrassTuftTemplates,
   loadPineTreeTemplate,
+  loadWhiteDayHouseTemplate,
 } from './models';
 import { CollapsingSegmentSpec } from './collapsingTrack';
 import { ProceduralTextures } from './textures';
@@ -7777,6 +7779,194 @@ export class RaceTrack {
       }
     }
 
+    // Curated scenic alpine village clusters using Home white 5 day GLB strictly on Terra Prime winter maps
+    // (1 single InstancedMesh draw call; overlapping pine trees are relocated right beside the houses!)
+    const isTerraWinter = (planet.worldId ?? 'terra_prime') === 'terra_prime' && isFrost;
+    if (isTerraWinter) {
+      const whiteHousePlacements: Array<{
+        x: number;
+        y: number;
+        z: number;
+        rotY: number;
+        scale: number;
+        radius: number;
+      }> = [];
+      const maxWhiteHouses = 16;
+      const anchorTs = [0.09, 0.21, 0.34, 0.48, 0.62, 0.76, 0.88];
+
+      for (let ai = 0; ai < anchorTs.length && whiteHousePlacements.length < maxWhiteHouses; ai++) {
+        const baseT = anchorTs[ai];
+        const centerIdx = Math.floor(baseT * this.samples.length) % this.samples.length;
+        const sBase = this.samples[centerIdx];
+        if (sBase.t < 0.05 || sBase.t > 0.95) continue;
+        if (this.shortcuts.some((sc) => Math.abs(sc.tEntry - sBase.t) < 0.035 || Math.abs(sc.tExit - sBase.t) < 0.035)) {
+          continue;
+        }
+        if (this.ramps.some((r) => Math.abs(r.t - sBase.t) < 0.035)) continue;
+
+        const preferredSide: -1 | 1 = ai % 2 === 0 ? 1 : -1;
+        for (const side of [preferredSide, (preferredSide * -1) as -1 | 1]) {
+          if (whiteHousePlacements.length >= maxWhiteHouses) break;
+          let placedInCluster = 0;
+          const slots = [-24, 0, 24];
+          for (let si = 0; si < slots.length && placedInCluster < 2 && whiteHousePlacements.length < maxWhiteHouses; si++) {
+            const along = slots[si];
+            const hash = Math.sin((ai * 19 + si * 37 + (side > 0 ? 5 : 13)) * 23.17) * 43758.5453;
+            const r01 = hash - Math.floor(hash);
+            const hScale = 0.84 + r01 * 0.3;
+            const houseRadius = 11.4 * hScale;
+            const lateral = sBase.halfWidth + 14.5 + (si === 1 ? 3.5 : 0) + r01 * 5.0;
+
+            const hx = sBase.x + sBase.nx * side * lateral + sBase.tx * along;
+            const hz = sBase.z + sBase.nz * side * lateral + sBase.tz * along;
+
+            const proj = this.projectDrivingSurface(hx, hz);
+            const minRoadClear = proj.sample.halfWidth + houseRadius + 4.2;
+            if (proj.distSq < minRoadClear * minRoadClear) continue;
+
+            // Keep clear of previously placed white houses
+            let blocked = false;
+            for (let wi = 0; wi < whiteHousePlacements.length; wi++) {
+              const w = whiteHousePlacements[wi];
+              const minD = w.radius + houseRadius + 3.2;
+              const dx = hx - w.x;
+              const dz = hz - w.z;
+              if (dx * dx + dz * dz < minD * minD) {
+                blocked = true;
+                break;
+              }
+            }
+            if (blocked) continue;
+
+            // Keep clear of existing rock/landmark occluders
+            for (let oi = 0; oi < this.occluders.length; oi++) {
+              const oc = this.occluders[oi];
+              const minD = oc.radius + houseRadius + 1.5;
+              const dx = hx - oc.x;
+              const dz = hz - oc.z;
+              if (dx * dx + dz * dz < minD * minD) {
+                blocked = true;
+                break;
+              }
+            }
+            if (blocked) continue;
+
+            const baseY = this.getTerrainFloorAt(hx, hz, proj) - 1.25;
+            const roadYaw = Math.atan2(sBase.tx, sBase.tz);
+            const rotY = roadYaw + (side === -1 ? Math.PI * 0.5 : -Math.PI * 0.5) + (r01 - 0.5) * 0.16;
+
+            whiteHousePlacements.push({
+              x: hx,
+              y: baseY,
+              z: hz,
+              rotY,
+              scale: hScale,
+              radius: houseRadius,
+            });
+            placedInCluster++;
+          }
+          if (placedInCluster > 0) break; // keep clusters focused & alternating left/right along the lap
+        }
+      }
+
+      if (whiteHousePlacements.length > 0) {
+        // Relocate any overlapping pine trees right beside the white houses (keeps every tree framing the town!)
+        for (let ti = 0; ti < pineTreePlacements.length; ti++) {
+          const p = pineTreePlacements[ti];
+          let hitHouse: (typeof whiteHousePlacements)[number] | null = null;
+          for (let wi = 0; wi < whiteHousePlacements.length; wi++) {
+            const h = whiteHousePlacements[wi];
+            const minClear = h.radius + 3.4;
+            const dx = p.x - h.x;
+            const dz = p.z - h.z;
+            if (dx * dx + dz * dz < minClear * minClear) {
+              hitHouse = h;
+              break;
+            }
+          }
+          if (!hitHouse) continue;
+
+          const baseAngle = Math.atan2(p.z - hitHouse.z, p.x - hitHouse.x);
+          let relocated = false;
+          for (const extra of [4.8, 7.6, 10.6]) {
+            if (relocated) break;
+            const rad = hitHouse.radius + extra;
+            for (let k = 0; k < 8; k++) {
+              const ang = baseAngle + k * (Math.PI / 4);
+              const nx = hitHouse.x + Math.cos(ang) * rad;
+              const nz = hitHouse.z + Math.sin(ang) * rad;
+              const nProj = this.projectDrivingSurface(nx, nz);
+              const minRoad = nProj.sample.halfWidth + 5.8;
+              if (nProj.distSq < minRoad * minRoad) continue;
+              let hitsAnyHouse = false;
+              for (let wi = 0; wi < whiteHousePlacements.length; wi++) {
+                const other = whiteHousePlacements[wi];
+                const dClear = other.radius + 3.0;
+                const ddx = nx - other.x;
+                const ddz = nz - other.z;
+                if (ddx * ddx + ddz * ddz < dClear * dClear) {
+                  hitsAnyHouse = true;
+                  break;
+                }
+              }
+              if (hitsAnyHouse) continue;
+              p.x = nx;
+              p.z = nz;
+              p.y = this.getTerrainFloorAt(nx, nz, nProj) - 0.75;
+              const fb = pineFallbackHolder.children[ti];
+              if (fb) fb.position.set(p.x, p.y, p.z);
+              relocated = true;
+              break;
+            }
+          }
+          if (!relocated) {
+            p.scale = 0.001;
+            const fb = pineFallbackHolder.children[ti];
+            if (fb) fb.visible = false;
+          }
+        }
+
+        void loadWhiteDayHouseTemplate().then((parts) => {
+          if (!parts || this.disposed) return;
+          const count = whiteHousePlacements.length;
+          const instGroup = new THREE.Group();
+          instGroup.name = 'instanced_terra_winter_white_houses';
+          const houseMat = new THREE.Matrix4();
+          const partMat = new THREE.Matrix4();
+          const quat = new THREE.Quaternion();
+          const pos = new THREE.Vector3();
+          const scl = new THREE.Vector3();
+          const upAxis = new THREE.Vector3(0, 1, 0);
+
+          for (const part of parts) {
+            const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+            inst.castShadow = false;
+            inst.receiveShadow = true;
+            inst.frustumCulled = true;
+            inst.matrixAutoUpdate = false;
+            inst.userData.sharedGeometry = true;
+            inst.userData.sharedMaterial = true;
+
+            for (let i = 0; i < count; i++) {
+              const h = whiteHousePlacements[i];
+              pos.set(h.x, h.y, h.z);
+              quat.setFromAxisAngle(upAxis, h.rotY);
+              scl.setScalar(h.scale);
+              houseMat.compose(pos, quat, scl);
+              partMat.multiplyMatrices(houseMat, part.localMatrix);
+              inst.setMatrixAt(i, partMat);
+            }
+            inst.instanceMatrix.needsUpdate = true;
+            inst.computeBoundingSphere();
+            inst.updateMatrix();
+            instGroup.add(inst);
+          }
+
+          this.group.add(instGroup);
+        });
+      }
+    }
+
     if (pineTreePlacements.length > 0) {
       void loadPineTreeTemplate().then((parts) => {
         if (!parts || this.disposed) return;
@@ -7829,6 +8019,187 @@ export class RaceTrack {
         this.group.remove(pineFallbackHolder);
         this.group.add(instGroup);
       });
+    }
+
+    // Instanced roadside grass tufts (public/3d/grass_medium.glb) strictly on Terra Prime forest/grass tracks
+    const isTerraGrass = (planet.worldId ?? 'terra_prime') === 'terra_prime' && isForest;
+    if (isTerraGrass) {
+      interface GrassPlacement {
+        x: number;
+        y: number;
+        z: number;
+        rotY: number;
+        scaleXZ: number;
+        scaleY: number;
+        tintSeed: number;
+        variantIdx: number;
+        isUnderRail: boolean;
+      }
+      const grassPlacements: GrassPlacement[] = [];
+      const curbWidth = 1.3;
+      const curbHeight = 0.28;
+      const hash01 = (seed: number) => {
+        const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+        return v - Math.floor(v);
+      };
+
+      // Band 1: Under & just outside the Armco guardrail beam (curb ledge, zero overlap onto asphalt)
+      const railStep = 2;
+      for (let si = 0; si < this.samples.length; si += railStep) {
+        const s = this.samples[si];
+        const { gapKind } = this.getStepGapInfo(s.t);
+        if (gapKind === 'full') continue;
+        const bankSin = Math.sin(s.bankAngle);
+        const railOffset = s.halfWidth + curbWidth;
+
+        for (const side of [-1, 1] as const) {
+          if (this.hasAnyShortcutMouth(s.t, side)) continue;
+          const baseSeed = si * 17.3 + (side > 0 ? 5.1 : 11.7);
+          if (hash01(baseSeed) < 0.1) continue;
+
+          const rLat = hash01(baseSeed + 1.3);
+          const rAlong = hash01(baseSeed + 2.9);
+          const rRot = hash01(baseSeed + 4.7);
+          const rScale = hash01(baseSeed + 6.1);
+          const rVar = hash01(baseSeed + 8.3);
+          const rTint = hash01(baseSeed + 9.7);
+
+          const lateral = railOffset - 0.12 + rLat * 0.85; // hw + 1.18 .. hw + 2.03 (under rail & curb edge)
+          const along = (rAlong - 0.5) * 3.0;
+          const gx = s.x + s.nx * side * lateral + s.tx * along;
+          const gz = s.z + s.nz * side * lateral + s.tz * along;
+          const gy = s.y + s.ty * along + bankSin * railOffset * side + curbHeight - 0.08;
+
+          const scaleXZ = 3.2 + rScale * 2.6;
+          const scaleY = 3.0 + hash01(baseSeed + 12.1) * 3.0;
+
+          grassPlacements.push({
+            x: gx,
+            y: gy,
+            z: gz,
+            rotY: rRot * Math.PI * 2,
+            scaleXZ,
+            scaleY,
+            tintSeed: rTint,
+            variantIdx: Math.floor(rVar * 100),
+            isUnderRail: true,
+          });
+        }
+      }
+
+      // Band 2: Lush grassy embankment / verge beyond the guardrails (only on grounded terrain, skip bridges/abyss)
+      const vergeStep = 3;
+      for (let si = 0; si < this.samples.length; si += vergeStep) {
+        const s = this.samples[si];
+        if (this.isTInAbyssZone(s.t)) continue;
+        const bankSin = Math.sin(s.bankAngle);
+        const railOffset = s.halfWidth + curbWidth;
+
+        for (const side of [-1, 1] as const) {
+          if (this.hasAnyShortcutMouth(s.t, side)) continue;
+          for (let ci = 0; ci < 2; ci++) {
+            const baseSeed = si * 29.7 + ci * 53.1 + (side > 0 ? 19.3 : 37.9);
+            if (ci === 1 && hash01(baseSeed) < 0.35) continue;
+
+            const rLat = hash01(baseSeed + 1.9);
+            const rAlong = hash01(baseSeed + 3.1);
+            const rRot = hash01(baseSeed + 5.3);
+            const rScale = hash01(baseSeed + 7.1);
+            const rVar = hash01(baseSeed + 10.3);
+            const rTint = hash01(baseSeed + 13.7);
+
+            const lateral = railOffset + 1.2 + (ci === 0 ? rLat * 6.5 : 4.5 + rLat * 13.5);
+            const along = (rAlong - 0.5) * 6.0;
+            const gx = s.x + s.nx * side * lateral + s.tx * along;
+            const gz = s.z + s.nz * side * lateral + s.tz * along;
+
+            const proj = this.projectDrivingSurface(gx, gz);
+            const minRoadClear = proj.sample.halfWidth + 2.0;
+            if (proj.distSq < minRoadClear * minRoadClear) continue;
+
+            const roadEdgeY = s.y + bankSin * railOffset * side;
+            const floorY = this.getTerrainFloorAt(gx, gz, proj);
+            if (Math.abs(roadEdgeY - floorY) > 12.0) continue;
+
+            const scaleXZ = 4.6 + rScale * 4.2;
+            const scaleY = 4.2 + hash01(baseSeed + 15.9) * 4.4;
+
+            grassPlacements.push({
+              x: gx,
+              y: floorY - 0.14,
+              z: gz,
+              rotY: rRot * Math.PI * 2,
+              scaleXZ,
+              scaleY,
+              tintSeed: rTint,
+              variantIdx: Math.floor(rVar * 100),
+              isUnderRail: false,
+            });
+          }
+        }
+      }
+
+      if (grassPlacements.length > 0) {
+        const isDuskGrass = planet.timeOfDay === 'dusk' || planet.timeOfDay === 'night';
+        void loadGrassTuftTemplates().then((templates) => {
+          if (!templates || templates.length === 0 || this.disposed) return;
+
+          const buckets: GrassPlacement[][] = templates.map(() => []);
+          for (let i = 0; i < grassPlacements.length; i++) {
+            const p = grassPlacements[i];
+            buckets[p.variantIdx % templates.length].push(p);
+          }
+
+          const instGroup = new THREE.Group();
+          instGroup.name = 'instanced_roadside_grass';
+          const dummy = new THREE.Object3D();
+          const tint = new THREE.Color();
+
+          for (let ti = 0; ti < templates.length; ti++) {
+            const list = buckets[ti];
+            if (list.length === 0) continue;
+            const tpl = templates[ti];
+            const inst = new THREE.InstancedMesh(tpl.geometry, tpl.material, list.length);
+            inst.castShadow = false;
+            inst.receiveShadow = false;
+            inst.frustumCulled = true;
+            inst.matrixAutoUpdate = false;
+            inst.userData.sharedGeometry = true;
+            inst.userData.sharedMaterial = true;
+
+            for (let i = 0; i < list.length; i++) {
+              const p = list[i];
+              // Tall tufts natively ~0.28m; small/tiny tufts ~0.10–0.14m -> normalize heights gracefully
+              const tallFactor = tpl.isTall ? 0.85 : 1.38;
+              const sx = p.scaleXZ * tallFactor;
+              const sy = p.scaleY * tallFactor * (p.isUnderRail ? 0.9 : 1.0);
+
+              dummy.position.set(p.x, p.y, p.z);
+              dummy.rotation.set(0, p.rotY, 0);
+              dummy.scale.set(sx, sy, sx);
+              dummy.updateMatrix();
+              inst.setMatrixAt(i, dummy.matrix);
+
+              // Subtle lush meadow -> mossy forest variation (slightly cooler/deeper on dusk mist track)
+              const t = p.tintSeed;
+              if (isDuskGrass) {
+                tint.setRGB(0.72 + t * 0.18, 0.84 + t * 0.18, 0.72 + t * 0.14);
+              } else {
+                tint.setRGB(0.86 + t * 0.22, 0.96 + t * 0.18, 0.76 + t * 0.18);
+              }
+              inst.setColorAt(i, tint);
+            }
+
+            inst.instanceMatrix.needsUpdate = true;
+            if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+            inst.computeBoundingSphere();
+            inst.updateMatrix();
+            instGroup.add(inst);
+          }
+
+          this.group.add(instGroup);
+        });
+      }
     }
   }
 

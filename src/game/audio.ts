@@ -34,6 +34,10 @@ export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
     src: '/assets/aistudio/________________8ba4c068.mp3',
   },
   {
+    name: 'Тисни, рви',
+    src: '/assets/aistudio/__________5bfb503c.mp3',
+  },
+  {
     name: 'Залізна кров',
     src: '/assets/aistudio/_____________3913777e.mp3',
   },
@@ -52,6 +56,10 @@ export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
   {
     name: 'Поза зоною кривди',
     src: '/assets/aistudio/__________________58dba883.mp3',
+  },
+  {
+    name: 'Вогняна межа',
+    src: '/assets/aistudio/_____________fbb87b97.mp3',
   },
   {
     name: 'Траєкторія металу',

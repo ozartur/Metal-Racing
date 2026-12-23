@@ -924,6 +924,10 @@ export function disposeRoadAssetsCache(): void {
   c.wreckTireGeo.dispose();
   _towerAccentMats.forEach((m) => m.dispose());
   _towerAccentMats.clear();
+  if (_sharedAmberMarkerMat) {
+    _sharedAmberMarkerMat.dispose();
+    _sharedAmberMarkerMat = null;
+  }
   cached = null;
 }
 
@@ -1068,6 +1072,14 @@ function makeWreckWedgeHull(): THREE.BufferGeometry {
 /* 1. AAA Highway 18-Wheeler Semi-Truck                                       */
 /* -------------------------------------------------------------------------- */
 
+let _sharedAmberMarkerMat: THREE.MeshBasicMaterial | null = null;
+function getSharedAmberMarkerMat(): THREE.MeshBasicMaterial {
+  if (!_sharedAmberMarkerMat) {
+    _sharedAmberMarkerMat = tagSharedMat(new THREE.MeshBasicMaterial({ color: 0xffaa2b }));
+  }
+  return _sharedAmberMarkerMat;
+}
+
 export function buildSemiTruckAAA(aniso = 8): SemiTruckRig {
   const c = getCache(aniso);
   const root = new THREE.Group();
@@ -1092,6 +1104,8 @@ export function buildSemiTruckAAA(aniso = 8): SemiTruckRig {
   const bReefer = new GeoBucket();
   const bHaz = new GeoBucket();
   const bTape = new GeoBucket();
+  const bTail = new GeoBucket();
+  const bAmber = new GeoBucket();
 
   // --- Chassis Twin I-Beam Frame Rails + Crossmembers + Fifth Wheel ---
   [-0.52, 0.52].forEach((fx) => {
@@ -1111,6 +1125,11 @@ export function buildSemiTruckAAA(aniso = 8): SemiTruckRig {
   // --- Sculpted Aerodynamic Sleeper Cab (Extruded + Beveled) ---
   bCab.add(makeBeveledSemiCabProfile());
   bCab.addAt(makeAeroRoofDeflector(), 0, 3.16, 3.25);
+
+  // Sleeper rear aero side fairings bridging smoothly toward the trailer
+  [-1.18, 1.18].forEach((fx) => {
+    bCab.addAt(new THREE.BoxGeometry(0.10, 1.72, 0.62), fx, 2.15, 2.28);
+  });
 
   // Front sculpted fender flares enveloping steer wheels
   [-1.16, 1.16].forEach((fx) => {
@@ -1160,12 +1179,17 @@ export function buildSemiTruckAAA(aniso = 8): SemiTruckRig {
     bChrome.addAt(new THREE.CylinderGeometry(0.05, 0.09, 0.56, 8), hx, 3.24, 4.05, Math.PI / 2, 0, 0);
   });
 
-  // Headlight bezels + glowing bulbs
+  // Headlight bezels + glowing bulbs + lower bumper fog LEDs
   [-0.96, 0.96].forEach((hx) => {
     bDark.addAt(new THREE.BoxGeometry(0.46, 0.24, 0.14), hx, 1.16, 5.74);
     const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.16, 0.06), c.headlightMat);
     hl.position.set(hx, 1.16, 5.82);
     root.add(hl);
+    bAmber.addAt(new THREE.BoxGeometry(0.24, 0.07, 0.05), hx, 0.72, 6.00);
+  });
+  // 5 DOT Amber Cab Roof Clearance Marker LEDs
+  [-0.78, -0.39, 0, 0.39, 0.78].forEach((mx) => {
+    bAmber.addAt(new THREE.BoxGeometry(0.11, 0.06, 0.06), mx, 3.24, 4.46);
   });
 
   // Amber Roof Beacon
@@ -1199,10 +1223,24 @@ export function buildSemiTruckAAA(aniso = 8): SemiTruckRig {
     bChrome.addTube(lx, 1.18, -6.00, lx, 3.68, -6.00, 0.032, 6);
     bDark.addAt(new THREE.BoxGeometry(0.16, 0.12, 0.08), lx, 1.38, -6.02);
   });
-  // Rear hazard ICC underride bumper bar & rubber dock bumpers
+  // Rear hazard ICC underride bumper bar, recessed dual-quad LED brake clusters & rubber dock bumpers
   bHaz.addAt(new THREE.BoxGeometry(2.64, 0.34, 0.24), 0, 0.70, -5.96);
   [-1.08, 1.08].forEach((rx) => {
     bDark.addAt(new THREE.BoxGeometry(0.24, 0.26, 0.22), rx, 1.04, -6.02);
+  });
+  [-0.96, -0.72, 0.72, 0.96].forEach((tx) => {
+    bDark.addAt(new THREE.BoxGeometry(0.20, 0.16, 0.06), tx, 0.88, -6.00);
+    bTail.addAt(new THREE.BoxGeometry(0.14, 0.10, 0.045), tx, 0.88, -6.04);
+  });
+  // 5 Red DOT Upper Trailer Header Clearance LEDs + center rear ID bar
+  [-1.12, -0.18, 0, 0.18, 1.12].forEach((rx) => {
+    bTail.addAt(new THREE.BoxGeometry(0.10, 0.06, 0.05), rx, 3.74, -5.96);
+  });
+  // Side amber running marker LEDs along trailer rub rail
+  [-1.35, 1.35].forEach((sx) => {
+    [-3.4, -1.6, 0.2, 1.9].forEach((mz) => {
+      bAmber.addAt(new THREE.BoxGeometry(0.05, 0.06, 0.14), sx, 1.06, mz);
+    });
   });
   // Rear mudflaps behind trailer tandem axles
   [-1.05, 1.05].forEach((mx) => {
@@ -1220,6 +1258,8 @@ export function buildSemiTruckAAA(aniso = 8): SemiTruckRig {
     bReefer.build(c.reeferWhiteMat, false, true),
     bHaz.build(c.hazardMat, false, true),
     bTape.build(c.dotTapeMat, false, false),
+    bTail.build(c.tailGlowMat, false, false),
+    bAmber.build(getSharedAmberMarkerMat(), false, false),
   ].forEach((m) => {
     if (m) root.add(m);
   });

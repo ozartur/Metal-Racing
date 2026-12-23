@@ -431,11 +431,13 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
     const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.18);
     rimLight.position.set(-8.5, 4.8, -7);
+    rimLight.castShadow = false;
     scene.add(rimLight);
 
     // Subtle warm kicker outlines dark/black (#000000) car silhouettes cleanly
     const kickerLight = new THREE.DirectionalLight(0xff9d00, 0.68);
     kickerLight.position.set(8.5, 3.6, -8.5);
+    kickerLight.castShadow = false;
     scene.add(kickerLight);
 
     // Overhead & flank studio softboxes for authentic automotive clearcoat highlights (GPU only)

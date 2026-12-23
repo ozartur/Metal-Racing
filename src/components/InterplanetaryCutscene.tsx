@@ -396,6 +396,7 @@ function buildOrbitalShuttle(accentHex: number, flameHex: number) {
   root.add(legGroup);
 
   const engineLight = new THREE.PointLight(flameHex, 0, 90, 1.5);
+  engineLight.castShadow = false;
   engineLight.position.set(0, -4.0, 0);
   root.add(engineLight);
 
@@ -653,9 +654,11 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
     scene.add(hemi);
     const sunLight = new THREE.DirectionalLight(profile.departureLightHex, 2.2);
     sunLight.position.set(42, 68, 38);
+    sunLight.castShadow = false;
     scene.add(sunLight);
     const rimLight = new THREE.DirectionalLight(profile.accentHex, 0.9);
     rimLight.position.set(-40, 26, -34);
+    rimLight.castShadow = false;
     scene.add(rimLight);
 
     // Deep-space starfield (always ready, fades visible in space)
@@ -786,6 +789,7 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
     }
 
     const lightningLight = new THREE.PointLight(0xd8b4fe, 0, 260);
+    lightningLight.castShadow = false;
     lightningLight.position.set(36, 18, -110);
     spaceGroup.add(lightningLight);
 

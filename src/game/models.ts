@@ -118,7 +118,6 @@ let cachedFlareCoreTex: THREE.CanvasTexture | null = null;
 let cachedFlareStreakTex: THREE.CanvasTexture | null = null;
 let cachedRotorBlurMainTex: THREE.CanvasTexture | null = null;
 let cachedRotorBlurTailTex: THREE.CanvasTexture | null = null;
-let cachedSearchConeAlphaTex: THREE.CanvasTexture | null = null;
 let cachedWheelSpinBlurTex: THREE.CanvasTexture | null = null;
 let cachedHoverRotorTex: THREE.CanvasTexture | null = null;
 let cachedHoverRingTex: THREE.CanvasTexture | null = null;
@@ -414,21 +413,121 @@ function getRotorBlurTex(isMain: boolean): THREE.CanvasTexture {
   return tex;
 }
 
-function getSearchConeAlphaTex(): THREE.CanvasTexture {
-  if (cachedSearchConeAlphaTex) return cachedSearchConeAlphaTex;
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createLinearGradient(0, 0, 0, 128);
-  g.addColorStop(0.0, 'rgba(255,255,255,0.92)');
-  g.addColorStop(0.22, 'rgba(255,255,255,0.52)');
-  g.addColorStop(0.68, 'rgba(255,255,255,0.16)');
-  g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 128);
-  cachedSearchConeAlphaTex = new THREE.CanvasTexture(c);
-  return cachedSearchConeAlphaTex;
+const cachedSearchConeMats = new Map<number, THREE.ShaderMaterial>();
+const cachedTargetingLaserMats = new Map<number, THREE.ShaderMaterial>();
+
+function getVolumetricSearchConeMat(colorHex: number): THREE.ShaderMaterial {
+  let mat = cachedSearchConeMats.get(colorHex);
+  if (!mat) {
+    mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(colorHex) },
+      },
+      vertexShader: /* glsl */ `
+        varying float vAlong;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          // Local position.z runs 0.0 at lamp lens -> 1.0 at far end (immune to UV flips)
+          vAlong = clamp(position.z, 0.0, 1.0);
+          vNormalV = normalize(normalMatrix * normal);
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        varying float vAlong;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          float ndv = abs(dot(normalize(vNormalV), normalize(vViewDir)));
+          float edgeSoft = pow(ndv, 2.35);
+          float lensFade = smoothstep(0.0, 0.045, vAlong);
+          float distFade = pow(clamp(1.0 - vAlong, 0.0, 1.0), 2.15);
+          float endKill = smoothstep(1.0, 0.68, vAlong);
+          vec3 col = mix(uColor, vec3(0.96, 0.99, 1.0), pow(ndv, 2.8) * (1.0 - vAlong * 0.65));
+          float alpha = 0.17 * edgeSoft * lensFade * distFade * endKill;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    mat.userData.sharedMaterial = true;
+    cachedSearchConeMats.set(colorHex, mat);
+  }
+  return mat;
+}
+
+function getVolumetricTargetingLaserMat(colorHex: number): THREE.ShaderMaterial {
+  let mat = cachedTargetingLaserMats.get(colorHex);
+  if (!mat) {
+    mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(colorHex) },
+      },
+      vertexShader: /* glsl */ `
+        varying float vAlong;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          vAlong = clamp(position.z, 0.0, 1.0);
+          vNormalV = normalize(normalMatrix * normal);
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        varying float vAlong;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          float ndv = abs(dot(normalize(vNormalV), normalize(vViewDir)));
+          float core = pow(ndv, 10.5);
+          float innerGlow = pow(ndv, 3.8);
+          float outerHalo = pow(ndv, 1.65);
+          float emitterFade = smoothstep(0.0, 0.025, vAlong);
+          float rangeFade = mix(1.0, 0.42, pow(vAlong, 1.15)) * smoothstep(1.0, 0.88, vAlong);
+          vec3 col = mix(uColor, vec3(1.0, 0.96, 0.96), core * 0.78) * 1.15;
+          float energy = (core * 0.72 + innerGlow * 0.24 + outerHalo * 0.08) * emitterFade * rangeFade;
+          gl_FragColor = vec4(col, clamp(energy, 0.0, 1.0));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    mat.userData.sharedMaterial = true;
+    cachedTargetingLaserMats.set(colorHex, mat);
+  }
+  return mat;
+}
+
+function createVolumetricSearchCone(nearR: number, farR: number, colorHex: number): THREE.Mesh {
+  // rotateX(-PI/2) maps +Y (nearR) -> -Z and -Y (farR) -> +Z, then translate puts lens at z=0 and wide end at z=1
+  const coneGeo = new THREE.CylinderGeometry(nearR, farR, 1, 28, 1, true);
+  coneGeo.rotateX(-Math.PI / 2);
+  coneGeo.translate(0, 0, 0.5);
+  const cone = new THREE.Mesh(coneGeo, getVolumetricSearchConeMat(colorHex));
+  cone.renderOrder = 10;
+  return cone;
+}
+
+function createVolumetricTargetingLaser(nearR: number, farR: number, colorHex: number): THREE.Mesh {
+  const beamGeo = new THREE.CylinderGeometry(nearR, farR, 1, 16, 1, true);
+  beamGeo.rotateX(-Math.PI / 2);
+  beamGeo.translate(0, 0, 0.5);
+  const beam = new THREE.Mesh(beamGeo, getVolumetricTargetingLaserMat(colorHex));
+  beam.renderOrder = 12;
+  return beam;
 }
 
 interface StrobeEmitterSpec {
@@ -2675,6 +2774,7 @@ export function buildCombatCar(
 
   if (enableHeadlights) {
     const beamLight = new THREE.PointLight(0xeef6ff, 4.2, 34, 1.45);
+    beamLight.castShadow = false;
     beamLight.position.set(0, hlY + 0.25, hlZ + 3.4);
     bodyGroup.add(beamLight);
     headlightLights.push(beamLight);
@@ -5019,20 +5119,8 @@ export function buildAttackChopper(
   tBlurDisc.rotation.y = Math.PI / 2;
   tailRotor.add(tBlade1, tBlade2, tBlurDisc);
 
-  // Under-chin Targeting Laser Beam (origin at 0,0,0 extends along +Z by length 1 -> scaled dynamically!)
-  const beamGeo = new THREE.CylinderGeometry(0.04, 0.32, 1, 8, 1, true);
-  beamGeo.rotateX(Math.PI / 2);
-  beamGeo.translate(0, 0, 0.5);
-  const laserBeam = new THREE.Mesh(
-    beamGeo,
-    new THREE.MeshBasicMaterial({
-      color: laserColor,
-      transparent: true,
-      opacity: 0.42,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
+  // Under-chin Volumetric Targeting Laser (narrow at emitter z=0, soft feathered halo toward +Z target)
+  const laserBeam = createVolumetricTargetingLaser(0.08, 0.16, laserColor);
   laserBeam.position.set(0, -0.35, 3.0);
   laserBeam.visible = false;
 
@@ -5096,22 +5184,8 @@ export function buildAttackChopper(
     // Hide all chunky primitive boxes & flat white cylinder once the real police GLB loads
     hideOnGlb.push(lightBarRack, redPod, bluePod, chinRed, chinBlue, searchHousing, searchLens);
 
-    // Soft feathered volumetric searchlight beam + optical lens flare glint (no chunky cylinder!)
-    const coneGeo = new THREE.CylinderGeometry(0.18, 3.6, 1, 18, 1, true);
-    coneGeo.rotateX(Math.PI / 2);
-    coneGeo.translate(0, 0, 0.5);
-    searchCone = new THREE.Mesh(
-      coneGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xdbeafe,
-        alphaMap: getSearchConeAlphaTex(),
-        transparent: true,
-        opacity: 0.14,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
+    // Soft feathered volumetric searchlight beam (narrow lens at z=0, fades smoothly out before z=1)
+    searchCone = createVolumetricSearchCone(0.16, 3.2, 0xdbeafe);
     searchCone.position.set(0, -0.58, 2.78);
 
     const searchFlareMat = new THREE.SpriteMaterial({
@@ -5129,6 +5203,7 @@ export function buildAttackChopper(
     searchFlare.renderOrder = 14;
 
     policeLight = new THREE.PointLight(0x3b82f6, 4.8, 42, 1.7);
+    policeLight.castShadow = false;
     policeLight.position.set(0, -0.9, 1.4);
 
     // AAA optical strobe flares mounted right on the real GLB lightbar/wingtips/tail tip
@@ -5365,19 +5440,7 @@ function buildLunarDropship(
   mainRotor.add(haloRing);
   hideOnGlb.push(mainRotor, tailRotor);
 
-  const beamGeo = new THREE.CylinderGeometry(0.05, 0.34, 1, 8, 1, true);
-  beamGeo.rotateX(Math.PI / 2);
-  beamGeo.translate(0, 0, 0.5);
-  const laserBeam = new THREE.Mesh(
-    beamGeo,
-    new THREE.MeshBasicMaterial({
-      color: laserColor,
-      transparent: true,
-      opacity: 0.45,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
+  const laserBeam = createVolumetricTargetingLaser(0.09, 0.18, laserColor);
   laserBeam.position.set(0, -0.45, 3.6);
   laserBeam.visible = false;
 
@@ -5407,23 +5470,10 @@ function buildLunarDropship(
     bluePod.position.set(0.44, 1.44, -0.4);
     hideOnGlb.push(barRack, redPod, bluePod);
 
-    const coneGeo = new THREE.CylinderGeometry(0.22, 3.8, 1, 16, 1, true);
-    coneGeo.rotateX(Math.PI / 2);
-    coneGeo.translate(0, 0, 0.5);
-    searchCone = new THREE.Mesh(
-      coneGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xdbeafe,
-        alphaMap: getSearchConeAlphaTex(),
-        transparent: true,
-        opacity: 0.14,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
+    searchCone = createVolumetricSearchCone(0.2, 3.4, 0xdbeafe);
     searchCone.position.set(0, -0.65, 3.0);
     policeLight = new THREE.PointLight(0x3b82f6, 4.4, 38, 1.7);
+    policeLight.castShadow = false;
     policeLight.position.set(0, -1.2, 2.0);
     strobeRig = createPoliceStrobeRig(
       bodyGroup,
@@ -5868,20 +5918,8 @@ export function buildStrikeDroneRig(biome: PlanetBiomeTheme = 'terra'): StrikeDr
     rotors.push(rotor);
   });
 
-  // Crimson Laser Targeter pointing along +Z (scaled dynamically via lookAt)
-  const beamGeo = new THREE.CylinderGeometry(0.035, 0.18, 1, 8, 1, true);
-  beamGeo.rotateX(Math.PI / 2);
-  beamGeo.translate(0, 0, 0.5);
-  const laserBeam = new THREE.Mesh(
-    beamGeo,
-    new THREE.MeshBasicMaterial({
-      color: 0xff1e3a,
-      transparent: true,
-      opacity: 0.58,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
+  // Crimson Volumetric Laser Targeter pointing along +Z (scaled dynamically via lookAt)
+  const laserBeam = createVolumetricTargetingLaser(0.065, 0.13, 0xff1e3a);
   laserBeam.position.set(0, -0.35, 0.45);
   bodyGroup.add(laserBeam);
 
@@ -6791,6 +6829,7 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
   let strobeLight: THREE.PointLight | null = null;
   if (withPointLight) {
     strobeLight = new THREE.PointLight(0xff1e3a, 3.6, 22, 1.7);
+    strobeLight.castShadow = false;
     strobeLight.position.set(0, 2.38, -0.20);
     bodyGroup.add(strobeLight);
   }
@@ -7174,6 +7213,153 @@ export function loadPineTreeTemplate(): Promise<PineTreePartTemplate[] | null> {
     return parts.length > 0 ? parts : null;
   });
   return pineTreeTemplatePromise;
+}
+
+export interface WhiteDayHousePartTemplate {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  localMatrix: THREE.Matrix4;
+}
+
+let whiteDayHouseTemplatePromise: Promise<WhiteDayHousePartTemplate[] | null> | null = null;
+
+export function loadWhiteDayHouseTemplate(): Promise<WhiteDayHousePartTemplate[] | null> {
+  if (whiteDayHouseTemplatePromise) return whiteDayHouseTemplatePromise;
+  const glbUrl = '/3d/home_white_5_day/base_basic_pbr.glb';
+  whiteDayHouseTemplatePromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const targetHeight = 25.0;
+    const maxHorizWidth = 21.0;
+    const offsetY = -0.35;
+    const horizMax = Math.max(size.x, size.z, 0.001);
+    const scale = Math.min(targetHeight / Math.max(size.y, 0.001), maxHorizWidth / horizMax);
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * scale, -box.min.y * scale + offsetY, -center.z * scale),
+      new THREE.Quaternion(),
+      new THREE.Vector3(scale, scale, scale),
+    );
+
+    const parts: WhiteDayHousePartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: srcMat,
+        localMatrix,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  return whiteDayHouseTemplatePromise;
+}
+
+export interface GrassTuftTemplate {
+  name: string;
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  isTall: boolean;
+}
+
+let grassTuftTemplatesPromise: Promise<GrassTuftTemplate[] | null> | null = null;
+
+const PREFERRED_GRASS_TUFT_NAMES = new Set<string>([
+  'grass_medium_01_tall_a_LOD0',
+  'grass_medium_01_tall_b_LOD0',
+  'grass_medium_01_tall_c_LOD0',
+  'grass_medium_01_small_a_LOD0',
+  'grass_medium_01_small_b_LOD0',
+  'grass_medium_01_tiny_a_LOD0',
+]);
+
+export function loadGrassTuftTemplates(): Promise<GrassTuftTemplate[] | null> {
+  if (grassTuftTemplatesPromise) return grassTuftTemplatesPromise;
+  const glbUrl = '/3d/grass_medium.glb?v=2';
+  grassTuftTemplatesPromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+    if (!sourceScene) {
+      console.warn('[grass] Failed to load', glbUrl);
+      return null;
+    }
+    sourceScene.updateMatrixWorld(true);
+
+    const allMeshes: THREE.Mesh[] = [];
+    sourceScene.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        allMeshes.push(child as THREE.Mesh);
+      }
+    });
+    if (allMeshes.length === 0) return null;
+
+    // Pick crisp, low-to-mid poly tufts (skip any 4.6k–6.4k tri large clumps) to lock 60 FPS
+    let chosen = allMeshes.filter((m) => PREFERRED_GRASS_TUFT_NAMES.has(m.name));
+    if (chosen.length === 0) {
+      chosen = allMeshes
+        .filter((m) => {
+          const idxCount = m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position?.count ?? 0;
+          return idxCount / 3 < 1500;
+        })
+        .slice(0, 6);
+    }
+    if (chosen.length === 0) {
+      chosen = allMeshes.slice(0, 6);
+    }
+
+    // Clone one shared material across all grass InstancedMeshes (alphaTest cutout, no alpha blending overdraw)
+    const firstSrcMat = Array.isArray(chosen[0].material) ? chosen[0].material[0] : chosen[0].material;
+    const sharedMat = firstSrcMat.clone();
+    if (sharedMat instanceof THREE.MeshStandardMaterial) {
+      sharedMat.color.setHex(0xffffff);
+      sharedMat.alphaMap = null;
+      sharedMat.alphaTest = 0.5;
+      sharedMat.transparent = false;
+      sharedMat.depthWrite = true;
+      sharedMat.side = THREE.DoubleSide;
+      sharedMat.roughness = 0.86;
+      sharedMat.metalness = 0.0;
+      if (sharedMat.map) {
+        sharedMat.map.colorSpace = THREE.SRGBColorSpace;
+        sharedMat.map.anisotropy = 4;
+        sharedMat.map.needsUpdate = true;
+      }
+      if (sharedMat.normalMap) {
+        sharedMat.normalMap.anisotropy = 4;
+        sharedMat.normalMap.needsUpdate = true;
+      }
+      sharedMat.needsUpdate = true;
+    }
+
+    const templates: GrassTuftTemplate[] = [];
+    for (const mesh of chosen) {
+      const geom = mesh.geometry.clone();
+      // Center each tuft mesh at origin and press its bottom flush to y = 0
+      geom.center();
+      geom.computeBoundingBox();
+      if (geom.boundingBox) {
+        geom.translate(0, -geom.boundingBox.min.y, 0);
+      }
+      geom.computeBoundingSphere();
+
+      templates.push({
+        name: mesh.name,
+        geometry: geom,
+        material: sharedMat,
+        isTall: mesh.name.toLowerCase().includes('tall'),
+      });
+    }
+
+    return templates.length > 0 ? templates : null;
+  });
+  return grassTuftTemplatesPromise;
 }
 
 export function buildPineTreeFallbackGroup(snowy: boolean, scale: number, variant: number): THREE.Group {

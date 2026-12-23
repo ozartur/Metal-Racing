@@ -594,8 +594,14 @@ export class RockRacingEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.renderer.setPixelRatio(getEffectivePixelRatio(this.isSoftwareGl, gfx));
-    const shadowSize = getEffectiveShadowMapSize(this.isSoftwareGl, gfx);
+    const isLowPreset = gfx.preset === 'low';
+    const initialPixelRatio = isLowPreset
+      ? 0.75
+      : gfx.preset === 'medium'
+        ? 1.0
+        : getEffectivePixelRatio(this.isSoftwareGl, gfx);
+    this.renderer.setPixelRatio(initialPixelRatio);
+    const shadowSize = isLowPreset ? 0 : getEffectiveShadowMapSize(this.isSoftwareGl, gfx);
     this.renderer.shadowMap.enabled = shadowSize > 0;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleWebGlContextLost);
@@ -702,6 +708,7 @@ export class RockRacingEngine {
 
     const rim = new THREE.DirectionalLight(0x60a5fa, 0.72);
     rim.position.set(-60, 28, -56);
+    rim.castShadow = false;
     this.scene.add(rim);
     this.rimLight = rim;
 
@@ -710,6 +717,7 @@ export class RockRacingEngine {
     for (let i = 0; i < lampPoolSize; i++) {
       const pl = new THREE.PointLight(0xffffff, 0, 42, 1.55);
       pl.position.set(0, -500, 0);
+      pl.castShadow = false;
       this.scene.add(pl);
       this.lampLightPool.push(pl);
     }
@@ -979,8 +987,14 @@ export class RockRacingEngine {
     setActiveGraphicsSettings(settings);
     if (this.disposed) return;
 
-    this.renderer.setPixelRatio(getEffectivePixelRatio(this.isSoftwareGl, settings));
-    const shadowSize = getEffectiveShadowMapSize(this.isSoftwareGl, settings);
+    const isLow = settings.preset === 'low';
+    const targetPixelRatio = isLow
+      ? 0.75
+      : settings.preset === 'medium'
+        ? 1.0
+        : getEffectivePixelRatio(this.isSoftwareGl, settings);
+    this.renderer.setPixelRatio(targetPixelRatio);
+    const shadowSize = isLow ? 0 : getEffectiveShadowMapSize(this.isSoftwareGl, settings);
     const shadowsEnabled = shadowSize > 0;
     this.renderer.shadowMap.enabled = shadowsEnabled;
     this.sunLight.castShadow = shadowsEnabled;
@@ -991,6 +1005,9 @@ export class RockRacingEngine {
       this.sunLight.shadow.map = null;
     }
     this.scene.traverse((obj) => {
+      if ((obj as THREE.Light).isLight && obj !== this.sunLight && 'castShadow' in obj) {
+        (obj as THREE.DirectionalLight | THREE.PointLight | THREE.SpotLight).castShadow = false;
+      }
       if (!(obj as THREE.Mesh).isMesh) return;
       const mesh = obj as THREE.Mesh;
       if (mesh.userData.sharedGeometry && !mesh.userData.sharedMaterial) {
@@ -1745,6 +1762,11 @@ export class RockRacingEngine {
     this.scene.add(this.highwayOverpass.group);
     this.routeChangers = new RouteChangerSystem(this.track, planet.accentHex, this.textures);
     this.scene.add(this.routeChangers.group);
+    this.scene.traverse((obj) => {
+      if ((obj as THREE.Light).isLight && obj !== this.sunLight && 'castShadow' in obj) {
+        (obj as THREE.DirectionalLight | THREE.PointLight | THREE.SpotLight).castShadow = false;
+      }
+    });
     this.trafficEvents = new TrafficEventsDirector(this.scene, {
       biomeTheme: planet.biomeTheme,
       track: this.track,

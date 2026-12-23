@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { buildSemiTruckRig, SemiTruckRig } from './models';
+import {
+  createTruckRoadGlowMesh,
+  HIGHWAY_TRAFFIC_PALETTE,
+  HighwayTrafficBatch,
+  HighwayTrafficInstance,
+  TrafficArchetype,
+} from './highwayTraffic';
 import type { RaceTrack, TrackSample } from './track';
 import type { ProceduralTextures } from './textures';
 import type { PlanetConfig, PlanetId } from './types';
@@ -165,22 +172,7 @@ export function shouldShowExtendedHorizonDetail(views: ActiveCameraView[]): bool
   return views.some((v) => v.mode !== 'isometric' || v.isJumpCamActive);
 }
 
-interface TrafficLightStreak {
-  originX: number;
-  originY: number;
-  originZ: number;
-  dirX: number;
-  dirZ: number;
-  normX: number;
-  normZ: number;
-  laneOffset: number;
-  minDist: number;
-  maxDist: number;
-  speed: number;
-  phase: number;
-  yaw: number;
-  isHeadlight: boolean;
-}
+// (Traffic vehicle descriptor now imported from ./highwayTraffic)
 
 interface BridgeSemiTruck {
   rig: SemiTruckRig;
@@ -635,10 +627,9 @@ export class HighwayOverpassSystem {
   private readonly wingInstancedGlbGroup = new THREE.Group();
   /** Extended GLB side viaduct wings, distant portals & traffic — shown only when ANY active camera views the horizon (chase/hood/jump). */
   private readonly horizonDetailGroup = new THREE.Group();
-  private readonly trafficStreaks: TrafficLightStreak[] = [];
+  private readonly trafficStreaks: HighwayTrafficInstance[] = [];
   private readonly bridgeTrucks: BridgeSemiTruck[] = [];
-  private trafficHeadInst: THREE.InstancedMesh | null = null;
-  private trafficTailInst: THREE.InstancedMesh | null = null;
+  private trafficBatch: HighwayTrafficBatch | null = null;
   private trafficTime = 0;
   private horizonDetailEnabled = true;
   private readonly disposableGeos: THREE.BufferGeometry[] = [];
@@ -649,6 +640,7 @@ export class HighwayOverpassSystem {
   private disposed = false;
   private glbReady = false;
   private boostTex: THREE.CanvasTexture | null = null;
+  private truckGlowTex: THREE.CanvasTexture | null = null;
   private readonly track: RaceTrack;
   private readonly planet: PlanetConfig;
   private readonly isNightLike: boolean;
@@ -668,6 +660,7 @@ export class HighwayOverpassSystem {
 
     // Reuse the track's existing pooled streetLampLights instead of adding an extra scene-wide PointLight
     this.dynamicAmberLight = new THREE.PointLight(0xffa638, 0, 1, 2);
+    this.dynamicAmberLight.castShadow = false;
     this.dynamicAmberLight.visible = false;
 
     this.group.add(this.fallbackGroup);
@@ -1833,8 +1826,6 @@ export class HighwayOverpassSystem {
     const accentMat = new THREE.MeshBasicMaterial({
       color: this.planet.accentHex ?? 0xf59e0b,
     });
-    const headLightMat = new THREE.MeshBasicMaterial({ color: 0xfff3d4 });
-    const tailLightMat = new THREE.MeshBasicMaterial({ color: 0xff3b4e });
     const haloMat = new THREE.SpriteMaterial({
       map: haloTex,
       color: 0xffb24c,
@@ -1853,8 +1844,6 @@ export class HighwayOverpassSystem {
       tunnelMouthMat,
       bermMat,
       accentMat,
-      headLightMat,
-      tailLightMat,
       haloMat,
     );
 
@@ -1862,9 +1851,8 @@ export class HighwayOverpassSystem {
     const totalFixtures = this.underpasses.length * fixturesPerBridge;
     const housingGeo = new THREE.BoxGeometry(0.95, 0.32, 3.8);
     const bulbGeo = new THREE.BoxGeometry(0.72, 0.16, 3.4);
-    const trafficBarGeo = new THREE.BoxGeometry(4.2, 0.48, 0.92);
     const shaftGeo = new THREE.PlaneGeometry(9.5, UNDERPASS_CLEARANCE_HEIGHT * 0.92);
-    this.disposableGeos.push(housingGeo, bulbGeo, trafficBarGeo, shaftGeo);
+    this.disposableGeos.push(housingGeo, bulbGeo, shaftGeo);
 
     const housingInst = new THREE.InstancedMesh(housingGeo, housingMat, totalFixtures);
     const bulbInst = new THREE.InstancedMesh(bulbGeo, fixtureMat, totalFixtures);
@@ -2102,42 +2090,49 @@ export class HighwayOverpassSystem {
       const outerLane = Math.min(6.1, deckClearHalfW * 0.65);
 
       const totalViaductLen = rightEdge - leftEdge;
+      const archetypes: readonly TrafficArchetype[] = ['coupe', 'suv', 'van', 'coupe', 'suv'];
+      const eastYaw = Math.atan2(up.nx, up.nz);
+      const westYaw = Math.atan2(-up.nx, -up.nz);
       if (totalViaductLen >= 34) {
         const numCarsPerDir = Math.max(2, Math.min(4, Math.floor(totalViaductLen / 52)));
         for (let k = 0; k < numCarsPerDir; k++) {
-          // Eastbound headlights along +nx/+nz
+          const seedE = this.trafficStreaks.length + k * 3;
+          // Eastbound traffic grounded flush on asphalt along +nx/+nz
           this.trafficStreaks.push({
             originX: up.centerX,
-            originY: up.deckTopY + 1.05,
+            originY: up.deckTopY + 0.03,
             originZ: up.centerZ,
             dirX: up.nx,
             dirZ: up.nz,
             normX: up.tx,
             normZ: up.tz,
-            laneOffset: innerLane + (k % 2) * 0.35,
+            laneOffset: innerLane + (k % 2) * 0.3,
             minDist: leftEdge,
             maxDist: rightEdge,
-            speed: 32 + (k % 3) * 6,
+            speed: 30 + (k % 3) * 6,
             phase: k / numCarsPerDir,
-            yaw,
-            isHeadlight: true,
+            yaw: eastYaw,
+            archetype: archetypes[seedE % archetypes.length],
+            colorHex: HIGHWAY_TRAFFIC_PALETTE[seedE % HIGHWAY_TRAFFIC_PALETTE.length],
           });
-          // Westbound taillights along -nx/-nz (mirror interval!)
+          const seedW = this.trafficStreaks.length + k * 5 + 2;
+          // Westbound traffic grounded flush on asphalt along -nx/-nz
           this.trafficStreaks.push({
             originX: up.centerX,
-            originY: up.deckTopY + 1.05,
+            originY: up.deckTopY + 0.03,
             originZ: up.centerZ,
             dirX: -up.nx,
             dirZ: -up.nz,
             normX: up.tx,
             normZ: up.tz,
-            laneOffset: -(innerLane + (k % 2) * 0.35),
+            laneOffset: -(innerLane + (k % 2) * 0.3),
             minDist: -rightEdge,
             maxDist: -leftEdge,
-            speed: 30 + (k % 3) * 7,
+            speed: 28 + (k % 3) * 7,
             phase: (k + 0.41) / numCarsPerDir,
-            yaw,
-            isHeadlight: false,
+            yaw: westYaw,
+            archetype: archetypes[seedW % archetypes.length],
+            colorHex: HIGHWAY_TRAFFIC_PALETTE[seedW % HIGHWAY_TRAFFIC_PALETTE.length],
           });
         }
       }
@@ -2179,11 +2174,14 @@ export class HighwayOverpassSystem {
             }
           });
 
-          const rearLightGeo = new THREE.BoxGeometry(2.35, 0.24, 0.16);
-          this.disposableGeos.push(rearLightGeo);
-          const rearLight = new THREE.Mesh(rearLightGeo, tailLightMat);
-          rearLight.position.set(0, 1.05, -6.02);
-          rig.root.add(rearLight);
+          // Ground-hugging soft headlight beams + crimson tail reflection (replaces giant red rear brick!)
+          const truckGlow = createTruckRoadGlowMesh(this.isNightLike, this.truckGlowTex ?? undefined);
+          if (!this.truckGlowTex && truckGlow.ownedTex) {
+            this.truckGlowTex = truckGlow.ownedTex;
+          }
+          this.disposableGeos.push(truckGlow.geo);
+          this.disposableMats.push(truckGlow.mat);
+          rig.root.add(truckGlow.mesh);
 
           this.horizonDetailGroup.add(rig.root);
           const minD = cfg.dirSign === 1 ? leftEdge + 5 : -rightEdge + 5;
@@ -2279,22 +2277,10 @@ export class HighwayOverpassSystem {
     this.group.add(housingInst);
     this.group.add(bulbInst);
 
-    // Batch distant gliding highway traffic headlights & taillights
-    const headCount = this.trafficStreaks.filter((t) => t.isHeadlight).length;
-    const tailCount = this.trafficStreaks.length - headCount;
-    if (headCount > 0) {
-      this.trafficHeadInst = new THREE.InstancedMesh(trafficBarGeo, headLightMat, headCount);
-      this.trafficHeadInst.userData.sharedGeometry = true;
-      this.trafficHeadInst.userData.sharedMaterial = true;
-      this.trafficHeadInst.frustumCulled = false;
-      this.horizonDetailGroup.add(this.trafficHeadInst);
-    }
-    if (tailCount > 0) {
-      this.trafficTailInst = new THREE.InstancedMesh(trafficBarGeo, tailLightMat, tailCount);
-      this.trafficTailInst.userData.sharedGeometry = true;
-      this.trafficTailInst.userData.sharedMaterial = true;
-      this.trafficTailInst.frustumCulled = false;
-      this.horizonDetailGroup.add(this.trafficTailInst);
+    // Batch original AAA sculpted highway traffic (coupe, SUV, cargo van) in InstancedMesh
+    if (this.trafficStreaks.length > 0) {
+      this.trafficBatch = new HighwayTrafficBatch(this.trafficStreaks, this.isNightLike);
+      this.horizonDetailGroup.add(this.trafficBatch.group);
     }
   }
 
@@ -3332,30 +3318,8 @@ export class HighwayOverpassSystem {
     if (!showDetail) return;
     this.trafficTime += dt;
 
-    if (this.trafficStreaks.length > 0) {
-      let hi = 0;
-      let ti = 0;
-      for (let i = 0; i < this.trafficStreaks.length; i++) {
-        const tr = this.trafficStreaks[i];
-        const travelLen = Math.max(10, tr.maxDist - tr.minDist);
-        const u = (tr.phase + (this.trafficTime * tr.speed) / travelLen) % 1;
-        const dist = tr.minDist + u * travelLen;
-        _dummy.position.set(
-          tr.originX + tr.dirX * dist + tr.normX * tr.laneOffset,
-          tr.originY,
-          tr.originZ + tr.dirZ * dist + tr.normZ * tr.laneOffset,
-        );
-        _dummy.rotation.set(0, tr.yaw, 0);
-        _dummy.scale.set(1, 1, 1);
-        _dummy.updateMatrix();
-        if (tr.isHeadlight && this.trafficHeadInst) {
-          this.trafficHeadInst.setMatrixAt(hi++, _dummy.matrix);
-        } else if (!tr.isHeadlight && this.trafficTailInst) {
-          this.trafficTailInst.setMatrixAt(ti++, _dummy.matrix);
-        }
-      }
-      if (this.trafficHeadInst) this.trafficHeadInst.instanceMatrix.needsUpdate = true;
-      if (this.trafficTailInst) this.trafficTailInst.instanceMatrix.needsUpdate = true;
+    if (this.trafficBatch) {
+      this.trafficBatch.update(this.trafficTime);
     }
 
     for (let i = 0; i < this.bridgeTrucks.length; i++) {
@@ -3385,6 +3349,14 @@ export class HighwayOverpassSystem {
       mat.dispose();
     }
     this.disposableMats.length = 0;
+    if (this.trafficBatch) {
+      this.trafficBatch.dispose();
+      this.trafficBatch = null;
+    }
+    if (this.truckGlowTex) {
+      this.truckGlowTex.dispose();
+      this.truckGlowTex = null;
+    }
     if (this.boostTex) {
       this.boostTex.dispose();
       this.boostTex = null;

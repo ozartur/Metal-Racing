@@ -452,14 +452,17 @@ function addCleanNightLighting(
 
   const key = new THREE.DirectionalLight(0xf1f5f9, 2.1);
   key.position.set(-14, 24, 22);
+  key.castShadow = false;
   scene.add(key);
 
   const rim = new THREE.DirectionalLight(0x60a5fa, 1.45);
   rim.position.set(18, 14, -18);
+  rim.castShadow = false;
   scene.add(rim);
 
   const warm = new THREE.DirectionalLight(0xfde68a, 0.6);
   warm.position.set(-20, 6, -12);
+  warm.castShadow = false;
   scene.add(warm);
 }
 

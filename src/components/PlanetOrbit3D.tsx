@@ -214,10 +214,12 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
     // Space Lighting
     const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.7);
     keyLight.position.set(5, 3.2, 4.5);
+    keyLight.castShadow = false;
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight(0x00f0ff, 1.35);
     rimLight.position.set(-5, -1.5, -3.5);
+    rimLight.castShadow = false;
     scene.add(rimLight);
 
     scene.add(new THREE.AmbientLight(0x23304d, 0.85));

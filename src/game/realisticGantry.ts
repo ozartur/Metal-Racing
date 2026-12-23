@@ -65,7 +65,7 @@ interface GantrySharedCache {
   accentTrimMats: Map<number, THREE.MeshStandardMaterial>;
   strobeMats: Map<number, THREE.ShaderMaterial>;
   floodLensMats: Map<number, THREE.ShaderMaterial>;
-  floodConeMats: Map<number, THREE.MeshBasicMaterial>;
+  floodConeMats: Map<number, THREE.ShaderMaterial>;
   reactorGlowMats: Map<number, THREE.ShaderMaterial>;
   crystalMats: THREE.MeshPhysicalMaterial;
   signalLensMats: THREE.ShaderMaterial[];
@@ -1071,15 +1071,43 @@ function getFloodLensMat(cache: GantrySharedCache, accentHex: number): THREE.Sha
   return m;
 }
 
-function getFloodConeMat(cache: GantrySharedCache, accentHex: number): THREE.MeshBasicMaterial {
+function getFloodConeMat(cache: GantrySharedCache, accentHex: number): THREE.ShaderMaterial {
   let m = cache.floodConeMats.get(accentHex);
   if (!m) {
     const c = new THREE.Color(0xfff5e0).lerp(new THREE.Color(accentHex), 0.35);
-    m = new THREE.MeshBasicMaterial({
-      color: c,
-      alphaMap: cache.textures.softConeAlpha,
+    m = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: c },
+      },
+      vertexShader: /* glsl */ `
+        varying float vAlong;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          // Local position.y runs +3.8 at floodlight lens -> -3.8 at bottom edge (height 7.6)
+          vAlong = clamp((3.8 - position.y) / 7.6, 0.0, 1.0);
+          vNormalV = normalize(normalMatrix * normal);
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        varying float vAlong;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        void main() {
+          float ndv = abs(dot(normalize(vNormalV), normalize(vViewDir)));
+          float edgeSoft = pow(ndv, 2.55);
+          float topSoft = smoothstep(0.0, 0.09, vAlong);
+          float falloff = pow(clamp(1.0 - vAlong, 0.0, 1.0), 2.45);
+          float bottomKill = smoothstep(1.0, 0.56, vAlong);
+          float alpha = 0.14 * edgeSoft * topSoft * falloff * bottomKill;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
       transparent: true,
-      opacity: 0.13,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
@@ -1749,11 +1777,12 @@ export function buildOverheadGantryAAA(
     lensMesh.position.set(fx, trussBotY - 0.84, 0);
     group.add(lensMesh);
 
-    const coneGeo = new THREE.CylinderGeometry(1.05, 3.6, 7.6, 12, 1, true);
+    const coneGeo = new THREE.CylinderGeometry(0.95, 3.35, 7.6, 28, 1, true);
     const cone = new THREE.Mesh(coneGeo, floodConeMat);
     cone.position.set(fx, trussBotY - 4.68, 0);
     cone.castShadow = false;
     cone.receiveShadow = false;
+    cone.renderOrder = 8;
     group.add(cone);
   }
 
