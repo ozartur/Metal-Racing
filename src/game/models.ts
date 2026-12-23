@@ -7158,13 +7158,39 @@ export interface GrassTuftTemplate {
 
 let grassTuftTemplatesPromise: Promise<GrassTuftTemplate[] | null> | null = null;
 
+// Shared zero-GC GPU uniforms for roadside grass wind & car slipstream wake
+const grassWindUniforms = {
+  uGrassTime: { value: 0 },
+  uCarPos: { value: new THREE.Vector3(99999, 0, 99999) },
+  uCarFwd: { value: new THREE.Vector2(0, 1) },
+  uWindStrength: { value: 1.0 },
+};
+
+export function updateGrassWindUniforms(
+  elapsed: number,
+  carX?: number,
+  carY?: number,
+  carZ?: number,
+  carFx?: number,
+  carFz?: number,
+): void {
+  grassWindUniforms.uGrassTime.value = elapsed;
+  if (carX !== undefined && carY !== undefined && carZ !== undefined) {
+    grassWindUniforms.uCarPos.value.set(carX, carY, carZ);
+    if (carFx !== undefined && carFz !== undefined) {
+      const len = Math.hypot(carFx, carFz) || 1;
+      grassWindUniforms.uCarFwd.value.set(carFx / len, carFz / len);
+    }
+  }
+}
+
+// Keep the 5 largest, lushest clumps (drop tiny 79-tri grass_medium_01_tiny_a_LOD0 blade)
 const PREFERRED_GRASS_TUFT_NAMES = new Set<string>([
   'grass_medium_01_tall_a_LOD0',
   'grass_medium_01_tall_b_LOD0',
   'grass_medium_01_tall_c_LOD0',
   'grass_medium_01_small_a_LOD0',
   'grass_medium_01_small_b_LOD0',
-  'grass_medium_01_tiny_a_LOD0',
 ]);
 
 export function loadGrassTuftTemplates(): Promise<GrassTuftTemplate[] | null> {
@@ -7185,21 +7211,31 @@ export function loadGrassTuftTemplates(): Promise<GrassTuftTemplate[] | null> {
     });
     if (allMeshes.length === 0) return null;
 
-    // Pick crisp, low-to-mid poly tufts (skip any 4.6k–6.4k tri large clumps) to lock 60 FPS
+    // Select the 4–5 largest & lushest clumps (discard tiny sparse single blades) while staying under 1500 tris each
     let chosen = allMeshes.filter((m) => PREFERRED_GRASS_TUFT_NAMES.has(m.name));
     if (chosen.length === 0) {
+      const bb = new THREE.Box3();
+      const sz = new THREE.Vector3();
       chosen = allMeshes
         .filter((m) => {
           const idxCount = m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position?.count ?? 0;
-          return idxCount / 3 < 1500;
+          return idxCount / 3 >= 180 && idxCount / 3 < 1500;
         })
-        .slice(0, 6);
+        .map((m) => {
+          m.geometry.computeBoundingBox();
+          bb.copy(m.geometry.boundingBox!);
+          bb.getSize(sz);
+          return { mesh: m, vol: sz.x * sz.y * sz.z };
+        })
+        .sort((a, b) => b.vol - a.vol)
+        .slice(0, 5)
+        .map((entry) => entry.mesh);
     }
     if (chosen.length === 0) {
-      chosen = allMeshes.slice(0, 6);
+      chosen = allMeshes.slice(0, 5);
     }
 
-    // Clone one shared material across all grass InstancedMeshes (alphaTest cutout, no alpha blending overdraw)
+    // Clone one shared material across all grass InstancedMeshes (alphaTest cutout, zero overdraw, GPU wind sway)
     const firstSrcMat = Array.isArray(chosen[0].material) ? chosen[0].material[0] : chosen[0].material;
     const sharedMat = firstSrcMat.clone();
     if (sharedMat instanceof THREE.MeshStandardMaterial) {
@@ -7220,6 +7256,62 @@ export function loadGrassTuftTemplates(): Promise<GrassTuftTemplate[] | null> {
         sharedMat.normalMap.anisotropy = 4;
         sharedMat.normalMap.needsUpdate = true;
       }
+
+      // Lightweight sinusoidal wind breeze + car slipstream wake push (roots pinned at y = 0)
+      sharedMat.customProgramCacheKey = () => 'mr_grass_wind_wake_v1';
+      sharedMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uGrassTime = grassWindUniforms.uGrassTime;
+        shader.uniforms.uCarPos = grassWindUniforms.uCarPos;
+        shader.uniforms.uCarFwd = grassWindUniforms.uCarFwd;
+        shader.uniforms.uWindStrength = grassWindUniforms.uWindStrength;
+
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <common>',
+          `#include <common>
+uniform float uGrassTime;
+uniform vec3 uCarPos;
+uniform vec2 uCarFwd;
+uniform float uWindStrength;`,
+        );
+
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+{
+  float gTip = clamp(position.y * 4.2, 0.0, 1.0);
+  float gBend = gTip * gTip;
+  if (gBend > 0.0005) {
+    vec3 gOrigin = vec3(0.0);
+    vec2 gColX = vec2(1.0, 0.0);
+    vec2 gColZ = vec2(0.0, 1.0);
+    #ifdef USE_INSTANCING
+      gOrigin = instanceMatrix[3].xyz;
+      gColX = normalize(instanceMatrix[0].xz + vec2(1e-5, 0.0));
+      gColZ = normalize(instanceMatrix[2].xz + vec2(0.0, 1e-5));
+    #endif
+    float gPhase = gOrigin.x * 0.17 + gOrigin.z * 0.15;
+    float gGust = 0.72 + 0.28 * sin(uGrassTime * 0.65 + gOrigin.x * 0.035);
+    float gSwayW = (sin(uGrassTime * 2.15 + gPhase) * 0.032 + sin(uGrassTime * 4.35 + gPhase * 1.8) * 0.011) * gGust * uWindStrength;
+    float gSwayZ = cos(uGrassTime * 1.7 + gPhase * 1.25) * 0.022 * gGust * uWindStrength;
+    vec2 gWorldDisp = vec2(gSwayW, gSwayZ);
+
+    // Slipstream / air blast push when the player car roars past
+    vec2 gToTuft = gOrigin.xz - uCarPos.xz;
+    float gDist = length(gToTuft);
+    if (gDist < 12.5 && abs(gOrigin.y - uCarPos.y) < 7.0) {
+      float gWake = smoothstep(12.5, 1.8, gDist);
+      vec2 gAway = gDist > 0.05 ? gToTuft / gDist : vec2(1.0, 0.0);
+      float gFlutter = 0.75 + 0.25 * sin(uGrassTime * 18.0 + gPhase * 3.0);
+      gWorldDisp += (gAway * 0.085 + uCarFwd * 0.045) * gWake * gFlutter;
+    }
+
+    transformed.x += dot(gWorldDisp, gColX) * gBend;
+    transformed.z += dot(gWorldDisp, gColZ) * gBend;
+  }
+}`,
+        );
+      };
+
       sharedMat.needsUpdate = true;
     }
 

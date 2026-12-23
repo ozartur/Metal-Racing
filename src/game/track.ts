@@ -52,6 +52,7 @@ import {
   loadGrassTuftTemplates,
   loadPineTreeTemplate,
   loadWhiteDayHouseTemplate,
+  updateGrassWindUniforms,
 } from './models';
 import { CollapsingSegmentSpec } from './collapsingTrack';
 import { ProceduralTextures } from './textures';
@@ -4353,6 +4354,8 @@ export class RaceTrack {
         this.railReflectorUniforms.uPlayerFwd.value.set(playerFx / fl, playerFz / fl);
       }
     }
+    // 0b. Animate roadside grass breeze + car slipstream wake in GPU vertex shader
+    updateGrassWindUniforms(elapsed, playerX, playerY, playerZ, playerFx, playerFz);
 
     // 1. Scroll boost pad UV forward (+Z) — subtracting offset.y moves canvas-top (v=1, +Z) forward!
     if (this.animatedBoostTexture) {
@@ -4679,8 +4682,142 @@ export class RaceTrack {
       fog: false,
     });
     const ws = this.worldScale;
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520 * ws, 32, 20), skyMat);
-    this.group.add(skyDome);
+    const isPineHollowHdr = planet.id === 'pine_hollow' || planet.id === 'mist_timberline';
+    const isTerraSnowHdr = planet.biomeTheme === 'terra' && planet.envBiome === 'snow';
+    const isTerraCanyonHdr = planet.biomeTheme === 'terra' && (planet.envBiome === 'desert' || planet.envBiome === 'cliffs');
+    const isTerraCityHdr = planet.biomeTheme === 'terra' && planet.envBiome === 'city';
+    if (!isPineHollowHdr && !isTerraSnowHdr && !isTerraCanyonHdr && !isTerraCityHdr) {
+      const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520 * ws, 32, 20), skyMat);
+      this.group.add(skyDome);
+    } else if (isTerraCityHdr) {
+      // On foggy city maps, scene.fog does not affect scene.background (HDRI),
+      // so add a fog-colored vertical veil dome that hides the sharp lower city base seamlessly into fog
+      if (isFoggy) {
+        const fr = (planet.skyHex >> 16) & 255;
+        const fg = (planet.skyHex >> 8) & 255;
+        const fb = planet.skyHex & 255;
+        const fogStrength = THREE.MathUtils.clamp(planet.fogDensity / 0.01, 0.72, 1.0);
+        const cityFogCanvas = document.createElement('canvas');
+        cityFogCanvas.width = 16;
+        cityFogCanvas.height = 256;
+        const cCtx = cityFogCanvas.getContext('2d');
+        if (cCtx) {
+          const grad = cCtx.createLinearGradient(0, 0, 0, 256);
+          grad.addColorStop(0.0, `rgba(${fr}, ${fg}, ${fb}, ${(0.56 * fogStrength).toFixed(3)})`);
+          grad.addColorStop(0.32, `rgba(${fr}, ${fg}, ${fb}, ${(0.72 * fogStrength).toFixed(3)})`);
+          grad.addColorStop(0.46, `rgba(${fr}, ${fg}, ${fb}, ${(0.90 * fogStrength).toFixed(3)})`);
+          grad.addColorStop(0.55, `rgba(${fr}, ${fg}, ${fb}, ${(0.97 * fogStrength).toFixed(3)})`);
+          grad.addColorStop(1.0, `rgba(${fr}, ${fg}, ${fb}, 0.99)`);
+          cCtx.fillStyle = grad;
+          cCtx.fillRect(0, 0, 16, 256);
+        }
+        const cityFogTex = new THREE.CanvasTexture(cityFogCanvas);
+        cityFogTex.colorSpace = THREE.SRGBColorSpace;
+        this.ownedTextures.push(cityFogTex);
+        const cityFogDome = new THREE.Mesh(
+          new THREE.SphereGeometry(520 * ws, 32, 20),
+          new THREE.MeshBasicMaterial({
+            map: cityFogTex,
+            side: THREE.BackSide,
+            transparent: true,
+            depthWrite: false,
+            fog: false,
+          }),
+        );
+        cityFogDome.renderOrder = -10;
+        this.group.add(cityFogDome);
+      }
+    } else if (isTerraCanyonHdr) {
+      // Subtle translucent dusk tint dome so canyon_dusk.hdr shows warm sunset clouds while keeping deep moody tone
+      if (isNight) {
+        const duskCanvas = document.createElement('canvas');
+        duskCanvas.width = 16;
+        duskCanvas.height = 256;
+        const dCtx = duskCanvas.getContext('2d');
+        if (dCtx) {
+          const grad = dCtx.createLinearGradient(0, 0, 0, 256);
+          grad.addColorStop(0.0, 'rgba(10, 10, 24, 0.72)');
+          grad.addColorStop(0.4, 'rgba(18, 16, 30, 0.46)');
+          grad.addColorStop(0.55, 'rgba(32, 20, 24, 0.28)');
+          grad.addColorStop(1.0, 'rgba(14, 10, 14, 0.68)');
+          dCtx.fillStyle = grad;
+          dCtx.fillRect(0, 0, 16, 256);
+        }
+        const duskTex = new THREE.CanvasTexture(duskCanvas);
+        duskTex.colorSpace = THREE.SRGBColorSpace;
+        this.ownedTextures.push(duskTex);
+        const duskDome = new THREE.Mesh(
+          new THREE.SphereGeometry(520 * ws, 32, 20),
+          new THREE.MeshBasicMaterial({
+            map: duskTex,
+            side: THREE.BackSide,
+            transparent: true,
+            depthWrite: false,
+            fog: false,
+          }),
+        );
+        duskDome.renderOrder = -10;
+        this.group.add(duskDome);
+      }
+    } else {
+      // Translucent deep night blue-slate dome layered over the dimmed HDRI background
+      // so distant hill/peak silhouettes stay subtly visible without bright daytime sky wash
+      const nightCanvas = document.createElement('canvas');
+      nightCanvas.width = 16;
+      nightCanvas.height = 256;
+      const nCtx = nightCanvas.getContext('2d');
+      if (nCtx) {
+        const grad = nCtx.createLinearGradient(0, 0, 0, 256);
+        if (isTerraSnowHdr) {
+          if (isNight) {
+            grad.addColorStop(0.0, 'rgba(3, 9, 22, 0.88)');
+            grad.addColorStop(0.32, 'rgba(6, 16, 34, 0.74)');
+            grad.addColorStop(0.5, 'rgba(10, 24, 46, 0.56)');
+            grad.addColorStop(0.62, 'rgba(5, 14, 28, 0.78)');
+            grad.addColorStop(1.0, 'rgba(3, 8, 16, 0.92)');
+          } else {
+            grad.addColorStop(0.0, 'rgba(6, 14, 30, 0.82)');
+            grad.addColorStop(0.32, 'rgba(11, 24, 44, 0.66)');
+            grad.addColorStop(0.5, 'rgba(16, 34, 58, 0.46)');
+            grad.addColorStop(0.62, 'rgba(10, 22, 38, 0.7)');
+            grad.addColorStop(1.0, 'rgba(5, 11, 22, 0.86)');
+          }
+        } else if (isFoggy) {
+          // Foggy forest reverse (mist_timberline): veil dimmed HDRI smoothly into exact sRGB forest fog
+          const fr = (planet.skyHex >> 16) & 255;
+          const fg = (planet.skyHex >> 8) & 255;
+          const fb = planet.skyHex & 255;
+          grad.addColorStop(0.0, `rgba(${fr}, ${fg}, ${fb}, 0.72)`);
+          grad.addColorStop(0.32, `rgba(${fr}, ${fg}, ${fb}, 0.80)`);
+          grad.addColorStop(0.48, `rgba(${fr}, ${fg}, ${fb}, 0.90)`);
+          grad.addColorStop(0.58, `rgba(${fr}, ${fg}, ${fb}, 0.97)`);
+          grad.addColorStop(1.0, `rgba(${fr}, ${fg}, ${fb}, 0.99)`);
+        } else {
+          grad.addColorStop(0.0, 'rgba(5, 11, 24, 0.82)');
+          grad.addColorStop(0.32, 'rgba(9, 19, 36, 0.66)');
+          grad.addColorStop(0.5, 'rgba(13, 25, 42, 0.48)');
+          grad.addColorStop(0.62, 'rgba(8, 16, 28, 0.72)');
+          grad.addColorStop(1.0, 'rgba(5, 10, 18, 0.88)');
+        }
+        nCtx.fillStyle = grad;
+        nCtx.fillRect(0, 0, 16, 256);
+      }
+      const nightTex = new THREE.CanvasTexture(nightCanvas);
+      nightTex.colorSpace = THREE.SRGBColorSpace;
+      this.ownedTextures.push(nightTex);
+      const nightDome = new THREE.Mesh(
+        new THREE.SphereGeometry(520 * ws, 32, 20),
+        new THREE.MeshBasicMaterial({
+          map: nightTex,
+          side: THREE.BackSide,
+          transparent: true,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      nightDome.renderOrder = -10;
+      this.group.add(nightDome);
+    }
 
     // Night starfield & moon for non-lunar night maps
     if (isNight && !isLuna) {
@@ -4758,8 +4895,8 @@ export class RaceTrack {
       this.group.add(this.weatherParticles);
     }
 
-    // Drifting low-altitude mist banks for foggy maps
-    if (isFoggy) {
+    // Drifting low-altitude mist banks for foggy maps (skip on clear HDR Pine Hollow)
+    if (isFoggy && planet.id !== 'pine_hollow') {
       const mistGroup = new THREE.Group();
       const mistColor = isCity ? 0x334155 : isForest ? 0x5f7468 : isFrost ? 0x94a3b8 : 0x64748b;
       const mistMat = new THREE.MeshBasicMaterial({
@@ -5270,12 +5407,26 @@ export class RaceTrack {
     }
 
     // 4. 360° Distant Industrial Skyline & Jagged Mountain Silhouettes on Horizon
-    if (isKronos) return;
-    const silhouetteMat = new THREE.MeshStandardMaterial({
-      color: planet.cliffHex,
-      roughness: 0.95,
-      flatShading: true,
-    });
+    // Skip giant horizon pyramids/towers on HDR tracks so real HDR horizons stay unobstructed
+    if (isKronos || isPineHollowHdr || isTerraSnowHdr || isTerraCityHdr) return;
+    const canyonHorizonPbr = isTerraCanyonHdr ? this.createPhotorealCanyonRockPbrTextures(10) : null;
+    const silhouetteMat = canyonHorizonPbr
+      ? new THREE.MeshStandardMaterial({
+          color: isNight ? 0x5c473e : 0xb08a6d,
+          map: canyonHorizonPbr.map,
+          bumpMap: canyonHorizonPbr.bumpMap,
+          bumpScale: 1.05,
+          roughnessMap: canyonHorizonPbr.roughnessMap,
+          roughness: 1.0,
+          metalness: 0.04,
+          envMapIntensity: 0.22,
+          flatShading: false,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: planet.cliffHex,
+          roughness: 0.95,
+          flatShading: true,
+        });
     const beaconMat = new THREE.MeshBasicMaterial({ color: planet.accentHex });
 
     for (let i = 0; i < 36; i++) {
@@ -5284,7 +5435,31 @@ export class RaceTrack {
       const sx = Math.cos(a) * r;
       const sz = Math.sin(a) * r;
 
-      if (i % 3 === 0) {
+      if (isTerraCanyonHdr) {
+        // Lower, organically smoothed sandstone mesas & rounded canyon ridges so the dusk HDR sky stays open
+        const mesaH = 22 + (i % 5) * 7.5;
+        const baseR = 34 + (i % 3) * 11;
+        const topR = i % 2 === 0 ? baseR * 0.56 : baseR * 0.28;
+        const mesaGeo = new THREE.CylinderGeometry(topR, baseR, mesaH, 20, 4);
+        const mPos = mesaGeo.attributes.position;
+        for (let vi = 0; vi < mPos.count; vi++) {
+          const vx = mPos.getX(vi);
+          const vy = mPos.getY(vi);
+          const vz = mPos.getZ(vi);
+          const ang = Math.atan2(vz, vx);
+          const ridge = 1 + Math.sin(ang * 3 + i * 1.1) * 0.14 + Math.cos(ang * 5 - vy * 0.09) * 0.08;
+          mPos.setX(vi, vx * ridge);
+          mPos.setZ(vi, vz * ridge);
+          if (vy > mesaH * 0.42) {
+            mPos.setY(vi, vy + Math.sin(ang * 2.5 + i) * 2.6);
+          }
+        }
+        mesaGeo.computeVertexNormals();
+        const mesa = new THREE.Mesh(mesaGeo, silhouetteMat);
+        mesa.position.set(sx, mesaH * 0.5 - 12, sz);
+        mesa.rotation.y = i * 0.7;
+        this.group.add(mesa);
+      } else if (i % 3 === 0) {
         // Distant industrial refinery / lunar radar array megastructure silhouette
         const mega = new THREE.Group();
         const towerH = (48 + (i % 4) * 18) * (isLuna ? 1.35 : 1);
@@ -5309,10 +5484,317 @@ export class RaceTrack {
     }
   }
 
+  private createPhotorealCanyonRockPbrTextures(repeatCount = 28): {
+    map: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+    roughnessMap: THREE.CanvasTexture;
+  } {
+    const size = 512;
+    const mapCanvas = document.createElement('canvas');
+    mapCanvas.width = size;
+    mapCanvas.height = size;
+    const mCtx = mapCanvas.getContext('2d')!;
+
+    const bumpCanvas = document.createElement('canvas');
+    bumpCanvas.width = size;
+    bumpCanvas.height = size;
+    const bCtx = bumpCanvas.getContext('2d')!;
+
+    const roughCanvas = document.createElement('canvas');
+    roughCanvas.width = size;
+    roughCanvas.height = size;
+    const rCtx = roughCanvas.getContext('2d')!;
+
+    // Warm dry canyon sandstone & earth base matching canyon_dusk.hdr
+    mCtx.fillStyle = '#7e5940';
+    mCtx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#7c7c7c';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#dcdcdc';
+    rCtx.fillRect(0, 0, size, size);
+
+    let seed = 4242;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Stratified sedimentary canyon bands (seamless horizontally)
+    for (let i = 0; i < 64; i++) {
+      const y = (i / 64) * size + (rand() - 0.5) * 6;
+      const h = 4 + rand() * 14;
+      const tone = rand();
+      const mCol =
+        tone < 0.25
+          ? `rgba(88, 56, 38, ${0.28 + rand() * 0.24})`
+          : tone < 0.58
+          ? `rgba(146, 98, 66, ${0.22 + rand() * 0.2})`
+          : tone < 0.82
+          ? `rgba(116, 82, 58, ${0.25 + rand() * 0.2})`
+          : `rgba(176, 132, 96, ${0.2 + rand() * 0.16})`;
+      const bVal = tone < 0.35 ? 62 : tone > 0.72 ? 192 : 128;
+      const rVal = tone < 0.35 ? 210 : tone > 0.75 ? 245 : 226;
+      mCtx.fillStyle = mCol;
+      mCtx.fillRect(0, y, size, h);
+      bCtx.fillStyle = `rgba(${bVal}, ${bVal}, ${bVal}, 0.26)`;
+      bCtx.fillRect(0, y, size, h);
+      rCtx.fillStyle = `rgba(${rVal}, ${rVal}, ${rVal}, 0.28)`;
+      rCtx.fillRect(0, y, size, h);
+    }
+
+    // Wrapped rocky patches, weathered dust pockets & scree variation
+    const stampWrapped = (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) => {
+      ctx.fillStyle = color;
+      for (let ox = -size; ox <= size; ox += size) {
+        if (x + ox + r < 0 || x + ox - r > size) continue;
+        for (let oy = -size; oy <= size; oy += size) {
+          if (y + oy + r < 0 || y + oy - r > size) continue;
+          ctx.beginPath();
+          ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    };
+    for (let i = 0; i < 220; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 12 + rand() * 36;
+      const k = rand();
+      if (k < 0.34) {
+        stampWrapped(mCtx, x, y, r, `rgba(64, 42, 28, ${0.14 + rand() * 0.18})`);
+        stampWrapped(bCtx, x, y, r, `rgba(42, 42, 42, ${0.16 + rand() * 0.16})`);
+        stampWrapped(rCtx, x, y, r, `rgba(204, 204, 204, ${0.22 + rand() * 0.16})`);
+      } else if (k < 0.7) {
+        stampWrapped(mCtx, x, y, r, `rgba(154, 108, 72, ${0.12 + rand() * 0.16})`);
+        stampWrapped(bCtx, x, y, r, `rgba(164, 164, 164, ${0.14 + rand() * 0.16})`);
+        stampWrapped(rCtx, x, y, r, `rgba(242, 242, 242, ${0.2 + rand() * 0.16})`);
+      } else {
+        stampWrapped(mCtx, x, y, r, `rgba(182, 146, 112, ${0.1 + rand() * 0.14})`);
+        stampWrapped(bCtx, x, y, r, `rgba(196, 196, 196, ${0.14 + rand() * 0.14})`);
+      }
+    }
+
+    // Eroded rock fissures & dry fracture veins
+    for (let i = 0; i < 360; i++) {
+      let x = rand() * size;
+      let y = rand() * size;
+      const segs = 3 + Math.floor(rand() * 4);
+      mCtx.strokeStyle = rand() > 0.3 ? 'rgba(48, 30, 20, 0.34)' : 'rgba(188, 152, 118, 0.24)';
+      mCtx.lineWidth = 0.8 + rand() * 1.4;
+      bCtx.strokeStyle = 'rgba(26, 26, 26, 0.42)';
+      bCtx.lineWidth = mCtx.lineWidth + 0.5;
+      mCtx.beginPath();
+      bCtx.beginPath();
+      mCtx.moveTo(x, y);
+      bCtx.moveTo(x, y);
+      for (let s = 0; s < segs; s++) {
+        x += (rand() - 0.5) * 28;
+        y += (rand() - 0.2) * 18;
+        mCtx.lineTo(x, y);
+        bCtx.lineTo(x, y);
+      }
+      mCtx.stroke();
+      bCtx.stroke();
+    }
+
+    // Fine dry gravel & stone grain speckle
+    for (let i = 0; i < 4200; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 0.8 + rand() * 2.4;
+      const isLight = rand() > 0.52;
+      mCtx.fillStyle = isLight ? 'rgba(198, 162, 126, 0.24)' : 'rgba(46, 30, 20, 0.26)';
+      mCtx.fillRect(x, y, r, r);
+      bCtx.fillStyle = isLight ? 'rgba(218, 218, 218, 0.28)' : 'rgba(32, 32, 32, 0.3)';
+      bCtx.fillRect(x, y, r, r);
+    }
+
+    const configure = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatCount, repeatCount);
+      tex.anisotropy = 8;
+      tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.needsUpdate = true;
+      this.ownedTextures.push(tex);
+      return tex;
+    };
+
+    return {
+      map: configure(mapCanvas, true),
+      bumpMap: configure(bumpCanvas, false),
+      roughnessMap: configure(roughCanvas, false),
+    };
+  }
+
+  private createPhotorealGrassPbrTextures(): {
+    map: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+    roughnessMap: THREE.CanvasTexture;
+  } {
+    const size = 512;
+    const mapCanvas = document.createElement('canvas');
+    mapCanvas.width = size;
+    mapCanvas.height = size;
+    const mCtx = mapCanvas.getContext('2d')!;
+
+    const bumpCanvas = document.createElement('canvas');
+    bumpCanvas.width = size;
+    bumpCanvas.height = size;
+    const bCtx = bumpCanvas.getContext('2d')!;
+
+    const roughCanvas = document.createElement('canvas');
+    roughCanvas.width = size;
+    roughCanvas.height = size;
+    const rCtx = roughCanvas.getContext('2d')!;
+
+    // Base rich natural meadow green + organic earth undertone
+    mCtx.fillStyle = '#4a6432';
+    mCtx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = '#787878';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#e0e0e0';
+    rCtx.fillRect(0, 0, size, size);
+
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Seamless wrapped patch stamps for mossy turf, sunlit grass & dark damp soil
+    const stampWrapped = (
+      ctx: CanvasRenderingContext2D,
+      x: number,
+      y: number,
+      r: number,
+      color: string,
+    ) => {
+      ctx.fillStyle = color;
+      for (let ox = -size; ox <= size; ox += size) {
+        if (x + ox + r < 0 || x + ox - r > size) continue;
+        for (let oy = -size; oy <= size; oy += size) {
+          if (y + oy + r < 0 || y + oy - r > size) continue;
+          ctx.beginPath();
+          ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    };
+
+    // Macro organic turf/soil breakup
+    for (let i = 0; i < 240; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 18 + rand() * 44;
+      const kind = rand();
+      if (kind < 0.28) {
+        // Damp forest soil / humus patch
+        stampWrapped(mCtx, x, y, r, `rgba(74, 58, 36, ${0.14 + rand() * 0.2})`);
+        stampWrapped(bCtx, x, y, r, `rgba(48, 48, 48, ${0.12 + rand() * 0.16})`);
+        stampWrapped(rCtx, x, y, r, `rgba(212, 212, 212, ${0.22 + rand() * 0.18})`);
+      } else if (kind < 0.65) {
+        // Deep moss & shaded meadow
+        stampWrapped(mCtx, x, y, r, `rgba(48, 76, 30, ${0.16 + rand() * 0.2})`);
+        stampWrapped(bCtx, x, y, r, `rgba(148, 148, 148, ${0.12 + rand() * 0.16})`);
+        stampWrapped(rCtx, x, y, r, `rgba(232, 232, 232, ${0.18 + rand() * 0.18})`);
+      } else {
+        // Sunlit warm olive/ryegrass patch
+        stampWrapped(mCtx, x, y, r, `rgba(104, 128, 52, ${0.14 + rand() * 0.18})`);
+        stampWrapped(bCtx, x, y, r, `rgba(168, 168, 168, ${0.14 + rand() * 0.16})`);
+        stampWrapped(rCtx, x, y, r, `rgba(246, 246, 246, ${0.2 + rand() * 0.16})`);
+      }
+    }
+
+    // Fine pebble & soil crumb speckle
+    for (let i = 0; i < 1200; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 1.0 + rand() * 2.8;
+      const isLight = rand() > 0.55;
+      mCtx.fillStyle = isLight ? 'rgba(138, 126, 86, 0.22)' : 'rgba(42, 34, 22, 0.24)';
+      mCtx.fillRect(x, y, r, r);
+      bCtx.fillStyle = isLight ? 'rgba(195, 195, 195, 0.28)' : 'rgba(38, 38, 38, 0.28)';
+      bCtx.fillRect(x, y, r, r);
+    }
+
+    // Thousands of overlapping curved grass-blade strokes for crisp photorealistic turf detail
+    for (let i = 0; i < 6500; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const len = 4 + rand() * 11;
+      const ang = (rand() - 0.5) * Math.PI * 1.1;
+      const ex = x + Math.sin(ang) * len;
+      const ey = y - Math.cos(ang) * len;
+      const shade = rand();
+
+      let strokeColor = 'rgba(72, 108, 40, 0.52)';
+      let bumpColor = 'rgba(175, 175, 175, 0.35)';
+      let roughColor = 'rgba(225, 225, 225, 0.24)';
+      if (shade < 0.2) {
+        strokeColor = 'rgba(36, 56, 22, 0.55)';
+        bumpColor = 'rgba(65, 65, 65, 0.32)';
+      } else if (shade > 0.86) {
+        strokeColor = 'rgba(148, 152, 74, 0.44)'; // dry straw / sunlit tips
+        bumpColor = 'rgba(228, 228, 228, 0.42)';
+        roughColor = 'rgba(248, 248, 248, 0.3)';
+      } else if (shade > 0.56) {
+        strokeColor = 'rgba(98, 134, 48, 0.48)';
+        bumpColor = 'rgba(204, 204, 204, 0.38)';
+      }
+
+      const lw = 0.7 + rand() * 1.15;
+      mCtx.strokeStyle = strokeColor;
+      mCtx.lineWidth = lw;
+      mCtx.beginPath();
+      mCtx.moveTo(x, y);
+      mCtx.lineTo(ex, ey);
+      mCtx.stroke();
+
+      bCtx.strokeStyle = bumpColor;
+      bCtx.lineWidth = lw;
+      bCtx.beginPath();
+      bCtx.moveTo(x, y);
+      bCtx.lineTo(ex, ey);
+      bCtx.stroke();
+
+      if (i % 3 === 0) {
+        rCtx.strokeStyle = roughColor;
+        rCtx.lineWidth = lw + 0.4;
+        rCtx.beginPath();
+        rCtx.moveTo(x, y);
+        rCtx.lineTo(ex, ey);
+        rCtx.stroke();
+      }
+    }
+
+    const configure = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(38, 38);
+      tex.anisotropy = 8;
+      tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.needsUpdate = true;
+      this.ownedTextures.push(tex);
+      return tex;
+    };
+
+    return {
+      map: configure(mapCanvas, true),
+      bumpMap: configure(bumpCanvas, false),
+      roughnessMap: configure(roughCanvas, false),
+    };
+  }
+
   private buildSculptedTerrain(planet: PlanetConfig, textures: ProceduralTextures): void {
     const ws = this.worldScale;
+    const isPineHollowHdr = planet.id === 'pine_hollow' || planet.id === 'mist_timberline';
+    const isTerraSnowHdr = planet.biomeTheme === 'terra' && planet.envBiome === 'snow';
+    const isTerraCanyonHdr = planet.biomeTheme === 'terra' && (planet.envBiome === 'desert' || planet.envBiome === 'cliffs');
     const size = 760 * ws;
-    const segs = ws > 1.35 ? 112 : 96;
+    const segs = isPineHollowHdr || isTerraSnowHdr || isTerraCanyonHdr ? 128 : ws > 1.35 ? 112 : 96;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
@@ -5362,17 +5844,44 @@ export class RaceTrack {
       this.ownedTextures.push(kronosCloudTex);
     }
 
+    const grassPbr = isPineHollowHdr ? this.createPhotorealGrassPbrTextures() : null;
+    const canyonPbr = isTerraCanyonHdr ? this.createPhotorealCanyonRockPbrTextures(32) : null;
     const terrMat =
       planet.biomeTheme === 'kronos' && kronosCloudTex
         ? new THREE.MeshBasicMaterial({ map: kronosCloudTex })
+        : grassPbr
+        ? new THREE.MeshStandardMaterial({
+            color: 0x526b5c,
+            map: grassPbr.map,
+            bumpMap: grassPbr.bumpMap,
+            bumpScale: 1.15,
+            roughnessMap: grassPbr.roughnessMap,
+            roughness: 1.0,
+            metalness: 0.0,
+            envMapIntensity: 0.08,
+            flatShading: false,
+          })
+        : canyonPbr
+        ? new THREE.MeshStandardMaterial({
+            color: planet.timeOfDay === 'night' ? 0x624d44 : planet.envBiome === 'desert' ? 0xc29873 : 0xa3785c,
+            map: canyonPbr.map,
+            bumpMap: canyonPbr.bumpMap,
+            bumpScale: 1.1,
+            roughnessMap: canyonPbr.roughnessMap,
+            roughness: 1.0,
+            metalness: 0.02,
+            envMapIntensity: 0.16,
+            flatShading: false,
+          })
         : new THREE.MeshStandardMaterial({
             color: planet.groundHex,
             map: textures.terrainGrit,
             bumpMap: textures.terrainBump,
-            bumpScale: planet.biomeTheme === 'luna' ? 0.65 : 0.45,
+            bumpScale: planet.biomeTheme === 'luna' ? 0.65 : isTerraSnowHdr ? 0.55 : 0.45,
             roughness: 0.94,
             metalness: 0.06,
-            flatShading: true,
+            envMapIntensity: isTerraSnowHdr ? 0.08 : 1.0,
+            flatShading: !isTerraSnowHdr,
           });
     const terrain = new THREE.Mesh(geo, terrMat);
     terrain.receiveShadow = planet.biomeTheme !== 'kronos';
@@ -7316,15 +7825,29 @@ export class RaceTrack {
     const isDesert = envBiome === 'desert';
     const isCity = envBiome === 'city';
     const isCliffs = envBiome === 'cliffs';
+    const isTerraCanyonHdr = planet.biomeTheme === 'terra' && (isDesert || isCliffs);
+    const canyonPropPbr = isTerraCanyonHdr ? this.createPhotorealCanyonRockPbrTextures(2.5) : null;
 
-    const rockMat = new THREE.MeshStandardMaterial({
-      color: isKronos ? 0x261a42 : isLuna ? 0x475569 : isFrost ? 0x476488 : isVolcano ? 0x3b1718 : isDesert ? 0x9c6b3d : 0x573b2c,
-      map: textures.terrainGrit,
-      bumpMap: textures.terrainBump,
-      bumpScale: 0.35,
-      roughness: 0.9,
-      flatShading: true,
-    });
+    const rockMat = canyonPropPbr
+      ? new THREE.MeshStandardMaterial({
+          color: isNight ? 0x614a40 : isDesert ? 0xc2936b : 0xa3785a,
+          map: canyonPropPbr.map,
+          bumpMap: canyonPropPbr.bumpMap,
+          bumpScale: 0.85,
+          roughnessMap: canyonPropPbr.roughnessMap,
+          roughness: 1.0,
+          metalness: 0.04,
+          envMapIntensity: 0.2,
+          flatShading: false,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: isKronos ? 0x261a42 : isLuna ? 0x475569 : isFrost ? 0x476488 : isVolcano ? 0x3b1718 : isDesert ? 0x9c6b3d : 0x573b2c,
+          map: textures.terrainGrit,
+          bumpMap: textures.terrainBump,
+          bumpScale: 0.35,
+          roughness: 0.9,
+          flatShading: planet.id !== 'pine_hollow' && planet.id !== 'mist_timberline',
+        });
     const trimMat = new THREE.MeshStandardMaterial({
       color: isKronos ? planet.accentHex : isLuna ? 0x38bdf8 : isFrost ? 0xe0f2fe : isVolcano ? 0xf97316 : 0xb45309,
       emissive: isKronos ? planet.accentHex : isLuna ? 0x0284c7 : isVolcano ? 0xea580c : isFrost ? 0x0284c7 : 0x000000,
@@ -7625,11 +8148,29 @@ export class RaceTrack {
       } else if (isDesert) {
         if (placed % 3 === 0) {
           prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, 0.95, placed);
+          if (canyonPropPbr) {
+            prop.traverse((child) => {
+              if ((child as THREE.Mesh).isMesh && !((child as THREE.Mesh).material instanceof THREE.MeshBasicMaterial)) {
+                const m = child as THREE.Mesh;
+                m.geometry.computeVertexNormals();
+                m.material = rockMat;
+              }
+            });
+          }
         } else {
           prop = buildCactusRig(0.95 + (placed % 4) * 0.24, placed);
         }
       } else if (isCliffs && !isVolcano) {
         prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, 1.15 + (placed % 3) * 0.28, placed);
+        if (canyonPropPbr) {
+          prop.traverse((child) => {
+            if ((child as THREE.Mesh).isMesh && !((child as THREE.Mesh).material instanceof THREE.MeshBasicMaterial)) {
+              const m = child as THREE.Mesh;
+              m.geometry.computeVertexNormals();
+              m.material = rockMat;
+            }
+          });
+        }
       } else if (isFrost) {
         if (placed % 3 === 0) {
           prop = new THREE.Group();
@@ -7689,8 +8230,11 @@ export class RaceTrack {
     // Scenic Alpine Roadside Pine Groves (frost/forest) + curated urban park & ridge pines on Terra tracks
     // (0 extra draw calls — every tree shares the single cached InstancedMesh batch!)
     const isTerraNonAlpine = planet.biomeTheme === 'terra' && !isFrost && !isForest;
+    const isPineHollowHills = planet.id === 'pine_hollow' || planet.id === 'mist_timberline';
     if (isFrost || isForest || isTerraNonAlpine) {
-      const sampleStep = isFrost || isForest
+      const sampleStep = isPineHollowHills
+        ? Math.max(5, Math.floor(this.samples.length / 98))
+        : isFrost || isForest
         ? Math.max(8, Math.floor(this.samples.length / 68))
         : isCity
         ? Math.max(12, Math.floor(this.samples.length / 32))
@@ -7707,11 +8251,17 @@ export class RaceTrack {
           groveIdx++;
           const jitter = Math.sin(si * 12.9898 + side * 78.233) * 43758.5453;
           const rand01 = jitter - Math.floor(jitter);
-          const skipChance = isFrost || isForest ? 0.14 : isCity ? 0.42 : 0.34;
+          const skipChance = isPineHollowHills ? 0.05 : isFrost || isForest ? 0.14 : isCity ? 0.42 : 0.34;
           if (rand01 < skipChance) continue;
 
           const clusterCount =
-            isFrost || isForest
+            isPineHollowHills
+              ? rand01 > 0.62
+                ? 4
+                : rand01 > 0.28
+                ? 3
+                : 2
+              : isFrost || isForest
               ? rand01 > 0.68
                 ? 3
                 : rand01 > 0.36
@@ -7728,8 +8278,10 @@ export class RaceTrack {
 
             const lateralOffset = isCity
               ? s.halfWidth + 5.8 + ci * 4.2 + r2 * 5.6
+              : isPineHollowHills
+              ? s.halfWidth + 7.2 + ci * 9.5 + r2 * 14.5
               : s.halfWidth + 7.5 + ci * 6.8 + r2 * 10.5;
-            const alongShift = (r3 - 0.5) * (isCity ? 9.5 : 12.0);
+            const alongShift = (r3 - 0.5) * (isCity ? 9.5 : 14.0);
             const px = s.x + s.nx * side * lateralOffset + s.tx * alongShift;
             const pz = s.z + s.nz * side * lateralOffset + s.tz * alongShift;
 
@@ -8043,8 +8595,8 @@ export class RaceTrack {
         return v - Math.floor(v);
       };
 
-      // Band 1: Under & just outside the Armco guardrail beam (curb ledge, zero overlap onto asphalt)
-      const railStep = 2;
+      // Band 1: Dense lush border directly under & just outside the Armco guardrail beam (zero overlap onto asphalt)
+      const railStep = 1;
       for (let si = 0; si < this.samples.length; si += railStep) {
         const s = this.samples[si];
         const { gapKind } = this.getStepGapInfo(s.t);
@@ -8055,7 +8607,7 @@ export class RaceTrack {
         for (const side of [-1, 1] as const) {
           if (this.hasAnyShortcutMouth(s.t, side)) continue;
           const baseSeed = si * 17.3 + (side > 0 ? 5.1 : 11.7);
-          if (hash01(baseSeed) < 0.1) continue;
+          if (hash01(baseSeed) < 0.08) continue;
 
           const rLat = hash01(baseSeed + 1.3);
           const rAlong = hash01(baseSeed + 2.9);
@@ -8064,14 +8616,15 @@ export class RaceTrack {
           const rVar = hash01(baseSeed + 8.3);
           const rTint = hash01(baseSeed + 9.7);
 
-          const lateral = railOffset - 0.12 + rLat * 0.85; // hw + 1.18 .. hw + 2.03 (under rail & curb edge)
-          const along = (rAlong - 0.5) * 3.0;
+          const lateral = railOffset - 0.16 + rLat * 1.15; // hw + 1.14 .. hw + 2.29 (tucked under & hugging rail)
+          const along = (rAlong - 0.5) * 2.6;
           const gx = s.x + s.nx * side * lateral + s.tx * along;
           const gz = s.z + s.nz * side * lateral + s.tz * along;
-          const gy = s.y + s.ty * along + bankSin * railOffset * side + curbHeight - 0.08;
+          const gy = s.y + s.ty * along + bankSin * railOffset * side + curbHeight - 0.14;
 
-          const scaleXZ = 3.2 + rScale * 2.6;
-          const scaleY = 3.0 + hash01(baseSeed + 12.1) * 3.0;
+          // ~2.5–3.0x fuller/taller than original sparse tufts for unmistakable speed readability
+          const scaleXZ = 7.6 + rScale * 5.2;
+          const scaleY = 6.2 + hash01(baseSeed + 12.1) * 4.4;
 
           grassPlacements.push({
             x: gx,
@@ -8087,9 +8640,9 @@ export class RaceTrack {
         }
       }
 
-      // Band 2: Lush grassy embankment / verge beyond the guardrails (only on grounded terrain, skip bridges/abyss)
-      const vergeStep = 3;
-      for (let si = 0; si < this.samples.length; si += vergeStep) {
+      // Band 2: High-density camera focus zone (0.5m – 6.0m beyond the guardrail)
+      const focusStep = 1;
+      for (let si = 0; si < this.samples.length; si += focusStep) {
         const s = this.samples[si];
         if (this.isTInAbyssZone(s.t)) continue;
         const bankSin = Math.sin(s.bankAngle);
@@ -8097,10 +8650,9 @@ export class RaceTrack {
 
         for (const side of [-1, 1] as const) {
           if (this.hasAnyShortcutMouth(s.t, side)) continue;
-          for (let ci = 0; ci < 2; ci++) {
+          const pairCount = hash01(si * 43.1 + side * 9.7) < 0.4 ? 2 : 1;
+          for (let ci = 0; ci < pairCount; ci++) {
             const baseSeed = si * 29.7 + ci * 53.1 + (side > 0 ? 19.3 : 37.9);
-            if (ci === 1 && hash01(baseSeed) < 0.35) continue;
-
             const rLat = hash01(baseSeed + 1.9);
             const rAlong = hash01(baseSeed + 3.1);
             const rRot = hash01(baseSeed + 5.3);
@@ -8108,25 +8660,82 @@ export class RaceTrack {
             const rVar = hash01(baseSeed + 10.3);
             const rTint = hash01(baseSeed + 13.7);
 
-            const lateral = railOffset + 1.2 + (ci === 0 ? rLat * 6.5 : 4.5 + rLat * 13.5);
-            const along = (rAlong - 0.5) * 6.0;
+            const lateral = railOffset + 0.5 + (ci === 0 ? rLat * 3.1 : 2.6 + rLat * 3.4); // strictly 0.5–6.0m beyond rail
+            const along = (rAlong - 0.5) * 4.2;
             const gx = s.x + s.nx * side * lateral + s.tx * along;
             const gz = s.z + s.nz * side * lateral + s.tz * along;
 
             const proj = this.projectDrivingSurface(gx, gz);
-            const minRoadClear = proj.sample.halfWidth + 2.0;
+            const minRoadClear = proj.sample.halfWidth + 1.65;
             if (proj.distSq < minRoadClear * minRoadClear) continue;
 
             const roadEdgeY = s.y + bankSin * railOffset * side;
             const floorY = this.getTerrainFloorAt(gx, gz, proj);
             if (Math.abs(roadEdgeY - floorY) > 12.0) continue;
 
-            const scaleXZ = 4.6 + rScale * 4.2;
-            const scaleY = 4.2 + hash01(baseSeed + 15.9) * 4.4;
+            // ~2.6–3.4x fuller lush bushes in camera focus zone
+            const scaleXZ = 9.2 + rScale * 6.8;
+            const scaleY = 7.4 + hash01(baseSeed + 15.9) * 5.6;
 
             grassPlacements.push({
               x: gx,
-              y: floorY - 0.14,
+              y: floorY - 0.22,
+              z: gz,
+              rotY: rRot * Math.PI * 2,
+              scaleXZ,
+              scaleY,
+              tintSeed: rTint,
+              variantIdx: Math.floor(rVar * 100),
+              isUnderRail: false,
+            });
+          }
+        }
+      }
+
+      // Band 3: Outer embankment / rolling hills (sparser on other forest tracks, densely seeded on Pine Hollow HDR hills)
+      const isPineHollowMeadow = planet.id === 'pine_hollow' || planet.id === 'mist_timberline';
+      const outerStep = isPineHollowMeadow ? 2 : 5;
+      const outerPerSide = isPineHollowMeadow ? 2 : 1;
+      for (let si = 0; si < this.samples.length; si += outerStep) {
+        const s = this.samples[si];
+        if (this.isTInAbyssZone(s.t)) continue;
+        const bankSin = Math.sin(s.bankAngle);
+        const railOffset = s.halfWidth + curbWidth;
+
+        for (const side of [-1, 1] as const) {
+          if (this.hasAnyShortcutMouth(s.t, side)) continue;
+          for (let ci = 0; ci < outerPerSide; ci++) {
+            const baseSeed = si * 71.3 + ci * 41.7 + (side > 0 ? 23.1 : 61.9);
+            if (hash01(baseSeed) < (isPineHollowMeadow ? 0.14 : 0.35)) continue;
+
+            const rLat = hash01(baseSeed + 2.3);
+            const rAlong = hash01(baseSeed + 4.1);
+            const rRot = hash01(baseSeed + 6.7);
+            const rScale = hash01(baseSeed + 8.9);
+            const rVar = hash01(baseSeed + 11.3);
+            const rTint = hash01(baseSeed + 14.9);
+
+            const lateral = isPineHollowMeadow
+              ? railOffset + 6.2 + ci * 12.0 + rLat * 18.0
+              : railOffset + 6.2 + rLat * 15.8;
+            const along = (rAlong - 0.5) * (isPineHollowMeadow ? 10.0 : 8.0);
+            const gx = s.x + s.nx * side * lateral + s.tx * along;
+            const gz = s.z + s.nz * side * lateral + s.tz * along;
+
+            const proj = this.projectDrivingSurface(gx, gz);
+            const minRoadClear = proj.sample.halfWidth + 4.5;
+            if (proj.distSq < minRoadClear * minRoadClear) continue;
+
+            const roadEdgeY = s.y + bankSin * railOffset * side;
+            const floorY = this.getTerrainFloorAt(gx, gz, proj);
+            if (Math.abs(roadEdgeY - floorY) > (isPineHollowMeadow ? 22.0 : 14.0)) continue;
+
+            const scaleXZ = 11.0 + rScale * 8.5;
+            const scaleY = 8.2 + hash01(baseSeed + 17.3) * 6.4;
+
+            grassPlacements.push({
+              x: gx,
+              y: floorY - 0.24,
               z: gz,
               rotY: rRot * Math.PI * 2,
               scaleXZ,
@@ -8184,6 +8793,9 @@ export class RaceTrack {
               const t = p.tintSeed;
               if (isDuskGrass) {
                 tint.setRGB(0.72 + t * 0.18, 0.84 + t * 0.18, 0.72 + t * 0.14);
+              } else if (planet.id === 'pine_hollow' || planet.id === 'mist_timberline') {
+                // Deep cool forest-night tone harmonized with darkened PBR hills
+                tint.setRGB(0.46 + t * 0.14, 0.6 + t * 0.16, 0.48 + t * 0.14);
               } else {
                 tint.setRGB(0.86 + t * 0.22, 0.96 + t * 0.18, 0.76 + t * 0.18);
               }

@@ -16,7 +16,7 @@ function scanPublic3dAssets(rootDir: string): string[] {
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(fullPath);
-      } else if (/\.(glb|gltf|png|jpg|jpeg|webp)$/i.test(entry.name)) {
+      } else if (/\.(glb|gltf|hdr|png|jpg|jpeg|webp)$/i.test(entry.name)) {
         const rel = path.relative(baseDir, fullPath).split(path.sep).join('/');
         results.push(`/3d/${rel}`);
       }
@@ -77,6 +77,7 @@ export default defineConfig(() => {
         'three/addons/lights/RectAreaLightUniformsLib.js',
         'three/addons/loaders/DRACOLoader.js',
         'three/addons/loaders/GLTFLoader.js',
+        'three/addons/loaders/RGBELoader.js',
         'three/addons/postprocessing/EffectComposer.js',
         'three/addons/postprocessing/RenderPass.js',
         'three/addons/postprocessing/UnrealBloomPass.js',

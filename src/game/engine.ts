@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { soundEngine } from './audio';
 import { CinematicDirector } from './cinematic';
 import { CinematicExplosionSystem } from './cinematicExplosion';
@@ -404,6 +405,9 @@ export class RockRacingEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
+  private defaultEnvironmentTex: THREE.Texture | null = null;
+  private hdrCache = new Map<string, { bgTex: THREE.DataTexture; envRT: THREE.WebGLRenderTarget }>();
+  private hdrLoading = new Set<string>();
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
@@ -665,6 +669,7 @@ export class RockRacingEngine {
     envScene.add(zenithStrip);
 
     this.scene.environment = pmrem.fromScene(envScene, 0.035).texture;
+    this.defaultEnvironmentTex = this.scene.environment;
     this.scene.environmentIntensity = 0.72;
     groundCard.geometry.dispose();
     (groundCard.material as THREE.Material).dispose();
@@ -1670,11 +1675,66 @@ export class RockRacingEngine {
     }
   }
 
+  private applyDimmedHdrEnvironment(
+    planetId: string,
+    url: string,
+    bgIntensity: number,
+    envIntensity: number,
+    bgBlurriness = 0,
+  ): void {
+    const applyLoaded = (hdrTex: THREE.DataTexture, envRT: THREE.WebGLRenderTarget) => {
+      if (this.disposed || this.planet.id !== planetId) return;
+      this.scene.background = hdrTex;
+      this.scene.backgroundBlurriness = bgBlurriness;
+      // Keep bright daytime HDRIs heavily dimmed so original dark mood & contrast stay intact
+      this.scene.backgroundIntensity = bgIntensity;
+      this.scene.environment = envRT.texture;
+      this.scene.environmentIntensity = envIntensity;
+    };
+
+    const cached = this.hdrCache.get(url);
+    if (cached) {
+      applyLoaded(cached.bgTex, cached.envRT);
+      return;
+    }
+    if (this.hdrLoading.has(url)) return;
+    this.hdrLoading.add(url);
+
+    const rgbeLoader = new RGBELoader();
+    rgbeLoader.load(
+      url,
+      (hdrTex) => {
+        this.hdrLoading.delete(url);
+        if (this.disposed) {
+          hdrTex.dispose();
+          return;
+        }
+        hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        pmrem.compileEquirectangularShader();
+        const envRT = pmrem.fromEquirectangular(hdrTex);
+        pmrem.dispose();
+        this.hdrCache.set(url, { bgTex: hdrTex, envRT });
+        applyLoaded(hdrTex, envRT);
+      },
+      undefined,
+      (err) => {
+        this.hdrLoading.delete(url);
+        console.warn(`[Metal Racing] Failed to load ${url}:`, err);
+      },
+    );
+  }
+
   private loadPlanetScene(planet: PlanetConfig): void {
     this.clearTrackEntities();
     this.planet = planet;
     this.scene.background = new THREE.Color(planet.skyHex);
+    this.scene.backgroundIntensity = 1.0;
+    this.scene.backgroundBlurriness = 0;
     this.scene.fog = new THREE.FogExp2(planet.skyHex, planet.fogDensity);
+    if (this.defaultEnvironmentTex) {
+      this.scene.environment = this.defaultEnvironmentTex;
+    }
 
     // Dynamic lighting mood per time-of-day & weather
     const tod = planet.timeOfDay ?? 'day';
@@ -1742,6 +1802,35 @@ export class RockRacingEngine {
       this.rimLight.intensity = isSnowDay ? 0.72 : 0.64;
       this.scene.environmentIntensity = isSnowDay ? 0.64 : 0.72;
       this.renderer.toneMappingExposure = isSnowDay ? 0.92 : 0.96;
+    }
+    if (planet.id === 'pine_hollow' || planet.id === 'mist_timberline') {
+      const isFoggyForest = planet.id === 'mist_timberline';
+      this.applyDimmedHdrEnvironment(
+        planet.id,
+        '/3d/sky_grass_day.hdr',
+        isFoggyForest ? 0.06 : 0.08,
+        isFoggyForest ? 0.13 : 0.15,
+        isFoggyForest ? 0.06 : 0,
+      );
+    } else if (planet.biomeTheme === 'terra' && planet.envBiome === 'snow') {
+      const isNightSnow = tod === 'night';
+      this.applyDimmedHdrEnvironment(
+        planet.id,
+        '/3d/horn-koppe_snow_2k.hdr',
+        isNightSnow ? 0.06 : 0.08,
+        isNightSnow ? 0.12 : 0.15,
+      );
+    } else if (planet.biomeTheme === 'terra' && (planet.envBiome === 'desert' || planet.envBiome === 'cliffs')) {
+      this.applyDimmedHdrEnvironment(planet.id, '/3d/canyon_dusk.hdr', 0.25, 0.35);
+    } else if (planet.biomeTheme === 'terra' && planet.envBiome === 'city') {
+      const isFoggyCity = wx === 'fog';
+      this.applyDimmedHdrEnvironment(
+        planet.id,
+        '/3d/massive_dark_industrial_cyber-metropoli.hdr',
+        isFoggyCity ? 0.36 : 0.55,
+        isFoggyCity ? 0.26 : 0.32,
+        isFoggyCity ? 0.08 : 0,
+      );
     }
     this.baseSunIntensity = this.sunLight.intensity;
     for (let i = 0; i < this.lampLightPool.length; i++) {
@@ -8245,6 +8334,12 @@ export class RockRacingEngine {
       }
     });
 
+    for (const entry of this.hdrCache.values()) {
+      entry.bgTex.dispose();
+      entry.envRT.dispose();
+    }
+    this.hdrCache.clear();
+    this.hdrLoading.clear();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
