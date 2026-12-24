@@ -70,7 +70,7 @@ const DEFAULT_SAVE: SaveState = {
   selectedCar: 'dirt_devil',
   unlockedCars: ['dirt_devil', ...SPECIAL_CAR_IDS],
   selectedPlanet: 'chem_vi',
-  unlockedPlanets: ['chem_vi', 'drakonis', 'luna_crater', 'new_mojave'],
+  unlockedPlanets: ['chem_vi', 'drakonis', 'aegir_ice_canyon', 'luna_crater', 'new_mojave'],
   selectedPaint: 'crimson',
   unlockedPaints: ['crimson', 'obsidian'],
   hullFinish: 'metallic',
@@ -104,6 +104,7 @@ const DEFAULT_SAVE: SaveState = {
     midnight_glacier: { wins: 0, bestPlace: null, races: 0 },
     black_ridge_night: { wins: 0, bestPlace: null, races: 0 },
     terra_apex_boss: { wins: 0, bestPlace: null, races: 0 },
+    aegir_ice_canyon: { wins: 0, bestPlace: null, races: 0 },
     luna_crater: { wins: 0, bestPlace: null, races: 0 },
     mare_tranquil: { wins: 0, bestPlace: null, races: 0 },
     helios_ring: { wins: 0, bestPlace: null, races: 0 },
@@ -188,9 +189,9 @@ function loadSaveState(): SaveState {
     const rawUnlockedPlanets: PlanetId[] =
       Array.isArray(parsed.unlockedPlanets) && parsed.unlockedPlanets.length > 0
         ? parsed.unlockedPlanets
-        : ['chem_vi', 'drakonis', 'luna_crater', 'new_mojave', 'kronos_citadel_gate'];
+        : ['chem_vi', 'drakonis', 'aegir_ice_canyon', 'luna_crater', 'new_mojave', 'kronos_citadel_gate'];
     const mergedUnlockedPlanets = Array.from(
-      new Set<PlanetId>([...rawUnlockedPlanets, 'luna_crater', 'new_mojave', 'kronos_citadel_gate']),
+      new Set<PlanetId>([...rawUnlockedPlanets, 'aegir_ice_canyon', 'luna_crater', 'new_mojave', 'kronos_citadel_gate']),
     );
     const rawUnlockedCars: CarId[] =
       Array.isArray(parsed.unlockedCars) && parsed.unlockedCars.length > 0
@@ -1127,6 +1128,7 @@ export default function App() {
     const targetWorld = activeCutscene.to;
     const firstTrackByWorld: Record<CareerWorldId, PlanetId> = {
       terra_prime: 'chem_vi',
+      glacius_vii: 'aegir_ice_canyon',
       luna_ix: 'luna_crater',
       ares_iv: 'new_mojave',
       kronos_v: 'kronos_citadel_gate',

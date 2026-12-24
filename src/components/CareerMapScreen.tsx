@@ -42,7 +42,7 @@ import {
 } from '../game/types';
 import { TrackPreviewSvg } from './TrackPreviewSvg';
 
-type ActiveCareerWorld = 'terra_prime' | 'luna_ix' | 'ares_iv' | 'kronos_v';
+type ActiveCareerWorld = 'terra_prime' | 'glacius_vii' | 'luna_ix' | 'ares_iv' | 'kronos_v';
 
 interface CareerMapScreenProps {
   saveState: SaveState;
@@ -57,6 +57,7 @@ interface CareerMapScreenProps {
 
 const WORLD_TABS: Array<{ id: ActiveCareerWorld; labelEn: string; labelUk: string }> = [
   { id: 'terra_prime', labelEn: 'TERRA · 15', labelUk: 'ЗЕМЛЯ · 15' },
+  { id: 'glacius_vii', labelEn: 'GLACIUS · 1', labelUk: 'ГЛАСІУС · 1' },
   { id: 'luna_ix', labelEn: 'LUNA-IX · 19', labelUk: 'МІСЯЦЬ · 19' },
   { id: 'ares_iv', labelEn: 'ARES IV · 16', labelUk: 'МАРС · 16' },
   { id: 'kronos_v', labelEn: 'KRONOS-V · 33', labelUk: 'КРОНОС · 33' },
@@ -264,7 +265,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
 
   const launchedWorlds = saveState.launchedWorlds ?? ['terra_prime'];
   const isWorldLaunched = (wId: ActiveCareerWorld) =>
-    wId === 'terra_prime' || launchedWorlds.includes(wId);
+    wId === 'terra_prime' || wId === 'glacius_vii' || launchedWorlds.includes(wId);
   const getWorldProg = (wId: ActiveCareerWorld) => getCareerWorldProgress(wId, saveState);
 
   const worldPlanets = PLANETS.filter(

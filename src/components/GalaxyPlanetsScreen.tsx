@@ -48,7 +48,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
 
   const launchedWorlds = saveState.launchedWorlds ?? ['terra_prime'];
   const isWorldLaunched = (wId: CareerWorldId) =>
-    wId === 'terra_prime' || launchedWorlds.includes(wId);
+    wId === 'terra_prime' || wId === 'glacius_vii' || launchedWorlds.includes(wId);
   const getWorldProgress = (wId: CareerWorldId) => getCareerWorldProgress(wId, saveState);
 
   const activeWorld = getCareerWorldInfo(selectedWorldId, lang);

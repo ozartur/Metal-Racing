@@ -214,6 +214,7 @@ const PLANET1_OVERPASS_QUOTAS: Partial<Record<PlanetId, TrackOverpassQuota>> = {
   midnight_glacier: { underpasses: 2, elevated: 1 },
   frost_pines: { underpasses: 2, elevated: 1 },
   terra_apex_boss: { underpasses: 2, elevated: 1 },
+  aegir_ice_canyon: { underpasses: 3, elevated: 2 },
 };
 
 // Cached asset promise (loaded once per app session via shared glbLoader)

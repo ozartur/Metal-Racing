@@ -103,7 +103,8 @@ export type PlanetId =
   | 'frost_pines'
   | 'midnight_glacier'
   | 'black_ridge_night'
-  | 'terra_apex_boss';
+  | 'terra_apex_boss'
+  | 'aegir_ice_canyon';
 export type PlanetBiomeTheme = 'terra' | 'luna' | 'mars' | 'kronos';
 export type EnvironmentBiome =
   | 'industrial'
@@ -1034,6 +1035,28 @@ export const PLANETS: PlanetConfig[] = [
     prizeTable: [8000, 3500, 0, 0],
     unlockPrice: 4000,
     trackTrackIdx: 17,
+  },
+  {
+    id: 'aegir_ice_canyon',
+    name: 'Aegir Ice Canyon',
+    subtitle: 'Glacius-VII · Multi-Deck Crystal Gorge, Overpasses & Deep Cryo Haze',
+    biomeTheme: 'terra',
+    worldId: 'glacius_vii',
+    envBiome: 'snow',
+    timeOfDay: 'dusk',
+    weather: 'blizzard',
+    order: 1,
+    gravityScale: 0.78,
+    laps: 3,
+    skyHex: 0x0b1f33,
+    fogDensity: 0.0019,
+    groundHex: 0x1e3a52,
+    cliffHex: 0x0f2538,
+    roadTintHex: 0x172433,
+    accentHex: 0x38bdf8,
+    prizeTable: [3600, 2100, 1200, 580],
+    unlockPrice: 0,
+    trackTrackIdx: 18,
   },
   {
     id: 'luna_crater',
@@ -2907,6 +2930,14 @@ export const PLANET_DIVISIONS: Record<PlanetId, PlanetDivisionInfo> = {
     hazardNote: '4-Lap 2× Orbital Crown Arena vs. Selene-Omega (Gold Air Blade). Win her racer & tri-barrage!',
     unlockHint: 'Win Relay Rev or pay $9,000',
   },
+  aegir_ice_canyon: {
+    division: 'Glacius Stage 01',
+    sectorCode: 'GLACIUS-01 · AEGIR GORGE',
+    threatLevel: 4,
+    bossName: 'Frost',
+    hazardNote: 'Sweeping glacial rift circuit with towering cyan diamond spires, underpass decks & arctic haze',
+    unlockHint: 'Unlocked Glacius-VII Starting Circuit',
+  },
   new_mojave: {
     division: 'Mars Stage 01',
     sectorCode: 'ARES-01 · OLYMPUS CALDERA',
@@ -3405,7 +3436,7 @@ export const PLANET_DIVISIONS: Record<PlanetId, PlanetDivisionInfo> = {
   },
 };
 
-export type CareerWorldId = 'terra_prime' | 'luna_ix' | 'ares_iv' | 'kronos_v';
+export type CareerWorldId = 'terra_prime' | 'glacius_vii' | 'luna_ix' | 'ares_iv' | 'kronos_v';
 
 export interface CareerWorldSpec {
   id: CareerWorldId;
@@ -3442,8 +3473,25 @@ export const CAREER_WORLDS: CareerWorldSpec[] = [
     hasMoon: true,
   },
   {
-    id: 'luna_ix',
+    id: 'glacius_vii',
     code: 'SYS-02',
+    name: 'Glacius-VII',
+    designation: 'Frozen Crystal Rift',
+    description:
+      'Low-gravity glacial ocean world carved by colossal glowing diamond-ice canyons, towering overpass viaducts & howling cryo-mist.',
+    gravity: '0.78 G',
+    atmosphere: 'Cryo-N₂ / Ice Haze',
+    temperature: '-195°C',
+    sectorsCount: 1,
+    threatLevel: 4,
+    unlocked: true,
+    accentHex: '#38bdf8',
+    hasRings: true,
+    hasMoon: true,
+  },
+  {
+    id: 'luna_ix',
+    code: 'SYS-03',
     name: 'Luna-IX',
     designation: 'Orbital Crater Citadel',
     description:
@@ -3460,7 +3508,7 @@ export const CAREER_WORLDS: CareerWorldSpec[] = [
   },
   {
     id: 'ares_iv',
-    code: 'SYS-03',
+    code: 'SYS-04',
     name: 'Ares IV',
     designation: 'Mars Forge Expanse',
     description:
@@ -3477,7 +3525,7 @@ export const CAREER_WORLDS: CareerWorldSpec[] = [
   },
   {
     id: 'kronos_v',
-    code: 'SYS-04',
+    code: 'SYS-05',
     name: 'Kronos-V',
     designation: 'Apex Ringed Citadel',
     description:
@@ -3502,7 +3550,7 @@ export interface PlanetProgress {
 
 export type Language = 'en' | 'uk';
 
-export const CAREER_WORLD_ORDER: CareerWorldId[] = ['terra_prime', 'luna_ix', 'ares_iv', 'kronos_v'];
+export const CAREER_WORLD_ORDER: CareerWorldId[] = ['terra_prime', 'glacius_vii', 'luna_ix', 'ares_iv', 'kronos_v'];
 
 export function getNextCareerWorld(world: CareerWorldId): CareerWorldId | null {
   const idx = CAREER_WORLD_ORDER.indexOf(world);

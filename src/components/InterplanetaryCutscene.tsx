@@ -56,6 +56,44 @@ function getRouteProfile(from: CareerWorldId, to: CareerWorldId): RouteVisualPro
       arrivalLightHex: 0xe2e8f0,
     };
   }
+  if (to === 'glacius_vii') {
+    return {
+      departureSky: 0x1b3b6f,
+      departureFog: 0x3b6ea5,
+      departureGround: 0x334155,
+      arrivalSky: 0x061829,
+      arrivalFog: 0x0c3452,
+      arrivalGround: 0x1e3a52,
+      accentHex: 0x38bdf8,
+      flameHex: 0x7dd3fc,
+      nebulaHex: 0x22d3ee,
+      hasArrivalRings: true,
+      hasArrivalLightning: false,
+      hasArrivalCitadels: false,
+      hasArrivalVolcano: false,
+      departureLightHex: 0xfff1d6,
+      arrivalLightHex: 0xbae6fd,
+    };
+  }
+  if (from === 'glacius_vii' && to === 'luna_ix') {
+    return {
+      departureSky: 0x061829,
+      departureFog: 0x0c3452,
+      departureGround: 0x1e3a52,
+      arrivalSky: 0x050814,
+      arrivalFog: 0x0c1324,
+      arrivalGround: 0x475569,
+      accentHex: 0xf59e0b,
+      flameHex: 0xffa733,
+      nebulaHex: 0x38bdf8,
+      hasArrivalRings: true,
+      hasArrivalLightning: false,
+      hasArrivalCitadels: false,
+      hasArrivalVolcano: false,
+      departureLightHex: 0xbae6fd,
+      arrivalLightHex: 0xe2e8f0,
+    };
+  }
   if (from === 'luna_ix' && to === 'ares_iv') {
     return {
       departureSky: 0x070b18,

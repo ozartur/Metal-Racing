@@ -123,7 +123,7 @@ function makeTex(
 function resolveTheme(planetId: PlanetId): GantryTheme {
   if (planetId.startsWith('kronos_')) return 'kronos';
   if (planetId === 'luna_crater') return 'luna';
-  if (planetId === 'drakonis' || planetId === 'cryo_spire') return 'frost';
+  if (planetId === 'drakonis' || planetId === 'cryo_spire' || planetId === 'aegir_ice_canyon') return 'frost';
   if (
     planetId === 'new_mojave' ||
     planetId === 'obsidian_core' ||

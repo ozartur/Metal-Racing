@@ -101,7 +101,8 @@ export const DevInspectorOverlay: React.FC<DevInspectorOverlayProps> = ({
 
   const planetsByWorld = useMemo(() => {
     const groups: Array<{ label: string; items: typeof PLANETS }> = [
-      { label: 'Terra Prime', items: PLANETS.filter((p) => p.biomeTheme === 'terra') },
+      { label: 'Terra Prime', items: PLANETS.filter((p) => p.biomeTheme === 'terra' && p.worldId !== 'glacius_vii') },
+      { label: 'Glacius-VII', items: PLANETS.filter((p) => p.worldId === 'glacius_vii') },
       { label: 'Luna-IX', items: PLANETS.filter((p) => p.worldId === 'luna_ix') },
       { label: 'Ares IV', items: PLANETS.filter((p) => p.biomeTheme === 'mars') },
       { label: 'Kronos-V', items: PLANETS.filter((p) => p.biomeTheme === 'kronos') },

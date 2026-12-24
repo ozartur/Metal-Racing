@@ -17,6 +17,8 @@ function createPlanetSurfaceTexture(worldId: CareerWorldId): THREE.CanvasTexture
   let seed =
     worldId === 'terra_prime'
       ? 101
+      : worldId === 'glacius_vii'
+      ? 151
       : worldId === 'luna_ix'
       ? 202
       : worldId === 'ares_iv'
@@ -51,6 +53,26 @@ function createPlanetSurfaceTexture(worldId: CareerWorldId): THREE.CanvasTexture
     ctx.fillStyle = '#e2f1ff';
     ctx.fillRect(0, 0, 512, 18);
     ctx.fillRect(0, 238, 512, 18);
+  } else if (worldId === 'glacius_vii') {
+    const iceGrad = ctx.createLinearGradient(0, 0, 0, 256);
+    iceGrad.addColorStop(0, '#e0f2fe');
+    iceGrad.addColorStop(0.28, '#0284c7');
+    iceGrad.addColorStop(0.5, '#0c4a6e');
+    iceGrad.addColorStop(0.72, '#0284c7');
+    iceGrad.addColorStop(1, '#e0f2fe');
+    ctx.fillStyle = iceGrad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Glacial rift fissures & glowing cyan crystal veins
+    for (let i = 0; i < 44; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(186, 230, 253, 0.42)' : 'rgba(56, 189, 248, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(rand() * 512, 18 + rand() * 220, 26 + rand() * 58, 4 + rand() * 10, (rand() - 0.5) * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+    ctx.fillRect(0, 0, 512, 24);
+    ctx.fillRect(0, 232, 512, 24);
   } else if (worldId === 'luna_ix') {
     ctx.fillStyle = '#64748b';
     ctx.fillRect(0, 0, 512, 256);
@@ -306,6 +328,8 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
       const haloColor =
         wId === 'terra_prime'
           ? 0x00f0ff
+          : wId === 'glacius_vii'
+          ? 0x38bdf8
           : wId === 'luna_ix'
           ? 0x94a3b8
           : wId === 'ares_iv'

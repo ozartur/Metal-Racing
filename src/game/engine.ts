@@ -1790,8 +1790,11 @@ export class RockRacingEngine {
     } else if (planet.id === 'phobos_plains_rev') {
       this.scene.fog = new THREE.FogExp2(0x2f1816, 0.0028);
     } else if (planet.id === 'new_mojave') {
-      // Warm crimson-umber volcanic mist matched to ares_crystal_canyon.jpg so diamond ore cliffs melt seamlessly into the sky crystals
-      this.scene.fog = new THREE.FogExp2(0x2d1714, 0.0024);
+      // Open warm crimson-umber volcanic mist matched to ares_crystal_canyon.jpg so HDRI mesas & ringed sky breathe
+      this.scene.fog = new THREE.FogExp2(0x3a1c14, 0.0018);
+    } else if (planet.id === 'aegir_ice_canyon') {
+      // Deep arctic sapphire mist matched to Glacius-VII Aegir Ice Canyon HDRI
+      this.scene.fog = new THREE.FogExp2(0x0c2236, 0.0020);
     } else {
       this.scene.fog = new THREE.FogExp2(planet.skyHex, planet.fogDensity);
     }
@@ -1874,6 +1877,22 @@ export class RockRacingEngine {
         isFoggyForest ? 0.06 : 0.08,
         isFoggyForest ? 0.13 : 0.15,
         isFoggyForest ? 0.06 : 0,
+      );
+    } else if (planet.id === 'aegir_ice_canyon') {
+      this.hemiLight.color.setHex(0xbae6fd);
+      this.hemiLight.groundColor.setHex(0x0a1c2e);
+      this.hemiLight.intensity = 0.56;
+      this.sunLight.color.setHex(0xdbeafe);
+      this.sunLight.intensity = 1.68;
+      this.rimLight.color.setHex(0x22d3ee);
+      this.rimLight.intensity = 1.25;
+      this.scene.environmentIntensity = 0.42;
+      this.renderer.toneMappingExposure = 0.96;
+      this.applyDimmedHdrEnvironment(
+        planet.id,
+        '/3d/Glacius-VII Glacial Rift Gorge (Aegir Ice Canyon) HDRI_1.jpg',
+        0.58,
+        0.38,
       );
     } else if (planet.biomeTheme === 'terra' && planet.envBiome === 'snow') {
       const isNightSnow = tod === 'night';
