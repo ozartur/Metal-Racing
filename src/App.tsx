@@ -1347,6 +1347,7 @@ export default function App() {
           onEmp={() => engineRef.current?.triggerEmp()}
           onChopper={() => engineRef.current?.triggerChopper()}
           onDetonateRouteChanger={() => engineRef.current?.triggerDetonateRouteChanger()}
+          onRearMirrorCanvas={(el) => engineRef.current?.setRearMirrorCanvas(el)}
         />
       )}
 

@@ -3724,6 +3724,7 @@ export interface HudSnapshot {
   chopperReady: boolean;
   chopperActive: 'none' | 'allied' | 'hostile' | 'police';
   cameraMode: CameraMode;
+  rearThreatActive?: boolean;
   musicTrackIdx: number;
   minimapPath: string;
   shortcutMinimapPaths?: string[];

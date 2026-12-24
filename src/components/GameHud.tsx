@@ -37,6 +37,7 @@ interface GameHudProps {
   onEmp: () => void;
   onChopper: () => void;
   onDetonateRouteChanger: () => void;
+  onRearMirrorCanvas?: (canvas: HTMLCanvasElement | null) => void;
 }
 
 type TouchControlKey = 'left' | 'right' | 'gas' | 'brake' | 'drift' | 'nitro';
@@ -90,6 +91,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onEmp,
   onChopper,
   onDetonateRouteChanger,
+  onRearMirrorCanvas,
 }) => {
   const t = getLocale(language).hud;
   const contractInfo = getContractInfo(selectedContract, language);
@@ -795,6 +797,107 @@ export const GameHud: React.FC<GameHudProps> = ({
                 )}
               </div>
             )}
+
+            {/* Original Tactical Rear Optical Feed (Hood Camera Only) */}
+            {hud.cameraMode === 'hood' &&
+              !hud.cinematic.active &&
+              !hud.photoFinish &&
+              hud.countdown <= 0 && (
+                <div
+                  className="mt-1 transition-[filter] duration-200"
+                  style={{
+                    filter: hud.rearThreatActive
+                      ? 'drop-shadow(0 0 12px rgba(244,63,94,0.58))'
+                      : 'drop-shadow(0 6px 14px rgba(0,0,0,0.62))',
+                  }}
+                >
+                  <div
+                    className={`relative w-[min(340px,78vw)] hud-visor-panel cyber-chamfer-sm transition-all duration-200 ${
+                      hud.rearThreatActive
+                        ? 'shadow-[inset_0_0_0_1px_rgba(244,63,94,0.95)]'
+                        : 'shadow-[inset_0_0_0_1px_rgba(0,240,255,0.45)]'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center justify-between px-2.5 py-0.5 border-b transition-colors duration-200 ${
+                        hud.rearThreatActive
+                          ? 'bg-rose-950/70 border-rose-400/60'
+                          : 'bg-slate-950/60 border-cyan-400/25'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full transition-colors duration-200 ${
+                            hud.rearThreatActive
+                              ? 'bg-rose-400 shadow-[0_0_6px_rgba(244,63,94,0.95)] animate-pulse'
+                              : 'bg-cyan-300 shadow-[0_0_6px_rgba(0,240,255,0.85)]'
+                          }`}
+                        />
+                        <span
+                          className={`font-display text-[9px] font-bold uppercase tracking-[0.2em] transition-colors duration-200 ${
+                            hud.rearThreatActive ? 'text-rose-200' : 'text-cyan-200/90'
+                          }`}
+                        >
+                          REAR OPTICS
+                        </span>
+                      </div>
+                      <span
+                        className={`font-mono-tabular text-[8px] font-bold uppercase tracking-[0.16em] transition-colors duration-200 ${
+                          hud.rearThreatActive ? 'text-rose-300 animate-pulse' : 'text-cyan-400/65'
+                        }`}
+                      >
+                        {hud.rearThreatActive ? 'PROX' : 'LIVE'}
+                      </span>
+                    </div>
+                    <div className="relative w-full h-[84px] overflow-hidden bg-slate-950/90">
+                      <canvas
+                        ref={onRearMirrorCanvas}
+                        width={512}
+                        height={128}
+                        className="block w-full h-full object-cover"
+                        style={{ transform: 'scale(-1, -1)' }}
+                      />
+                      <div
+                        className={`pointer-events-none absolute inset-0 border-t transition-colors duration-200 ${
+                          hud.rearThreatActive
+                            ? 'border-rose-400/35 shadow-[inset_0_0_20px_rgba(244,63,94,0.34)]'
+                            : 'border-cyan-400/15 shadow-[inset_0_0_14px_rgba(0,240,255,0.12)]'
+                        }`}
+                      />
+                      <div
+                        className={`pointer-events-none absolute inset-x-0 top-1/2 h-px bg-gradient-to-r from-transparent to-transparent transition-colors duration-200 ${
+                          hud.rearThreatActive ? 'via-rose-400/25' : 'via-cyan-300/15'
+                        }`}
+                      />
+                      <div
+                        className={`pointer-events-none absolute inset-y-2 left-1/2 w-px bg-gradient-to-b from-transparent to-transparent transition-colors duration-200 ${
+                          hud.rearThreatActive ? 'via-rose-400/30' : 'via-cyan-300/20'
+                        }`}
+                      />
+                      <div
+                        className={`pointer-events-none absolute left-2 top-1.5 w-2.5 h-2.5 border-l border-t transition-colors duration-200 ${
+                          hud.rearThreatActive ? 'border-rose-400/75' : 'border-cyan-300/45'
+                        }`}
+                      />
+                      <div
+                        className={`pointer-events-none absolute right-2 top-1.5 w-2.5 h-2.5 border-r border-t transition-colors duration-200 ${
+                          hud.rearThreatActive ? 'border-rose-400/75' : 'border-cyan-300/45'
+                        }`}
+                      />
+                      <div
+                        className={`pointer-events-none absolute left-2 bottom-1.5 w-2.5 h-2.5 border-l border-b transition-colors duration-200 ${
+                          hud.rearThreatActive ? 'border-rose-400/75' : 'border-cyan-300/45'
+                        }`}
+                      />
+                      <div
+                        className={`pointer-events-none absolute right-2 bottom-1.5 w-2.5 h-2.5 border-r border-b transition-colors duration-200 ${
+                          hud.rearThreatActive ? 'border-rose-400/75' : 'border-cyan-300/45'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
           </div>
 
           {/* Top-Right: Concave Control Strip + ZOOMED Partial-Track Circular Holographic Radar */}

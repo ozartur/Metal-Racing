@@ -58,7 +58,12 @@ export interface CombatCarRig {
   setFlameStyle: (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo') => void;
   setNemesis: (active: boolean) => void;
   setHeadlightMode?: (lowVis: boolean) => void;
-  updateHeadlightFlares?: (cameraPos: THREE.Vector3) => void;
+  updateHeadlightFlares?: (
+    cameraPos: THREE.Vector3,
+    cutsceneDamp?: number,
+    victoryDamp?: number,
+    suppressDriverFx?: boolean,
+  ) => void;
   updateBrakeLights?: (isBraking: boolean, dt: number) => void;
   setWheelSpinBlur?: (speedRatio: number) => void;
   setHoverThrust?: (thrust: number) => void;
@@ -2270,31 +2275,31 @@ function buildCockpitInterior(
   const cockpitGroup = new THREE.Group();
   cockpitGroup.visible = false;
 
-  // Per-car calibrated camera eye, forward look target, hood camera, and cockpit console anchor
-  let cockpitEyeOffset = new THREE.Vector3(0, 1.56, 0.04);
-  let cockpitLookOffset = new THREE.Vector3(0, 1.42, 16);
-  let hoodCamOffset = new THREE.Vector3(0, 1.48, 1.35);
+  // Per-car calibrated exterior hood / roof-edge camera, forward look target, and console anchor
+  let cockpitEyeOffset = new THREE.Vector3(0, 1.72, 0.42);
+  let cockpitLookOffset = new THREE.Vector3(0, 1.48, 22);
+  let hoodCamOffset = new THREE.Vector3(0, 1.72, 0.42);
   let dashPos = new THREE.Vector3(0, 1.24, 0.50);
 
   if (carId === 'marauder') {
-    cockpitEyeOffset = new THREE.Vector3(0, 1.70, 0.54);
-    cockpitLookOffset = new THREE.Vector3(0, 1.52, 16);
-    hoodCamOffset = new THREE.Vector3(0, 1.76, 1.56);
+    cockpitEyeOffset = new THREE.Vector3(0, 1.86, 0.45);
+    cockpitLookOffset = new THREE.Vector3(0, 1.56, 22);
+    hoodCamOffset = new THREE.Vector3(0, 1.86, 0.45);
     dashPos = new THREE.Vector3(0, 1.39, 0.96);
   } else if (carId === 'battle_trak') {
-    cockpitEyeOffset = new THREE.Vector3(0, 1.74, 0.92);
-    cockpitLookOffset = new THREE.Vector3(0, 1.56, 16);
-    hoodCamOffset = new THREE.Vector3(0, 1.66, 1.85);
+    cockpitEyeOffset = new THREE.Vector3(0, 2.02, 0.52);
+    cockpitLookOffset = new THREE.Vector3(0, 1.66, 22);
+    hoodCamOffset = new THREE.Vector3(0, 2.02, 0.52);
     dashPos = new THREE.Vector3(0, 1.44, 1.36);
   } else if (carId === 'air_blade') {
-    cockpitEyeOffset = new THREE.Vector3(0, 1.82, 0.35);
-    cockpitLookOffset = new THREE.Vector3(0, 1.62, 18);
-    hoodCamOffset = new THREE.Vector3(0, 1.56, 2.2);
+    cockpitEyeOffset = new THREE.Vector3(0, 1.98, 0.56);
+    cockpitLookOffset = new THREE.Vector3(0, 1.64, 24);
+    hoodCamOffset = new THREE.Vector3(0, 1.98, 0.56);
     dashPos = new THREE.Vector3(0, 1.42, 0.96);
   } else if (carId === 'havoc_titan' || carId === 'omega_archon') {
-    cockpitEyeOffset = new THREE.Vector3(0, 1.48, 0.12);
-    cockpitLookOffset = new THREE.Vector3(0, 1.34, 16);
-    hoodCamOffset = new THREE.Vector3(0, 1.32, 1.50);
+    cockpitEyeOffset = new THREE.Vector3(0, 1.68, 0.42);
+    cockpitLookOffset = new THREE.Vector3(0, 1.40, 22);
+    hoodCamOffset = new THREE.Vector3(0, 1.68, 0.42);
     dashPos = new THREE.Vector3(0, 1.18, 0.56);
   } else if (
     carId === 'spec_chopper' ||
@@ -2302,24 +2307,24 @@ function buildCockpitInterior(
     carId === 'spec_lunar_dropship' ||
     carId === 'spec_mars_tiltjet'
   ) {
-    cockpitEyeOffset = new THREE.Vector3(0, 1.85, 0.92);
-    cockpitLookOffset = new THREE.Vector3(0, 1.55, 18);
-    hoodCamOffset = new THREE.Vector3(0, 1.55, 2.25);
+    cockpitEyeOffset = new THREE.Vector3(0, 2.05, 0.48);
+    cockpitLookOffset = new THREE.Vector3(0, 1.65, 22);
+    hoodCamOffset = new THREE.Vector3(0, 2.05, 0.48);
     dashPos = new THREE.Vector3(0, 1.52, 1.36);
   } else if (carId === 'spec_drone') {
-    cockpitEyeOffset = new THREE.Vector3(0, 1.35, 0.35);
-    cockpitLookOffset = new THREE.Vector3(0, 1.18, 16);
-    hoodCamOffset = new THREE.Vector3(0, 1.25, 1.15);
+    cockpitEyeOffset = new THREE.Vector3(0, 1.52, 0.35);
+    cockpitLookOffset = new THREE.Vector3(0, 1.24, 18);
+    hoodCamOffset = new THREE.Vector3(0, 1.52, 0.35);
     dashPos = new THREE.Vector3(0, 1.05, 0.75);
   } else if (carId === 'spec_police_car') {
-    cockpitEyeOffset = new THREE.Vector3(0, 1.46, 0.16);
-    cockpitLookOffset = new THREE.Vector3(0, 1.32, 16);
-    hoodCamOffset = new THREE.Vector3(0, 1.30, 1.45);
+    cockpitEyeOffset = new THREE.Vector3(0, 1.72, 0.44);
+    cockpitLookOffset = new THREE.Vector3(0, 1.44, 22);
+    hoodCamOffset = new THREE.Vector3(0, 1.72, 0.44);
     dashPos = new THREE.Vector3(0, 1.16, 0.62);
   } else if (carId.startsWith('spec_')) {
-    cockpitEyeOffset = new THREE.Vector3(0, 1.92, 1.05);
-    cockpitLookOffset = new THREE.Vector3(0, 1.72, 18);
-    hoodCamOffset = new THREE.Vector3(0, 1.82, 2.15);
+    cockpitEyeOffset = new THREE.Vector3(0, 2.12, 0.52);
+    cockpitLookOffset = new THREE.Vector3(0, 1.80, 22);
+    hoodCamOffset = new THREE.Vector3(0, 2.12, 0.52);
     dashPos = new THREE.Vector3(0, 1.58, 1.48);
   }
 
@@ -3034,28 +3039,34 @@ export function buildCombatCar(
     }
   };
 
+  let lastCutsceneDamp = 0.0;
+  let lastVictoryDamp = 0.0;
+
   const setHeadlightMode = (lowVis: boolean) => {
     headlightsActive = lowVis;
     headlightBeams.visible = lowVis;
-    wideMistMat.uniforms.uOpacity.value = lowVis ? baseMistOpacity : 0.0;
+    const mistMul = 1.0 - lastVictoryDamp;
+    wideMistMat.uniforms.uOpacity.value = lowVis && lastVictoryDamp < 0.99 ? baseMistOpacity * mistMul : 0.0;
     if (lowVis) {
       mats.headlightMat.emissive.setHex(0xf8fbff);
-      mats.headlightMat.emissiveIntensity = 3.8; // > 2.5 for crisp bloom / optical lens flare
+      const baseCutsceneEm = THREE.MathUtils.lerp(3.8, 1.45, lastCutsceneDamp);
+      mats.headlightMat.emissiveIntensity = THREE.MathUtils.lerp(baseCutsceneEm, 1.25, lastVictoryDamp);
     } else {
       mats.headlightMat.emissiveIntensity = 1.6;
     }
     const allowSpotShadows = !isSoftwareGl && getActiveGraphicsSettings().shadows === 'high';
+    const spotVictoryMul = THREE.MathUtils.lerp(1.0, 0.05, lastVictoryDamp);
     headlightLights.forEach((l) => {
       if (l instanceof THREE.SpotLight) {
         const isRight = Boolean(l.userData.isRightBeam);
         // Strong night-driving intensities calibrated for decay=1.5 long-range grazing throw (+15% vs darker asphalt)
-        l.intensity = lowVis ? (isRight ? 529.0 : 391.0) : 0.0;
+        l.intensity = lowVis ? (isRight ? 529.0 : 391.0) * spotVictoryMul : 0.0;
         l.distance = lowVis ? (isRight ? 140 : 110) : 1;
         l.decay = 1.5;
         l.castShadow = lowVis && allowSpotShadows;
       } else if (l.userData.isNearSpill) {
         // Subtle wide near-field fill light right in front of the grille
-        l.intensity = lowVis ? 11.0 : 0.0;
+        l.intensity = lowVis ? 11.0 * spotVictoryMul : 0.0;
         l.distance = lowVis ? 12.0 : 1;
         l.decay = 2.0;
       }
@@ -3063,8 +3074,53 @@ export function buildCombatCar(
     applyRearLightVisuals();
   };
 
-  const updateHeadlightFlares = (cameraPos: THREE.Vector3) => {
+  const updateHeadlightFlares = (
+    cameraPos: THREE.Vector3,
+    cutsceneDamp = 0,
+    victoryDamp = 0,
+    suppressDriverFx = false,
+  ) => {
+    const damp = THREE.MathUtils.clamp(cutsceneDamp, 0, 1);
+    const vDamp = THREE.MathUtils.clamp(victoryDamp, 0, 1);
+    lastCutsceneDamp = damp;
+    lastVictoryDamp = vDamp;
     if (!headlightsActive || headlightHaloSprites.length === 0) return;
+
+    // Gameplay headlight beams, lens emissive, and mist stay 100% untouched during normal 3rd-person racing.
+    // Victory / TAC-CAM cutscene: SpotLights & fill -> 5%, lens emissive -> 1.25, flares & mist -> completely hidden (0).
+    // Hood/driver camera: hide lens flare sprites & volumetric mist so forward vision stays crystal clear.
+    const spotVictoryMul = THREE.MathUtils.lerp(1.0, 0.05, vDamp);
+    for (let i = 0; i < headlightLights.length; i++) {
+      const l = headlightLights[i];
+      if (l instanceof THREE.SpotLight) {
+        const isRight = Boolean(l.userData.isRightBeam);
+        l.intensity = (isRight ? 529.0 : 391.0) * spotVictoryMul;
+      } else if (l.userData.isNearSpill) {
+        l.intensity = 11.0 * spotVictoryMul;
+      }
+    }
+
+    const baseCutsceneEm = THREE.MathUtils.lerp(3.8, 1.45, damp);
+    mats.headlightMat.emissiveIntensity = THREE.MathUtils.lerp(baseCutsceneEm, 1.25, vDamp);
+
+    const hideMist = suppressDriverFx || vDamp >= 0.99;
+    headlightBeams.visible = headlightsActive && !hideMist;
+    wideMistMat.uniforms.uOpacity.value = hideMist
+      ? 0.0
+      : baseMistOpacity * (1.0 - vDamp);
+
+    const flareCutsceneMul = THREE.MathUtils.lerp(1.0, 0.35, damp);
+    const flareVictoryMul = THREE.MathUtils.lerp(1.0, 0.0, vDamp);
+    const totalFlareMul = suppressDriverFx ? 0.0 : Math.min(flareCutsceneMul, flareVictoryMul);
+
+    if (totalFlareMul <= 0.005) {
+      for (let i = 0; i < headlightHaloSprites.length; i++) {
+        headlightHaloSprites[i].visible = false;
+        (headlightHaloSprites[i].material as THREE.SpriteMaterial).opacity = 0;
+      }
+      return;
+    }
+
     bodyGroup.getWorldQuaternion(_hlWorldQuat);
     _hlWorldFwd.set(0, 0, 1).applyQuaternion(_hlWorldQuat).normalize();
     for (let i = 0; i < headlightHaloSprites.length; i++) {
@@ -3077,11 +3133,11 @@ export function buildCombatCar(
       const frontFactor = THREE.MathUtils.clamp((align - 0.22) / 0.78, 0, 1);
       const flare = frontFactor * frontFactor * Math.min(1, frontFactor * 1.2);
       const mat = sprite.material as THREE.SpriteMaterial;
-      const nextOp = flare * 0.62;
+      const nextOp = flare * 0.62 * totalFlareMul;
       mat.opacity = nextOp;
       sprite.visible = nextOp > 0.01;
-      const scaleX = 0.52 + flare * 1.12;
-      const scaleY = 0.36 + flare * 0.66;
+      const scaleX = (0.52 + flare * 1.12) * totalFlareMul;
+      const scaleY = (0.36 + flare * 0.66) * totalFlareMul;
       sprite.scale.set(scaleX, scaleY, 1);
     }
   };
@@ -3990,7 +4046,21 @@ export function attachCustomGlbCarModel(
     modelRoot.updateMatrixWorld(true);
     const finalBox = new THREE.Box3().setFromObject(modelRoot);
     const finalSize = new THREE.Vector3();
+    const finalCenter = new THREE.Vector3();
     finalBox.getSize(finalSize);
+    finalBox.getCenter(finalCenter);
+
+    // True exterior Hood / Roof-Edge camera derived from the loaded GLB Box3 (zero interior clipping!):
+    // Height Y = ~96% of total box height (just above roof/windshield edge)
+    // Forward Z = ~8% ahead of car center (base of windshield, behind hood & supercharger)
+    // Lateral X = centered symmetrically so hood, fenders & supercharger frame the bottom of the screen
+    rig.hoodCamOffset.set(
+      finalCenter.x,
+      finalBox.min.y + finalSize.y * 0.96,
+      finalCenter.z + finalSize.z * 0.08,
+    );
+    rig.cockpitEyeOffset.copy(rig.hoodCamOffset);
+
     const rearBumperZ = finalBox.min.z; // car faces +Z forward, so min.z is the rear face
     const snappedRearX = finalSize.x * 0.35; // ±35% of exact GLB width from center
     const snappedSpriteY = finalBox.min.y + finalSize.y * 0.65; // ~65% of exact GLB height
@@ -6992,7 +7062,12 @@ export interface PursuitInterceptorRig {
   wheels: THREE.Group[];
   setWheelSpinBlur?: (speedRatio: number) => void;
   setHeadlightMode?: (lowVis: boolean) => void;
-  updateHeadlightFlares?: (cameraPos: THREE.Vector3) => void;
+  updateHeadlightFlares?: (
+    cameraPos: THREE.Vector3,
+    cutsceneDamp?: number,
+    victoryDamp?: number,
+    suppressDriverFx?: boolean,
+  ) => void;
   updateBrakeLights?: (isBraking: boolean, dt: number) => void;
   hpBarGroup: THREE.Group;
   hpFillMesh: THREE.Mesh;
@@ -7103,7 +7178,14 @@ export function buildPursuitInterceptorRig(
   // Calibrated lighting parity with player car (asymmetric ECE low-beam, depth-occluded halos,
   // wide volumetric mist, rear taillight glow sprites & shadowless rear corner PointLights)
   let setHeadlightMode: ((lowVis: boolean) => void) | undefined;
-  let updateHeadlightFlares: ((cameraPos: THREE.Vector3) => void) | undefined;
+  let updateHeadlightFlares:
+    | ((
+        cameraPos: THREE.Vector3,
+        cutsceneDamp?: number,
+        victoryDamp?: number,
+        suppressDriverFx?: boolean,
+      ) => void)
+    | undefined;
   let updateBrakeLights: ((isBraking: boolean, dt: number) => void) | undefined;
   let snapCalibratedLightsToGlb:
     | ((bounds: { minY: number; maxY: number; minZ: number; maxZ: number }) => void)
@@ -7279,8 +7361,43 @@ export function buildPursuitInterceptorRig(
       applyRearLightVisuals();
     };
 
-    updateHeadlightFlares = (cameraPos: THREE.Vector3) => {
+    updateHeadlightFlares = (
+      cameraPos: THREE.Vector3,
+      cutsceneDamp = 0,
+      victoryDamp = 0,
+      suppressDriverFx = false,
+    ) => {
       if (!headlightsActive || headlightHaloSprites.length === 0) return;
+      const damp = THREE.MathUtils.clamp(cutsceneDamp, 0, 1);
+      const vDamp = THREE.MathUtils.clamp(victoryDamp, 0, 1);
+
+      const spotVictoryMul = THREE.MathUtils.lerp(1.0, 0.05, vDamp);
+      for (let i = 0; i < spotLights.length; i++) {
+        const l = spotLights[i];
+        const isRight = Boolean(l.userData.isRightBeam);
+        l.intensity = (isRight ? 529.0 : 391.0) * spotVictoryMul;
+      }
+      if (nearSpillLight) {
+        nearSpillLight.intensity = 11.0 * spotVictoryMul;
+      }
+      const hideMist = suppressDriverFx || vDamp >= 0.99;
+      headlightBeams.visible = headlightsActive && !hideMist;
+      wideMistMat.uniforms.uOpacity.value = hideMist
+        ? 0.0
+        : baseMistOpacity * (1.0 - vDamp);
+
+      const flareCutsceneMul = THREE.MathUtils.lerp(1.0, 0.35, damp);
+      const flareVictoryMul = THREE.MathUtils.lerp(1.0, 0.0, vDamp);
+      const totalFlareMul = suppressDriverFx ? 0.0 : Math.min(flareCutsceneMul, flareVictoryMul);
+
+      if (totalFlareMul <= 0.005) {
+        for (let i = 0; i < headlightHaloSprites.length; i++) {
+          headlightHaloSprites[i].visible = false;
+          (headlightHaloSprites[i].material as THREE.SpriteMaterial).opacity = 0;
+        }
+        return;
+      }
+
       bodyGroup.getWorldQuaternion(_hlWorldQuat);
       _hlWorldFwd.set(0, 0, 1).applyQuaternion(_hlWorldQuat).normalize();
       for (let i = 0; i < headlightHaloSprites.length; i++) {
@@ -7291,11 +7408,11 @@ export function buildPursuitInterceptorRig(
         const frontFactor = THREE.MathUtils.clamp((align - 0.22) / 0.78, 0, 1);
         const flare = frontFactor * frontFactor * Math.min(1, frontFactor * 1.2);
         const mat = sprite.material as THREE.SpriteMaterial;
-        const nextOp = flare * 0.62;
+        const nextOp = flare * 0.62 * totalFlareMul;
         mat.opacity = nextOp;
         sprite.visible = nextOp > 0.01;
-        const scaleX = 0.52 + flare * 1.12;
-        const scaleY = 0.36 + flare * 0.66;
+        const scaleX = (0.52 + flare * 1.12) * totalFlareMul;
+        const scaleY = (0.36 + flare * 0.66) * totalFlareMul;
         sprite.scale.set(scaleX, scaleY, 1);
       }
     };

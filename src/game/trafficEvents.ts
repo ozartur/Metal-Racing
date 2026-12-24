@@ -289,6 +289,8 @@ export class TrafficEventsDirector {
     canTrigger: boolean,
     racers: TrafficRacerProxy[],
     cameraPos: THREE.Vector3,
+    cutsceneFlareDamp = 0,
+    victoryLightDamp = 0,
   ): void {
     const player = racers.find((r) => r.isPlayer) ?? null;
 
@@ -302,7 +304,7 @@ export class TrafficEventsDirector {
 
     this.updateTrucks(dt, elapsed, racers, player);
     this.updateRoadworks(dt, elapsed, racers, player);
-    this.updatePursuitCops(dt, elapsed, racers, player, cameraPos);
+    this.updatePursuitCops(dt, elapsed, racers, player, cameraPos, cutsceneFlareDamp, victoryLightDamp);
   }
 
   private triggerRandomEvent(player: TrafficRacerProxy): boolean {
@@ -865,6 +867,8 @@ export class TrafficEventsDirector {
     racers: TrafficRacerProxy[],
     player: TrafficRacerProxy | null,
     cameraPos: THREE.Vector3,
+    cutsceneFlareDamp = 0,
+    victoryLightDamp = 0,
   ): void {
     if (this.pursuitVoiceRepeatCooldown > 0) {
       this.pursuitVoiceRepeatCooldown = Math.max(0, this.pursuitVoiceRepeatCooldown - dt);
@@ -1068,7 +1072,7 @@ export class TrafficEventsDirector {
         w.rotation.x = cop.wheelSpin;
       }
       cop.rig.setWheelSpinBlur?.(Math.min(1, copSpeed / 34));
-      cop.rig.updateHeadlightFlares?.(cameraPos);
+      cop.rig.updateHeadlightFlares?.(cameraPos, cutsceneFlareDamp, victoryLightDamp);
       const copIsBraking = hitWall || cop.empSlowTimer > 0 || cop.spinTimer > 0 || copSpeed > targetSpeed + 4.5;
       cop.rig.updateBrakeLights?.(copIsBraking, dt);
 

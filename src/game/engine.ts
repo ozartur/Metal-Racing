@@ -101,6 +101,26 @@ const _fpEyePos = new THREE.Vector3();
 const _fpEyeLook = new THREE.Vector3();
 const _fpChasePos = new THREE.Vector3();
 const _fpChaseLook = new THREE.Vector3();
+const _rearCamPos = new THREE.Vector3();
+const _rearCamLook = new THREE.Vector3();
+
+const REAR_MIRROR_W = 512;
+const REAR_MIRROR_H = 128;
+const REAR_LINEAR_TO_SRGB_LUT = (() => {
+  const lut = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const lin = (i / 255) * 1.15;
+    // Gentle ACES-like filmic curve + sRGB gamma so offscreen linear RT matches main camera contrast
+    const mapped = (lin * (2.51 * lin + 0.03)) / (lin * (2.43 * lin + 0.59) + 0.14);
+    const clamped = Math.max(0, Math.min(1, mapped));
+    const srgb =
+      clamped <= 0.0031308
+        ? clamped * 12.92
+        : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+    lut[i] = Math.min(255, Math.max(0, Math.round(srgb * 255)));
+  }
+  return lut;
+})();
 
 function disposeObject3D(obj: THREE.Object3D): void {
   obj.traverse((child) => {
@@ -526,6 +546,15 @@ export class RockRacingEngine {
   private explosionVfx!: CinematicExplosionSystem;
   private shakeKickX = 0;
   private shakeKickZ = 0;
+  private cutsceneFlareDamp = 0;
+  private victoryLightDamp = 0;
+  private readonly rearCam = new THREE.PerspectiveCamera(75, REAR_MIRROR_W / REAR_MIRROR_H, 0.25, 1600);
+  private rearRT: THREE.WebGLRenderTarget | null = null;
+  private rearPixelBuf: Uint8Array | null = null;
+  private rearImageData: ImageData | null = null;
+  private rearMirrorCanvas: HTMLCanvasElement | null = null;
+  private rearMirrorCtx: CanvasRenderingContext2D | null = null;
+  private rearMirrorFrame = 0;
   private readonly _obbContact: ObbContact2D = { overlap: 0, nx: 0, nz: 1, contactX: 0, contactZ: 0 };
   private cinematic!: CinematicDirector;
   private threatDirector!: ThreatDirector;
@@ -2856,6 +2885,8 @@ export class RockRacingEngine {
     this.slowMoScale = 1.0;
     this.finishCamTimer = 0;
     this.countdownTimer = 3.0;
+    this.cutsceneFlareDamp = 1.0;
+    this.victoryLightDamp = 0;
     this.lastCountdownInt = 4;
     this.phase = 'playing';
     this.snapCameraToPlayer();
@@ -3220,6 +3251,7 @@ export class RockRacingEngine {
               } else {
                 this.renderer.render(this.scene, this.camera);
               }
+              this.renderRearOpticalFeed();
             }
           }
         }
@@ -3503,7 +3535,15 @@ export class RockRacingEngine {
       this.finishCamTimer <= 0 &&
       !this.cinematic.isActive &&
       this.countdownTimer <= 0;
-    this.trafficEvents?.update(simDt, this.elapsed, canTriggerTraffic, this.racers, this.camera.position);
+    this.trafficEvents?.update(
+      simDt,
+      this.elapsed,
+      canTriggerTraffic,
+      this.racers,
+      this.camera.position,
+      this.cutsceneFlareDamp,
+      this.victoryLightDamp,
+    );
     if (player && this.highwayOverpass) {
       const mappedMode: ActiveCameraView['mode'] =
         this.cameraMode === 'hood'
@@ -3615,6 +3655,7 @@ export class RockRacingEngine {
         soundEngine.startVictoryMusic();
       }
       this.finishCamTimer = 5.85;
+      this.victoryLightDamp = 1.0;
       this.cinematic.playVictoryMontage(
         [
           place === 1 ? tHud.victoryLap1Win : tHud.victoryLap1Finish,
@@ -8329,11 +8370,16 @@ export class RockRacingEngine {
     if (!player) return;
 
     if (this.cinematic.update(dt)) {
+      if (this.camera.near !== 0.5) {
+        this.camera.near = 0.5;
+        this.camera.updateProjectionMatrix();
+      }
       player.rig.setCameraView('third');
       this.updateOccluders(dt);
       _sunTarget.set(player.x, player.y, player.z);
       this.sunLight.position.set(player.x + 58, player.y + 54, player.z + 38);
       this.sunLight.target.position.copy(_sunTarget);
+      this.updateDynamicLighting(dt, player);
       return;
     }
 
@@ -8484,6 +8530,7 @@ export class RockRacingEngine {
         this.camera.position.add(_expShake);
 
         const targetChaseFov = 58 + (speed / 70) * 6.5 + boostFov * 0.8 + eased * 8.5;
+        this.camera.near = 0.5;
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetChaseFov, 7.5, dt);
         this.camera.updateProjectionMatrix();
         this.camera.lookAt(_camLook);
@@ -8579,6 +8626,7 @@ export class RockRacingEngine {
         this.camera.position.add(_expShake);
 
         const targetFpFov = 58 + (speed / 70) * 6.5 + boostFov * 0.75 + eased * 5.0;
+        this.camera.near = 0.1;
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFpFov, 8, dt);
         this.camera.updateProjectionMatrix();
         this.camera.lookAt(_camLook);
@@ -8654,6 +8702,7 @@ export class RockRacingEngine {
 
     // Dynamic FOV punch (+12° on Nitro/Mini-Turbo, +4° speed, +3° airborne)
     const targetFov = 34 + (speed / 70) * 4.5 + boostFov + (player.airborne ? 2.5 : 0);
+    this.camera.near = 0.5;
     this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
     this.camera.updateProjectionMatrix();
     this.camera.lookAt(_camLook);
@@ -8797,11 +8846,164 @@ export class RockRacingEngine {
     }
 
     // 4. Camera-angle-reactive optical headlight lens flare sprites (zero allocations)
+    //    Smoothly damp flare scale/opacity (-65%) & emissiveIntensity during cutscenes/intro/showcase only;
+    //    restore full finalized gameplay settings the instant normal driving control is active.
+    const inCutsceneOrShowcase =
+      this.phase !== 'playing' ||
+      this.cinematic.isActive ||
+      this.countdownTimer > 0 ||
+      this.finishCamTimer > 0;
+    const dampTarget = inCutsceneOrShowcase ? 1.0 : 0.0;
+    this.cutsceneFlareDamp = THREE.MathUtils.damp(
+      this.cutsceneFlareDamp,
+      dampTarget,
+      inCutsceneOrShowcase ? 9.0 : 7.5,
+      dt,
+    );
+    if (this.cutsceneFlareDamp < 0.002 && dampTarget === 0) this.cutsceneFlareDamp = 0;
+    if (this.cutsceneFlareDamp > 0.998 && dampTarget === 1) this.cutsceneFlareDamp = 1;
+
+    const camToCarX = player.x - this.camera.position.x;
+    const camToCarZ = player.z - this.camera.position.z;
+    const camDist = Math.hypot(camToCarX, camToCarZ);
+    const pFwdX = Math.sin(player.heading);
+    const pFwdZ = Math.cos(player.heading);
+    const camInFrontDot = (-camToCarX * pFwdX - camToCarZ * pFwdZ) / (camDist || 1);
+    const driverCamActive =
+      this.phase === 'playing' &&
+      !this.cinematic.isActive &&
+      this.finishCamTimer <= 0 &&
+      this.cameraMode === 'hood' &&
+      this.fpAirCamBlend < 0.25;
+    const camFacingFrontBumper =
+      !driverCamActive &&
+      camDist < 15.0 &&
+      camInFrontDot > 0.35 &&
+      (this.cinematic.isActive || this.finishCamTimer > 0 || this.phase !== 'playing');
+    const inVictoryShot =
+      this.finishCamTimer > 0 ||
+      this.cinematic.mode === 'victory' ||
+      camFacingFrontBumper;
+    const victoryTarget = inVictoryShot ? 1.0 : 0.0;
+    if (inVictoryShot) {
+      this.victoryLightDamp = 1.0;
+    } else {
+      this.victoryLightDamp = THREE.MathUtils.damp(
+        this.victoryLightDamp,
+        victoryTarget,
+        7.5,
+        dt,
+      );
+      if (this.victoryLightDamp < 0.002) this.victoryLightDamp = 0;
+    }
+
     if (isLowVis) {
       for (let i = 0; i < this.racers.length; i++) {
-        this.racers[i].rig.updateHeadlightFlares?.(this.camera.position);
+        const r = this.racers[i];
+        r.rig.updateHeadlightFlares?.(
+          this.camera.position,
+          this.cutsceneFlareDamp,
+          this.victoryLightDamp,
+          driverCamActive && r.isPlayer,
+        );
       }
     }
+  }
+
+  public setRearMirrorCanvas(canvas: HTMLCanvasElement | null): void {
+    if (this.rearMirrorCanvas === canvas) return;
+    this.rearMirrorCanvas = canvas;
+    this.rearMirrorCtx = canvas ? canvas.getContext('2d', { alpha: false }) : null;
+    this.rearMirrorFrame = 0;
+  }
+
+  private renderRearOpticalFeed(): void {
+    if (
+      this.disposed ||
+      this.contextLost ||
+      this.phase !== 'playing' ||
+      this.cameraMode !== 'hood' ||
+      this.cinematic.isActive ||
+      this.finishCamTimer > 0 ||
+      this.countdownTimer > 0 ||
+      !this.rearMirrorCanvas ||
+      !this.rearMirrorCtx
+    ) {
+      return;
+    }
+
+    // Throttle rearview feed update to every 2nd frame (30Hz) for locked 60+ FPS gameplay
+    if ((this.rearMirrorFrame++ & 1) !== 0) return;
+
+    const player = this.racers.find((r) => r.isPlayer);
+    if (!player || player.respawnTimer > 0) return;
+
+    if (!this.rearRT) {
+      this.rearRT = new THREE.WebGLRenderTarget(REAR_MIRROR_W, REAR_MIRROR_H, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+      this.rearPixelBuf = new Uint8Array(REAR_MIRROR_W * REAR_MIRROR_H * 4);
+      this.rearImageData = new ImageData(REAR_MIRROR_W, REAR_MIRROR_H);
+    }
+    const buf = this.rearPixelBuf;
+    const imgData = this.rearImageData;
+    if (!buf || !imgData) return;
+
+    const fwdX = Math.sin(player.heading);
+    const fwdZ = Math.cos(player.heading);
+    const roofY = player.rig.hoodCamOffset.y;
+    // Mount rear optics at rear roof edge facing backward (-forward) with slight downward tilt
+    _rearCamPos.set(
+      player.x - fwdX * 1.45,
+      player.y + Math.max(1.55, roofY + 0.08),
+      player.z - fwdZ * 1.45,
+    );
+    _rearCamLook.set(
+      _rearCamPos.x - fwdX * 28.0,
+      _rearCamPos.y - 1.35,
+      _rearCamPos.z - fwdZ * 28.0,
+    );
+    this.rearCam.position.copy(_rearCamPos);
+    this.rearCam.lookAt(_rearCamLook);
+
+    const prevRT = this.renderer.getRenderTarget();
+    const prevShadowEnabled = this.renderer.shadowMap.enabled;
+    const prevShadowAutoUpdate = this.renderer.shadowMap.autoUpdate;
+    const prevPlayerVisible = player.rig.root.visible;
+
+    try {
+      this.renderer.shadowMap.enabled = false;
+      this.renderer.shadowMap.autoUpdate = false;
+      player.rig.root.visible = false;
+      this.renderer.setRenderTarget(this.rearRT);
+      this.renderer.render(this.scene, this.rearCam);
+      this.renderer.readRenderTargetPixels(
+        this.rearRT,
+        0,
+        0,
+        REAR_MIRROR_W,
+        REAR_MIRROR_H,
+        buf,
+      );
+    } finally {
+      this.renderer.setRenderTarget(prevRT);
+      player.rig.root.visible = prevPlayerVisible;
+      this.renderer.shadowMap.enabled = prevShadowEnabled;
+      this.renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
+    }
+
+    const dst = imgData.data;
+    const lut = REAR_LINEAR_TO_SRGB_LUT;
+    for (let i = 0; i < buf.length; i += 4) {
+      dst[i] = lut[buf[i]];
+      dst[i + 1] = lut[buf[i + 1]];
+      dst[i + 2] = lut[buf[i + 2]];
+      dst[i + 3] = 255;
+    }
+    this.rearMirrorCtx.putImageData(imgData, 0, 0);
   }
 
   private updateDebris(dt: number): void {
@@ -9113,6 +9315,36 @@ export class RockRacingEngine {
         : 'none',
       musicTrackIdx: soundEngine.getCurrentTrackIdx(),
       cameraMode: this.cameraMode,
+      rearThreatActive: (() => {
+        const pFwdX = Math.sin(player.heading);
+        const pFwdZ = Math.cos(player.heading);
+        const maxRangeSq = 22 * 22;
+        for (let i = 0; i < this.racers.length; i++) {
+          const r = this.racers[i];
+          if (r.isPlayer || r.respawnTimer > 0) continue;
+          const dx = r.x - player.x;
+          const dz = r.z - player.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq > 0.5 && dSq < maxRangeSq) {
+            const dot = (dx * pFwdX + dz * pFwdZ) / Math.sqrt(dSq);
+            if (dot < -0.2) return true;
+          }
+        }
+        const cops = this.trafficEvents?.getPursuitCops();
+        if (cops && cops.length > 0) {
+          for (let i = 0; i < cops.length; i++) {
+            const c = cops[i];
+            const dx = c.x - player.x;
+            const dz = c.z - player.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq > 0.5 && dSq < maxRangeSq) {
+              const dot = (dx * pFwdX + dz * pFwdZ) / Math.sqrt(dSq);
+              if (dot < -0.2) return true;
+            }
+          }
+        }
+        return false;
+      })(),
       minimapPath: this.track.minimapPath,
       shortcutMinimapPaths: this.track.shortcutMinimapPaths,
       minimapDots: dots,
@@ -9859,6 +10091,12 @@ export class RockRacingEngine {
     this.hdrCache.clear();
     this.hdrLoading.clear();
     this.hdrPromises.clear();
+    this.rearRT?.dispose();
+    this.rearRT = null;
+    this.rearPixelBuf = null;
+    this.rearImageData = null;
+    this.rearMirrorCanvas = null;
+    this.rearMirrorCtx = null;
     this.bloomPass?.dispose();
     this.bloomPass = null;
     this.radialBlurPass?.dispose();
