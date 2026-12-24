@@ -7,6 +7,7 @@ import {
   Map,
   Music,
   Play,
+  ScanSearch,
   Settings,
   Trophy,
   Volume2,
@@ -24,6 +25,7 @@ interface TitleScreenProps {
   musicTrackIdx: number;
   testMode?: boolean;
   onToggleTestMode?: () => void;
+  onOpenDevMode?: () => void;
   onOpenCareerMap: () => void;
   onQuickRace: () => void;
   onOpenGarage: () => void;
@@ -38,6 +40,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   musicTrackIdx,
   testMode = false,
   onToggleTestMode,
+  onOpenDevMode,
   onOpenCareerMap,
   onQuickRace,
   onOpenGarage,
@@ -258,6 +261,25 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       : lang === 'uk'
                         ? 'Тестування · Все відкрито'
                         : 'Test Mode · Unlock All'}
+                  </span>
+                </button>
+              )}
+
+              {onOpenDevMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onOpenDevMode();
+                  }}
+                  className="w-full py-2.5 px-4 lg:py-1.5 lg:px-3 cyber-btn-slant font-display font-bold text-xs lg:text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer border bg-slate-950/85 hover:bg-amber-950/45 text-amber-300 hover:text-amber-200 border-amber-500/45 hover:border-amber-400"
+                >
+                  <ScanSearch className="w-3.5 h-3.5 lg:w-3 lg:h-3 text-amber-400" />
+                  <span>
+                    {lang === 'uk'
+                      ? 'Розробник · Огляд 3D і маркер'
+                      : 'Dev Mode · 3D Fly & Marker'}
                   </span>
                 </button>
               )}

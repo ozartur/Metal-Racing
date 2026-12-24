@@ -127,6 +127,14 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/Highway_overpass/base_basic_pbr.glb',
     '/3d/Highway_overpass/base_basic_shaded.glb',
   ],
+  '/3d/Magma_Canyon_Ares IV/base_basic_pbr.glb': [
+    '/3d/Magma_Canyon_Ares IV/base_basic_shaded.glb',
+    '/3d/Magma_Canyon_Ares IV/base_basic_pbr.glb',
+  ],
+  '/3d/Diamond_for_Ares IV/base_basic_pbr.glb': [
+    '/3d/Diamond_for_Ares IV/base_basic_shaded.glb',
+    '/3d/Diamond_for_Ares IV/base_basic_pbr.glb',
+  ],
   '/3d/base_basic_pbr.glb': [
     '/3d/base_basic_pbr.glb',
     '/3d/base_basic_shaded.glb',

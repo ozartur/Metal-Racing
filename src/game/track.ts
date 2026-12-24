@@ -49,7 +49,9 @@ import {
   buildStreetLampRig,
   buildThermalHazardMesh,
   buildVentilationShaft,
+  loadDiamondOreAresTemplate,
   loadGrassTuftTemplates,
+  loadMagmaCanyonAresTemplate,
   loadPineTreeTemplate,
   loadWhiteDayHouseTemplate,
   updateGrassWindUniforms,
@@ -3642,6 +3644,7 @@ export class RaceTrack {
   public minimapPath = '';
   public streetLampLights: StreetLampLightData[] = [];
   private disposed = false;
+  private isMarsCanyonFloor = false;
   private minX = -240;
   private maxX = 240;
   private minZ = -240;
@@ -3704,6 +3707,7 @@ export class RaceTrack {
   private worldScale = 1;
 
   constructor(planet: PlanetConfig, textures: ProceduralTextures) {
+    this.isMarsCanyonFloor = planet.envBiome === 'mars_dustsea' || planet.id === 'new_mojave';
     const controlPts = getControlPoints(planet.id);
     const curve = new THREE.CatmullRomCurve3(controlPts, true, 'catmullrom', 0.5);
     this.totalLength = curve.getLength();
@@ -4579,6 +4583,13 @@ export class RaceTrack {
       : proj.sample.y > 14
       ? Math.min(roadFloor, 6.0)
       : roadFloor;
+    if (this.isMarsCanyonFloor) {
+      // Smooth low canyon basin floor so jagged low-poly triangles never poke between sculpted Magma Canyon walls
+      const gentleSand =
+        Math.sin(vx * 0.011) * Math.cos(vz * 0.011) * 2.4 +
+        Math.sin(vx * 0.029 - vz * 0.023) * 0.9;
+      return baseHeight - 2.6 + edgeDist * gentleSand;
+    }
     // Multi-layered ridges + stepped crater/terrace undulations
     const primaryRidge = Math.sin(vx * 0.024) * Math.cos(vz * 0.024) * 18;
     const secondaryCrags = Math.sin(vx * 0.068 + vz * 0.052) * 7.5;
@@ -4924,35 +4935,117 @@ export class RaceTrack {
       }
       const pGeo = new THREE.BufferGeometry();
       pGeo.setAttribute('position', new THREE.BufferAttribute(pVerts, 3));
+      const spriteCanvas = document.createElement('canvas');
+      spriteCanvas.width = 64;
+      spriteCanvas.height = 64;
+      const sctx = spriteCanvas.getContext('2d');
+      if (sctx) {
+        const g = sctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+        if (weather === 'blizzard') {
+          g.addColorStop(0.0, 'rgba(248, 252, 255, 1.0)');
+          g.addColorStop(0.45, 'rgba(232, 244, 255, 0.55)');
+          g.addColorStop(1.0, 'rgba(232, 244, 255, 0.0)');
+        } else {
+          // Soft warm glowing Martian dust mote (eliminates harsh floating square cubes!)
+          g.addColorStop(0.0, 'rgba(245, 186, 120, 0.92)');
+          g.addColorStop(0.38, 'rgba(205, 128, 72, 0.42)');
+          g.addColorStop(1.0, 'rgba(130, 72, 38, 0.0)');
+        }
+        sctx.fillStyle = g;
+        sctx.fillRect(0, 0, 64, 64);
+      }
+      const spriteTex = new THREE.CanvasTexture(spriteCanvas);
+      spriteTex.colorSpace = THREE.SRGBColorSpace;
       const pMat = new THREE.PointsMaterial({
-        color: weather === 'blizzard' ? 0xf0f9ff : 0xfbbf24,
-        size: weather === 'blizzard' ? 1.55 : 2.1,
+        color: weather === 'blizzard' ? 0xf0f9ff : 0xe8a768,
+        map: spriteTex,
+        size: weather === 'blizzard' ? 2.1 : 3.6,
         transparent: true,
-        opacity: weather === 'blizzard' ? 0.85 : 0.48,
+        opacity: weather === 'blizzard' ? 0.85 : 0.34,
         depthWrite: false,
       });
       this.weatherParticles = new THREE.Points(pGeo, pMat);
       this.group.add(this.weatherParticles);
     }
 
-    // Drifting low-altitude mist banks for foggy maps (skip on clear HDR Pine Hollow)
-    if (isFoggy && planet.id !== 'pine_hollow') {
+    // Drifting low-altitude mist banks for foggy/sandstorm/volcanic crystal maps (skip on clear HDR Pine Hollow)
+    const isDiamondVolcanoHaze = planet.id === 'new_mojave';
+    if ((isFoggy || weather === 'sandstorm' || isDiamondVolcanoHaze) && planet.id !== 'pine_hollow') {
       const mistGroup = new THREE.Group();
-      const mistColor = isCity ? 0x334155 : isForest ? 0x5f7468 : isFrost ? 0x94a3b8 : 0x64748b;
-      const mistMat = new THREE.MeshBasicMaterial({
-        color: mistColor,
-        transparent: true,
-        opacity: 0.14,
-        depthWrite: false,
-      });
-      for (let m = 0; m < 18; m++) {
-        const a = (m / 18) * Math.PI * 2;
-        const r = 135 + (m % 3) * 58;
-        const bank = new THREE.Mesh(new THREE.DodecahedronGeometry(26 + (m % 3) * 10, 0), mistMat);
-        bank.scale.set(2.8, 0.24, 1.6);
-        bank.position.set(Math.cos(a) * r, 4 + (m % 4) * 5.5, Math.sin(a) * r);
-        bank.rotation.y = -a;
-        mistGroup.add(bank);
+      const isSandstorm = weather === 'sandstorm';
+      const mistColor = isSandstorm
+        ? 0x8a512a
+        : isDiamondVolcanoHaze
+        ? 0x3b6068
+        : isCity
+        ? 0x334155
+        : isForest
+        ? 0x5f7468
+        : isFrost
+        ? 0x94a3b8
+        : 0x64748b;
+      if (isSandstorm || isDiamondVolcanoHaze) {
+        const hazeCanvas = document.createElement('canvas');
+        hazeCanvas.width = 128;
+        hazeCanvas.height = 64;
+        const hctx = hazeCanvas.getContext('2d');
+        if (hctx) {
+          const hg = hctx.createRadialGradient(64, 32, 4, 64, 32, 58);
+          if (isDiamondVolcanoHaze) {
+            hg.addColorStop(0.0, 'rgba(72, 148, 168, 0.42)');
+            hg.addColorStop(0.55, 'rgba(58, 44, 48, 0.24)');
+            hg.addColorStop(1.0, 'rgba(45, 23, 20, 0.0)');
+          } else {
+            hg.addColorStop(0.0, 'rgba(165, 98, 52, 0.62)');
+            hg.addColorStop(0.55, 'rgba(116, 66, 36, 0.28)');
+            hg.addColorStop(1.0, 'rgba(92, 51, 28, 0.0)');
+          }
+          hctx.fillStyle = hg;
+          hctx.fillRect(0, 0, 128, 64);
+        }
+        const hazeTex = new THREE.CanvasTexture(hazeCanvas);
+        hazeTex.colorSpace = THREE.SRGBColorSpace;
+        const mistMat = new THREE.MeshBasicMaterial({
+          map: hazeTex,
+          color: isDiamondVolcanoHaze ? 0x8ec8d8 : 0xdca06b,
+          transparent: true,
+          opacity: isDiamondVolcanoHaze ? 0.18 : 0.24,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const hazeCount = 26;
+        for (let m = 0; m < hazeCount; m++) {
+          const s = this.samples[Math.floor((m / hazeCount) * this.samples.length)];
+          const side = m % 2 === 0 ? 1 : -1;
+          const distOut = s.halfWidth + 55 + (m % 3) * 78;
+          const bank = new THREE.Mesh(
+            new THREE.PlaneGeometry(210 + (m % 4) * 55, 78 + (m % 3) * 28),
+            mistMat,
+          );
+          bank.position.set(
+            s.x + s.nx * side * distOut,
+            s.y + 18 + (m % 4) * 14,
+            s.z + s.nz * side * distOut,
+          );
+          bank.lookAt(s.x, s.y + 14, s.z);
+          mistGroup.add(bank);
+        }
+      } else {
+        const mistMat = new THREE.MeshBasicMaterial({
+          color: mistColor,
+          transparent: true,
+          opacity: 0.14,
+          depthWrite: false,
+        });
+        for (let m = 0; m < 18; m++) {
+          const a = (m / 18) * Math.PI * 2;
+          const r = 135 + (m % 3) * 58;
+          const bank = new THREE.Mesh(new THREE.DodecahedronGeometry(26 + (m % 3) * 10, 0), mistMat);
+          bank.scale.set(2.8, 0.24, 1.6);
+          bank.position.set(Math.cos(a) * r, 4 + (m % 4) * 5.5, Math.sin(a) * r);
+          bank.rotation.y = -a;
+          mistGroup.add(bank);
+        }
       }
       this.mistLayer = mistGroup;
       this.group.add(mistGroup);
@@ -5801,7 +5894,13 @@ export class RaceTrack {
       for (let i = 0; i < pos.count; i++) {
         const vx = pos.getX(i);
         const vz = pos.getZ(i);
-        const proj = this.projectPointCoarse(vx, vz);
+        let proj = this.projectPointCoarse(vx, vz);
+        if (this.isMarsCanyonFloor) {
+          for (let si = 0; si < this.shortcuts.length; si++) {
+            const scProj = this.projectOnPolyline(this.shortcuts[si].samples, false, vx, vz);
+            if (scProj.distSq < proj.distSq) proj = scProj;
+          }
+        }
         pos.setY(i, this.getTerrainFloorAt(vx, vz, proj));
       }
     }
@@ -5956,12 +6055,14 @@ export class RaceTrack {
         ? 0x5c2b1e
         : planet.id === 'obsidian_core'
         ? 0xdb2777
+        : planet.id === 'new_mojave'
+        ? 0x2d1210
         : isMarsVolc
         ? 0xea580c
         : 0x451a12;
       const marsFloor = new THREE.Mesh(
         new THREE.CircleGeometry(335 * ws, 40),
-        isMarsVolc || planet.id === 'obsidian_core'
+        (isMarsVolc && planet.id !== 'new_mojave') || planet.id === 'obsidian_core'
           ? new THREE.MeshBasicMaterial({ color: basinColor })
           : new THREE.MeshStandardMaterial({
               color: basinColor,
@@ -7872,8 +7973,174 @@ export class RaceTrack {
     }> = [];
     const pineFallbackHolder = new THREE.Group();
     this.group.add(pineFallbackHolder);
+    const magmaCanyonPlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotX: number;
+      rotY: number;
+      rotZ: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      variant: number;
+    }> = [];
+    const diamondCanyonPlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotX: number;
+      rotY: number;
+      rotZ: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      variant: number;
+    }> = [];
+    // Dramatic alternating height rhythm so neighbors NEVER look like Ctrl+C / Ctrl+V copies
+    const magmaHeightTiers = [0.64, 1.48, 0.86, 1.68, 0.74, 1.24, 1.76, 0.92, 1.38, 0.7];
+    const diamondHeightTiers = [0.65, 1.55, 0.9, 1.85, 0.72, 1.32, 2.05, 0.96, 1.48, 0.78];
     const maxAttempts = isKronos || isLuna || isVolcano || isForest || isFrost ? 3200 : 1400;
-    while (placed < targetCount && attempts < maxAttempts) {
+    const isDenseMagmaCanyon = envBiome === 'mars_dustsea';
+    const isDenseDiamondCanyon = planet.id === 'new_mojave';
+    if (isDenseMagmaCanyon || isDenseDiamondCanyon) {
+      const getMinEdgeClear = (cx: number, cz: number): number => {
+        let best = Infinity;
+        for (let i = 0; i < this.samples.length; i += 2) {
+          const s = this.samples[i];
+          const d = Math.hypot(cx - s.x, cz - s.z) - s.halfWidth;
+          if (d < best) best = d;
+        }
+        for (let si = 0; si < this.shortcuts.length; si++) {
+          const scs = this.shortcuts[si];
+          for (let i = 0; i < scs.samples.length; i += 2) {
+            const s = scs.samples[i];
+            const d = Math.hypot(cx - s.x, cz - s.z) - scs.halfWidth;
+            if (d < best) best = d;
+          }
+        }
+        return best;
+      };
+
+      const hash01 = (seed: number) => {
+        const v = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return v - Math.floor(v);
+      };
+
+      const targetPlacements = isDenseDiamondCanyon ? diamondCanyonPlacements : magmaCanyonPlacements;
+      const tryAddCanyon = (
+        cx: number,
+        cz: number,
+        sx: number,
+        sy: number,
+        sz: number,
+        rotY: number,
+        variant: number,
+        baseRoadY: number,
+        minClearRatio: number,
+        minSepRatio: number,
+        extraSink = 0,
+      ): boolean => {
+        const maxFootprintR = Math.max(sx, sz) * 0.5;
+        const clear = getMinEdgeClear(cx, cz);
+        if (clear < maxFootprintR * minClearRatio + 1.5) return false;
+        for (let i = 0; i < targetPlacements.length; i++) {
+          const prev = targetPlacements[i];
+          const prevR = Math.max(prev.sx, prev.sz) * 0.5;
+          const minSep = (maxFootprintR + prevR) * minSepRatio;
+          const dx = cx - prev.x;
+          const dz = cz - prev.z;
+          if (dx * dx + dz * dz < minSep * minSep) return false;
+        }
+        const sp = this.projectPointCoarse(cx, cz);
+        const floorY = this.getTerrainFloorAt(cx, cz, sp);
+        // Anchor deep below the lowest local basin/road floor so NO corner or plinth EVER floats in mid-air
+        const minY = Math.min(floorY, baseRoadY - 3.0, sp.sample.y - 3.0);
+        const baseSink = isDenseDiamondCanyon
+          ? Math.max(11.0, maxFootprintR * 0.19, sy * 0.09)
+          : Math.max(8.0, maxFootprintR * 0.14);
+        const seatedY = minY - baseSink - extraSink;
+        const tiltRange = isDenseDiamondCanyon ? 0.11 : 0.065;
+        const rotX = (hash01(variant * 19.3) - 0.5) * tiltRange;
+        const rotZ = (hash01(variant * 23.7) - 0.5) * tiltRange;
+        targetPlacements.push({ x: cx, y: seatedY, z: cz, rotX, rotY, rotZ, sx, sy, sz, variant });
+        return true;
+      };
+
+      const activeHeightTiers = isDenseDiamondCanyon ? diamondHeightTiers : magmaHeightTiers;
+      // Tier 1: Tightly interlocking inner canyon walls hugging both sides of the entire track (zero gaps!)
+      const stepInner = Math.max(5, Math.floor(this.samples.length / (isDenseDiamondCanyon ? 44 : 46)));
+      let seedIdx = 1;
+      for (const side of [-1, 1] as const) {
+        for (let si = side === 1 ? 0 : Math.floor(stepInner * 0.5); si < this.samples.length; si += stepInner) {
+          seedIdx++;
+          const s = this.samples[si];
+          const r1 = hash01(seedIdx * 3.1);
+          const r2 = hash01(seedIdx * 5.9);
+          const r3 = hash01(seedIdx * 8.3);
+          const hTier = activeHeightTiers[seedIdx % activeHeightTiers.length];
+          const baseDiam = isDenseDiamondCanyon ? 135 + r1 * 95 : 185 + r1 * 115;
+          // Independent width, depth, and height so NO two formations ever look like clones
+          const sx = baseDiam * (0.82 + r2 * 0.56);
+          const sz = baseDiam * (0.82 + r3 * 0.54);
+          const sy = baseDiam * hTier * (isDenseDiamondCanyon ? 0.96 + r1 * 0.34 : 0.9 + r1 * 0.28);
+          const maxR = Math.max(sx, sz) * 0.5;
+          // Pull formations right up flush against the road shoulder
+          const offset = s.halfWidth + maxR * (isDenseDiamondCanyon ? 0.7 : 0.72) + r2 * 10;
+          const cx = s.x + s.nx * side * offset;
+          const cz = s.z + s.nz * side * offset;
+          const towardRoad = Math.atan2(s.x - cx, s.z - cz);
+          const rotY = towardRoad + (hash01(seedIdx * 7.7) - 0.5) * (isDenseDiamondCanyon ? 2.4 : 1.45);
+          tryAddCanyon(cx, cz, sx, sy, sz, rotY, seedIdx, s.y, isDenseDiamondCanyon ? 0.68 : 0.66, isDenseDiamondCanyon ? 0.3 : 0.28);
+        }
+      }
+
+      // Tier 2: Colossal overlapping outer rim mega-formations that frame jumps & mirror the sky horizon
+      const stepOuter = Math.max(8, Math.floor(this.samples.length / (isDenseDiamondCanyon ? 26 : 28)));
+      for (const side of [-1, 1] as const) {
+        for (let si = side === 1 ? 0 : Math.floor(stepOuter * 0.5); si < this.samples.length; si += stepOuter) {
+          seedIdx++;
+          const s = this.samples[si];
+          const r1 = hash01(seedIdx * 4.7);
+          const r2 = hash01(seedIdx * 6.3);
+          const r3 = hash01(seedIdx * 9.7);
+          const hTier = activeHeightTiers[(seedIdx + 3) % activeHeightTiers.length];
+          const baseDiam = isDenseDiamondCanyon ? 225 + r1 * 145 : 290 + r1 * 170;
+          const sx = baseDiam * (0.86 + r2 * 0.52);
+          const sz = baseDiam * (0.84 + r3 * 0.48);
+          const sy = baseDiam * Math.max(0.92, hTier) * (isDenseDiamondCanyon ? 1.06 + r2 * 0.38 : 1.02 + r2 * 0.35);
+          const maxR = Math.max(sx, sz) * 0.5;
+          const offset = s.halfWidth + maxR * 0.94 + (isDenseDiamondCanyon ? 56 : 62) + r1 * 48;
+          const cx = s.x + s.nx * side * offset;
+          const cz = s.z + s.nz * side * offset;
+          const towardRoad = Math.atan2(s.x - cx, s.z - cz);
+          const rotY = towardRoad + (hash01(seedIdx * 11.3) - 0.5) * 2.4;
+          tryAddCanyon(cx, cz, sx, sy, sz, rotY, seedIdx, s.y, 0.72, 0.32, isDenseDiamondCanyon ? 18.0 : -16.0);
+        }
+      }
+
+      // Tier 3: Dense interior valley & behind-shortcut gap-fillers so NO empty flat floor peeks through
+      const fillCount = isDenseDiamondCanyon ? 82 : 88;
+      for (let i = 0; i < fillCount; i++) {
+        seedIdx++;
+        const ang = (i * 2.39996) % (Math.PI * 2);
+        const rad = 35 + hash01(seedIdx * 13.7) * 520 * this.worldScale;
+        const cx = Math.cos(ang) * rad;
+        const cz = Math.sin(ang) * rad;
+        const r1 = hash01(seedIdx * 9.1);
+        const r2 = hash01(seedIdx * 14.3);
+        const r3 = hash01(seedIdx * 18.7);
+        const hTier = activeHeightTiers[(seedIdx + 5) % activeHeightTiers.length];
+        const baseDiam = isDenseDiamondCanyon ? 140 + r1 * 125 : 175 + r1 * 145;
+        const sx = baseDiam * (0.82 + r2 * 0.56);
+        const sz = baseDiam * (0.82 + r3 * 0.52);
+        const sy = baseDiam * hTier;
+        const sp = this.projectPointCoarse(cx, cz);
+        const rotY = hash01(seedIdx * 17.9) * Math.PI * 2;
+        tryAddCanyon(cx, cz, sx, sy, sz, rotY, seedIdx, sp.sample.y, 0.74, 0.34, isDenseDiamondCanyon ? 10.0 : -4.0);
+      }
+    }
+    while (!isDenseMagmaCanyon && !isDenseDiamondCanyon && placed < targetCount && attempts < maxAttempts) {
       attempts++;
       const angle = (attempts * 2.39996) % (Math.PI * 2);
       const dist = (46 + ((attempts * 29) % 256)) * this.worldScale;
@@ -8021,13 +8288,8 @@ export class RaceTrack {
               ? buildMarsGreenBiodomeRig(0x38bdf8, sc * 0.76, placed)
               : buildMarsMesaRig(planet.accentHex, sc * 0.88, placed);
         } else {
-          // mars_dustsea
-          prop =
-            placed % 3 === 0
-              ? buildMarsMesaRig(planet.accentHex, sc * 1.1, placed)
-              : placed % 3 === 1
-              ? buildMarsRiftPillarRig(planet.accentHex, sc * 0.92, placed)
-              : buildMarsVolcanoConeRig(planet.accentHex, sc * 0.78, placed);
+          // mars_dustsea is populated by the dense 2-tier Magma_Canyon_Ares IV corridor builder above
+          continue;
         }
       } else if (isKronos) {
         const sc = 1.05 + (placed % 4) * 0.24;
@@ -8559,6 +8821,114 @@ export class RaceTrack {
         }
 
         this.group.remove(pineFallbackHolder);
+        this.group.add(instGroup);
+      });
+    }
+
+    if (magmaCanyonPlacements.length > 0) {
+      void loadMagmaCanyonAresTemplate().then((parts) => {
+        if (!parts || this.disposed) return;
+        const count = magmaCanyonPlacements.length;
+        const instGroup = new THREE.Group();
+        instGroup.name = 'instanced_mars_magma_canyon';
+        const rockMat4 = new THREE.Matrix4();
+        const partMat = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+        const tint = new THREE.Color();
+
+        for (const part of parts) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = true;
+          inst.matrixAutoUpdate = false;
+          inst.userData.sharedGeometry = true;
+          inst.userData.sharedMaterial = true;
+
+          for (let i = 0; i < count; i++) {
+            const p = magmaCanyonPlacements[i];
+            pos.set(p.x, p.y, p.z);
+            euler.set(p.rotX, p.rotY, p.rotZ);
+            quat.setFromEuler(euler);
+            scl.set(p.sx, p.sy, p.sz);
+            rockMat4.compose(pos, quat, scl);
+            partMat.multiplyMatrices(rockMat4, part.localMatrix);
+            inst.setMatrixAt(i, partMat);
+
+            // Varied geological rock shading across warm crimson, dark basalt, and ember-lit sandstone
+            const tone = ((p.variant * 37) % 11) / 10;
+            const shift = (tone - 0.5) * 0.28;
+            tint.setRGB(
+              Math.min(1.18, Math.max(0.76, 1.0 + shift)),
+              Math.min(1.1, Math.max(0.68, 0.9 + shift * 0.85)),
+              Math.min(1.06, Math.max(0.64, 0.85 + shift * 0.7)),
+            );
+            inst.setColorAt(i, tint);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.updateMatrix();
+          instGroup.add(inst);
+        }
+
+        this.group.add(instGroup);
+      });
+    }
+
+    if (diamondCanyonPlacements.length > 0) {
+      void loadDiamondOreAresTemplate().then((parts) => {
+        if (!parts || this.disposed) return;
+        const count = diamondCanyonPlacements.length;
+        const instGroup = new THREE.Group();
+        instGroup.name = 'instanced_mars_diamond_canyon';
+        const rockMat4 = new THREE.Matrix4();
+        const partMat = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+        const tint = new THREE.Color();
+
+        for (const part of parts) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = true;
+          inst.matrixAutoUpdate = false;
+          inst.userData.sharedGeometry = true;
+          inst.userData.sharedMaterial = true;
+
+          for (let i = 0; i < count; i++) {
+            const p = diamondCanyonPlacements[i];
+            pos.set(p.x, p.y, p.z);
+            euler.set(p.rotX, p.rotY, p.rotZ);
+            quat.setFromEuler(euler);
+            scl.set(p.sx, p.sy, p.sz);
+            rockMat4.compose(pos, quat, scl);
+            partMat.multiplyMatrices(rockMat4, part.localMatrix);
+            inst.setMatrixAt(i, partMat);
+
+            // Subtle mineral tint variation across aqua-cyan, deep teal, and dusk-shadowed stone
+            const tone = ((p.variant * 37) % 11) / 10;
+            const shift = (tone - 0.5) * 0.24;
+            tint.setRGB(
+              Math.min(1.12, Math.max(0.76, 0.94 + shift * 0.8)),
+              Math.min(1.18, Math.max(0.8, 1.0 + shift)),
+              Math.min(1.22, Math.max(0.84, 1.04 + shift * 1.1)),
+            );
+            inst.setColorAt(i, tint);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.updateMatrix();
+          instGroup.add(inst);
+        }
+
         this.group.add(instGroup);
       });
     }

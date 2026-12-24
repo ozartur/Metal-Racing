@@ -7149,6 +7149,140 @@ export function loadWhiteDayHouseTemplate(): Promise<WhiteDayHousePartTemplate[]
   return whiteDayHouseTemplatePromise;
 }
 
+export interface MagmaCanyonPartTemplate {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  localMatrix: THREE.Matrix4;
+}
+
+let magmaCanyonAresTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+
+export function loadMagmaCanyonAresTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (magmaCanyonAresTemplatePromise) return magmaCanyonAresTemplatePromise;
+  const glbUrl = '/3d/Magma_Canyon_Ares IV/base_basic_shaded.glb';
+  magmaCanyonAresTemplatePromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    // Uniformly normalize by horizontal span so every InstancedMesh instance scales proportionally
+    // on all 3 axes (zero stretched skinny tubes; base sits flat at y = 0).
+    const maxHoriz = Math.max(size.x, size.z, 0.001);
+    const s = 1.0 / maxHoriz;
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * s, -box.min.y * s, -center.z * s),
+      new THREE.Quaternion(),
+      new THREE.Vector3(s, s, s),
+    );
+
+    const parts: MagmaCanyonPartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.color.setHex(0xe8c4aa);
+        mat.roughness = 0.92;
+        mat.metalness = 0.03;
+        mat.envMapIntensity = 0.36;
+        mat.fog = true;
+        mat.side = THREE.DoubleSide;
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+          mat.map.anisotropy = 4;
+          mat.map.needsUpdate = true;
+          mat.emissiveMap = mat.map;
+          mat.emissive = new THREE.Color(0xff5a1f);
+          mat.emissiveIntensity = 0.22;
+        }
+        mat.needsUpdate = true;
+      }
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  return magmaCanyonAresTemplatePromise;
+}
+
+let diamondOreAresTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+
+export function loadDiamondOreAresTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (diamondOreAresTemplatePromise) return diamondOreAresTemplatePromise;
+  const glbUrl = '/3d/Diamond_for_Ares IV/base_basic_shaded.glb';
+  const emissiveUrl = '/3d/Diamond_for_Ares IV/texture_emissive.png';
+  diamondOreAresTemplatePromise = Promise.all([
+    loadGlbSceneOnce(glbUrl),
+    loadFirstEmissiveTexture([emissiveUrl]),
+  ]).then(([sourceScene, emissiveTex]) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    // Uniformly normalize horizontally so every InstancedMesh cluster keeps natural proportions
+    // and sits strictly with its lowest rock plinth at y = 0.
+    const maxHoriz = Math.max(size.x, size.z, 0.001);
+    const s = 1.0 / maxHoriz;
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * s, -box.min.y * s, -center.z * s),
+      new THREE.Quaternion(),
+      new THREE.Vector3(s, s, s),
+    );
+
+    const parts: MagmaCanyonPartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        // Warm crimson-dusk harmonized base so dark stone blends naturally with Olympus Caldera
+        mat.color.setHex(0xdcd0cc);
+        mat.roughness = 0.62;
+        mat.metalness = 0.14;
+        mat.envMapIntensity = 0.48;
+        mat.fog = true;
+        mat.side = THREE.DoubleSide;
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+          mat.map.anisotropy = 4;
+          mat.map.needsUpdate = true;
+        }
+        if (emissiveTex) {
+          // Dedicated 2K mask: stone plinth is pure black (matte & grounded), ONLY cyan crystal shards glow
+          mat.emissiveMap = emissiveTex;
+          mat.emissive = new THREE.Color(0x52d8f0);
+          mat.emissiveIntensity = 0.42;
+        }
+        mat.needsUpdate = true;
+      }
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  return diamondOreAresTemplatePromise;
+}
+
 export interface GrassTuftTemplate {
   name: string;
   geometry: THREE.BufferGeometry;

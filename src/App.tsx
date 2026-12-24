@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Sparkles, Wrench } from 'lucide-react';
 import { CareerMapScreen } from './components/CareerMapScreen';
+import { DevInspectorOverlay } from './components/DevInspectorOverlay';
 import { GalaxyPlanetsScreen } from './components/GalaxyPlanetsScreen';
 import { GameHud } from './components/GameHud';
 import { GarageModal } from './components/GarageModal';
@@ -314,6 +315,7 @@ export default function App() {
     loadGraphicsSettings(),
   );
   const [testMode, setTestMode] = useState(false);
+  const [devMode, setDevMode] = useState(false);
   const [screenStack, setScreenStack] = useState<ScreenId[]>(['title']);
   const [activeCareerWorld, setActiveCareerWorld] = useState<CareerWorldId>('terra_prime');
   const [activeCutscene, setActiveCutscene] = useState<{
@@ -700,6 +702,7 @@ export default function App() {
   // Screen-aware Enter / Escape navigation outside active racing
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (devMode) return;
       if (loadingRace) {
         if (e.code === 'Enter' || e.code === 'Escape' || e.code === 'Space') {
           e.preventDefault();
@@ -742,7 +745,18 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeScreen, handleGoBack, handleSkipIntro, handleStartRace, hud.titleIntro?.active, loadingRace, navigateTo]);
+  }, [activeScreen, devMode, handleGoBack, handleSkipIntro, handleStartRace, hud.titleIntro?.active, loadingRace, navigateTo]);
+
+  const handleOpenDevMode = useCallback(() => {
+    setDevMode(true);
+    engineRef.current?.enterDevMode(saveState.selectedPlanet);
+  }, [saveState.selectedPlanet]);
+
+  const handleExitDevMode = useCallback(() => {
+    setDevMode(false);
+    engineRef.current?.exitDevMode();
+    replaceStack(['title']);
+  }, [replaceStack]);
 
   const handlePause = () => {
     engineRef.current?.setPhase('paused');
@@ -1154,12 +1168,13 @@ export default function App() {
       )}
 
       {/* LEVEL 1: TITLE SCREEN / ATTRACT MODE */}
-      {activeScreen === 'title' && hud.phase === 'title' && !hud.titleIntro?.active && (
+      {!devMode && activeScreen === 'title' && hud.phase === 'title' && !hud.titleIntro?.active && (
         <TitleScreen
           saveState={saveState}
           muted={muted}
           musicTrackIdx={hud.musicTrackIdx ?? musicTrackIdx}
           testMode={testMode}
+          onOpenDevMode={handleOpenDevMode}
           onToggleTestMode={() => {
             if (!testMode) {
               normalSaveBackupRef.current = saveState;
@@ -1300,7 +1315,7 @@ export default function App() {
       )}
 
       {/* LEVEL 5: COMBAT HUD + TACTICAL PAUSE */}
-      {hud.phase === 'playing' && activeScreen !== 'garage' && (
+      {!devMode && hud.phase === 'playing' && activeScreen !== 'garage' && (
         <GameHud
           hud={hud}
           muted={muted}
@@ -1321,7 +1336,7 @@ export default function App() {
         />
       )}
 
-      {hud.phase === 'paused' && activeScreen !== 'garage' && (
+      {!devMode && hud.phase === 'paused' && activeScreen !== 'garage' && (
         <PauseModal
           hud={hud}
           muted={muted}
@@ -1334,6 +1349,16 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onReturnToBriefing={handleReturnToBriefing}
           onQuitToTitle={handleQuitToTitle}
+        />
+      )}
+
+      {/* DEVELOPER FREE-CAM, MARKER & 3D INSPECTOR */}
+      {devMode && (
+        <DevInspectorOverlay
+          engineRef={engineRef}
+          initialPlanetId={saveState.selectedPlanet}
+          language={saveState.language}
+          onExit={handleExitDevMode}
         />
       )}
 

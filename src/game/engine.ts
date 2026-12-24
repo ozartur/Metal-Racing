@@ -5,6 +5,19 @@ import { CinematicDirector } from './cinematic';
 import { CinematicExplosionSystem } from './cinematicExplosion';
 import { ClusterBombSystem } from './clusterBomb';
 import { CollapsingTrackManager } from './collapsingTrack';
+import {
+  buildTargetInfoFromHit,
+  buildTargetInfoFromObject,
+  computeWorldBoundingBox,
+  DevMarkerPoint,
+  DevTargetInfo,
+  DevTransformDelta,
+  getObjectUid,
+  isLowPrioritySurface,
+  renderMarkedScreenshot,
+  ZERO_TRANSFORM_DELTA,
+} from './devInspector';
+import { loadGlbSceneOnce } from './glbLoader';
 import { ActiveCameraView, HighwayOverpassSystem } from './highwayOverpass';
 import { GamepadInputState, pollGamepadInput, triggerRumblePreset } from './gamepad';
 import {
@@ -59,6 +72,7 @@ import {
   PaintOption,
   PLANETS,
   PlanetConfig,
+  PlanetId,
   REAR_WEAPONS,
   RearWeaponId,
   SaveState,
@@ -463,6 +477,38 @@ export class RockRacingEngine {
 
   private keysHeld = new Set<string>();
   private fireQueued = false;
+  private devModeActive = false;
+  private devFrozen = true;
+  private devHighlightBox: THREE.Box3Helper | null = null;
+  private devMarkerBox: THREE.Box3 | null = null;
+  private devRaycaster = new THREE.Raycaster();
+  private devObjectMap = new Map<string, { obj: THREE.Object3D; instanceId: number | null }>();
+  private devChildHistory = new Map<string, { obj: THREE.Object3D; instanceId: number | null }>();
+  private devHiddenObjects = new Map<string, { obj: THREE.Object3D; prevVisible: boolean }>();
+  private devSwapPreviews = new Map<
+    string,
+    {
+      origObj: THREE.Object3D;
+      origVisible: boolean;
+      previewGroup: THREE.Group;
+      glbUrl: string;
+    }
+  >();
+  private devOrigTransforms = new Map<
+    string,
+    {
+      targetObj: THREE.Object3D;
+      pos: THREE.Vector3;
+      rotY: number;
+      scale: THREE.Vector3;
+      delta: DevTransformDelta;
+    }
+  >();
+  private devLastOverpassCam = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private devCamYaw = 0;
+  private devCamPitch = -0.35;
+  private devSavedFov = 34;
+  private devSavedFogDensity: number | null = null;
   private trapQueued = false;
   private jumpQueued = false;
   private empQueued = false;
@@ -1071,6 +1117,7 @@ export class RockRacingEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.devModeActive) return;
     soundEngine.unlock();
     const code = e.code;
 
@@ -1737,7 +1784,17 @@ export class RockRacingEngine {
     this.scene.background = new THREE.Color(planet.skyHex);
     this.scene.backgroundIntensity = 1.0;
     this.scene.backgroundBlurriness = 0;
-    this.scene.fog = new THREE.FogExp2(planet.skyHex, planet.fogDensity);
+    if (planet.id === 'phobos_plains') {
+      // Warm amber-ochre dust haze matched directly to ares_dune.jpg so magma cliffs melt naturally into the sky
+      this.scene.fog = new THREE.FogExp2(0x5c331c, 0.0031);
+    } else if (planet.id === 'phobos_plains_rev') {
+      this.scene.fog = new THREE.FogExp2(0x2f1816, 0.0028);
+    } else if (planet.id === 'new_mojave') {
+      // Warm crimson-umber volcanic mist matched to ares_crystal_canyon.jpg so diamond ore cliffs melt seamlessly into the sky crystals
+      this.scene.fog = new THREE.FogExp2(0x2d1714, 0.0024);
+    } else {
+      this.scene.fog = new THREE.FogExp2(planet.skyHex, planet.fogDensity);
+    }
     if (this.defaultEnvironmentTex) {
       this.scene.environment = this.defaultEnvironmentTex;
     }
@@ -2648,13 +2705,16 @@ export class RockRacingEngine {
         this.pollAndHandleGamepadActions();
         this.update(dt);
         if (!this.contextLost) {
-          const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
-          if (introActive && this.titleIntro) {
-            const renderedIntro = this.titleIntro.render(this.renderer);
-            if (!renderedIntro) {
-              this.renderer.render(this.scene, this.camera);
-            }
+          if (this.devModeActive) {
+            this.renderer.render(this.scene, this.camera);
           } else {
+            const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
+            if (introActive && this.titleIntro) {
+              const renderedIntro = this.titleIntro.render(this.renderer);
+              if (!renderedIntro) {
+                this.renderer.render(this.scene, this.camera);
+              }
+            } else {
             const showHeroTrio =
               this.phase === 'title' &&
               Boolean(this.titleShowcase) &&
@@ -2670,8 +2730,9 @@ export class RockRacingEngine {
               } finally {
                 this.renderer.autoClear = true;
               }
-            } else {
-              this.renderer.render(this.scene, this.camera);
+              } else {
+                this.renderer.render(this.scene, this.camera);
+              }
             }
           }
         }
@@ -2712,6 +2773,45 @@ export class RockRacingEngine {
   }
 
   private update(dt: number): void {
+    if (this.devModeActive) {
+      if (!this.devFrozen) {
+        this.elapsed += dt;
+        const pCar = this.racers[0];
+        this.track.updateEnvironment(
+          dt,
+          this.elapsed,
+          this.camera.position.x,
+          this.camera.position.y,
+          this.camera.position.z,
+          pCar ? Math.sin(pCar.heading) : undefined,
+          pCar ? Math.cos(pCar.heading) : undefined,
+        );
+        if (this.highwayOverpass) {
+          this.activeCameraViews[0].mode = 'chase';
+          this.activeCameraViews[0].isJumpCamActive = true;
+          this.highwayOverpass.update(
+            dt,
+            this.camera.position.x,
+            this.camera.position.y,
+            this.camera.position.z,
+            this.activeCameraViews,
+          );
+        }
+      }
+      // Keep directional sun centered around the inspected region for crisp shadows everywhere
+      this.sunLight.position.set(
+        this.camera.position.x + 58,
+        this.camera.position.y + 54,
+        this.camera.position.z + 38,
+      );
+      this.sunLight.target.position.set(
+        this.camera.position.x,
+        Math.max(0, this.camera.position.y - 30),
+        this.camera.position.z,
+      );
+      return;
+    }
+
     this.elapsed += dt;
     const fxScale =
       this.phase === 'playing' && this.countdownTimer <= 0
@@ -8361,6 +8461,671 @@ export class RockRacingEngine {
     });
   }
 
+  // ─── DEVELOPER FREE-CAM, MARKER & 3D INSPECTOR API ───
+  public enterDevMode(planetId?: PlanetId): void {
+    soundEngine.updateEngine(false, 0, false, false);
+    soundEngine.updateChopperAudio(false, 999);
+    soundEngine.stopCountdownBeeps();
+    soundEngine.stopPoliceVoice();
+    this.cinematic?.cancel();
+    this.disposeTitleIntro();
+    this.titleIntroSnap = {
+      active: false,
+      sceneIndex: 4,
+      progress: 1,
+      blackAlpha: 0,
+      titleText: '',
+      subtitleText: '',
+    };
+    this.clearActiveChopper();
+    this.clearStage2Threats();
+    this.resetAllOccluders();
+    this.keysHeld.clear();
+
+    const targetId = planetId ?? this.saveState.selectedPlanet;
+    const targetPlanet = PLANETS.find((p) => p.id === targetId) ?? this.planet;
+    if (this.planet.id !== targetPlanet.id || this.racers.length === 0) {
+      this.loadPlanetScene(targetPlanet);
+      this.spawnRacers();
+    }
+
+    this.devModeActive = true;
+    this.devFrozen = true;
+    this.phase = 'paused';
+    this.devObjectMap.clear();
+    this.devChildHistory.clear();
+    this.ensureDevHighlightBox();
+    this.setDevHighlightBoxVisible(false);
+
+    // Wide free-fly lens + lighter fog so the entire map is clear from above
+    this.devSavedFov = this.camera.fov;
+    this.camera.fov = 58;
+    this.camera.updateProjectionMatrix();
+    this.applyDevFog(true);
+
+    // Spawn high over the whole map so you can fly freely everywhere
+    this.teleportDevCameraToOverview();
+    this.syncDevOverpassLod(true);
+    this.emitHud();
+  }
+
+  private applyDevFog(active: boolean): void {
+    const fog = this.scene.fog;
+    if (!(fog instanceof THREE.FogExp2)) return;
+    if (active) {
+      if (this.devSavedFogDensity === null) {
+        this.devSavedFogDensity = fog.density;
+      }
+      fog.density = Math.min(fog.density * 0.28, 0.0012);
+    } else if (this.devSavedFogDensity !== null) {
+      fog.density = this.devSavedFogDensity;
+      this.devSavedFogDensity = null;
+    }
+  }
+
+  private syncDevOverpassLod(force = false): void {
+    if (!this.highwayOverpass) return;
+    if (!force && this.camera.position.distanceToSquared(this.devLastOverpassCam) < 900) return;
+    this.devLastOverpassCam.copy(this.camera.position);
+    this.activeCameraViews[0].mode = 'chase';
+    this.activeCameraViews[0].isJumpCamActive = true;
+    this.highwayOverpass.update(
+      0,
+      this.camera.position.x,
+      this.camera.position.y,
+      this.camera.position.z,
+      this.activeCameraViews,
+    );
+  }
+
+  public exitDevMode(): void {
+    if (!this.devModeActive) return;
+    this.clearAllDevSwapPreviews();
+    this.resetAllDevTransforms();
+    this.restoreAllDevHidden();
+    this.setDevHighlightBoxVisible(false);
+    this.devObjectMap.clear();
+    this.devChildHistory.clear();
+    this.camera.fov = this.devSavedFov;
+    this.camera.updateProjectionMatrix();
+    this.applyDevFog(false);
+    this.devModeActive = false;
+    this.devFrozen = true;
+    this.setPhase('title');
+  }
+
+  public setDevPlanet(planetId: PlanetId): void {
+    if (!this.devModeActive) return;
+    const targetPlanet = PLANETS.find((p) => p.id === planetId);
+    if (!targetPlanet) return;
+    this.clearAllDevSwapPreviews();
+    this.resetAllDevTransforms();
+    this.restoreAllDevHidden();
+    this.setDevHighlightBoxVisible(false);
+    this.devObjectMap.clear();
+    this.devChildHistory.clear();
+    this.devSavedFogDensity = null;
+    this.loadPlanetScene(targetPlanet);
+    this.applyDevFog(true);
+    this.spawnRacers();
+    this.teleportDevCameraToOverview();
+    this.syncDevOverpassLod(true);
+    this.emitHud();
+  }
+
+  public setDevFrozen(frozen: boolean): void {
+    this.devFrozen = frozen;
+  }
+
+  public getDevPlanetInfo(): { id: PlanetId; name: string; totalLength: number } {
+    return {
+      id: this.planet.id,
+      name: this.planet.name,
+      totalLength: Math.round(this.track.totalLength),
+    };
+  }
+
+  public getDevCameraState(): { pos: THREE.Vector3; yaw: number; pitch: number } {
+    return {
+      pos: this.camera.position.clone(),
+      yaw: this.devCamYaw,
+      pitch: this.devCamPitch,
+    };
+  }
+
+  public setDevCameraState(x: number, y: number, z: number, yaw: number, pitch: number): void {
+    this.devCamYaw = yaw;
+    this.devCamPitch = THREE.MathUtils.clamp(pitch, -Math.PI * 0.49, Math.PI * 0.49);
+    this.camera.position.set(x, y, z);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(this.devCamPitch, this.devCamYaw, 0);
+  }
+
+  public moveDevCamera(forward: number, right: number, up: number): void {
+    if (!this.devModeActive) return;
+    const fwd = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation);
+    const flatRight = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(0, this.devCamYaw, 0));
+    this.camera.position.addScaledVector(fwd, forward);
+    this.camera.position.addScaledVector(flatRight, right);
+    this.camera.position.y += up;
+    if (this.devFrozen) this.syncDevOverpassLod(false);
+  }
+
+  public rotateDevCamera(deltaYaw: number, deltaPitch: number): void {
+    if (!this.devModeActive) return;
+    this.devCamYaw += deltaYaw;
+    this.devCamPitch = THREE.MathUtils.clamp(this.devCamPitch + deltaPitch, -Math.PI * 0.49, Math.PI * 0.49);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(this.devCamPitch, this.devCamYaw, 0);
+  }
+
+  public teleportDevCameraToTrackT(t: number): void {
+    const wrapped = ((t % 1) + 1) % 1;
+    const s = this.track.getSampleAtT(wrapped);
+    const camX = s.x - s.tx * 52 + s.nx * 18;
+    const camY = s.y + 24;
+    const camZ = s.z - s.tz * 52 + s.nz * 18;
+    this.focusDevCameraOnPoint(camX, camY, camZ, s.x, s.y + 2, s.z);
+  }
+
+  public teleportDevCameraToCar(): void {
+    const p = this.racers[0];
+    if (!p) {
+      this.teleportDevCameraToTrackT(0);
+      return;
+    }
+    const fx = Math.sin(p.heading);
+    const fz = Math.cos(p.heading);
+    this.focusDevCameraOnPoint(p.x - fx * 18 + 6, p.y + 8, p.z - fz * 18 + 6, p.x, p.y + 1.5, p.z);
+  }
+
+  public teleportDevCameraToOverview(): void {
+    const samples = this.track.samples;
+    if (samples.length === 0) {
+      this.focusDevCameraOnPoint(0, 260, 280, 0, 10, 0);
+      return;
+    }
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let sumY = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      if (s.x < minX) minX = s.x;
+      if (s.x > maxX) maxX = s.x;
+      if (s.z < minZ) minZ = s.z;
+      if (s.z > maxZ) maxZ = s.z;
+      sumY += s.y;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const cy = sumY / samples.length;
+    const span = Math.max(maxX - minX, maxZ - minZ, 260);
+    const height = THREE.MathUtils.clamp(span * 0.42, 160, 520);
+    const offset = THREE.MathUtils.clamp(span * 0.48, 190, 560);
+    this.focusDevCameraOnPoint(cx, cy + height, cz + offset, cx, cy, cz);
+  }
+
+  public focusDevCameraOnTarget(target: DevTargetInfo): void {
+    const sizeMax = Math.max(target.boxSize.x, target.boxSize.y, target.boxSize.z, 6);
+    const dist = THREE.MathUtils.clamp(sizeMax * 1.65, 14, 140);
+    this.focusDevCameraOnPoint(
+      target.worldPos.x + dist * 0.72,
+      target.worldPos.y + dist * 0.55,
+      target.worldPos.z + dist * 0.72,
+      target.worldPos.x,
+      target.worldPos.y,
+      target.worldPos.z,
+    );
+  }
+
+  private focusDevCameraOnPoint(
+    camX: number,
+    camY: number,
+    camZ: number,
+    tx: number,
+    ty: number,
+    tz: number,
+  ): void {
+    this.camera.rotation.order = 'YXZ';
+    this.camera.position.set(camX, camY, camZ);
+    this.camera.lookAt(tx, ty, tz);
+    this.devCamYaw = this.camera.rotation.y;
+    this.devCamPitch = THREE.MathUtils.clamp(this.camera.rotation.x, -Math.PI * 0.49, Math.PI * 0.49);
+    this.camera.rotation.set(this.devCamPitch, this.devCamYaw, 0);
+    this.syncDevOverpassLod(true);
+  }
+
+  public getDevMinimapData(): {
+    path: string;
+    shortcutPaths: string[];
+    camX: number;
+    camY: number;
+    dirX: number;
+    dirY: number;
+  } {
+    const camMin = this.track.worldToMinimap(this.camera.position.x, this.camera.position.z);
+    const fwd = new THREE.Vector3(0, 0, -1).applyEuler(this.camera.rotation);
+    const len = Math.hypot(fwd.x, fwd.z) || 1;
+    return {
+      path: this.track.minimapPath,
+      shortcutPaths: this.track.shortcutMinimapPaths,
+      camX: camMin.x,
+      camY: camMin.y,
+      dirX: fwd.x / len,
+      dirY: fwd.z / len,
+    };
+  }
+
+  public projectWorldToMinimap(x: number, z: number): { x: number; y: number } {
+    return this.track.worldToMinimap(x, z);
+  }
+
+  public teleportDevCameraToMinimapPoint(mx: number, my: number): void {
+    const samples = this.track.samples;
+    if (samples.length === 0) return;
+    let bestT = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      const p = this.track.worldToMinimap(s.x, s.z);
+      const d = (p.x - mx) ** 2 + (p.y - my) ** 2;
+      if (d < bestDist) {
+        bestDist = d;
+        bestT = s.t;
+      }
+    }
+    this.teleportDevCameraToTrackT(bestT);
+  }
+
+  public projectWorldToNormalizedScreen(pos: { x: number; y: number; z: number }): { x: number; y: number; visible: boolean } {
+    const v = new THREE.Vector3(pos.x, pos.y, pos.z).project(this.camera);
+    const visible = v.z >= -1 && v.z <= 1 && v.x >= -1.05 && v.x <= 1.05 && v.y >= -1.05 && v.y <= 1.05;
+    return {
+      x: (v.x + 1) * 0.5,
+      y: (1 - v.y) * 0.5,
+      visible,
+    };
+  }
+
+  private ensureDevHighlightBox(): THREE.Box3Helper {
+    if (!this.devMarkerBox) {
+      this.devMarkerBox = new THREE.Box3();
+    }
+    if (!this.devHighlightBox) {
+      this.devHighlightBox = new THREE.Box3Helper(this.devMarkerBox, 0x00f0ff);
+      this.devHighlightBox.name = '__dev_highlight_box__';
+      this.devHighlightBox.renderOrder = 999;
+      this.scene.add(this.devHighlightBox);
+    }
+    return this.devHighlightBox;
+  }
+
+  private setDevHighlightBoxVisible(visible: boolean, colorHex = 0x00f0ff): void {
+    if (!this.devHighlightBox) return;
+    this.devHighlightBox.visible = visible;
+    const mat = this.devHighlightBox.material;
+    if (mat instanceof THREE.LineBasicMaterial) {
+      mat.color.setHex(colorHex);
+      mat.depthTest = false;
+      mat.transparent = true;
+      mat.opacity = 0.95;
+    }
+  }
+
+  private collectDevRaycastHits(nx: number, ny: number): THREE.Intersection[] {
+    const ndc = new THREE.Vector2(nx * 2 - 1, -(ny * 2 - 1));
+    this.devRaycaster.setFromCamera(ndc, this.camera);
+    this.devRaycaster.far = 1800;
+
+    const hits = this.devRaycaster.intersectObjects(this.scene.children, true);
+    return hits.filter((h) => {
+      const o = h.object;
+      if (!o || !(o as THREE.Mesh).isMesh) return false;
+      if (o === this.devHighlightBox) return false;
+      // Ignore sky domes & huge background spheres or particle points
+      if (o.name === '__dev_highlight_box__' || o.name.startsWith('__dev_swap_preview__')) return false;
+      if (!o.visible) return false;
+      // Walk ancestors to ensure not hidden or skybox
+      let p: THREE.Object3D | null = o;
+      while (p) {
+        if (!p.visible) return false;
+        const ln = (p.name || '').toLowerCase();
+        if (ln.startsWith('__dev_swap_preview__')) return false;
+        if (ln.includes('skydome') || ln.includes('sky_dome') || ln.includes('starfield')) return false;
+        p = p.parent;
+      }
+      return h.distance > 0.5 && h.distance < 1500;
+    });
+  }
+
+  public inspectAtNormalizedScreenPoint(nx: number, ny: number): DevTargetInfo | null {
+    if (!this.devModeActive) return null;
+    const hits = this.collectDevRaycastHits(nx, ny);
+    if (hits.length === 0) return null;
+
+    // Prefer first non-surface object close to ray hit, otherwise surface itself
+    const firstHit = hits[0];
+    const firstInfo = buildTargetInfoFromHit(firstHit, this.track, this.camera);
+    let chosenHit = firstHit;
+    let chosenInfo = firstInfo;
+
+    if (isLowPrioritySurface(firstInfo.category)) {
+      for (let i = 1; i < Math.min(hits.length, 6); i++) {
+        if (hits[i].distance - firstHit.distance > 8) break;
+        const candidate = buildTargetInfoFromHit(hits[i], this.track, this.camera);
+        if (!isLowPrioritySurface(candidate.category)) {
+          chosenHit = hits[i];
+          chosenInfo = candidate;
+          break;
+        }
+      }
+    }
+
+    const instId =
+      (chosenHit.object as THREE.InstancedMesh).isInstancedMesh &&
+      typeof chosenHit.instanceId === 'number'
+        ? chosenHit.instanceId
+        : null;
+    const uid = getObjectUid(chosenHit.object, instId);
+    chosenInfo.hiddenPreview = this.devHiddenObjects.has(uid);
+    this.devObjectMap.set(uid, { obj: chosenHit.object, instanceId: instId });
+    return chosenInfo;
+  }
+
+  public inspectInsideNormalizedPolygon(points: DevMarkerPoint[]): DevTargetInfo | null {
+    if (!this.devModeActive || points.length === 0) return null;
+    let minX = 1;
+    let maxX = 0;
+    let minY = 1;
+    let maxY = 0;
+    for (const pt of points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+
+    // Sample center + 3x3 interior grid, score by non-surface priority & frequency
+    const sampleCoords: DevMarkerPoint[] = [{ x: cx, y: cy }];
+    const dx = (maxX - minX) * 0.25;
+    const dy = (maxY - minY) * 0.25;
+    if (dx > 0.005 || dy > 0.005) {
+      for (const sx of [-1, 0, 1]) {
+        for (const sy of [-1, 0, 1]) {
+          if (sx === 0 && sy === 0) continue;
+          sampleCoords.push({
+            x: THREE.MathUtils.clamp(cx + sx * dx, 0.01, 0.99),
+            y: THREE.MathUtils.clamp(cy + sy * dy, 0.01, 0.99),
+          });
+        }
+      }
+    }
+
+    const candidates = new Map<string, { info: DevTargetInfo; score: number }>();
+    sampleCoords.forEach((sc, idx) => {
+      const info = this.inspectAtNormalizedScreenPoint(sc.x, sc.y);
+      if (!info) return;
+      const baseWeight = idx === 0 ? 4 : 2;
+      const catBonus = isLowPrioritySurface(info.category) ? 0.5 : 5;
+      const prev = candidates.get(info.uid);
+      if (prev) {
+        prev.score += baseWeight;
+      } else {
+        candidates.set(info.uid, { info, score: baseWeight + catBonus });
+      }
+    });
+
+    let best: { info: DevTargetInfo; score: number } | null = null;
+    for (const entry of candidates.values()) {
+      if (!best || entry.score > best.score) best = entry;
+    }
+    return best?.info ?? null;
+  }
+
+  public highlightDevTarget(target: DevTargetInfo | null, isLocked = false): void {
+    const helper = this.ensureDevHighlightBox();
+    if (!target) {
+      this.setDevHighlightBoxVisible(false);
+      return;
+    }
+    const entry = this.devObjectMap.get(target.uid);
+    if (entry && this.devMarkerBox) {
+      this.devMarkerBox.copy(computeWorldBoundingBox(entry.obj, entry.instanceId));
+    } else if (this.devMarkerBox) {
+      this.devMarkerBox.set(
+        new THREE.Vector3(target.boxMin.x, target.boxMin.y, target.boxMin.z),
+        new THREE.Vector3(target.boxMax.x, target.boxMax.y, target.boxMax.z),
+      );
+    }
+    helper.updateMatrixWorld(true);
+    this.setDevHighlightBoxVisible(true, isLocked ? 0xff9d00 : 0x00f0ff);
+  }
+
+  public toggleDevObjectHidden(target: DevTargetInfo): boolean {
+    const entry = this.devObjectMap.get(target.uid);
+    if (!entry) return false;
+    if (entry.instanceId !== null) {
+      // Instanced meshes share visibility across all instances; skip single-instance hide safely
+      return false;
+    }
+    if (this.devHiddenObjects.has(target.uid)) {
+      const saved = this.devHiddenObjects.get(target.uid)!;
+      saved.obj.visible = saved.prevVisible;
+      this.devHiddenObjects.delete(target.uid);
+      return false;
+    }
+    this.devHiddenObjects.set(target.uid, { obj: entry.obj, prevVisible: entry.obj.visible });
+    entry.obj.visible = false;
+    return true;
+  }
+
+  public restoreAllDevHidden(): void {
+    for (const saved of this.devHiddenObjects.values()) {
+      saved.obj.visible = saved.prevVisible;
+    }
+    this.devHiddenObjects.clear();
+  }
+
+  public getDevHiddenCount(): number {
+    return this.devHiddenObjects.size;
+  }
+
+  public ascendDevSelection(target: DevTargetInfo): DevTargetInfo | null {
+    const entry = this.devObjectMap.get(target.uid);
+    if (!entry || entry.instanceId !== null) return null;
+    const parent = entry.obj.parent;
+    if (!parent || parent.type === 'Scene' || parent.children.length >= 180) return null;
+    const parentUid = getObjectUid(parent, null);
+    this.devObjectMap.set(parentUid, { obj: parent, instanceId: null });
+    this.devChildHistory.set(parentUid, { obj: entry.obj, instanceId: entry.instanceId });
+    return buildTargetInfoFromObject(parent, null, this.track, this.camera, {
+      hiddenPreview: this.devHiddenObjects.has(parentUid),
+      swapPreviewGlb: this.devSwapPreviews.get(parentUid)?.glbUrl,
+      transformDelta: this.devOrigTransforms.get(parentUid)?.delta,
+      canDescend: true,
+    });
+  }
+
+  public descendDevSelection(target: DevTargetInfo): DevTargetInfo | null {
+    const child = this.devChildHistory.get(target.uid);
+    if (!child) return null;
+    const childUid = getObjectUid(child.obj, child.instanceId);
+    this.devObjectMap.set(childUid, child);
+    return buildTargetInfoFromObject(child.obj, child.instanceId, this.track, this.camera, {
+      hiddenPreview: this.devHiddenObjects.has(childUid),
+      swapPreviewGlb: this.devSwapPreviews.get(childUid)?.glbUrl,
+      transformDelta: this.devOrigTransforms.get(childUid)?.delta,
+      canDescend: this.devChildHistory.has(childUid),
+    });
+  }
+
+  public async previewSwapDevTargetGlb(
+    target: DevTargetInfo,
+    glbUrl: string,
+  ): Promise<DevTargetInfo | null> {
+    if (!this.devModeActive || !glbUrl) return null;
+    const entry = this.devObjectMap.get(target.uid);
+    if (!entry || entry.instanceId !== null) return null;
+
+    // Remove previous preview for this target if switching GLBs
+    this.revertDevSwapPreview(target);
+
+    const sourceScene = await loadGlbSceneOnce(glbUrl);
+    if (!sourceScene || !this.devModeActive) return null;
+
+    const targetBox = computeWorldBoundingBox(entry.obj, null);
+    const targetSize = new THREE.Vector3();
+    const targetCenter = new THREE.Vector3();
+    targetBox.getSize(targetSize);
+    targetBox.getCenter(targetCenter);
+
+    const cloned = sourceScene.clone(true);
+    cloned.updateMatrixWorld(true);
+    const rawBox = new THREE.Box3().setFromObject(cloned);
+    const rawSize = new THREE.Vector3();
+    const rawCenter = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+    rawBox.getCenter(rawCenter);
+
+    const maxTarget = Math.max(targetSize.x, targetSize.y, targetSize.z, 2);
+    const maxRaw = Math.max(rawSize.x, rawSize.y, rawSize.z, 0.001);
+    const fitScale = maxTarget / maxRaw;
+
+    cloned.scale.setScalar(fitScale);
+    cloned.position.set(
+      -rawCenter.x * fitScale,
+      -rawBox.min.y * fitScale,
+      -rawCenter.z * fitScale,
+    );
+
+    const previewGroup = new THREE.Group();
+    previewGroup.name = `__dev_swap_preview__${target.objectName}`;
+    previewGroup.position.set(targetCenter.x, targetBox.min.y, targetCenter.z);
+    previewGroup.add(cloned);
+    this.scene.add(previewGroup);
+
+    const origVisible = entry.obj.visible;
+    entry.obj.visible = false;
+    this.devSwapPreviews.set(target.uid, {
+      origObj: entry.obj,
+      origVisible,
+      previewGroup,
+      glbUrl,
+    });
+    this.devOrigTransforms.set(target.uid, {
+      targetObj: previewGroup,
+      pos: previewGroup.position.clone(),
+      rotY: previewGroup.rotation.y,
+      scale: previewGroup.scale.clone(),
+      delta: { ...ZERO_TRANSFORM_DELTA },
+    });
+
+    return {
+      ...target,
+      swapPreviewGlb: glbUrl,
+      hiddenPreview: false,
+      transformDelta: { ...ZERO_TRANSFORM_DELTA },
+    };
+  }
+
+  public revertDevSwapPreview(target: DevTargetInfo): void {
+    const prev = this.devSwapPreviews.get(target.uid);
+    if (!prev) return;
+    this.scene.remove(prev.previewGroup);
+    prev.origObj.visible = prev.origVisible;
+    this.devSwapPreviews.delete(target.uid);
+    const tr = this.devOrigTransforms.get(target.uid);
+    if (tr && tr.targetObj === prev.previewGroup) {
+      this.devOrigTransforms.delete(target.uid);
+    }
+  }
+
+  public clearAllDevSwapPreviews(): void {
+    for (const prev of this.devSwapPreviews.values()) {
+      this.scene.remove(prev.previewGroup);
+      prev.origObj.visible = prev.origVisible;
+    }
+    this.devSwapPreviews.clear();
+  }
+
+  public applyDevTransformDelta(target: DevTargetInfo, delta: DevTransformDelta): boolean {
+    const swap = this.devSwapPreviews.get(target.uid);
+    const entry = this.devObjectMap.get(target.uid);
+    const obj = swap ? swap.previewGroup : entry && entry.instanceId === null ? entry.obj : null;
+    if (!obj) return false;
+
+    let saved = this.devOrigTransforms.get(target.uid);
+    if (!saved || saved.targetObj !== obj) {
+      saved = {
+        targetObj: obj,
+        pos: obj.position.clone(),
+        rotY: obj.rotation.y,
+        scale: obj.scale.clone(),
+        delta: { ...ZERO_TRANSFORM_DELTA },
+      };
+      this.devOrigTransforms.set(target.uid, saved);
+    }
+    saved.delta = { ...delta };
+    obj.position.set(
+      saved.pos.x + delta.offsetX,
+      saved.pos.y + delta.offsetY,
+      saved.pos.z + delta.offsetZ,
+    );
+    obj.rotation.y = saved.rotY + THREE.MathUtils.degToRad(delta.rotYDeg);
+    obj.scale.set(
+      saved.scale.x * delta.scaleMult,
+      saved.scale.y * delta.scaleMult,
+      saved.scale.z * delta.scaleMult,
+    );
+    obj.updateMatrixWorld(true);
+    this.highlightDevTarget(target, true);
+    return true;
+  }
+
+  public resetDevTransformDelta(target: DevTargetInfo): void {
+    const saved = this.devOrigTransforms.get(target.uid);
+    if (!saved) return;
+    saved.targetObj.position.copy(saved.pos);
+    saved.targetObj.rotation.y = saved.rotY;
+    saved.targetObj.scale.copy(saved.scale);
+    saved.delta = { ...ZERO_TRANSFORM_DELTA };
+    saved.targetObj.updateMatrixWorld(true);
+    this.highlightDevTarget(target, true);
+  }
+
+  private resetAllDevTransforms(): void {
+    for (const saved of this.devOrigTransforms.values()) {
+      saved.targetObj.position.copy(saved.pos);
+      saved.targetObj.rotation.y = saved.rotY;
+      saved.targetObj.scale.copy(saved.scale);
+    }
+    this.devOrigTransforms.clear();
+  }
+
+  public getDevSwapPreviewCount(): number {
+    return this.devSwapPreviews.size;
+  }
+
+  public captureDevScreenshotPng(
+    strokePointsNorm?: DevMarkerPoint[],
+    label?: string,
+    strokeColor = '#ff9d00',
+  ): string | null {
+    if (!this.devModeActive) return null;
+    return renderMarkedScreenshot(
+      this.renderer,
+      this.scene,
+      this.camera,
+      strokePointsNorm,
+      label,
+      strokeColor,
+    );
+  }
+
   public dispose(): void {
     this.disposed = true;
     this.cinematic?.cancel();
@@ -8380,6 +9145,11 @@ export class RockRacingEngine {
     this.titleShowcase?.dispose();
     this.titleShowcase = null;
     this.disposeTitleIntro();
+    if (this.devHighlightBox) {
+      this.scene.remove(this.devHighlightBox);
+      this.devHighlightBox.dispose();
+      this.devHighlightBox = null;
+    }
     this.clusterBombs?.dispose();
     this.explosionVfx?.dispose();
     this.textures.dispose();
