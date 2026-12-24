@@ -163,6 +163,9 @@ const REMOTE_PBR_MAP: Record<string, string> = {
   '/3d/home_15_office/base_basic_pbr.glb': '/3d/Home 15 office building/base_basic_pbr.glb',
   '/3d/home_white_5_day/base_basic_pbr.glb': '/3d/Home white 5 day/base_basic_pbr.glb',
   '/3d/Highway_overpass/base_basic_pbr.glb': '/3d/Highway_overpass/base_basic_pbr.glb',
+  '/3d/Magma_Canyon_Ares IV/base_basic_pbr.glb': '/3d/Magma_Canyon_Ares IV/base_basic_pbr.glb',
+  '/3d/Diamond_for_Ares IV/base_basic_pbr.glb': '/3d/Diamond_for_Ares IV/base_basic_pbr.glb',
+  '/3d/\u0421actus/base_basic_pbr.glb': '/3d/\u0421actus/base_basic_pbr.glb',
   '/3d/base_basic_pbr.glb': '/3d/base_basic_pbr.glb',
 };
 

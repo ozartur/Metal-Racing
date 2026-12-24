@@ -3,10 +3,12 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { soundEngine } from './audio';
 import { CinematicDirector } from './cinematic';
 import { CinematicExplosionSystem } from './cinematicExplosion';
 import { ClusterBombSystem } from './clusterBomb';
+import { getVehicleObbHalfExtents, ObbContact2D, testObbOverlap2D } from './collision';
 import { CollapsingTrackManager } from './collapsingTrack';
 import {
   buildTargetInfoFromHit,
@@ -424,6 +426,7 @@ interface LaserBeamEffect {
 }
 
 const MAX_PARTICLES = 480;
+const MAX_GUARDRAIL_SPARKS = 180;
 const MAX_SKIDMARKS = 360;
 const MAX_DEBRIS = 96;
 
@@ -491,6 +494,7 @@ export class RockRacingEngine {
   private preparedCarId: string | null = null;
   private camera: THREE.PerspectiveCamera;
   private speedBlurComposer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private radialBlurPass: ShaderPass | null = null;
   private radialBlurIntensity = 0;
   private sunLight: THREE.DirectionalLight;
@@ -520,6 +524,9 @@ export class RockRacingEngine {
   private traps: PlacedTrap[] = [];
   private clusterBombs!: ClusterBombSystem;
   private explosionVfx!: CinematicExplosionSystem;
+  private shakeKickX = 0;
+  private shakeKickZ = 0;
+  private readonly _obbContact: ObbContact2D = { overlap: 0, nx: 0, nz: 1, contactX: 0, contactZ: 0 };
   private cinematic!: CinematicDirector;
   private threatDirector!: ThreatDirector;
   private trafficEvents: TrafficEventsDirector | null = null;
@@ -529,6 +536,13 @@ export class RockRacingEngine {
   private particlePositions = new Float32Array(MAX_PARTICLES * 3);
   private particleColors = new Float32Array(MAX_PARTICLES * 3);
   private particleGeo: THREE.BufferGeometry;
+
+  private sparkPool: Particle[] = [];
+  private sparkCursor = 0;
+  private sparkPositions = new Float32Array(MAX_GUARDRAIL_SPARKS * 3);
+  private sparkColors = new Float32Array(MAX_GUARDRAIL_SPARKS * 3);
+  private sparkGeo: THREE.BufferGeometry;
+  private sparkMat: THREE.PointsMaterial;
 
   private skidMesh!: THREE.InstancedMesh;
   private skidCursor = 0;
@@ -808,17 +822,25 @@ export class RockRacingEngine {
     this.camera = new THREE.PerspectiveCamera(34, w / h, 0.5, 4800);
     this.camera.position.set(44, 48, -110);
 
-    // Lightweight peripheral radial speed blur composer (zero overhead below 160 km/h)
+    // Post-processing composer: half-res cinematic UnrealBloomPass + peripheral radial speed blur + ACES OutputPass
     this.speedBlurComposer = new EffectComposer(this.renderer);
     this.speedBlurComposer.setPixelRatio(initialPixelRatio);
     this.speedBlurComposer.setSize(w, h);
     this.speedBlurComposer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+      0.5,  // softened cinematic strength (0.45–0.6)
+      0.5,  // smooth halo radius
+      1.08, // high threshold (1.05–1.1) so ONLY true emissives bloom, never road sparkles
+    );
+    this.bloomPass.enabled = !this.isSoftwareGl && !isLowPreset;
+    this.speedBlurComposer.addPass(this.bloomPass);
     this.radialBlurPass = new ShaderPass(RadialBlurShader);
     this.radialBlurPass.uniforms.uAspect.value = w / Math.max(1, h);
     this.speedBlurComposer.addPass(this.radialBlurPass);
     this.speedBlurComposer.addPass(new OutputPass());
 
-    const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x161c28, 0.52);
+    const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x161c28, 0.39);
     this.scene.add(hemi);
     this.hemiLight = hemi;
 
@@ -901,6 +923,42 @@ export class RockRacingEngine {
     const pPoints = new THREE.Points(this.particleGeo, pMat);
     pPoints.frustumCulled = false;
     this.scene.add(pPoints);
+
+    // Pooled additive metallic sparks for guardrail impacts & scrapes (zero per-frame allocations)
+    for (let i = 0; i < MAX_GUARDRAIL_SPARKS; i++) {
+      this.sparkPool.push({
+        active: false,
+        x: 0,
+        y: -120,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 1,
+        r: 1,
+        g: 0.72,
+        b: 0.16,
+      });
+      this.sparkPositions[i * 3 + 1] = -120;
+    }
+    this.sparkGeo = new THREE.BufferGeometry();
+    this.sparkGeo.setAttribute('position', new THREE.BufferAttribute(this.sparkPositions, 3));
+    this.sparkGeo.setAttribute('color', new THREE.BufferAttribute(this.sparkColors, 3));
+    this.sparkMat = new THREE.PointsMaterial({
+      size: 0.72,
+      map: this.textures.particleSoft,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthTest: true,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const sparkPoints = new THREE.Points(this.sparkGeo, this.sparkMat);
+    sparkPoints.frustumCulled = false;
+    this.scene.add(sparkPoints);
 
     // Instanced 3D Tire Skidmarks Pool
     const skidGeo = new THREE.PlaneGeometry(0.46, 1.05);
@@ -1140,6 +1198,9 @@ export class RockRacingEngine {
         : getEffectivePixelRatio(this.isSoftwareGl, settings);
     this.renderer.setPixelRatio(targetPixelRatio);
     this.speedBlurComposer?.setPixelRatio(targetPixelRatio);
+    if (this.bloomPass) {
+      this.bloomPass.enabled = !this.isSoftwareGl && !isLow;
+    }
     const shadowSize = isLow ? 0 : getEffectiveShadowMapSize(this.isSoftwareGl, settings);
     const shadowsEnabled = shadowSize > 0;
     this.renderer.shadowMap.enabled = shadowsEnabled;
@@ -1197,6 +1258,9 @@ export class RockRacingEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.speedBlurComposer?.setSize(w, h);
+    if (this.bloomPass) {
+      this.bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+    }
     if (this.radialBlurPass) {
       this.radialBlurPass.uniforms.uAspect.value = w / Math.max(1, h);
     }
@@ -1922,7 +1986,7 @@ export class RockRacingEngine {
       if (tod === 'night') {
         this.hemiLight.color.setHex(0xc4b5fd);
         this.hemiLight.groundColor.setHex(0x120926);
-        this.hemiLight.intensity = wx === 'fog' ? 0.48 : 0.42;
+        this.hemiLight.intensity = wx === 'fog' ? 0.36 : 0.31;
         this.sunLight.color.setHex(planet.envBiome === 'kronos_rings' ? 0xbae6fd : 0xfde68a);
         this.sunLight.intensity = 1.15;
         this.rimLight.color.setHex(planet.accentHex);
@@ -1932,7 +1996,7 @@ export class RockRacingEngine {
       } else if (tod === 'dusk') {
         this.hemiLight.color.setHex(0xd8b4fe);
         this.hemiLight.groundColor.setHex(0x1c0d2c);
-        this.hemiLight.intensity = 0.52;
+        this.hemiLight.intensity = 0.39;
         this.sunLight.color.setHex(0xfcd34d);
         this.sunLight.intensity = 1.75;
         this.rimLight.color.setHex(0x38bdf8);
@@ -1942,7 +2006,7 @@ export class RockRacingEngine {
       } else {
         this.hemiLight.color.setHex(0xe0e7ff);
         this.hemiLight.groundColor.setHex(0x1e1133);
-        this.hemiLight.intensity = 0.58;
+        this.hemiLight.intensity = 0.44;
         this.sunLight.color.setHex(planet.envBiome === 'kronos_rings' ? 0xe0f2fe : 0xfef08a);
         this.sunLight.intensity = 2.05;
         this.rimLight.color.setHex(0xc084fc);
@@ -1953,7 +2017,7 @@ export class RockRacingEngine {
     } else if (tod === 'night') {
       this.hemiLight.color.setHex(planet.envBiome === 'snow' ? 0x6b9ad4 : 0x4b5c78);
       this.hemiLight.groundColor.setHex(0x060910);
-      this.hemiLight.intensity = wx === 'fog' ? 0.34 : 0.28;
+      this.hemiLight.intensity = wx === 'fog' ? 0.25 : 0.21;
       this.sunLight.color.setHex(planet.envBiome === 'snow' ? 0xb4d0f8 : 0xc7d2fe);
       this.sunLight.intensity = 0.88;
       this.rimLight.color.setHex(planet.accentHex);
@@ -1963,7 +2027,7 @@ export class RockRacingEngine {
     } else if (tod === 'dusk') {
       this.hemiLight.color.setHex(wx === 'sandstorm' ? 0xf59e0b : 0x89a0c8);
       this.hemiLight.groundColor.setHex(0x0c1018);
-      this.hemiLight.intensity = 0.38;
+      this.hemiLight.intensity = 0.28;
       this.sunLight.color.setHex(wx === 'sandstorm' ? 0xfb923c : 0xffdfbe);
       this.sunLight.intensity = 1.88;
       this.rimLight.color.setHex(0x60a5fa);
@@ -1974,7 +2038,7 @@ export class RockRacingEngine {
       const isSnowDay = planet.envBiome === 'snow';
       this.hemiLight.color.setHex(isSnowDay ? 0xcce4fa : 0xcbd5e1);
       this.hemiLight.groundColor.setHex(planet.envBiome === 'desert' ? 0x3b2612 : 0x161c28);
-      this.hemiLight.intensity = isSnowDay ? (wx === 'blizzard' ? 0.42 : 0.45) : 0.5;
+      this.hemiLight.intensity = isSnowDay ? (wx === 'blizzard' ? 0.32 : 0.34) : 0.38;
       this.sunLight.color.setHex(planet.envBiome === 'desert' ? 0xfff0c2 : 0xfff0d8);
       this.sunLight.intensity = wx === 'blizzard' ? 1.82 : 2.18;
       this.rimLight.color.setHex(isSnowDay ? 0x7dd3fc : 0x60a5fa);
@@ -2242,6 +2306,23 @@ export class RockRacingEngine {
       releasePoliceLight: (light) => {
         light.intensity = 0;
         light.position.set(0, -500, 0);
+      },
+      isLowVis: () => {
+        const tod = this.planet.timeOfDay ?? 'day';
+        const wx = this.planet.weather ?? 'clear';
+        return tod === 'night' || tod === 'dusk' || wx === 'fog' || wx === 'sandstorm';
+      },
+      emitGuardrailSparks: (x, y, z, dirX, dirZ, count, speedScale) => {
+        this.emitGuardrailSparks(x, y, z, dirX, dirZ, count, speedScale);
+      },
+      triggerDirectionalShake: (dirX, dirZ, amount) => {
+        this.shakeIntensity = Math.max(this.shakeIntensity, amount);
+        this.shakeKickX = THREE.MathUtils.clamp(this.shakeKickX + dirX * amount * 0.85, -1.2, 1.2);
+        this.shakeKickZ = THREE.MathUtils.clamp(this.shakeKickZ + dirZ * amount * 0.85, -1.2, 1.2);
+      },
+      getRacerObb: (racerId) => {
+        const rc = this.racers.find((x) => x.id === racerId);
+        return getVehicleObbHalfExtents(rc?.spec.id);
       },
     });
     this.spawnRacers();
@@ -3058,6 +3139,40 @@ export class RockRacingEngine {
     }
   }
 
+  private emitGuardrailSparks(
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    count: number,
+    speedScale = 1.0,
+  ): void {
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const dx = dirX / len;
+    const dz = dirZ / len;
+    for (let i = 0; i < count; i++) {
+      const p = this.sparkPool[this.sparkCursor];
+      this.sparkCursor = (this.sparkCursor + 1) % MAX_GUARDRAIL_SPARKS;
+      const spread = (Math.random() - 0.5) * 0.95;
+      const spd = (10 + Math.random() * 18) * speedScale;
+      p.active = true;
+      p.x = x + (Math.random() - 0.5) * 0.24;
+      p.y = y + (Math.random() - 0.5) * 0.2;
+      p.z = z + (Math.random() - 0.5) * 0.24;
+      p.vx = (dx - dz * spread) * spd;
+      p.vy = 2.6 + Math.random() * 6.8 * speedScale;
+      p.vz = (dz + dx * spread) * spd;
+      const life = 0.14 + Math.random() * 0.22;
+      p.life = life;
+      p.maxLife = life;
+      const isHotGold = i % 3 === 0;
+      p.r = 1.55;
+      p.g = isHotGold ? 1.28 : 0.72 + Math.random() * 0.34;
+      p.b = isHotGold ? 0.42 : 0.09 + Math.random() * 0.12;
+    }
+  }
+
   private startLoop(): void {
     const tick = () => {
       if (this.disposed) return;
@@ -3099,7 +3214,7 @@ export class RockRacingEngine {
               } else if (
                 !this.isSoftwareGl &&
                 this.speedBlurComposer &&
-                this.radialBlurIntensity > 0.0001
+                (this.radialBlurIntensity > 0.0001 || (this.bloomPass && this.bloomPass.enabled))
               ) {
                 this.speedBlurComposer.render();
               } else {
@@ -3195,6 +3310,7 @@ export class RockRacingEngine {
         : 1.0;
     const fxDt = dt * fxScale;
     this.updateParticles(fxDt);
+    this.updateGuardrailSparks(fxDt);
     this.explosionVfx.update(fxDt);
     this.updateDebris(fxDt);
     this.updateEmpWaves(fxDt);
@@ -4234,9 +4350,38 @@ export class RockRacingEngine {
     const overpassElev = this.highwayOverpass
       ? this.highwayOverpass.queryElevation(proj.t, proj.onShortcut)
       : null;
+    const curFxPre = Math.sin(r.heading);
+    const curFzPre = Math.cos(r.heading);
+    const carHalfLen =
+      r.spec.id === 'air_blade'
+        ? 3.45
+        : r.spec.id === 'omega_archon'
+        ? 3.25
+        : r.spec.id === 'battle_trak'
+        ? 3.15
+        : r.spec.id === 'havoc_titan'
+        ? 2.98
+        : 2.65;
+    const carHalfW =
+      r.spec.id === 'air_blade'
+        ? 2.15
+        : r.spec.id === 'omega_archon'
+        ? 2.02
+        : 1.75;
+    // Heading-aware OBB extent toward the barrier normal so the front bumper never penetrates guardrails
+    const wallDotFwd = Math.abs(curFxPre * proj.sample.nx + curFzPre * proj.sample.nz);
+    const wallDotSide = Math.abs(curFzPre * proj.sample.nx - curFxPre * proj.sample.nz);
+    const obbHalfExtent = wallDotFwd * carHalfLen + wallDotSide * carHalfW;
+    const requiredWallClearance = Math.max(1.5, obbHalfExtent + 0.18 - 1.25);
     const maxLat = overpassElev?.onElevated
-      ? Math.min(proj.sample.halfWidth - 1.5, overpassElev.guardrailHalfWidth - 1.45)
-      : proj.sample.halfWidth - 1.5;
+      ? Math.max(
+          1.5,
+          Math.min(
+            proj.sample.halfWidth - requiredWallClearance,
+            overpassElev.guardrailHalfWidth - Math.max(1.45, obbHalfExtent + 0.18),
+          ),
+        )
+      : Math.max(1.5, proj.sample.halfWidth - requiredWallClearance);
     let scrapeIntensity = 0;
     const latSign = Math.sign(proj.lateral) as -1 | 0 | 1;
     const openForMain = !proj.onShortcut && latSign !== 0 && this.track.isShortcutMouthOpen(proj.t, latSign);
@@ -4287,14 +4432,17 @@ export class RockRacingEngine {
         r.heading += angleDiff * 0.55;
         r.bodyTiltVel += -sign * 9.5;
 
-        this.spawnSparks(
-          r.x - wnx * 1.1,
-          r.y + 0.6,
-          r.z - wnz * 1.1,
-          wnx * 15 - r.vx * 0.25,
-          wnz * 15 - r.vz * 0.25,
-          14,
-          1.15,
+        const contactOff = Math.max(1.1, obbHalfExtent - 0.05);
+        const contactX = r.x - wnx * contactOff;
+        const contactZ = r.z - wnz * contactOff;
+        this.emitGuardrailSparks(
+          contactX,
+          r.y + 0.56,
+          contactZ,
+          wnx * 16 - r.vx * 0.24,
+          wnz * 16 - r.vz * 0.24,
+          Math.min(26, 16 + Math.round(vnIntoWall * 0.35)),
+          Math.min(1.45, 0.95 + vnIntoWall / 40),
         );
 
         if (r.isPlayer) {
@@ -4307,7 +4455,7 @@ export class RockRacingEngine {
             soundEngine.playGuardrailHit(Math.min(1, vnIntoWall / 24));
             triggerRumblePreset('hit', Math.min(1.1, 0.35 + vnIntoWall / 30));
           }
-          this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.65, 0.22 + vnIntoWall / 50));
+          this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.65, 0.20 + vnIntoWall / 48));
         }
 
         if (vnIntoWall > 16 && r.shieldTimer <= 0) {
@@ -4355,16 +4503,25 @@ export class RockRacingEngine {
 
         if (Math.abs(slideSpeed) > 5 && !r.airborne) {
           scrapeIntensity = Math.min(1, Math.abs(slideSpeed) / 45);
-          if (Math.random() < 0.65) {
-            this.spawnSparks(
-              r.x - wnx * 1.1,
-              r.y + 0.5,
-              r.z - wnz * 1.1,
-              -wtx * slideSpeed * 0.28 + wnx * 5,
-              -wtz * slideSpeed * 0.28 + wnz * 5,
-              2,
-              0.7,
+          const contactOff = Math.max(1.05, obbHalfExtent - 0.08);
+          const contactX = r.x - wnx * contactOff;
+          const contactZ = r.z - wnz * contactOff;
+          const sparkCount = Math.max(2, Math.round(2 + scrapeIntensity * 5));
+          if (Math.random() < 0.72 + scrapeIntensity * 0.26) {
+            this.emitGuardrailSparks(
+              contactX,
+              r.y + 0.52,
+              contactZ,
+              -wtx * slideSpeed * 0.36 + wnx * 6.5,
+              -wtz * slideSpeed * 0.36 + wnz * 6.5,
+              sparkCount,
+              0.68 + scrapeIntensity * 0.48,
             );
+          }
+          if (r.isPlayer && (scrapeIntensity > 0.14 || vnIntoWall > 4.0)) {
+            const impactBoost = Math.min(0.26, Math.max(0, vnIntoWall - 3.0) * 0.022);
+            const scrapeShake = Math.min(0.26, 0.04 + scrapeIntensity * 0.12 + impactBoost);
+            this.shakeIntensity = Math.max(this.shakeIntensity, scrapeShake);
           }
         }
       }
@@ -7841,13 +7998,15 @@ export class RockRacingEngine {
   }
 
   private resolveCarToCarCollisions(): void {
-    const minSep = 3.1;
+    const contact = this._obbContact;
     for (let i = 0; i < this.racers.length; i++) {
       const a = this.racers[i];
       if (a.respawnTimer > 0) continue;
+      const aDims = getVehicleObbHalfExtents(a.spec.id);
       for (let j = i + 1; j < this.racers.length; j++) {
         const b = this.racers[j];
         if (b.respawnTimer > 0) continue;
+        const bDims = getVehicleObbHalfExtents(b.spec.id);
 
         const dx = b.x - a.x;
         const dz = b.z - a.z;
@@ -7888,10 +8047,24 @@ export class RockRacingEngine {
         }
 
         if (Math.abs(a.y - b.y) > 2.4) continue;
-        if (dist < minSep && dist > 0.001) {
-          const nx = dx / dist;
-          const nz = dz / dist;
-          const push = (minSep - dist) * 0.55 + 0.04;
+        if (
+          testObbOverlap2D(
+            a.x,
+            a.z,
+            a.heading,
+            aDims.halfLen,
+            aDims.halfW,
+            b.x,
+            b.z,
+            b.heading,
+            bDims.halfLen,
+            bDims.halfW,
+            contact,
+          )
+        ) {
+          const nx = contact.nx;
+          const nz = contact.nz;
+          const push = (contact.overlap + 0.04) * 0.52;
           a.x -= nx * push;
           a.z -= nz * push;
           b.x += nx * push;
@@ -7916,20 +8089,20 @@ export class RockRacingEngine {
             b.vx += nx * baseImpulse * bMult;
             b.vz += nz * baseImpulse * bMult;
 
-            // Suspension roll shock + sparks at contact midpoint
+            // Suspension roll shock + pooled metallic sparks at exact contact surface
             const rollSign = Math.sin(a.heading) * nz - Math.cos(a.heading) * nx >= 0 ? 1 : -1;
             a.bodyTiltVel += rollSign * Math.min(9, 2.5 + closing * 0.28);
             b.bodyTiltVel -= rollSign * Math.min(9, 2.5 + closing * 0.28);
 
-            if (closing > 6 || aNitroRam || bNitroRam) {
-              this.spawnSparks(
-                (a.x + b.x) * 0.5,
-                (a.y + b.y) * 0.5 + 0.7,
-                (a.z + b.z) * 0.5,
-                nx * (aNitroRam ? 14 : -10),
-                nz * (aNitroRam ? 14 : -10),
-                aNitroRam || bNitroRam ? 14 : 8,
-                1.1,
+            if (closing > 5 || aNitroRam || bNitroRam) {
+              this.emitGuardrailSparks(
+                contact.contactX,
+                (a.y + b.y) * 0.5 + 0.72,
+                contact.contactZ,
+                aNitroRam ? nx : -nx,
+                aNitroRam ? nz : -nz,
+                aNitroRam || bNitroRam ? 14 : 9,
+                aNitroRam || bNitroRam ? 1.25 : 1.0,
               );
             }
 
@@ -7968,10 +8141,11 @@ export class RockRacingEngine {
               if (closing > 1.8) {
                 soundEngine.playCarCollision(Math.min(1, closing / 20));
               }
-              this.shakeIntensity = Math.max(
-                this.shakeIntensity,
-                aNitroRam || bNitroRam ? 0.55 : Math.min(0.42, 0.16 + closing * 0.015),
-              );
+              const sAmt = aNitroRam || bNitroRam ? 0.58 : Math.min(0.45, 0.16 + closing * 0.015);
+              this.shakeIntensity = Math.max(this.shakeIntensity, sAmt);
+              const kickSign = a.isPlayer ? -1 : 1;
+              this.shakeKickX = THREE.MathUtils.clamp(this.shakeKickX + nx * kickSign * sAmt * 0.75, -1.2, 1.2);
+              this.shakeKickZ = THREE.MathUtils.clamp(this.shakeKickZ + nz * kickSign * sAmt * 0.75, -1.2, 1.2);
             }
           }
         }
@@ -8296,6 +8470,16 @@ export class RockRacingEngine {
         } else {
           this.shakeIntensity = 0;
         }
+        if (Math.abs(this.shakeKickX) > 0.004 || Math.abs(this.shakeKickZ) > 0.004) {
+          this.camera.position.x += this.shakeKickX * 0.65;
+          this.camera.position.z += this.shakeKickZ * 0.65;
+          const kickDecay = Math.exp(-14.0 * dt);
+          this.shakeKickX *= kickDecay;
+          this.shakeKickZ *= kickDecay;
+        } else {
+          this.shakeKickX = 0;
+          this.shakeKickZ = 0;
+        }
         this.explosionVfx.sampleCameraShake(dt, _expShake);
         this.camera.position.add(_expShake);
 
@@ -8381,6 +8565,16 @@ export class RockRacingEngine {
         } else {
           this.shakeIntensity = 0;
         }
+        if (Math.abs(this.shakeKickX) > 0.004 || Math.abs(this.shakeKickZ) > 0.004) {
+          this.camera.position.x += this.shakeKickX * 0.48;
+          this.camera.position.z += this.shakeKickZ * 0.48;
+          const kickDecay = Math.exp(-14.0 * dt);
+          this.shakeKickX *= kickDecay;
+          this.shakeKickZ *= kickDecay;
+        } else {
+          this.shakeKickX = 0;
+          this.shakeKickZ = 0;
+        }
         this.explosionVfx.sampleCameraShake(dt, _expShake);
         this.camera.position.add(_expShake);
 
@@ -8445,6 +8639,16 @@ export class RockRacingEngine {
     } else {
       this.shakeIntensity = 0;
     }
+    if (Math.abs(this.shakeKickX) > 0.004 || Math.abs(this.shakeKickZ) > 0.004) {
+      this.camera.position.x += this.shakeKickX;
+      this.camera.position.z += this.shakeKickZ;
+      const kickDecay = Math.exp(-14.0 * dt);
+      this.shakeKickX *= kickDecay;
+      this.shakeKickZ *= kickDecay;
+    } else {
+      this.shakeKickX = 0;
+      this.shakeKickZ = 0;
+    }
     this.explosionVfx.sampleCameraShake(dt, _expShake);
     this.camera.position.add(_expShake);
 
@@ -8469,6 +8673,12 @@ export class RockRacingEngine {
     const isDusk = tod === 'dusk';
     const isLowVis = isNight || isDusk || wx === 'fog' || wx === 'sandstorm';
     const envBiome = this.planet.envBiome ?? 'industrial';
+
+    if (this.bloomPass) {
+      this.bloomPass.threshold = 1.08;
+      this.bloomPass.strength = 0.5;
+      this.bloomPass.radius = 0.5;
+    }
 
     // 1. Dynamic pooled streetlamp PointLights sweeping over car clearcoat, guardrails & wet tarmac
     const lamps = this.track?.streetLampLights;
@@ -8694,6 +8904,37 @@ export class RockRacingEngine {
     if (dirty) {
       this.particleGeo.attributes.position.needsUpdate = true;
       this.particleGeo.attributes.color.needsUpdate = true;
+    }
+  }
+
+  private updateGuardrailSparks(dt: number): void {
+    let dirty = false;
+    for (let i = 0; i < MAX_GUARDRAIL_SPARKS; i++) {
+      const p = this.sparkPool[i];
+      if (!p.active) continue;
+      dirty = true;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        this.sparkPositions[i * 3 + 1] = -120;
+        continue;
+      }
+      p.vy -= 18 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      const fade = p.life / p.maxLife;
+      const idx = i * 3;
+      this.sparkPositions[idx] = p.x;
+      this.sparkPositions[idx + 1] = p.y;
+      this.sparkPositions[idx + 2] = p.z;
+      this.sparkColors[idx] = p.r * fade;
+      this.sparkColors[idx + 1] = p.g * fade;
+      this.sparkColors[idx + 2] = p.b * fade;
+    }
+    if (dirty) {
+      this.sparkGeo.attributes.position.needsUpdate = true;
+      this.sparkGeo.attributes.color.needsUpdate = true;
     }
   }
 
@@ -9597,6 +9838,8 @@ export class RockRacingEngine {
     this.explosionVfx?.dispose();
     this.textures.dispose();
     this.particleGeo.dispose();
+    this.sparkGeo.dispose();
+    this.sparkMat.dispose();
 
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -9616,6 +9859,8 @@ export class RockRacingEngine {
     this.hdrCache.clear();
     this.hdrLoading.clear();
     this.hdrPromises.clear();
+    this.bloomPass?.dispose();
+    this.bloomPass = null;
     this.radialBlurPass?.dispose();
     this.radialBlurPass = null;
     this.speedBlurComposer?.dispose();

@@ -6903,14 +6903,14 @@ export class RaceTrack {
         : '/3d/textures/rock_face_04_nor_gl_2k.jpg';
       customRoadDiff = loadCachedPbrTextureClone(roadDiffUrl, {
         srgb: false,
-        repeatX: 2,
+        repeatX: 1,
         repeatY: roadTileY,
         anisotropy: 8,
       });
 
       customRoadNor = loadCachedPbrTextureClone(roadNorUrl, {
         srgb: false,
-        repeatX: 2,
+        repeatX: 1,
         repeatY: roadTileY,
         anisotropy: 8,
       });
@@ -6941,18 +6941,18 @@ export class RaceTrack {
         map: roadTex,
         normalMap: customRoadNor ?? undefined,
         normalScale: customRoadNor
-          ? new THREE.Vector2(roadNormalStrength, roadNormalStrength)
+          ? new THREE.Vector2(0.25, 0.25)
           : undefined,
         bumpMap: customRoadDiff ?? roadBumpTex,
-        bumpScale: customRoadDiff ? roadBumpStrength : isWetTrack ? 0.065 : 0.045,
+        bumpScale: customRoadDiff ? Math.min(roadBumpStrength, 0.025) : 0.02,
         roughnessMap: roadRoughTex,
         clearcoatRoughnessMap: isWetTrack ? roadRoughTex : undefined,
-        color: isWetTrack ? 0x8e9bad : 0xf2f4f7,
-        roughness: isWetTrack ? 0.36 : 0.48,
-        metalness: isWetTrack ? 0.12 : 0.06,
-        clearcoat: isWetTrack ? 0.92 : 0.30,
-        clearcoatRoughness: isWetTrack ? 0.14 : 0.42,
-        envMapIntensity: isWetTrack ? 1.8 : 1.05,
+        color: isWetTrack ? 0x555860 : 0xd8dce2,
+        roughness: 0.65,
+        metalness: isWetTrack ? 0.08 : 0.05,
+        clearcoat: isWetTrack ? 0.22 : 0.08,
+        clearcoatRoughness: isWetTrack ? 0.56 : 0.68,
+        envMapIntensity: 0.35,
       }),
     );
     roadMesh.receiveShadow = true;
@@ -7602,15 +7602,15 @@ export class RaceTrack {
     const scRoadMat = new THREE.MeshPhysicalMaterial({
       map: textures.trackRoad,
       bumpMap: textures.trackRoadBump,
-      bumpScale: 0.06,
+      bumpScale: 0.02,
       roughnessMap: textures.trackRoadRoughness,
       clearcoatRoughnessMap: textures.trackRoadRoughness,
-      color: 0xd8e2f0,
-      roughness: 0.68,
-      metalness: 0.24,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.12,
-      envMapIntensity: 2.2,
+      color: 0x555860,
+      roughness: 0.65,
+      metalness: 0.08,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.56,
+      envMapIntensity: 0.35,
     });
     const scCurbMat = new THREE.MeshStandardMaterial({
       map: textures.curbStripe,

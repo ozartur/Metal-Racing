@@ -51,19 +51,24 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   rrCtx.fillStyle = '#a8a8a8';
   rrCtx.fillRect(0, 0, 1024, 1024);
 
-  // Drier rough patches on shoulders & between wheel tracks
+  // Drier rough patches on shoulders & between wheel tracks (wrapped vertically for seamless tiling)
   for (let i = 0; i < 42; i++) {
     const px = ((i * 197) % 1024);
     const py = ((i * 293) % 1024);
     const rx = 65 + (i % 5) * 32;
     const ry = 95 + (i % 4) * 55;
-    const dryGrad = rrCtx.createRadialGradient(px, py, 8, px, py, Math.max(rx, ry));
-    dryGrad.addColorStop(0.0, 'rgba(232, 232, 232, 0.72)');
-    dryGrad.addColorStop(1.0, 'rgba(168, 168, 168, 0.0)');
-    rrCtx.fillStyle = dryGrad;
-    rrCtx.beginPath();
-    rrCtx.ellipse(px, py, rx, ry, (i % 6) * 0.25, 0, Math.PI * 2);
-    rrCtx.fill();
+    const rot = (i % 6) * 0.25;
+    for (const oy of [-1024, 0, 1024]) {
+      const cy = py + oy;
+      if (cy + ry < -20 || cy - ry > 1044) continue;
+      const dryGrad = rrCtx.createRadialGradient(px, cy, 8, px, cy, Math.max(rx, ry));
+      dryGrad.addColorStop(0.0, 'rgba(232, 232, 232, 0.72)');
+      dryGrad.addColorStop(1.0, 'rgba(168, 168, 168, 0.0)');
+      rrCtx.fillStyle = dryGrad;
+      rrCtx.beginPath();
+      rrCtx.ellipse(px, cy, rx, ry, rot, 0, Math.PI * 2);
+      rrCtx.fill();
+    }
   }
 
   // Dense mineral asphalt aggregate + micro-bump grain
@@ -112,84 +117,104 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     { x: 910, y: 180, rx: 88, ry: 160 },
   ];
   for (const pd of puddles) {
-    // Slightly darker wet tint
-    const dg = rCtx.createRadialGradient(pd.x, pd.y, 12, pd.x, pd.y, Math.max(pd.rx, pd.ry));
-    dg.addColorStop(0.0, 'rgba(4, 7, 13, 0.42)');
-    dg.addColorStop(0.65, 'rgba(6, 10, 18, 0.18)');
-    dg.addColorStop(1.0, 'rgba(6, 10, 18, 0.0)');
-    rCtx.save();
-    rCtx.translate(pd.x, pd.y);
-    rCtx.scale(pd.rx / Math.max(pd.rx, pd.ry), pd.ry / Math.max(pd.rx, pd.ry));
-    rCtx.fillStyle = dg;
-    rCtx.beginPath();
-    rCtx.arc(0, 0, Math.max(pd.rx, pd.ry), 0, Math.PI * 2);
-    rCtx.fill();
-    rCtx.restore();
+    const rMax = Math.max(pd.rx, pd.ry);
+    const sxScale = pd.rx / rMax;
+    const syScale = pd.ry / rMax;
+    // Wrap vertically so puddles crossing y=0/1024 never produce a sharp rectangular seam
+    for (const oy of [-1024, 0, 1024]) {
+      const py = pd.y + oy;
+      if (py + pd.ry < -10 || py - pd.ry > 1034) continue;
 
-    // Near-black mirror roughness inside puddle
-    const rg = rrCtx.createRadialGradient(pd.x, pd.y, 10, pd.x, pd.y, Math.max(pd.rx, pd.ry));
-    rg.addColorStop(0.0, 'rgba(8, 8, 8, 0.96)');
-    rg.addColorStop(0.55, 'rgba(22, 22, 22, 0.86)');
-    rg.addColorStop(0.82, 'rgba(68, 68, 68, 0.42)');
-    rg.addColorStop(1.0, 'rgba(120, 120, 120, 0.0)');
-    rrCtx.save();
-    rrCtx.translate(pd.x, pd.y);
-    rrCtx.scale(pd.rx / Math.max(pd.rx, pd.ry), pd.ry / Math.max(pd.rx, pd.ry));
-    rrCtx.fillStyle = rg;
-    rrCtx.beginPath();
-    rrCtx.arc(0, 0, Math.max(pd.rx, pd.ry), 0, Math.PI * 2);
-    rrCtx.fill();
-    rrCtx.restore();
+      // Slightly darker wet tint
+      const dg = rCtx.createRadialGradient(pd.x, py, 12, pd.x, py, rMax);
+      dg.addColorStop(0.0, 'rgba(4, 7, 13, 0.42)');
+      dg.addColorStop(0.65, 'rgba(6, 10, 18, 0.18)');
+      dg.addColorStop(1.0, 'rgba(6, 10, 18, 0.0)');
+      rCtx.save();
+      rCtx.translate(pd.x, py);
+      rCtx.scale(sxScale, syScale);
+      rCtx.fillStyle = dg;
+      rCtx.beginPath();
+      rCtx.arc(0, 0, rMax, 0, Math.PI * 2);
+      rCtx.fill();
+      rCtx.restore();
 
-    // Smooth water surface inside puddle (neutralizes grain bump)
-    const bg = rbCtx.createRadialGradient(pd.x, pd.y, 10, pd.x, pd.y, Math.max(pd.rx, pd.ry));
-    bg.addColorStop(0.0, 'rgba(128, 128, 128, 0.95)');
-    bg.addColorStop(0.75, 'rgba(128, 128, 128, 0.55)');
-    bg.addColorStop(1.0, 'rgba(128, 128, 128, 0.0)');
-    rbCtx.save();
-    rbCtx.translate(pd.x, pd.y);
-    rbCtx.scale(pd.rx / Math.max(pd.rx, pd.ry), pd.ry / Math.max(pd.rx, pd.ry));
-    rbCtx.fillStyle = bg;
-    rbCtx.beginPath();
-    rbCtx.arc(0, 0, Math.max(pd.rx, pd.ry), 0, Math.PI * 2);
-    rbCtx.fill();
-    rbCtx.restore();
-  }
+      // Near-black mirror roughness inside puddle
+      const rg = rrCtx.createRadialGradient(pd.x, py, 10, pd.x, py, rMax);
+      rg.addColorStop(0.0, 'rgba(8, 8, 8, 0.96)');
+      rg.addColorStop(0.55, 'rgba(22, 22, 22, 0.86)');
+      rg.addColorStop(0.82, 'rgba(68, 68, 68, 0.42)');
+      rg.addColorStop(1.0, 'rgba(120, 120, 120, 0.0)');
+      rrCtx.save();
+      rrCtx.translate(pd.x, py);
+      rrCtx.scale(sxScale, syScale);
+      rrCtx.fillStyle = rg;
+      rrCtx.beginPath();
+      rrCtx.arc(0, 0, rMax, 0, Math.PI * 2);
+      rrCtx.fill();
+      rrCtx.restore();
 
-  // Subtle tar-sealed cracks & expansion joints
-  rCtx.fillStyle = 'rgba(4, 6, 10, 0.65)';
-  rbCtx.fillStyle = '#242424';
-  rrCtx.fillStyle = 'rgba(28, 28, 28, 0.6)';
-  for (let y = 0; y < 1024; y += 256) {
-    rCtx.fillRect(0, y, 1024, 5);
-    rbCtx.fillRect(0, y, 1024, 6);
-    rrCtx.fillRect(0, y, 1024, 6);
-  }
-  rCtx.strokeStyle = 'rgba(5, 7, 12, 0.72)';
-  rCtx.lineWidth = 3;
-  rbCtx.strokeStyle = '#2a2a2a';
-  rbCtx.lineWidth = 3.5;
-  rrCtx.strokeStyle = 'rgba(30, 30, 30, 0.75)';
-  rrCtx.lineWidth = 4;
-  for (let c = 0; c < 14; c++) {
-    let cx = 60 + ((c * 131) % 900);
-    let cy = (c * 149) % 940;
-    rCtx.beginPath();
-    rbCtx.beginPath();
-    rrCtx.beginPath();
-    rCtx.moveTo(cx, cy);
-    rbCtx.moveTo(cx, cy);
-    rrCtx.moveTo(cx, cy);
-    for (let seg = 0; seg < 6; seg++) {
-      cx += Math.sin(c * 2.9 + seg * 1.4) * 32;
-      cy += 24;
-      rCtx.lineTo(cx, cy);
-      rbCtx.lineTo(cx, cy);
-      rrCtx.lineTo(cx, cy);
+      // Smooth water surface inside puddle (neutralizes grain bump)
+      const bg = rbCtx.createRadialGradient(pd.x, py, 10, pd.x, py, rMax);
+      bg.addColorStop(0.0, 'rgba(128, 128, 128, 0.95)');
+      bg.addColorStop(0.75, 'rgba(128, 128, 128, 0.55)');
+      bg.addColorStop(1.0, 'rgba(128, 128, 128, 0.0)');
+      rbCtx.save();
+      rbCtx.translate(pd.x, py);
+      rbCtx.scale(sxScale, syScale);
+      rbCtx.fillStyle = bg;
+      rbCtx.beginPath();
+      rbCtx.arc(0, 0, rMax, 0, Math.PI * 2);
+      rbCtx.fill();
+      rbCtx.restore();
     }
-    rCtx.stroke();
-    rbCtx.stroke();
-    rrCtx.stroke();
+  }
+
+  // Subtle soft tar-sealed cracks (no hard full-width horizontal expansion rectangles)
+  for (let y = 128; y < 1024; y += 256) {
+    const jGradA = rCtx.createLinearGradient(0, y - 4, 0, y + 4);
+    jGradA.addColorStop(0.0, 'rgba(4, 6, 10, 0.0)');
+    jGradA.addColorStop(0.5, 'rgba(4, 6, 10, 0.22)');
+    jGradA.addColorStop(1.0, 'rgba(4, 6, 10, 0.0)');
+    rCtx.fillStyle = jGradA;
+    rCtx.fillRect(0, y - 4, 1024, 8);
+
+    const jGradB = rbCtx.createLinearGradient(0, y - 4, 0, y + 4);
+    jGradB.addColorStop(0.0, 'rgba(128, 128, 128, 0.0)');
+    jGradB.addColorStop(0.5, 'rgba(64, 64, 64, 0.35)');
+    jGradB.addColorStop(1.0, 'rgba(128, 128, 128, 0.0)');
+    rbCtx.fillStyle = jGradB;
+    rbCtx.fillRect(0, y - 4, 1024, 8);
+  }
+  rCtx.strokeStyle = 'rgba(5, 7, 12, 0.58)';
+  rCtx.lineWidth = 2.5;
+  rbCtx.strokeStyle = 'rgba(48, 48, 48, 0.65)';
+  rbCtx.lineWidth = 3;
+  rrCtx.strokeStyle = 'rgba(40, 40, 40, 0.55)';
+  rrCtx.lineWidth = 3.5;
+  for (let c = 0; c < 14; c++) {
+    const startX = 60 + ((c * 131) % 900);
+    const startY = (c * 149) % 1024;
+    for (const oy of [-1024, 0, 1024]) {
+      let cx = startX;
+      let cy = startY + oy;
+      rCtx.beginPath();
+      rbCtx.beginPath();
+      rrCtx.beginPath();
+      rCtx.moveTo(cx, cy);
+      rbCtx.moveTo(cx, cy);
+      rrCtx.moveTo(cx, cy);
+      for (let seg = 0; seg < 6; seg++) {
+        cx += Math.sin(c * 2.9 + seg * 1.4) * 32;
+        cy += 24;
+        rCtx.lineTo(cx, cy);
+        rbCtx.lineTo(cx, cy);
+        rrCtx.lineTo(cx, cy);
+      }
+      rCtx.stroke();
+      rbCtx.stroke();
+      rrCtx.stroke();
+    }
   }
 
   // Weathered realistic edge boundary stripes (slightly scuffed, never sterile neon)
@@ -250,24 +275,32 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   rdCtx.fillStyle = shR;
   rdCtx.fillRect(1024 - 130, 0, 130, 1024);
 
-  // Subtle expansion joints & weathered tar seams
-  rdCtx.fillStyle = 'rgba(28, 32, 38, 0.38)';
-  for (let y = 0; y < 1024; y += 256) {
-    rdCtx.fillRect(0, y, 1024, 4);
+  // Subtle soft weathered tar seams (wrapped vertically for seamless tiling)
+  for (let y = 128; y < 1024; y += 256) {
+    const jGradD = rdCtx.createLinearGradient(0, y - 3, 0, y + 3);
+    jGradD.addColorStop(0.0, 'rgba(28, 32, 38, 0.0)');
+    jGradD.addColorStop(0.5, 'rgba(28, 32, 38, 0.22)');
+    jGradD.addColorStop(1.0, 'rgba(28, 32, 38, 0.0)');
+    rdCtx.fillStyle = jGradD;
+    rdCtx.fillRect(0, y - 3, 1024, 6);
   }
   rdCtx.strokeStyle = 'rgba(32, 36, 42, 0.42)';
   rdCtx.lineWidth = 2.5;
   for (let c = 0; c < 14; c++) {
-    let cx = 60 + ((c * 131) % 900);
-    let cy = (c * 149) % 940;
-    rdCtx.beginPath();
-    rdCtx.moveTo(cx, cy);
-    for (let seg = 0; seg < 6; seg++) {
-      cx += Math.sin(c * 2.9 + seg * 1.4) * 32;
-      cy += 24;
-      rdCtx.lineTo(cx, cy);
+    const startX = 60 + ((c * 131) % 900);
+    const startY = (c * 149) % 1024;
+    for (const oy of [-1024, 0, 1024]) {
+      let cx = startX;
+      let cy = startY + oy;
+      rdCtx.beginPath();
+      rdCtx.moveTo(cx, cy);
+      for (let seg = 0; seg < 6; seg++) {
+        cx += Math.sin(c * 2.9 + seg * 1.4) * 32;
+        cy += 24;
+        rdCtx.lineTo(cx, cy);
+      }
+      rdCtx.stroke();
     }
-    rdCtx.stroke();
   }
 
   // Crisp sunlit lane edge markings + dashed center racing line
@@ -292,6 +325,17 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   trackRoadBump.wrapS = THREE.ClampToEdgeWrapping;
   trackRoadBump.wrapT = THREE.RepeatWrapping;
   trackRoadBump.anisotropy = maxAnisotropy;
+
+  // Clamp roughness map into 0.45–0.85 (115–217) to eliminate micro-specular pinpoint speckles
+  const rrImg = rrCtx.getImageData(0, 0, 1024, 1024);
+  const rrData = rrImg.data;
+  for (let i = 0; i < rrData.length; i += 4) {
+    const mapped = Math.round(115 + (rrData[i] / 255) * 102);
+    rrData[i] = mapped;
+    rrData[i + 1] = mapped;
+    rrData[i + 2] = mapped;
+  }
+  rrCtx.putImageData(rrImg, 0, 0);
 
   const trackRoadRoughness = new THREE.CanvasTexture(roadRoughCanvas);
   trackRoadRoughness.wrapS = THREE.ClampToEdgeWrapping;

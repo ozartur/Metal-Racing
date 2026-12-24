@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getVehicleObbHalfExtents, ObbContact2D, testObbOverlap2D, VehicleObbDims } from './collision';
 import {
   buildDetourArrowSignRig,
   buildPlanetCargoUnit,
@@ -105,6 +106,18 @@ export interface TrafficEventsCallbacks {
   hasRoadblockNearT?: (t: number) => boolean;
   acquirePoliceLight?: () => THREE.PointLight | null;
   releasePoliceLight?: (light: THREE.PointLight) => void;
+  isLowVis?: () => boolean;
+  emitGuardrailSparks?: (
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    count: number,
+    speedScale?: number,
+  ) => void;
+  triggerDirectionalShake?: (dirX: number, dirZ: number, amount: number) => void;
+  getRacerObb?: (racerId: string) => VehicleObbDims;
 }
 
 interface ActiveTruckHazard {
@@ -189,6 +202,8 @@ interface ActivePursuitCop {
   slamCooldown: number;
   rammedByPlayerTimer: number;
   wallCrushCooldown: number;
+  scrapeSparkCooldown: number;
+  lastLowVis: boolean;
   sirenTimer: number;
   life: number;
 }
@@ -220,6 +235,8 @@ export class TrafficEventsDirector {
   private trucks: ActiveTruckHazard[] = [];
   private roadworks: ActiveRoadworkZone[] = [];
   private cops: ActivePursuitCop[] = [];
+  private _obbContact: ObbContact2D = { overlap: 0, nx: 0, nz: 1, contactX: 0, contactZ: 0 };
+  private _copObb = getVehicleObbHalfExtents('police_interceptor');
 
   constructor(scene: THREE.Scene, callbacks: TrafficEventsCallbacks) {
     this.scene = scene;
@@ -534,8 +551,10 @@ export class TrafficEventsDirector {
       const pooledLight = idx === 0 && this.cb.acquirePoliceLight ? this.cb.acquirePoliceLight() : undefined;
       const rig =
         pooledLight !== undefined
-          ? buildPursuitInterceptorRig(Boolean(pooledLight), pooledLight)
-          : buildPursuitInterceptorRig(idx === 0);
+          ? buildPursuitInterceptorRig(Boolean(pooledLight), pooledLight, true)
+          : buildPursuitInterceptorRig(idx === 0, undefined, true);
+      const lowVis = this.cb.isLowVis ? this.cb.isLowVis() : false;
+      rig.setHeadlightMode?.(lowVis);
       rig.root.position.set(cx, cy, cz);
       rig.root.rotation.y = heading;
       rig.updateHpBar(1);
@@ -568,6 +587,8 @@ export class TrafficEventsDirector {
         slamCooldown: 0,
         rammedByPlayerTimer: 0,
         wallCrushCooldown: 0,
+        scrapeSparkCooldown: 0,
+        lastLowVis: lowVis,
         sirenTimer: 2.4 + idx * 1.2,
         life: 28.0,
       });
@@ -869,6 +890,8 @@ export class TrafficEventsDirector {
       }
     }
 
+    const lowVis = this.cb.isLowVis ? this.cb.isLowVis() : false;
+
     for (let i = this.cops.length - 1; i >= 0; i--) {
       const cop = this.cops[i];
       cop.life -= dt;
@@ -877,6 +900,12 @@ export class TrafficEventsDirector {
       if (cop.slamCooldown > 0) cop.slamCooldown = Math.max(0, cop.slamCooldown - dt);
       if (cop.rammedByPlayerTimer > 0) cop.rammedByPlayerTimer = Math.max(0, cop.rammedByPlayerTimer - dt);
       if (cop.wallCrushCooldown > 0) cop.wallCrushCooldown = Math.max(0, cop.wallCrushCooldown - dt);
+      if (cop.scrapeSparkCooldown > 0) cop.scrapeSparkCooldown = Math.max(0, cop.scrapeSparkCooldown - dt);
+
+      if (cop.lastLowVis !== lowVis) {
+        cop.lastLowVis = lowVis;
+        cop.rig.setHeadlightMode?.(lowVis);
+      }
 
       cop.sirenTimer -= dt;
       if (cop.sirenTimer <= 0 && player && Math.hypot(cop.x - player.x, cop.z - player.z) < 42) {
@@ -961,15 +990,39 @@ export class TrafficEventsDirector {
       cop.x += cop.vx * dt;
       cop.z += cop.vz * dt;
 
-      // Track surface height & wall clamping (+ Wall-Crush damage if shoved into guardrail!)
+      // Track surface height & heading-aware OBB wall clamping so front bumpers & headlight halos
+      // never penetrate guardrails (+ Wall-Crush damage & sparks when contacting barriers!)
       const nextProj = this.cb.track.projectDrivingSurface(cop.x, cop.z);
-      const wallLimit = Math.max(2.5, nextProj.sample.halfWidth - 1.25);
+      const wallDotFwd = Math.abs(fx * nextProj.sample.nx + fz * nextProj.sample.nz);
+      const wallDotSide = Math.abs(fz * nextProj.sample.nx - fx * nextProj.sample.nz);
+      const copObbHalfExtent = wallDotFwd * 2.72 + wallDotSide * 1.35;
+      const copWallClearance = Math.max(1.4, copObbHalfExtent + 0.16 - 1.25);
+      const wallLimit = Math.max(2.5, nextProj.sample.halfWidth - copWallClearance);
+      let hitWall = false;
       if (Math.abs(nextProj.lateral) > wallLimit) {
-        const clampedLat = Math.sign(nextProj.lateral) * wallLimit;
+        hitWall = true;
+        const wallSign = Math.sign(nextProj.lateral);
+        const clampedLat = wallSign * wallLimit;
         cop.x = nextProj.sample.x + nextProj.sample.nx * clampedLat;
         cop.z = nextProj.sample.z + nextProj.sample.nz * clampedLat;
         cop.vx *= 0.72;
         cop.vz *= 0.72;
+
+        if (cop.scrapeSparkCooldown <= 0 && Math.hypot(cop.vx, cop.vz) > 10) {
+          cop.scrapeSparkCooldown = 0.07;
+          const contactOff = Math.max(1.05, copObbHalfExtent - 0.06);
+          const sparkX = cop.x + nextProj.sample.nx * wallSign * contactOff;
+          const sparkZ = cop.z + nextProj.sample.nz * wallSign * contactOff;
+          this.cb.emitGuardrailSparks?.(
+            sparkX,
+            cop.y + 0.72,
+            sparkZ,
+            -nextProj.sample.nx * wallSign,
+            -nextProj.sample.nz * wallSign,
+            6,
+            0.95,
+          );
+        }
 
         if (cop.rammedByPlayerTimer > 0 && cop.wallCrushCooldown <= 0) {
           cop.wallCrushCooldown = 0.6;
@@ -1015,73 +1068,173 @@ export class TrafficEventsDirector {
         w.rotation.x = cop.wheelSpin;
       }
       cop.rig.setWheelSpinBlur?.(Math.min(1, copSpeed / 34));
+      cop.rig.updateHeadlightFlares?.(cameraPos);
+      const copIsBraking = hitWall || cop.empSlowTimer > 0 || cop.spinTimer > 0 || copSpeed > targetSpeed + 4.5;
+      cop.rig.updateBrakeLights?.(copIsBraking, dt);
 
-      // Cop vs Player / Rival combat collision
+      // Solid 2D OBB SAT separation: Cop vs Player / Rival (ZERO bumper/exhaust overlap!)
+      const contact = this._obbContact;
       for (const r of racers) {
         if (r.respawnTimer > 0) continue;
-        const dx = r.x - cop.x;
-        const dz = r.z - cop.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist < 2.68 && Math.abs(r.y - cop.y) < 2.8) {
-          const nx = dx / (dist || 1);
-          const nz = dz / (dist || 1);
-          const push = (2.68 - dist) * 0.52 + 0.12;
-          cop.x -= nx * push;
-          cop.z -= nz * push;
-          this.cb.nudgeRacer(r.id, 0.94, 0.94, nx * 5.5, nz * 5.5, 0, {
-            x: r.x + nx * push,
-            z: r.z + nz * push,
-          });
+        if (Math.abs(r.y - cop.y) > 2.6) continue;
+        const rDims = this.cb.getRacerObb ? this.cb.getRacerObb(r.id) : getVehicleObbHalfExtents(undefined);
+        if (
+          !testObbOverlap2D(
+            cop.x,
+            cop.z,
+            cop.heading,
+            this._copObb.halfLen,
+            this._copObb.halfW,
+            r.x,
+            r.z,
+            r.heading,
+            rDims.halfLen,
+            rDims.halfW,
+            contact,
+          )
+        ) {
+          continue;
+        }
 
-          if (cop.slamCooldown <= 0) {
-            cop.slamCooldown = 0.45;
-            const relVx = r.vx - cop.vx;
-            const relVz = r.vz - cop.vz;
-            const impactSpeed = Math.hypot(relVx, relVz);
-            this.cb.spawnSparks(
-              (r.x + cop.x) * 0.5,
-              (r.y + cop.y) * 0.5 + 0.9,
-              (r.z + cop.z) * 0.5,
-              nx * 10,
-              nz * 10,
-              14,
-              1.1,
-            );
+        // Normal points from cop -> racer
+        const nx = contact.nx;
+        const nz = contact.nz;
+        const sep = contact.overlap + 0.04;
+        const copShare = 0.62;
+        const racerShare = 0.38;
 
-            if (r.isPlayer) {
-              // If player is Nitro-ramming or hitting cop hard, deal heavy damage to cop & knock it toward barrier!
-              const playerIntoCop = relVx * -nx + relVz * -nz;
-              if (r.isBoostingNow || playerIntoCop > 9) {
-                cop.rammedByPlayerTimer = 1.6;
-                cop.vx -= nx * (r.isBoostingNow ? 26 : 16);
-                cop.vz -= nz * (r.isBoostingNow ? 26 : 16);
-                this.cb.playMetalCrash(true);
-                this.cb.triggerCameraShake(0.68);
-                const copDmg = r.isBoostingNow ? 34 : 20;
-                const died = this.applyDamageToCopIndex(i, copDmg, 'player', -nx * 18, -nz * 18, false);
-                if (r.shieldTimer <= 0) {
-                  this.cb.damageRacer('player', 4, cop.id, nx * 4, nz * 4, false);
-                }
-                if (died) break;
+        cop.x -= nx * sep * copShare;
+        cop.z -= nz * sep * copShare;
+
+        const relVx = r.vx - cop.vx;
+        const relVz = r.vz - cop.vz;
+        const sepVel = relVx * nx + relVz * nz;
+        const closing = sepVel < 0 ? -sepVel : 0;
+
+        // Realistic normal-based momentum transfer (rear-end pushes player forward; side-hit nudges sideways)
+        let pushVx = 0;
+        let pushVz = 0;
+        if (sepVel < 0) {
+          const impulse = Math.max(4.5, closing * 0.88);
+          pushVx = nx * impulse * 0.68;
+          pushVz = nz * impulse * 0.68;
+          cop.vx -= nx * impulse * 0.82;
+          cop.vz -= nz * impulse * 0.82;
+        }
+
+        this.cb.nudgeRacer(r.id, 1.0, 1.0, pushVx, pushVz, 0, {
+          x: r.x + nx * sep * racerShare,
+          z: r.z + nz * sep * racerShare,
+        });
+
+        // Re-sync cop rig transform immediately so rendered mesh never lags 1 frame inside player bumper
+        cop.rig.root.position.set(cop.x, cop.y, cop.z);
+        if (cop.rig.strobeLight && this.cb.releasePoliceLight) {
+          cop.rig.strobeLight.position.set(cop.x, cop.y + 2.38, cop.z);
+        }
+
+        if (cop.slamCooldown <= 0) {
+          cop.slamCooldown = 0.42;
+          const contactY = (r.y + cop.y) * 0.5 + 0.78;
+          this.cb.emitGuardrailSparks?.(
+            contact.contactX,
+            contactY,
+            contact.contactZ,
+            nx,
+            nz,
+            12,
+            1.15,
+          );
+
+          if (r.isPlayer) {
+            const playerIntoCop = relVx * -nx + relVz * -nz;
+            if (r.isBoostingNow || playerIntoCop > 9) {
+              cop.rammedByPlayerTimer = 1.6;
+              cop.vx -= nx * (r.isBoostingNow ? 26 : 16);
+              cop.vz -= nz * (r.isBoostingNow ? 26 : 16);
+              this.cb.playMetalCrash(true);
+              if (this.cb.triggerDirectionalShake) {
+                this.cb.triggerDirectionalShake(nx, nz, 0.72);
               } else {
-                // Interceptor PIT/box-in slam against player!
-                this.cb.playMetalCrash(false);
-                this.cb.triggerCameraShake(0.54);
-                const spinKick = cop.pitLunging ? (cop.role === 'flank_left' ? 0.35 : -0.35) : 0;
-                this.cb.nudgeRacer('player', 0.88, 0.88, nx * 13.5, nz * 13.5, spinKick);
-                if (r.shieldTimer <= 0) {
-                  this.cb.damageRacer('player', 9, cop.id, nx * 6, nz * 6, false);
-                }
+                this.cb.triggerCameraShake(0.68);
               }
+              const copDmg = r.isBoostingNow ? 34 : 20;
+              const died = this.applyDamageToCopIndex(i, copDmg, 'player', -nx * 18, -nz * 18, false);
+              if (r.shieldTimer <= 0) {
+                this.cb.damageRacer('player', 4, cop.id, nx * 4, nz * 4, false);
+              }
+              if (died) break;
             } else {
-              // Rival bump
-              cop.vx -= nx * 10;
-              cop.vz -= nz * 10;
-              if (impactSpeed > 14 && this.applyDamageToCopIndex(i, 12, r.id, -nx * 10, -nz * 10, false)) {
-                break;
+              // Interceptor rear-end / PIT slam against player along exact contact normal
+              this.cb.playMetalCrash(closing > 14);
+              const shakeAmt = Math.min(0.68, 0.34 + closing * 0.015);
+              if (this.cb.triggerDirectionalShake) {
+                this.cb.triggerDirectionalShake(nx, nz, shakeAmt);
+              } else {
+                this.cb.triggerCameraShake(shakeAmt);
+              }
+              const rFwdX = Math.sin(r.heading);
+              const rFwdZ = Math.cos(r.heading);
+              const sideDot = Math.abs(nx * rFwdZ - nz * rFwdX);
+              const spinKick = cop.pitLunging && sideDot > 0.55 ? (cop.role === 'flank_left' ? 0.30 : -0.30) : 0;
+              const slamBoost = cop.pitLunging ? 8.5 : 5.5;
+              this.cb.nudgeRacer('player', 1.0, 1.0, nx * slamBoost, nz * slamBoost, spinKick);
+              if (r.shieldTimer <= 0) {
+                this.cb.damageRacer('player', 9, cop.id, nx * 6, nz * 6, false);
               }
             }
+          } else {
+            // Rival bump
+            cop.vx -= nx * 10;
+            cop.vz -= nz * 10;
+            const impactSpeed = Math.hypot(relVx, relVz);
+            if (impactSpeed > 14 && this.applyDamageToCopIndex(i, 12, r.id, -nx * 10, -nz * 10, false)) {
+              break;
+            }
           }
+        }
+      }
+    }
+
+    // Solid OBB separation between chasing police interceptors so they never overlap each other
+    const contact = this._obbContact;
+    for (let i = 0; i < this.cops.length; i++) {
+      const a = this.cops[i];
+      for (let j = i + 1; j < this.cops.length; j++) {
+        const b = this.cops[j];
+        if (Math.abs(a.y - b.y) > 2.6) continue;
+        if (
+          testObbOverlap2D(
+            a.x,
+            a.z,
+            a.heading,
+            this._copObb.halfLen,
+            this._copObb.halfW,
+            b.x,
+            b.z,
+            b.heading,
+            this._copObb.halfLen,
+            this._copObb.halfW,
+            contact,
+          )
+        ) {
+          const halfPush = (contact.overlap + 0.04) * 0.5;
+          a.x -= contact.nx * halfPush;
+          a.z -= contact.nz * halfPush;
+          b.x += contact.nx * halfPush;
+          b.z += contact.nz * halfPush;
+          const relVx = b.vx - a.vx;
+          const relVz = b.vz - a.vz;
+          const sepVel = relVx * contact.nx + relVz * contact.nz;
+          if (sepVel < 0) {
+            const imp = -sepVel * 0.6;
+            a.vx -= contact.nx * imp;
+            a.vz -= contact.nz * imp;
+            b.vx += contact.nx * imp;
+            b.vz += contact.nz * imp;
+          }
+          a.rig.root.position.set(a.x, a.y, a.z);
+          b.rig.root.position.set(b.x, b.y, b.z);
         }
       }
     }
