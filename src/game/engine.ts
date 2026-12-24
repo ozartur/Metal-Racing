@@ -5039,14 +5039,16 @@ export class RockRacingEngine {
     r.rig.bodyGroup.rotation.x = r.pitch + r.suspPitch;
     r.rig.bodyGroup.rotation.y = 0;
     r.rig.bodyGroup.rotation.z = -r.bankRoll + turnLean + r.bodyTilt;
-    const isBrakingVisual =
+    const isDecelerating =
+      !r.airborne && forwardVel > 2.0 && (newForward - forwardVel) / Math.max(dt, 0.001) < -8.0;
+    const isBrakeInput =
       r.isPlayer &&
       (this.keysHeld.has('KeyS') ||
         this.keysHeld.has('ArrowDown') ||
         this.keysHeld.has('Space') ||
         driftHeld ||
         accelIn < -0.15);
-    r.rig.updateBrakeLights?.(isBrakingVisual, dt);
+    r.rig.updateBrakeLights?.(isBrakeInput || isDecelerating || (isDrifting && forwardVel > 4.0), dt);
     const squashScaleY = r.squashTimer > 0 ? 0.56 + (1 - r.squashTimer / 0.45) * 0.44 : 1.0;
     r.rig.bodyGroup.scale.set(1, squashScaleY, 1);
     r.rig.setDamageFlash(r.damageFlashTimer / 0.22, r.damageFlashRed);

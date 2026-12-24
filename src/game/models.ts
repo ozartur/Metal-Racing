@@ -2848,25 +2848,18 @@ export function buildCombatCar(
       hl.position.set(x, hlY, hlZ);
       const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.19, 0.08), mats.chromeMat);
       bezel.position.set(x, hlY, hlZ - 0.03);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.15, 0.11), mats.taillightMat);
-      tl.position.set(x, tlY, tlZ);
-      bodyGroup.add(hl, bezel, tl);
+      bodyGroup.add(hl, bezel);
     });
-    // Sleek full-width emissive rear lightbar strip for hot modern tail signature
-    const tailBar = new THREE.Mesh(
-      new THREE.BoxGeometry(hlX * 1.92, 0.055, 0.065),
-      mats.taillightMat,
-    );
-    tailBar.position.set(0, tlY, tlZ - 0.02);
-    bodyGroup.add(tailBar);
   }
 
   const headlightLights: Array<THREE.PointLight | THREE.SpotLight> = [];
   // Chassis-attached optical lens glow halos & subtle wide horizontal front mist
   const headlightBeams = new THREE.Group();
   headlightBeams.visible = false;
-  // Separate always-mounted rear taillight glow group so brake lights flare visibly day or night
-  const rearTailHalosGroup = new THREE.Group();
+  headlightBeams.userData.preserveOnGlb = true;
+  // Separate always-mounted dual rear taillight group (preserved on GLB cars!)
+  const rearTailGroup = new THREE.Group();
+  rearTailGroup.userData.preserveOnGlb = true;
 
   const softHaloTex = getSoftGlowHaloTexture();
 
@@ -2902,46 +2895,43 @@ export function buildCombatCar(
   wideMistMesh.rotation.x = 0.022; // ~1.3° shallow grazing angle toward horizon
   headlightBeams.add(wideMistMesh);
 
-  // Additive red taillight glow sprites at left/right housings + subtle wide center bridge glow
-  // (zero cones, zero directional tubes — pure diffused hot lens bloom!)
+  // Compact rear taillight glow sprites only (zero BoxGeometry/PlaneGeometry meshes!)
+  // Automatically snapped flush to each loaded GLB model's exact THREE.Box3 rear surface.
+  const rearEdgeX = hlX * 1.02;
   const tailHaloSprites: THREE.Sprite[] = [];
-  const tailHaloPositions: Array<{ x: number; sx: number; sy: number; opScale: number }> = [
-    { x: -hlX, sx: 1.28, sy: 0.78, opScale: 1.0 },
-    { x: hlX, sx: 1.28, sy: 0.78, opScale: 1.0 },
-    { x: 0, sx: hlX * 2.2, sy: 0.42, opScale: 0.55 },
-  ];
-  tailHaloPositions.forEach((cfg) => {
+  [-1, 1].forEach((side) => {
+    const x = side * rearEdgeX;
     const tHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: softHaloTex,
-        color: 0xff1616,
+        color: 0xff1111,
         transparent: true,
-        opacity: 0.46 * cfg.opScale,
+        opacity: 0.42,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
     );
-    tHalo.position.set(cfg.x, tlY, tlZ - 0.14);
-    tHalo.scale.set(cfg.sx, cfg.sy, 1);
-    tHalo.userData.baseSx = cfg.sx;
-    tHalo.userData.baseSy = cfg.sy;
-    tHalo.userData.opScale = cfg.opScale;
-    rearTailHalosGroup.add(tHalo);
+    tHalo.position.set(x, tlY, tlZ + 0.02);
+    tHalo.scale.set(0.32, 0.28, 1);
+    tHalo.userData.isRearGlowSprite = true;
+    tHalo.userData.rearSide = side;
+    tHalo.userData.baseSx = 0.32;
+    tHalo.userData.baseSy = 0.28;
+    rearTailGroup.add(tHalo);
     tailHaloSprites.push(tHalo);
   });
 
   bodyGroup.add(headlightBeams);
-  bodyGroup.add(rearTailHalosGroup);
+  bodyGroup.add(rearTailGroup);
 
   let headlightsActive = false;
   let brakeBlend = 0.0;
 
   let nearSpillLight: THREE.PointLight | null = null;
-  let rearTailLight: THREE.PointLight | null = null;
+  const rearCornerLights: THREE.PointLight[] = [];
 
-  const baseRearTailIntensity = 2.4;
-  const baseRearTailDistance = 9.0;
-  const brakeRearTailDistance = 14.0;
+  const baseRearTailIntensity = 1.8; // per corner -> 2.5x = 4.5 each when braking
+  const baseRearTailDistance = 7.0;
 
   if (enableHeadlights) {
     // 1. Wide horizontal elliptical ECE cutoff cookie projected by dual overlapping SpotLights.
@@ -2991,30 +2981,33 @@ export function buildCombatCar(
     nearSpillLight.position.set(0, Math.max(0.42, hlY - 0.18), hlZ + 1.85);
     nearSpillLight.userData.isNearSpill = true;
 
-    // 3. Diffused omnidirectional rear taillight reflection (deep crimson 0xff1111, shadowless)
-    //    casts a wide, seamless red glow across wet asphalt behind the bumper (boosts 2.5x when braking).
-    rearTailLight = new THREE.PointLight(0xff1111, 0.0, baseRearTailDistance, 2.0);
-    rearTailLight.castShadow = false;
-    rearTailLight.position.set(0, 0.65, tlZ - 0.30);
-    rearTailLight.userData.isRearTailLight = true;
+    // 3. Two shadowless rear corner PointLights (0xff1111, distance 7, decay 2.0) tucked right
+    //    behind the rear bumper edge to reflect red onto the wet road below without washing out the car.
+    const leftRearLight = new THREE.PointLight(0xff1111, 0.0, baseRearTailDistance, 2.0);
+    leftRearLight.castShadow = false;
+    leftRearLight.position.set(rearEdgeX, Math.max(0.48, tlY - 0.22), tlZ - 0.14);
+    leftRearLight.userData.isRearTailLight = true;
+    leftRearLight.userData.rearSide = 1;
 
-    bodyGroup.add(leftLamp, rightLamp, nearSpillLight, rearTailLight);
-    headlightLights.push(leftLamp, rightLamp, nearSpillLight, rearTailLight);
+    const rightRearLight = new THREE.PointLight(0xff1111, 0.0, baseRearTailDistance, 2.0);
+    rightRearLight.castShadow = false;
+    rightRearLight.position.set(-rearEdgeX, Math.max(0.48, tlY - 0.22), tlZ - 0.14);
+    rightRearLight.userData.isRearTailLight = true;
+    rightRearLight.userData.rearSide = -1;
+
+    rearCornerLights.push(leftRearLight, rightRearLight);
+    bodyGroup.add(leftLamp, rightLamp, nearSpillLight, leftRearLight, rightRearLight);
+    headlightLights.push(leftLamp, rightLamp, nearSpillLight, leftRearLight, rightRearLight);
   }
 
   const applyRearLightVisuals = () => {
-    const baseEmissive = headlightsActive ? 3.0 : 1.8;
-    // Boost emissive intensity smoothly up to 6.0 when braking
-    mats.taillightMat.emissive.setHex(0xff0000);
-    mats.taillightMat.emissiveIntensity = baseEmissive + (6.0 - baseEmissive) * brakeBlend;
-
-    const baseOp = headlightsActive ? 0.46 : 0.16;
-    const targetOp = baseOp + (0.94 - baseOp) * brakeBlend;
-    const scaleBoost = 1.0 + brakeBlend * 0.42;
+    const baseOp = headlightsActive ? 0.38 : 0.14;
+    const targetOp = baseOp + (0.78 - baseOp) * brakeBlend;
+    const scaleBoost = 1.0 + brakeBlend * 0.22;
     for (let i = 0; i < tailHaloSprites.length; i++) {
       const s = tailHaloSprites[i];
       const mat = s.material as THREE.SpriteMaterial;
-      mat.opacity = targetOp * (s.userData.opScale as number);
+      mat.opacity = targetOp;
       s.scale.set(
         (s.userData.baseSx as number) * scaleBoost,
         (s.userData.baseSy as number) * scaleBoost,
@@ -3022,15 +3015,18 @@ export function buildCombatCar(
       );
     }
 
-    if (rearTailLight) {
-      // Night cruising: 1.0x -> Braking: 2.5x intensity and distance 9 -> 14
+    if (rearCornerLights.length > 0) {
+      // Night cruising: 1.0x (1.8 each, distance 7) -> Braking: 2.5x (4.5 each, distance 7)
       const activeBaseInt = headlightsActive ? baseRearTailIntensity : 0.0;
-      const brakePeakInt = headlightsActive ? baseRearTailIntensity * 2.5 : baseRearTailIntensity * 1.4;
+      const brakePeakInt = headlightsActive
+        ? baseRearTailIntensity * 2.5
+        : baseRearTailIntensity * 1.4;
       const curInt = activeBaseInt + (brakePeakInt - activeBaseInt) * brakeBlend;
-      rearTailLight.intensity = curInt;
-      rearTailLight.distance =
-        baseRearTailDistance + (brakeRearTailDistance - baseRearTailDistance) * brakeBlend;
-      rearTailLight.decay = 2.0;
+      for (let i = 0; i < rearCornerLights.length; i++) {
+        rearCornerLights[i].intensity = curInt;
+        rearCornerLights[i].distance = baseRearTailDistance;
+        rearCornerLights[i].decay = 2.0;
+      }
     }
   };
 
@@ -3085,7 +3081,7 @@ export function buildCombatCar(
 
   const updateBrakeLights = (isBraking: boolean, dt: number) => {
     const target = isBraking ? 1.0 : 0.0;
-    const speed = isBraking ? 14.0 : 8.5;
+    const speed = isBraking ? 16.0 : 8.5;
     const next = brakeBlend + (target - brakeBlend) * Math.min(1, dt * speed);
     if (Math.abs(next - brakeBlend) < 0.002 && Math.abs(target - next) < 0.002) {
       if (brakeBlend === target) return;
@@ -3966,8 +3962,34 @@ export function attachCustomGlbCarModel(
       ...rig.jumpJets,
       ...rig.headlightLights,
     ]);
+    // Compute the loaded GLB model's exact local bounding box for tight flush taillight placement
+    modelRoot.updateMatrixWorld(true);
+    const finalBox = new THREE.Box3().setFromObject(modelRoot);
+    const finalSize = new THREE.Vector3();
+    finalBox.getSize(finalSize);
+    const rearBumperZ = finalBox.min.z; // car faces +Z forward, so min.z is the rear face
+    const snappedRearX = finalSize.x * 0.35; // ±35% of exact GLB width from center
+    const snappedSpriteY = finalBox.min.y + finalSize.y * 0.65; // ~65% of exact GLB height
+    const snappedLightY = Math.max(0.45, finalBox.min.y + finalSize.y * 0.42); // tucked low to graze wet asphalt
+
     for (const child of rig.bodyGroup.children) {
-      if (keepInBody.has(child)) continue;
+      if (keepInBody.has(child)) {
+        if (child.userData?.isRearTailLight) {
+          const side = Number(child.userData.rearSide) || 1;
+          child.position.set(side * snappedRearX, snappedLightY, rearBumperZ - 0.14);
+        }
+        continue;
+      }
+      if (child.userData?.preserveOnGlb) {
+        // Snap compact glow sprites flush against the rear face (inset by 0.02 units)
+        child.children.forEach((sub) => {
+          if (sub.userData?.isRearGlowSprite) {
+            const side = Number(sub.userData?.rearSide) || 1;
+            sub.position.set(side * snappedRearX, snappedSpriteY, rearBumperZ + 0.02);
+          }
+        });
+        continue;
+      }
       // Preserve headlightBeams group (contains additive light cones & pools)
       if (
         child instanceof THREE.Group &&
