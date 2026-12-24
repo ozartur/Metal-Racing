@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { soundEngine } from './audio';
 import { CinematicDirector } from './cinematic';
 import { CinematicExplosionSystem } from './cinematicExplosion';
@@ -17,7 +20,15 @@ import {
   renderMarkedScreenshot,
   ZERO_TRANSFORM_DELTA,
 } from './devInspector';
-import { loadGlbSceneOnce } from './glbLoader';
+import {
+  getAssetLoadStats,
+  getSharedRgbeLoader,
+  getSharedTextureLoader,
+  loadGlbSceneOnce,
+  preloadUiImages,
+  resetAssetLoadCounters,
+  whenAllPendingLoadsSettled,
+} from './glbLoader';
 import { ActiveCameraView, HighwayOverpassSystem } from './highwayOverpass';
 import { GamepadInputState, pollGamepadInput, triggerRumblePreset } from './gamepad';
 import {
@@ -415,6 +426,58 @@ const MAX_PARTICLES = 480;
 const MAX_SKIDMARKS = 360;
 const MAX_DEBRIS = 96;
 
+const RadialBlurShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uIntensity: { value: 0.0 },
+    uCenter: { value: new THREE.Vector2(0.5, 0.45) },
+    uAspect: { value: 16 / 9 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uIntensity;
+    uniform vec2 uCenter;
+    uniform float uAspect;
+    varying vec2 vUv;
+
+    void main() {
+      if (uIntensity <= 0.0001) {
+        gl_FragColor = texture2D(tDiffuse, vUv);
+        return;
+      }
+      vec2 dir = vUv - uCenter;
+      vec2 aspectDir = vec2(dir.x * uAspect, dir.y);
+      float dist = length(aspectDir);
+      // Keep the center road and car razor-sharp, blur only the periphery
+      float edgeMask = smoothstep(0.15, 0.75, dist);
+
+      vec4 color = vec4(0.0);
+      const int SAMPLES = 8;
+      for (int i = 0; i < SAMPLES; i++) {
+        float scale = 1.0 - (uIntensity * edgeMask * (float(i) / float(SAMPLES)));
+        vec2 sampleUv = clamp(uCenter + dir * scale, vec2(0.001), vec2(0.999));
+        color += texture2D(tDiffuse, sampleUv);
+      }
+      gl_FragColor = color / float(SAMPLES);
+    }
+  `,
+};
+
+export interface RaceLoadProgress {
+  phase: 'textures' | 'models' | 'environment' | 'shaders' | 'ready';
+  progress: number;
+  loaded: number;
+  total: number;
+  currentItem: string;
+}
+
 export class RockRacingEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -422,7 +485,13 @@ export class RockRacingEngine {
   private defaultEnvironmentTex: THREE.Texture | null = null;
   private hdrCache = new Map<string, { bgTex: THREE.Texture; envRT: THREE.WebGLRenderTarget }>();
   private hdrLoading = new Set<string>();
+  private hdrPromises = new Map<string, Promise<void>>();
+  private preparedPlanetId: PlanetId | null = null;
+  private preparedCarId: string | null = null;
   private camera: THREE.PerspectiveCamera;
+  private speedBlurComposer: EffectComposer | null = null;
+  private radialBlurPass: ShaderPass | null = null;
+  private radialBlurIntensity = 0;
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
@@ -735,6 +804,16 @@ export class RockRacingEngine {
     this.camera = new THREE.PerspectiveCamera(34, w / h, 0.5, 4800);
     this.camera.position.set(44, 48, -110);
 
+    // Lightweight peripheral radial speed blur composer (zero overhead below 160 km/h)
+    this.speedBlurComposer = new EffectComposer(this.renderer);
+    this.speedBlurComposer.setPixelRatio(initialPixelRatio);
+    this.speedBlurComposer.setSize(w, h);
+    this.speedBlurComposer.addPass(new RenderPass(this.scene, this.camera));
+    this.radialBlurPass = new ShaderPass(RadialBlurShader);
+    this.radialBlurPass.uniforms.uAspect.value = w / Math.max(1, h);
+    this.speedBlurComposer.addPass(this.radialBlurPass);
+    this.speedBlurComposer.addPass(new OutputPass());
+
     const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x161c28, 0.52);
     this.scene.add(hemi);
     this.hemiLight = hemi;
@@ -1045,6 +1124,7 @@ export class RockRacingEngine {
         ? 1.0
         : getEffectivePixelRatio(this.isSoftwareGl, settings);
     this.renderer.setPixelRatio(targetPixelRatio);
+    this.speedBlurComposer?.setPixelRatio(targetPixelRatio);
     const shadowSize = isLow ? 0 : getEffectiveShadowMapSize(this.isSoftwareGl, settings);
     const shadowsEnabled = shadowSize > 0;
     this.renderer.shadowMap.enabled = shadowsEnabled;
@@ -1100,6 +1180,10 @@ export class RockRacingEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.speedBlurComposer?.setSize(w, h);
+    if (this.radialBlurPass) {
+      this.radialBlurPass.uniforms.uAspect.value = w / Math.max(1, h);
+    }
     this.titleIntro?.resize(w / h);
     if (this.titleShowcase) {
       this.titleShowcase.resize(w / h);
@@ -1747,10 +1831,22 @@ export class RockRacingEngine {
     if (this.hdrLoading.has(url)) return;
     this.hdrLoading.add(url);
 
-    const onLoaded = (tex: THREE.Texture, isLdrColor: boolean) => {
+    let resolveHdr!: () => void;
+    const hdrPromise = new Promise<void>((resolve) => {
+      resolveHdr = resolve;
+    });
+    this.hdrPromises.set(url, hdrPromise);
+
+    const finishHdr = () => {
       this.hdrLoading.delete(url);
+      this.hdrPromises.delete(url);
+      resolveHdr();
+    };
+
+    const onLoaded = (tex: THREE.Texture, isLdrColor: boolean) => {
       if (this.disposed) {
         tex.dispose();
+        finishHdr();
         return;
       }
       if (isLdrColor) {
@@ -1763,18 +1859,17 @@ export class RockRacingEngine {
       pmrem.dispose();
       this.hdrCache.set(url, { bgTex: tex, envRT });
       applyLoaded(tex, envRT);
+      finishHdr();
     };
     const onError = (err: unknown) => {
-      this.hdrLoading.delete(url);
       console.warn(`[Metal Racing] Failed to load ${url}:`, err);
+      finishHdr();
     };
 
     if (/\.(jpe?g|png|webp)$/i.test(url)) {
-      const texLoader = new THREE.TextureLoader();
-      texLoader.load(url, (tex) => onLoaded(tex, true), undefined, onError);
+      getSharedTextureLoader().load(url, (tex) => onLoaded(tex, true), undefined, onError);
     } else {
-      const rgbeLoader = new RGBELoader();
-      rgbeLoader.load(url, (hdrTex) => onLoaded(hdrTex, false), undefined, onError);
+      getSharedRgbeLoader().load(url, (hdrTex) => onLoaded(hdrTex, false), undefined, onError);
     }
   }
 
@@ -1969,6 +2064,64 @@ export class RockRacingEngine {
         envInt = 0.22;
       }
       this.applyDimmedHdrEnvironment(planet.id, aresUrl, bgInt, envInt, bgBlur);
+    } else if (planet.biomeTheme === 'luna') {
+      const id = planet.id;
+      let lunaUrl: string;
+      let bgInt: number;
+      let envInt: number;
+      const bgBlur = wx === 'fog' ? 0.05 : 0;
+
+      if (id === 'luna_citadel_boss') {
+        // Exclusive jaw-dropping Solar Eclipse panorama for Luna-IX Boss Duel only
+        lunaUrl = '/3d/Luna-IX Solar Eclipse Nightside (Umbra Darkside Outpost).jpg';
+        bgInt = 0.72;
+        envInt = 0.34;
+        this.sunLight.color.setHex(0xfde68a);
+        this.sunLight.intensity = 1.65;
+        this.rimLight.color.setHex(0xf59e0b);
+        this.rimLight.intensity = 1.35;
+        this.hemiLight.color.setHex(0xcbd5e1);
+        this.hemiLight.groundColor.setHex(0x0b0d14);
+        this.hemiLight.intensity = 0.44;
+      } else if (
+        id === 'shackleton_ice' ||
+        id === 'cryo_rift' ||
+        id === 'mare_tranquil' ||
+        id === 'mare_tranquil_rev'
+      ) {
+        // 4 tracks — Cryo-Fissure Polar Abyss
+        lunaUrl = '/3d/Luna-IX Cryo-Fissure Polar Abyss (Nyx Sub-Zero Trench).jpg';
+        bgInt = 0.62;
+        envInt = 0.34;
+      } else if (
+        id === 'luna_crater' ||
+        id === 'kepler_domes' ||
+        id === 'kepler_domes_rev' ||
+        id === 'selene_spire'
+      ) {
+        // 4 tracks — Geodesic Biodome Terraces
+        lunaUrl = '/3d/Luna-IX Geodesic Biodome Terraces (Selene Botanical Sector).jpg';
+        bgInt = 0.58;
+        envInt = 0.32;
+      } else if (
+        id === 'he3_refinery' ||
+        id === 'he3_refinery_rev' ||
+        id === 'tycho_basalt' ||
+        id === 'tycho_basalt_rev' ||
+        id === 'deep_relay'
+      ) {
+        // 5 tracks — Helium-3 Crater Citadel
+        lunaUrl = '/3d/Luna-IX Helium-3 Crater Citadel (Helios-Prime Basin).jpg';
+        bgInt = 0.60;
+        envInt = 0.34;
+      } else {
+        // 5 tracks (helios_ring, helios_ring_rev, apollo_dock, gantry_orbit, deep_relay_rev) — Titanium Rift & Orbital Tether
+        lunaUrl = '/3d/Luna-IX Titanium Rift & Orbital Tether (Aether Spaceport Canyon).jpg';
+        bgInt = 0.64;
+        envInt = 0.34;
+      }
+      this.renderer.toneMappingExposure = 0.98;
+      this.applyDimmedHdrEnvironment(planet.id, lunaUrl, bgInt, envInt, bgBlur);
     }
     this.baseSunIntensity = this.sunLight.intensity;
     for (let i = 0; i < this.lampLightPool.length; i++) {
@@ -2379,6 +2532,125 @@ export class RockRacingEngine {
     this.emitHud();
   }
 
+  /**
+   * Real blocking preloader: queues all GLBs, cached 2K PBR terrain/road textures,
+   * HDRI panorama, and UI images through globalLoadingManager, waits until every
+   * asset finishes downloading & decoding, then pre-compiles GPU shaders before
+   * revealing the race. Zero network fetches occur once gameplay begins.
+   */
+  public async prepareRaceAssets(
+    planetId: PlanetId,
+    onProgress?: (info: RaceLoadProgress) => void,
+    uiImageUrls: readonly string[] = [],
+  ): Promise<void> {
+    if (this.disposed) return;
+
+    const targetPlanet = PLANETS.find((p) => p.id === planetId) ?? PLANETS[0];
+    resetAssetLoadCounters();
+
+    onProgress?.({
+      phase: 'models',
+      progress: 0.04,
+      loaded: 0,
+      total: 1,
+      currentItem: targetPlanet.name,
+    });
+
+    // Yield one frame so the blocking loading screen renders cleanly before scene setup
+    await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
+    if (this.disposed) return;
+
+    if (this.planet.id !== targetPlanet.id || !this.track) {
+      this.loadPlanetScene(targetPlanet);
+    }
+    this.spawnRacers();
+    this.preparedPlanetId = targetPlanet.id;
+    this.preparedCarId = this.saveState.selectedCar;
+
+    const imageTask = uiImageUrls.length > 0 ? preloadUiImages(uiImageUrls) : Promise.resolve();
+
+    let polling = true;
+    const emitStats = () => {
+      if (!polling || this.disposed) return;
+      const stats = getAssetLoadStats();
+      const hdrPending = this.hdrPromises.size;
+      const total = Math.max(1, stats.total + hdrPending);
+      const loaded = Math.min(total, stats.loaded);
+      const ratio = total > 0 ? loaded / total : 0;
+      const phase: RaceLoadProgress['phase'] =
+        hdrPending > 0 && stats.pendingGlbs === 0
+          ? 'environment'
+          : stats.pendingTextures > 0 && stats.pendingGlbs === 0
+          ? 'textures'
+          : 'models';
+      const rawName = stats.lastItem ? stats.lastItem.split('/').pop() ?? '' : '';
+      let cleanName = rawName;
+      try {
+        cleanName = decodeURIComponent(rawName);
+      } catch {
+        // Keep raw filename
+      }
+      onProgress?.({
+        phase,
+        progress: Math.min(0.9, 0.06 + ratio * 0.84),
+        loaded,
+        total,
+        currentItem: cleanName || targetPlanet.name,
+      });
+    };
+
+    emitStats();
+    const pollTimer = window.setInterval(emitStats, 80);
+
+    try {
+      await Promise.allSettled([
+        imageTask,
+        whenAllPendingLoadsSettled(35000),
+      ]);
+      // Ensure any HDRI + PMREM environment compilation triggered during load also settles
+      while (this.hdrPromises.size > 0 && !this.disposed) {
+        emitStats();
+        await Promise.allSettled(Array.from(this.hdrPromises.values()));
+      }
+      // Second quick quiet check in case a GLB callback queued another asset
+      await whenAllPendingLoadsSettled(10000);
+    } finally {
+      polling = false;
+      window.clearInterval(pollTimer);
+    }
+
+    if (this.disposed) return;
+
+    const finalStats = getAssetLoadStats();
+    onProgress?.({
+      phase: 'shaders',
+      progress: 0.94,
+      loaded: Math.max(1, finalStats.total),
+      total: Math.max(1, finalStats.total),
+      currentItem: targetPlanet.name,
+    });
+
+    // Yield one frame so React paints the "Compiling shaders..." state before GPU compile
+    await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
+    if (this.disposed) return;
+
+    // Pre-warm GPU shader programs so first appearance of cars, VFX, and props has zero stutter
+    try {
+      this.snapCameraToPlayer();
+      this.renderer.compile(this.scene, this.camera);
+    } catch (err) {
+      console.warn('[Metal Racing] Shader pre-compile warning:', err);
+    }
+
+    onProgress?.({
+      phase: 'ready',
+      progress: 1.0,
+      loaded: Math.max(1, finalStats.total),
+      total: Math.max(1, finalStats.total),
+      currentItem: targetPlanet.name,
+    });
+  }
+
   public startRace(): void {
     soundEngine.unlock();
     soundEngine.startMusic();
@@ -2396,6 +2668,10 @@ export class RockRacingEngine {
     soundEngine.stopCountdownBeeps();
     soundEngine.stopPoliceVoice();
     const targetPlanet = PLANETS.find((p) => p.id === this.saveState.selectedPlanet) ?? PLANETS[0];
+    const alreadyPrepared =
+      this.preparedPlanetId === targetPlanet.id &&
+      this.preparedCarId === this.saveState.selectedCar &&
+      this.racers.length > 0;
     if (this.planet.id !== targetPlanet.id) {
       this.loadPlanetScene(targetPlanet);
     }
@@ -2409,7 +2685,11 @@ export class RockRacingEngine {
     });
     this.collapsingTrack?.resetAll();
     this.clearSkidmarksAndDebris();
-    this.spawnRacers();
+    if (!alreadyPrepared) {
+      this.spawnRacers();
+    }
+    this.preparedPlanetId = null;
+    this.preparedCarId = null;
 
     this.raceEarnings = 0;
     this.prizeCash = 0;
@@ -2650,6 +2930,9 @@ export class RockRacingEngine {
     const player = this.racers[0];
     const pDist = player ? Math.hypot(player.x - x, player.z - z) : 0;
     const isNearPlayer = pDist < 95;
+    if (this.phase === 'playing' && pDist < 42) {
+      this.lastExplosiveHitAt = this.elapsed;
+    }
     const vfxScale = bigKind === 'car' ? Math.max(1.25, scale * 0.92) : bigKind === 'barrel' ? Math.max(1.15, scale * 0.95) : scale * 0.72;
     this.explosionVfx.triggerExplosion(_blastPos.set(x, y, z), vfxScale, isNearPlayer && this.phase === 'playing');
     if (this.phase === 'playing' && isNearPlayer) {
@@ -2723,6 +3006,7 @@ export class RockRacingEngine {
       try {
         this.pollAndHandleGamepadActions();
         this.update(dt);
+        this.updateSpeedBlur(dt);
         if (!this.contextLost) {
           if (this.devModeActive) {
             this.renderer.render(this.scene, this.camera);
@@ -2749,6 +3033,12 @@ export class RockRacingEngine {
               } finally {
                 this.renderer.autoClear = true;
               }
+              } else if (
+                !this.isSoftwareGl &&
+                this.speedBlurComposer &&
+                this.radialBlurIntensity > 0.0001
+              ) {
+                this.speedBlurComposer.render();
               } else {
                 this.renderer.render(this.scene, this.camera);
               }
@@ -3946,7 +4236,8 @@ export class RockRacingEngine {
 
         if (r.isPlayer) {
           const inChopperBlast =
-            (this.elapsed >= this.lastExplosiveHitAt && this.elapsed - this.lastExplosiveHitAt < 0.7) ||
+            (this.elapsed >= this.lastExplosiveHitAt && this.elapsed - this.lastExplosiveHitAt < 1.35) ||
+            r.damageFlashTimer > 0 ||
             (this.cinematic.isActive &&
               (this.cinematic.mode === 'threat_chase' || this.cinematic.mode === 'allied_strike'));
           if (!inChopperBlast) {
@@ -6563,6 +6854,9 @@ export class RockRacingEngine {
         } else {
           this.spawnExplosion(m.targetX, m.targetY + 0.5, m.targetZ, 52, 1.8, 'barrel');
           const pDist = player ? Math.hypot(m.targetX - player.x, m.targetZ - player.z) : 999;
+          if (pDist < 42) {
+            this.lastExplosiveHitAt = this.elapsed;
+          }
           if (pDist < 55) {
             this.shakeIntensity = Math.max(this.shakeIntensity, pDist < 16 ? 1.1 : 0.65);
           }
@@ -6638,6 +6932,9 @@ export class RockRacingEngine {
       if (p >= 1) {
         this.spawnExplosion(c.x, c.y + 0.4, c.z, 26, 1.15);
         const pDist = player ? Math.hypot(c.x - player.x, c.z - player.z) : 999;
+        if (pDist < 36) {
+          this.lastExplosiveHitAt = this.elapsed;
+        }
         if (pDist < 110) {
           soundEngine.playClusterSubExplosion(pDist);
         }
@@ -7364,6 +7661,9 @@ export class RockRacingEngine {
     target.bodyTiltVel += (Math.random() > 0.5 ? 1 : -1) * 7.5;
     target.rig.updateHpBar(target.hp / target.maxHp);
 
+    if (target.isPlayer) {
+      this.lastExplosiveHitAt = this.elapsed;
+    }
     if (target.isPlayer || attackerId === 'player') {
       if (target.hp > 0 && !suppressArmorSfx) {
         soundEngine.playArmorHit(heavyLaunch || amount >= 35);
@@ -7731,6 +8031,45 @@ export class RockRacingEngine {
         occ.faded = false;
         occ.opacity = 1.0;
       }
+    }
+  }
+
+  private updateSpeedBlur(dt: number): void {
+    const player = this.racers[0];
+    let targetIntensity = 0.0;
+    if (
+      player &&
+      this.phase === 'playing' &&
+      this.finishCamTimer <= 0 &&
+      !this.cinematic?.isActive &&
+      !this.devModeActive &&
+      !this.isSoftwareGl
+    ) {
+      const speedKmh = Math.hypot(player.vx, player.vz) * 3.4;
+      const maxSpeedKmh =
+        (player.spec.maxSpeed + (this.saveState.upgrades.engine - 1) * 3.8) * 3.4;
+      const speedFactor = THREE.MathUtils.clamp(
+        (speedKmh - 160) / Math.max(40, maxSpeedKmh - 160),
+        0,
+        1,
+      );
+      const isOverdrive = player.isBoostingNow || player.miniTurboTimer > 0;
+      targetIntensity = isOverdrive
+        ? (player.miniTurboTimer > 0 ? 0.034 : 0.031) + speedFactor * 0.008
+        : speedFactor * 0.018;
+    }
+
+    const alpha = 1 - Math.exp(-7.5 * dt);
+    this.radialBlurIntensity = THREE.MathUtils.lerp(
+      this.radialBlurIntensity,
+      targetIntensity,
+      alpha,
+    );
+    if (this.radialBlurIntensity < 0.00015 && targetIntensity === 0) {
+      this.radialBlurIntensity = 0;
+    }
+    if (this.radialBlurPass) {
+      this.radialBlurPass.uniforms.uIntensity.value = this.radialBlurIntensity;
     }
   }
 
@@ -8452,6 +8791,7 @@ export class RockRacingEngine {
       minimapPath: this.track.minimapPath,
       shortcutMinimapPaths: this.track.shortcutMinimapPaths,
       minimapDots: dots,
+      playerHeadingRad: player.heading,
       callout: this.callout,
       bombAlert,
       threatAlert,
@@ -9191,6 +9531,11 @@ export class RockRacingEngine {
     }
     this.hdrCache.clear();
     this.hdrLoading.clear();
+    this.hdrPromises.clear();
+    this.radialBlurPass?.dispose();
+    this.radialBlurPass = null;
+    this.speedBlurComposer?.dispose();
+    this.speedBlurComposer = null;
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

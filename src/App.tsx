@@ -12,6 +12,7 @@ import { GraphicsSettings, loadGraphicsSettings } from './game/graphicsSettings'
 import { PostRaceCascade } from './components/PostRaceCascade';
 import { RaceBriefingScreen } from './components/RaceBriefingScreen';
 import { LOADING_SPLASH_IMAGES, RaceLoadingScreen } from './components/RaceLoadingScreen';
+import type { RaceLoadProgress } from './game/engine';
 import { TitleIntroOverlay } from './components/TitleIntroOverlay';
 import { TitleScreen } from './components/TitleScreen';
 import { soundEngine } from './game/audio';
@@ -637,6 +638,14 @@ export default function App() {
     });
   }, [saveState.selectedPlanet]);
 
+  const handlePrepareRaceAssets = useCallback(
+    async (planetId: PlanetId, onProgress: (info: RaceLoadProgress) => void) => {
+      if (!engineRef.current) return;
+      await engineRef.current.prepareRaceAssets(planetId, onProgress, []);
+    },
+    [],
+  );
+
   const handleFinishLoadingRace = useCallback(() => {
     setLoadingRace(null);
     engineRef.current?.startRace();
@@ -1223,7 +1232,10 @@ export default function App() {
           onBack={handleGoBack}
           onOpenGarage={handleOpenGarage}
           onEnterWorldSectors={(worldId) => {
-            if (worldId === 'luna_ix') {
+            if (worldId === 'glacius_vii') {
+              setActiveCareerWorld('glacius_vii');
+              handleSelectOrBuyPlanet('aegir_ice_canyon');
+            } else if (worldId === 'luna_ix') {
               setActiveCareerWorld('luna_ix');
               handleSelectOrBuyPlanet('luna_crater');
             } else if (worldId === 'ares_iv') {
@@ -1239,7 +1251,7 @@ export default function App() {
             } else {
               setActiveCareerWorld('terra_prime');
               const cur = PLANETS.find((p) => p.id === saveState.selectedPlanet);
-              if (!cur || cur.biomeTheme !== 'terra') {
+              if (!cur || cur.biomeTheme !== 'terra' || cur.worldId === 'glacius_vii') {
                 handleSelectOrBuyPlanet('chem_vi');
               }
             }
@@ -1405,6 +1417,7 @@ export default function App() {
           imageIdx={loadingRace.imageIdx}
           tipStartIdx={loadingRace.tipStartIdx}
           language={saveState.language}
+          onPrepare={handlePrepareRaceAssets}
           onComplete={handleFinishLoadingRace}
         />
       )}

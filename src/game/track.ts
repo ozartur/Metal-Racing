@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadCachedPbrTextureClone } from './glbLoader';
 import { buildHazardBeaconLampAAA, buildTireBarrierStackAAA } from './realisticProps';
 import {
   buildBrakingMarkerSignAAA,
@@ -2583,7 +2584,7 @@ function getRoadGapDefs(planetId: PlanetId): Array<{
   kind: RoadGapKind;
   hasLaunchRamp?: boolean;
 }> {
-  if (planetId === 'chem_vi' || planetId === 'drakonis') {
+  if (planetId === 'chem_vi' || planetId === 'drakonis' || planetId === 'aegir_ice_canyon') {
     return [];
   }
   if (planetId === 'luna_crater') {
@@ -4738,7 +4739,7 @@ export class RaceTrack {
     const isTerraCanyonHdr = planet.biomeTheme === 'terra' && (planet.envBiome === 'desert' || planet.envBiome === 'cliffs');
     const isTerraCityHdr = planet.biomeTheme === 'terra' && planet.envBiome === 'city';
     const isMarsHdr = planet.biomeTheme === 'mars';
-    if (!isPineHollowHdr && !isTerraSnowHdr && !isTerraCanyonHdr && !isTerraCityHdr && !isKronos && !isMarsHdr) {
+    if (!isPineHollowHdr && !isTerraSnowHdr && !isTerraCanyonHdr && !isTerraCityHdr && !isKronos && !isMarsHdr && !isLuna) {
       const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520 * ws, 32, 20), skyMat);
       this.group.add(skyDome);
     } else if (isMarsHdr) {
@@ -4780,6 +4781,43 @@ export class RaceTrack {
       }
     } else if (isKronos) {
       // Equirectangular Kronos-V panorama renders directly as scene.background
+    } else if (isLuna) {
+      // Equirectangular Luna-IX panorama renders directly as scene.background;
+      // on foggy Luna tracks, soften the lower horizon into the scene fog
+      if (isFoggy) {
+        const fr = (planet.skyHex >> 16) & 255;
+        const fg = (planet.skyHex >> 8) & 255;
+        const fb = planet.skyHex & 255;
+        const lunaFogCanvas = document.createElement('canvas');
+        lunaFogCanvas.width = 16;
+        lunaFogCanvas.height = 256;
+        const lCtx = lunaFogCanvas.getContext('2d');
+        if (lCtx) {
+          const grad = lCtx.createLinearGradient(0, 0, 0, 256);
+          grad.addColorStop(0.0, `rgba(${fr}, ${fg}, ${fb}, 0.22)`);
+          grad.addColorStop(0.42, `rgba(${fr}, ${fg}, ${fb}, 0.44)`);
+          grad.addColorStop(0.56, `rgba(${fr}, ${fg}, ${fb}, 0.78)`);
+          grad.addColorStop(0.75, `rgba(${fr}, ${fg}, ${fb}, 0.94)`);
+          grad.addColorStop(1.0, `rgba(${fr}, ${fg}, ${fb}, 0.96)`);
+          lCtx.fillStyle = grad;
+          lCtx.fillRect(0, 0, 16, 256);
+        }
+        const lunaFogTex = new THREE.CanvasTexture(lunaFogCanvas);
+        lunaFogTex.colorSpace = THREE.SRGBColorSpace;
+        this.ownedTextures.push(lunaFogTex);
+        const lunaFogDome = new THREE.Mesh(
+          new THREE.SphereGeometry(520 * ws, 32, 20),
+          new THREE.MeshBasicMaterial({
+            map: lunaFogTex,
+            side: THREE.BackSide,
+            transparent: true,
+            depthWrite: false,
+            fog: false,
+          }),
+        );
+        lunaFogDome.renderOrder = -10;
+        this.group.add(lunaFogDome);
+      }
     } else if (isTerraCityHdr) {
       // On foggy city maps, scene.fog does not affect scene.background (HDRI),
       // so add a fog-colored vertical veil dome that hides the sharp lower city base seamlessly into fog
@@ -5102,54 +5140,8 @@ export class RaceTrack {
     }
 
     if (isLuna) {
-      // Deep-space starfield, glowing golden orbital rings, companion silver moon, rising Earth & cargo shuttles
-      const starVerts: number[] = [];
-      for (let s = 0; s < 560; s++) {
-        const theta = (s * 2.39996) % (Math.PI * 2);
-        const phi = Math.acos(THREE.MathUtils.clamp(0.06 + ((s * 0.61803) % 0.94), 0.04, 0.99));
-        const r = 475 * ws;
-        starVerts.push(
-          r * Math.sin(phi) * Math.cos(theta),
-          r * Math.cos(phi),
-          r * Math.sin(phi) * Math.sin(theta),
-        );
-      }
-      const starGeo = new THREE.BufferGeometry();
-      starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
-      const stars = new THREE.Points(
-        starGeo,
-        new THREE.PointsMaterial({ color: 0xe2e8f0, size: 2.6, fog: false }),
-      );
-      this.group.add(stars);
-
-      // Golden orbital ring arcs & trajectory halos encircling Luna-IX sky (from concept art!)
-      const orbitalGroup = new THREE.Group();
-      const goldRingMat = new THREE.MeshBasicMaterial({
-        color: envBiome === 'polar_ice' ? 0x38bdf8 : 0xfbbf24,
-        transparent: true,
-        opacity: 0.42,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        fog: false,
-      });
-      const mainArc = new THREE.Mesh(new THREE.RingGeometry(360 * ws, 368 * ws, 72), goldRingMat);
-      mainArc.rotation.x = Math.PI * 0.44;
-      mainArc.rotation.y = 0.24;
-      mainArc.position.y = 85 * ws;
-      const outerArc = new THREE.Mesh(
-        new THREE.RingGeometry(408 * ws, 412 * ws, 72),
-        goldRingMat.clone(),
-      );
-      (outerArc.material as THREE.MeshBasicMaterial).opacity = 0.24;
-      outerArc.rotation.x = Math.PI * 0.46;
-      outerArc.rotation.y = -0.18;
-      outerArc.position.y = 102 * ws;
-      orbitalGroup.add(mainArc, outerArc);
-      this.orbitalRingGroup = orbitalGroup;
-      this.group.add(orbitalGroup);
-
-      // Drifting orbital cargo shuttles patrolling around the lunar sky ring
+      // Keep animated orbital cargo shuttles patrolling high above the Luna-IX HDRI panorama
+      // (primitive sky stars, flat rings, wireframe Earth & companion moon removed so HDRI shines cleanly)
       const shuttleGroup = new THREE.Group();
       for (let sh = 0; sh < 5; sh++) {
         const a = (sh / 5) * Math.PI * 2;
@@ -5161,57 +5153,6 @@ export class RaceTrack {
       }
       this.orbitalShuttlesGroup = shuttleGroup;
       this.group.add(shuttleGroup);
-
-      // Rising blue Earth orb with atmospheric halo
-      const earthGroup = new THREE.Group();
-      const earthSphere = new THREE.Mesh(
-        new THREE.SphereGeometry(42 * ws * 0.72, 26, 20),
-        new THREE.MeshStandardMaterial({
-          color: 0x0284c7,
-          emissive: 0x0369a1,
-          emissiveIntensity: 0.45,
-          roughness: 0.65,
-          fog: false,
-        }),
-      );
-      const earthCloudRing = new THREE.Mesh(
-        new THREE.SphereGeometry(43.2 * ws * 0.72, 20, 14),
-        new THREE.MeshBasicMaterial({
-          color: 0xe0f2fe,
-          transparent: true,
-          opacity: 0.28,
-          wireframe: true,
-          fog: false,
-        }),
-      );
-      const earthHalo = new THREE.Mesh(
-        new THREE.RingGeometry(43.5 * ws * 0.72, 49 * ws * 0.72, 40),
-        new THREE.MeshBasicMaterial({
-          color: 0x38bdf8,
-          transparent: true,
-          opacity: 0.24,
-          side: THREE.DoubleSide,
-          fog: false,
-        }),
-      );
-      earthHalo.lookAt(0, -1, 1);
-      earthGroup.add(earthSphere, earthCloudRing, earthHalo);
-      earthGroup.position.set(-245 * ws, 185 * ws * 0.85, -355 * ws);
-      this.group.add(earthGroup);
-
-      // Companion silver moon on the opposite quadrant
-      const silverMoon = new THREE.Mesh(
-        new THREE.SphereGeometry(22 * ws * 0.72, 18, 14),
-        new THREE.MeshStandardMaterial({
-          color: 0xcbd5e1,
-          emissive: 0x334155,
-          emissiveIntensity: 0.22,
-          roughness: 0.92,
-          fog: false,
-        }),
-      );
-      silverMoon.position.set(275 * ws, 165 * ws * 0.82, -315 * ws);
-      this.group.add(silverMoon);
     } else if (isKronos) {
       // =====================================================================
       // KRONOS-V STORM GAS GIANT SKYBOX (faithful to reference artwork):
@@ -5927,7 +5868,12 @@ export class RaceTrack {
     const isTerraSnowHdr = planet.biomeTheme === 'terra' && planet.envBiome === 'snow';
     const isTerraCanyonHdr = planet.biomeTheme === 'terra' && (planet.envBiome === 'desert' || planet.envBiome === 'cliffs');
     const size = 760 * ws;
-    const segs = isPineHollowHdr || isTerraSnowHdr || isTerraCanyonHdr ? 128 : ws > 1.35 ? 112 : 96;
+    const isRockReliefTerrain =
+      planet.id === 'aegir_ice_canyon' ||
+      planet.biomeTheme === 'mars' ||
+      planet.biomeTheme === 'luna' ||
+      (planet.biomeTheme === 'terra' && planet.envBiome !== 'forest');
+    const segs = isPineHollowHdr || isTerraSnowHdr || isTerraCanyonHdr || isRockReliefTerrain ? 128 : ws > 1.35 ? 112 : 96;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
@@ -5985,9 +5931,213 @@ export class RaceTrack {
 
     const grassPbr = isPineHollowHdr ? this.createPhotorealGrassPbrTextures() : null;
     const canyonPbr = isTerraCanyonHdr ? this.createPhotorealCanyonRockPbrTextures(32) : null;
+    const isAegirRockGround = planet.id === 'aegir_ice_canyon';
+    const isMarsRockGround = planet.biomeTheme === 'mars';
+    const isLunaRockGround = planet.biomeTheme === 'luna';
+    const isTerraDesertGround = planet.biomeTheme === 'terra' && planet.envBiome === 'desert';
+    const isTerraCliffsGround = planet.biomeTheme === 'terra' && planet.envBiome === 'cliffs';
+    const isTerraIndustrialGround = planet.biomeTheme === 'terra' && planet.envBiome === 'industrial';
+    const isTerraCityGround = planet.biomeTheme === 'terra' && planet.envBiome === 'city';
+    const isTerraSnowGround =
+      planet.biomeTheme === 'terra' &&
+      planet.envBiome === 'snow' &&
+      planet.id !== 'aegir_ice_canyon';
+    const isTerraGreyGround =
+      isTerraIndustrialGround || isTerraCityGround || isTerraSnowGround;
+    const isTerraRockGround = isTerraDesertGround || isTerraCliffsGround;
+    const isTerraPbrGround = isTerraRockGround || isTerraGreyGround;
+    const isTerraNightCliffs = isTerraCliffsGround && planet.timeOfDay === 'night';
+
+    let rockFaceDiff: THREE.Texture | null = null;
+    let rockFaceNor: THREE.Texture | null = null;
+    if (isAegirRockGround || isMarsRockGround || isLunaRockGround || isTerraPbrGround) {
+      const groundRepeat = isTerraSnowGround
+        ? 52
+        : isTerraGreyGround
+        ? 56
+        : isTerraDesertGround
+        ? 72
+        : isTerraCliffsGround
+        ? 64
+        : 80;
+      const diffUrl = isTerraGreyGround
+        ? '/3d/textures/ground_grey_disp_2k.jpg'
+        : isLunaRockGround || isTerraNightCliffs
+        ? '/3d/textures/dark_rock_diff_2k.jpg'
+        : isTerraDesertGround
+        ? '/3d/textures/rocky_trail_02_diff_2k.jpg'
+        : '/3d/textures/rock_face_04_diff_2k.jpg';
+      const norUrl = isTerraGreyGround
+        ? '/3d/textures/ground_grey_nor_gl_2k.jpg'
+        : isLunaRockGround || isTerraNightCliffs
+        ? '/3d/textures/dark_rock_nor_gl_2k.jpg'
+        : isTerraDesertGround
+        ? '/3d/textures/rocky_trail_02_nor_gl_2k.jpg'
+        : '/3d/textures/rock_face_04_nor_gl_2k.jpg';
+
+      rockFaceDiff = loadCachedPbrTextureClone(diffUrl, {
+        srgb: true,
+        repeatX: groundRepeat,
+        repeatY: groundRepeat,
+        anisotropy: 8,
+      });
+
+      rockFaceNor = loadCachedPbrTextureClone(norUrl, {
+        srgb: false,
+        repeatX: groundRepeat,
+        repeatY: groundRepeat,
+        anisotropy: 8,
+      });
+
+      this.ownedTextures.push(rockFaceDiff, rockFaceNor);
+    }
+
+    const marsRockTint = isMarsRockGround
+      ? new THREE.Color(planet.groundHex).multiplyScalar(1.38)
+      : null;
+    const terraRockTint = isTerraDesertGround
+      ? new THREE.Color(planet.groundHex).multiplyScalar(1.22)
+      : isTerraCliffsGround
+      ? isTerraNightCliffs
+        ? new THREE.Color(0x706c75)
+        : new THREE.Color(planet.groundHex).multiplyScalar(1.30)
+      : isTerraIndustrialGround
+      ? new THREE.Color(planet.groundHex).multiplyScalar(1.18)
+      : isTerraCityGround
+      ? new THREE.Color(planet.groundHex).multiplyScalar(1.15)
+      : isTerraSnowGround
+      ? new THREE.Color(planet.groundHex).multiplyScalar(1.06)
+      : null;
+
+    const rockGroundColor = isLunaRockGround
+      ? 0x6b727d
+      : isAegirRockGround
+      ? 0x4b89ab
+      : terraRockTint ?? marsRockTint ?? planet.groundHex;
+    const rockGroundEmissive = isLunaRockGround
+      ? 0x0f131a
+      : isAegirRockGround
+      ? 0x0b2438
+      : isTerraNightCliffs
+      ? 0x120f18
+      : planet.skyHex;
+    const rockGroundEmissiveIntensity = isLunaRockGround
+      ? 0.16
+      : isAegirRockGround
+      ? 0.22
+      : isTerraCityGround || isTerraSnowGround
+      ? 0.12
+      : isTerraIndustrialGround
+      ? 0.14
+      : isTerraDesertGround
+      ? 0.16
+      : isTerraCliffsGround
+      ? 0.18
+      : 0.24;
+    const rockGroundRoughness = isLunaRockGround
+      ? 0.78
+      : isAegirRockGround
+      ? 0.78
+      : isTerraDesertGround || isTerraIndustrialGround
+      ? 0.88
+      : isTerraSnowGround
+      ? 0.86
+      : isTerraCityGround || isTerraCliffsGround
+      ? 0.82
+      : isTerraNightCliffs
+      ? 0.80
+      : 0.80;
+    const rockGroundMetalness = isLunaRockGround
+      ? 0.12
+      : isAegirRockGround
+      ? 0.08
+      : isTerraCityGround || isTerraNightCliffs
+      ? 0.10
+      : isTerraDesertGround
+      ? 0.03
+      : isTerraIndustrialGround || isTerraSnowGround
+      ? 0.04
+      : 0.06;
+    const rockGroundEnvIntensity = isLunaRockGround
+      ? 0.48
+      : isAegirRockGround
+      ? 0.45
+      : isTerraSnowGround
+      ? 0.22
+      : isTerraIndustrialGround
+      ? 0.24
+      : isTerraDesertGround
+      ? 0.28
+      : isTerraCityGround
+      ? 0.30
+      : isTerraNightCliffs
+      ? 0.38
+      : isTerraCliffsGround
+      ? 0.34
+      : 0.42;
+    const rockGroundNormalScale = isTerraCityGround
+      ? 1.8
+      : isTerraSnowGround
+      ? 2.0
+      : isTerraIndustrialGround
+      ? 2.8
+      : isTerraDesertGround
+      ? 4.5
+      : isTerraNightCliffs
+      ? 5.5
+      : isTerraCliffsGround
+      ? 6.0
+      : 12;
+    const rockGroundBumpScale = isTerraCityGround
+      ? 0.09
+      : isTerraSnowGround
+      ? 0.10
+      : isTerraIndustrialGround
+      ? 0.14
+      : isTerraDesertGround
+      ? 0.22
+      : isTerraNightCliffs
+      ? 0.26
+      : isTerraCliffsGround
+      ? 0.28
+      : 0.45;
+    const rockGroundDispScale = isTerraCityGround
+      ? 0.22
+      : isTerraSnowGround
+      ? 0.42
+      : isTerraIndustrialGround
+      ? 0.45
+      : isTerraDesertGround
+      ? 0.60
+      : isTerraNightCliffs
+      ? 0.78
+      : isTerraCliffsGround
+      ? 0.85
+      : 1.4;
+
     const terrMat =
       planet.biomeTheme === 'kronos' && kronosCloudTex
         ? new THREE.MeshBasicMaterial({ map: kronosCloudTex })
+        : (isAegirRockGround || isMarsRockGround || isLunaRockGround || isTerraPbrGround) &&
+          rockFaceDiff &&
+          rockFaceNor
+        ? new THREE.MeshStandardMaterial({
+            color: rockGroundColor,
+            emissive: rockGroundEmissive,
+            emissiveIntensity: rockGroundEmissiveIntensity,
+            map: rockFaceDiff,
+            normalMap: rockFaceNor,
+            normalScale: new THREE.Vector2(rockGroundNormalScale, rockGroundNormalScale),
+            bumpMap: rockFaceDiff,
+            bumpScale: rockGroundBumpScale,
+            displacementMap: rockFaceDiff,
+            displacementScale: rockGroundDispScale,
+            displacementBias: -rockGroundDispScale * 0.5,
+            roughness: rockGroundRoughness,
+            metalness: rockGroundMetalness,
+            envMapIntensity: rockGroundEnvIntensity,
+            flatShading: false,
+          })
         : grassPbr
         ? new THREE.MeshStandardMaterial({
             color: 0x526b5c,
@@ -6026,6 +6176,212 @@ export class RaceTrack {
     terrain.receiveShadow = planet.biomeTheme !== 'kronos';
     this.group.add(terrain);
 
+    // Single-draw-call InstancedMesh seam-stitching boulders along road shoulders & GLB cliff/crystal bases
+    // Skip city blocks so urban streets stay clean and uncluttered
+    const useSeamBoulders =
+      (isAegirRockGround ||
+        isMarsRockGround ||
+        isLunaRockGround ||
+        isTerraRockGround ||
+        isTerraIndustrialGround ||
+        isTerraSnowGround) &&
+      rockFaceDiff &&
+      rockFaceNor &&
+      this.samples.length > 0;
+    if (useSeamBoulders && rockFaceDiff && rockFaceNor) {
+      // Pair desert/industrial/snow ground with rock_face_04 outcrops for realistic Earth geology
+      const useExternalRockBoulders =
+        isTerraDesertGround || isTerraIndustrialGround || isTerraSnowGround;
+      const boulderDiff = useExternalRockBoulders
+        ? loadCachedPbrTextureClone('/3d/textures/rock_face_04_diff_2k.jpg', {
+            srgb: true,
+            repeatX: 2,
+            repeatY: 2,
+            anisotropy: 8,
+          })
+        : rockFaceDiff.clone();
+      if (!useExternalRockBoulders) {
+        boulderDiff.colorSpace = THREE.SRGBColorSpace;
+        boulderDiff.wrapS = THREE.RepeatWrapping;
+        boulderDiff.wrapT = THREE.RepeatWrapping;
+        boulderDiff.repeat.set(2, 2);
+        boulderDiff.anisotropy = 8;
+        boulderDiff.needsUpdate = true;
+      }
+
+      const boulderNor = useExternalRockBoulders
+        ? loadCachedPbrTextureClone('/3d/textures/rock_face_04_nor_gl_2k.jpg', {
+            srgb: false,
+            repeatX: 2,
+            repeatY: 2,
+            anisotropy: 8,
+          })
+        : rockFaceNor.clone();
+      if (!useExternalRockBoulders) {
+        boulderNor.wrapS = THREE.RepeatWrapping;
+        boulderNor.wrapT = THREE.RepeatWrapping;
+        boulderNor.repeat.set(2, 2);
+        boulderNor.anisotropy = 8;
+        boulderNor.needsUpdate = true;
+      }
+
+      this.ownedTextures.push(boulderDiff, boulderNor);
+
+      const boulderGeo = new THREE.DodecahedronGeometry(1, 1);
+      const bPos = boulderGeo.attributes.position;
+      for (let vi = 0; vi < bPos.count; vi++) {
+        const vx = bPos.getX(vi);
+        let vy = bPos.getY(vi);
+        const vz = bPos.getZ(vi);
+        const crag =
+          1.0 +
+          Math.sin(vx * 3.7 + vz * 2.9) * 0.16 +
+          Math.cos(vy * 4.1 - vx * 2.3) * 0.12 +
+          Math.sin(vz * 5.2 + vy * 3.1) * 0.08;
+        if (vy < -0.25) {
+          vy = -0.25 + (vy + 0.25) * 0.42;
+        }
+        bPos.setXYZ(vi, vx * crag, vy * crag, vz * crag);
+      }
+      bPos.needsUpdate = true;
+      boulderGeo.computeVertexNormals();
+
+      const boulderColor = isTerraSnowGround
+        ? planet.timeOfDay === 'night' || planet.timeOfDay === 'dusk'
+          ? 0x5c7288
+          : 0x7c8e9e
+        : isTerraDesertGround || isTerraIndustrialGround
+        ? new THREE.Color(planet.groundHex).multiplyScalar(1.16)
+        : rockGroundColor;
+
+      const boulderMat = new THREE.MeshStandardMaterial({
+        color: boulderColor,
+        emissive: rockGroundEmissive,
+        emissiveIntensity: rockGroundEmissiveIntensity,
+        map: boulderDiff,
+        normalMap: boulderNor,
+        normalScale: new THREE.Vector2(isTerraPbrGround ? 3.2 : 4.5, isTerraPbrGround ? 3.2 : 4.5),
+        bumpMap: boulderDiff,
+        bumpScale: isTerraPbrGround ? 0.18 : 0.28,
+        roughness: rockGroundRoughness,
+        metalness: rockGroundMetalness,
+        envMapIntensity: rockGroundEnvIntensity,
+        flatShading: false,
+      });
+
+      // Deterministic PRNG seeded from planet ID
+      let seed = 2166136261;
+      for (let ci = 0; ci < planet.id.length; ci++) {
+        seed ^= planet.id.charCodeAt(ci);
+        seed = Math.imul(seed, 16777619);
+      }
+      const nextRand = () => {
+        seed = (seed + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+
+      const isMarsVolcLake =
+        isMarsRockGround &&
+        ((((planet.envBiome === 'mars_volcano' || planet.envBiome === 'mars_rift') &&
+          planet.id !== 'new_mojave') ||
+          planet.id === 'obsidian_core'));
+      const isLunaLavaLake = isLunaRockGround && planet.envBiome === 'lava_tubes';
+
+      const maxBoulders = 260;
+      const boulderMesh = new THREE.InstancedMesh(boulderGeo, boulderMat, maxBoulders);
+      boulderMesh.castShadow = false;
+      boulderMesh.receiveShadow = true;
+
+      const dummy = new THREE.Object3D();
+      const tint = new THREE.Color();
+      const nSamples = this.samples.length;
+      const sampleStep = Math.max(1, Math.floor(nSamples / 70));
+      let placed = 0;
+
+      for (let si = 0; si < nSamples && placed < maxBoulders; si += sampleStep) {
+        const s = this.samples[si];
+        if (this.isTInAbyssZone(s.t)) continue;
+        const hw = s.halfWidth || TRACK_HALF_WIDTH;
+
+        for (let sideIdx = 0; sideIdx < 2 && placed < maxBoulders; sideIdx++) {
+          const side: -1 | 1 = sideIdx === 0 ? -1 : 1;
+          if (this.hasAnyShortcutMouth(s.t, side)) continue;
+
+          // Band A: roadside shoulder scree; Band B: GLB cliff/crystal base talus
+          const bands: Array<{ minOff: number; maxOff: number; isTalus: boolean }> = [
+            { minOff: hw + 3.5, maxOff: hw + 10.7, isTalus: false },
+            { minOff: hw + 10.0, maxOff: hw + 38.0, isTalus: true },
+          ];
+
+          for (let bi = 0; bi < bands.length && placed < maxBoulders; bi++) {
+            const band = bands[bi];
+            if (nextRand() < (band.isTalus ? 0.14 : 0.22)) continue;
+
+            const offset = band.minOff + nextRand() * (band.maxOff - band.minOff);
+            const alongJitter = (nextRand() - 0.5) * 9.0;
+            const bx = s.x + s.nx * side * offset + s.tx * alongJitter;
+            const bz = s.z + s.nz * side * offset + s.tz * alongJitter;
+
+            let proj = this.projectPointCoarse(bx, bz);
+            let minHw = proj.sample.halfWidth || TRACK_HALF_WIDTH;
+            if (Math.abs(proj.lateral) < minHw + 3.0) continue;
+
+            let blockedByShortcut = false;
+            for (let sci = 0; sci < this.shortcuts.length; sci++) {
+              const scProj = this.projectOnPolyline(this.shortcuts[sci].samples, false, bx, bz);
+              const scHw = scProj.sample.halfWidth || TRACK_HALF_WIDTH;
+              if (Math.abs(scProj.lateral) < scHw + 3.0) {
+                blockedByShortcut = true;
+                break;
+              }
+              if (scProj.distSq < proj.distSq) {
+                proj = scProj;
+              }
+            }
+            if (blockedByShortcut) continue;
+
+            const groundY = this.getTerrainFloorAt(bx, bz, proj);
+            if (isMarsVolcLake && groundY < -9.5) continue;
+            if (isLunaLavaLake && groundY < -10.8) continue;
+
+            const sx = band.isTalus ? 2.2 + nextRand() * 4.0 : 0.85 + nextRand() * 1.7;
+            const sy = band.isTalus ? 1.0 + nextRand() * 2.2 : 0.45 + nextRand() * 0.9;
+            const sz = band.isTalus ? 2.0 + nextRand() * 3.8 : 0.85 + nextRand() * 1.6;
+
+            dummy.position.set(bx, groundY - sy * 0.42 - 0.18, bz);
+            dummy.rotation.set(
+              (nextRand() - 0.5) * 0.34,
+              nextRand() * Math.PI * 2,
+              (nextRand() - 0.5) * 0.34,
+            );
+            dummy.scale.set(sx, sy, sz);
+            dummy.updateMatrix();
+            boulderMesh.setMatrixAt(placed, dummy.matrix);
+
+            const shade = 0.84 + nextRand() * 0.30;
+            tint.setRGB(shade, shade, shade);
+            boulderMesh.setColorAt(placed, tint);
+            placed++;
+          }
+        }
+      }
+
+      if (placed > 0) {
+        boulderMesh.count = placed;
+        boulderMesh.instanceMatrix.needsUpdate = true;
+        if (boulderMesh.instanceColor) boulderMesh.instanceColor.needsUpdate = true;
+        boulderMesh.computeBoundingSphere();
+        boulderMesh.matrixAutoUpdate = false;
+        boulderMesh.updateMatrix();
+        this.group.add(boulderMesh);
+      } else {
+        boulderGeo.dispose();
+        boulderMat.dispose();
+      }
+    }
+
     // Lower caldera / glacial lake / regolith dust basin with sculpted crater rings
     if (planet.biomeTheme === 'kronos') {
       // Glowing orbital trajectory grid halo suspended beneath the cloud deck
@@ -6046,28 +6402,77 @@ export class RaceTrack {
     } else if (planet.biomeTheme === 'luna') {
       const isPolarIce = planet.envBiome === 'polar_ice';
       const isLavaTube = planet.envBiome === 'lava_tubes';
-      const seaColor = isPolarIce ? 0x0e7490 : isLavaTube ? 0x451a03 : 0x1e293b;
+      const seaColor = isPolarIce ? 0x0e7490 : isLavaTube ? 0x451a03 : 0x606670;
+      const useLunaDarkRockSea = !isPolarIce && !isLavaTube && rockFaceDiff && rockFaceNor;
       const regolithSea = new THREE.Mesh(
         new THREE.CircleGeometry(335 * ws, 40),
-        new THREE.MeshStandardMaterial({
-          color: seaColor,
-          emissive: isPolarIce ? 0x06b6d4 : isLavaTube ? 0xea580c : 0x000000,
-          emissiveIntensity: isPolarIce ? 0.28 : isLavaTube ? 0.48 : 0,
-          roughness: isPolarIce ? 0.14 : 0.95,
-          metalness: isPolarIce ? 0.65 : 0.08,
-        }),
+        useLunaDarkRockSea
+          ? new THREE.MeshStandardMaterial({
+              color: seaColor,
+              emissive: 0x0d1118,
+              emissiveIntensity: 0.14,
+              map: rockFaceDiff,
+              normalMap: rockFaceNor,
+              normalScale: new THREE.Vector2(12, 12),
+              bumpMap: rockFaceDiff,
+              bumpScale: 0.45,
+              roughness: 0.80,
+              metalness: 0.10,
+              envMapIntensity: 0.46,
+            })
+          : new THREE.MeshStandardMaterial({
+              color: seaColor,
+              emissive: isPolarIce ? 0x06b6d4 : isLavaTube ? 0xea580c : 0x000000,
+              emissiveIntensity: isPolarIce ? 0.28 : isLavaTube ? 0.48 : 0,
+              roughness: isPolarIce ? 0.14 : 0.95,
+              metalness: isPolarIce ? 0.65 : 0.08,
+            }),
       );
       regolithSea.rotation.x = -Math.PI / 2;
       regolithSea.position.y = -12.2;
       this.group.add(regolithSea);
 
       // Sculpted lunar impact craters across the surface outside the roadbed (scaled for 2× worlds!)
-      const rimMat = new THREE.MeshStandardMaterial({
-        color: isPolarIce ? 0x93c5fd : 0x94a3b8,
-        map: textures.terrainGrit,
-        roughness: 0.92,
-        flatShading: true,
-      });
+      let rimMat: THREE.MeshStandardMaterial;
+      if (rockFaceDiff && rockFaceNor && !isPolarIce) {
+        const rimDiff = rockFaceDiff.clone();
+        rimDiff.colorSpace = THREE.SRGBColorSpace;
+        rimDiff.wrapS = THREE.RepeatWrapping;
+        rimDiff.wrapT = THREE.RepeatWrapping;
+        rimDiff.repeat.set(4, 2);
+        rimDiff.anisotropy = 8;
+        rimDiff.needsUpdate = true;
+
+        const rimNor = rockFaceNor.clone();
+        rimNor.wrapS = THREE.RepeatWrapping;
+        rimNor.wrapT = THREE.RepeatWrapping;
+        rimNor.repeat.set(4, 2);
+        rimNor.anisotropy = 8;
+        rimNor.needsUpdate = true;
+
+        this.ownedTextures.push(rimDiff, rimNor);
+        rimMat = new THREE.MeshStandardMaterial({
+          color: 0x767e8a,
+          emissive: 0x0f131a,
+          emissiveIntensity: 0.16,
+          map: rimDiff,
+          normalMap: rimNor,
+          normalScale: new THREE.Vector2(4, 4),
+          bumpMap: rimDiff,
+          bumpScale: 0.25,
+          roughness: 0.78,
+          metalness: 0.12,
+          envMapIntensity: 0.48,
+          flatShading: false,
+        });
+      } else {
+        rimMat = new THREE.MeshStandardMaterial({
+          color: isPolarIce ? 0x93c5fd : 0x565c66,
+          map: textures.terrainGrit,
+          roughness: 0.92,
+          flatShading: true,
+        });
+      }
       const pitMat = new THREE.MeshStandardMaterial({
         color: isPolarIce ? 0x0891b2 : isLavaTube ? 0x7c2d12 : 0x0f172a,
         emissive: isPolarIce ? 0x0891b2 : isLavaTube ? 0xf97316 : 0x000000,
@@ -6110,10 +6515,28 @@ export class RaceTrack {
         : isMarsVolc
         ? 0xea580c
         : 0x451a12;
+      const useMarsRockBasin =
+        !((isMarsVolc && planet.id !== 'new_mojave') || planet.id === 'obsidian_core') &&
+        rockFaceDiff &&
+        rockFaceNor;
       const marsFloor = new THREE.Mesh(
         new THREE.CircleGeometry(335 * ws, 40),
         (isMarsVolc && planet.id !== 'new_mojave') || planet.id === 'obsidian_core'
           ? new THREE.MeshBasicMaterial({ color: basinColor })
+          : useMarsRockBasin
+          ? new THREE.MeshStandardMaterial({
+              color: new THREE.Color(basinColor).multiplyScalar(1.38),
+              emissive: planet.skyHex,
+              emissiveIntensity: 0.22,
+              map: rockFaceDiff,
+              normalMap: rockFaceNor,
+              normalScale: new THREE.Vector2(12, 12),
+              bumpMap: rockFaceDiff,
+              bumpScale: 0.45,
+              roughness: isMarsPolar ? 0.55 : 0.82,
+              metalness: isMarsPolar ? 0.2 : 0.06,
+              envMapIntensity: 0.42,
+            })
           : new THREE.MeshStandardMaterial({
               color: basinColor,
               roughness: isMarsPolar ? 0.35 : 0.94,
@@ -6123,9 +6546,12 @@ export class RaceTrack {
       marsFloor.rotation.x = -Math.PI / 2;
       marsFloor.position.y = -11.0;
       this.group.add(marsFloor);
-    } else if (planet.envBiome === 'snow' || planet.id === 'drakonis' || planet.id === 'cryo_spire') {
+    } else if (
+      planet.id !== 'aegir_ice_canyon' &&
+      (planet.envBiome === 'snow' || planet.id === 'drakonis' || planet.id === 'cryo_spire')
+    ) {
       const iceLake = new THREE.Mesh(
-        new THREE.CircleGeometry(planet.id === 'aegir_ice_canyon' ? 330 * ws : 330, 32),
+        new THREE.CircleGeometry(330, 32),
         new THREE.MeshStandardMaterial({
           color: planet.timeOfDay === 'night' ? 0x0c2e4e : 0x0284c7,
           roughness: 0.14,
@@ -6440,12 +6866,84 @@ export class RaceTrack {
       planet.id === 'drakonis' ||
       planet.id === 'cryo_spire';
 
+    const isAegirRoadRelief = planet.id === 'aegir_ice_canyon';
+    const isMarsRoadRelief = planet.biomeTheme === 'mars';
+    const isLunaRoadRelief = planet.biomeTheme === 'luna';
+    const isTerraDesertRoadRelief = planet.biomeTheme === 'terra' && planet.envBiome === 'desert';
+    const isTerraCliffsRoadRelief = planet.biomeTheme === 'terra' && planet.envBiome === 'cliffs';
+    const isTerraIndustrialRoadRelief =
+      planet.biomeTheme === 'terra' && planet.envBiome === 'industrial';
+    const isTerraCityRoadRelief = planet.biomeTheme === 'terra' && planet.envBiome === 'city';
+    const isTerraSnowRoadRelief =
+      planet.biomeTheme === 'terra' &&
+      planet.envBiome === 'snow' &&
+      planet.id !== 'aegir_ice_canyon';
+    const isTerraGreyRoadRelief =
+      isTerraIndustrialRoadRelief || isTerraCityRoadRelief || isTerraSnowRoadRelief;
+    const isTerraSubtleRoadRelief =
+      isTerraDesertRoadRelief || isTerraCliffsRoadRelief || isTerraGreyRoadRelief;
+    let customRoadDiff: THREE.Texture | null = null;
+    let customRoadNor: THREE.Texture | null = null;
+    if (isAegirRoadRelief || isMarsRoadRelief || isLunaRoadRelief || isTerraSubtleRoadRelief) {
+      const roadTileY = Math.max(40, Math.round(this.totalLength / 10));
+      const roadDiffUrl = isTerraGreyRoadRelief
+        ? '/3d/textures/ground_grey_disp_2k.jpg'
+        : isLunaRoadRelief || (isTerraCliffsRoadRelief && planet.timeOfDay === 'night')
+        ? '/3d/textures/dark_rock_diff_2k.jpg'
+        : isMarsRoadRelief || isTerraDesertRoadRelief
+        ? '/3d/textures/rocky_trail_02_diff_2k.jpg'
+        : '/3d/textures/rock_face_04_diff_2k.jpg';
+      const roadNorUrl = isTerraGreyRoadRelief
+        ? '/3d/textures/ground_grey_nor_gl_2k.jpg'
+        : isLunaRoadRelief || (isTerraCliffsRoadRelief && planet.timeOfDay === 'night')
+        ? '/3d/textures/dark_rock_nor_gl_2k.jpg'
+        : isMarsRoadRelief || isTerraDesertRoadRelief
+        ? '/3d/textures/rocky_trail_02_nor_gl_2k.jpg'
+        : '/3d/textures/rock_face_04_nor_gl_2k.jpg';
+      customRoadDiff = loadCachedPbrTextureClone(roadDiffUrl, {
+        srgb: false,
+        repeatX: 2,
+        repeatY: roadTileY,
+        anisotropy: 8,
+      });
+
+      customRoadNor = loadCachedPbrTextureClone(roadNorUrl, {
+        srgb: false,
+        repeatX: 2,
+        repeatY: roadTileY,
+        anisotropy: 8,
+      });
+
+      this.ownedTextures.push(customRoadDiff, customRoadNor);
+    }
+
+    const roadNormalStrength = isTerraCityRoadRelief
+      ? 1.0
+      : isTerraIndustrialRoadRelief || isTerraSnowRoadRelief
+      ? 1.2
+      : isTerraSubtleRoadRelief
+      ? 1.6
+      : 4.0;
+    const roadBumpStrength = isTerraCityRoadRelief
+      ? 0.032
+      : isTerraSnowRoadRelief
+      ? 0.038
+      : isTerraIndustrialRoadRelief
+      ? 0.04
+      : isTerraSubtleRoadRelief
+      ? 0.055
+      : 0.15;
+
     const roadMesh = new THREE.Mesh(
       roadGeo,
       new THREE.MeshPhysicalMaterial({
         map: roadTex,
-        bumpMap: roadBumpTex,
-        bumpScale: isWetTrack ? 0.065 : 0.045,
+        normalMap: customRoadNor ?? undefined,
+        normalScale: customRoadNor
+          ? new THREE.Vector2(roadNormalStrength, roadNormalStrength)
+          : undefined,
+        bumpMap: customRoadDiff ?? roadBumpTex,
+        bumpScale: customRoadDiff ? roadBumpStrength : isWetTrack ? 0.065 : 0.045,
         roughnessMap: roadRoughTex,
         clearcoatRoughnessMap: isWetTrack ? roadRoughTex : undefined,
         color: isWetTrack ? 0x8e9bad : 0xf2f4f7,
@@ -9079,13 +9577,29 @@ export class RaceTrack {
         const tint = new THREE.Color();
 
         for (const part of parts) {
-          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          // Match Olympus Caldera's diamond ore crystals to the muted seafoam-jade / dusty turquoise crystals in ares_crystal_canyon.jpg
+          let crystalMat: THREE.Material = part.material;
+          let isClonedMat = false;
+          if (isOlympusHybrid && part.material instanceof THREE.MeshStandardMaterial) {
+            const m = part.material.clone();
+            m.color.setHex(0xb8cabf);
+            m.emissive.setHex(0x4cb8a0);
+            m.emissiveIntensity = 0.28;
+            m.roughness = 0.72;
+            m.metalness = 0.08;
+            m.envMapIntensity = 0.34;
+            m.fog = true;
+            m.needsUpdate = true;
+            crystalMat = m;
+            isClonedMat = true;
+          }
+          const inst = new THREE.InstancedMesh(part.geometry, crystalMat, count);
           inst.castShadow = false;
           inst.receiveShadow = true;
           inst.frustumCulled = true;
           inst.matrixAutoUpdate = false;
           inst.userData.sharedGeometry = true;
-          inst.userData.sharedMaterial = true;
+          inst.userData.sharedMaterial = !isClonedMat;
 
           for (let i = 0; i < count; i++) {
             const p = diamondCanyonPlacements[i];
@@ -9097,14 +9611,23 @@ export class RaceTrack {
             partMat.multiplyMatrices(rockMat4, part.localMatrix);
             inst.setMatrixAt(i, partMat);
 
-            // Subtle mineral tint variation across aqua-cyan, deep teal, and dusk-shadowed stone
             const tone = ((p.variant * 37) % 11) / 10;
-            const shift = (tone - 0.5) * 0.24;
-            tint.setRGB(
-              Math.min(1.12, Math.max(0.76, 0.94 + shift * 0.8)),
-              Math.min(1.18, Math.max(0.8, 1.0 + shift)),
-              Math.min(1.22, Math.max(0.84, 1.04 + shift * 1.1)),
-            );
+            const shift = (tone - 0.5) * 0.22;
+            if (isOlympusHybrid) {
+              // Pull down electric blue and lift seafoam-jade so crystals blend seamlessly with the HDRI sky crystals
+              tint.setRGB(
+                Math.min(0.95, Math.max(0.7, 0.82 + shift * 0.65)),
+                Math.min(1.16, Math.max(0.88, 1.04 + shift * 0.8)),
+                Math.min(0.9, Math.max(0.68, 0.78 + shift * 0.6)),
+              );
+            } else {
+              // Crisp frosty cyan-sapphire variation for Glacius-VII
+              tint.setRGB(
+                Math.min(1.12, Math.max(0.76, 0.94 + shift * 0.8)),
+                Math.min(1.18, Math.max(0.8, 1.0 + shift)),
+                Math.min(1.22, Math.max(0.84, 1.04 + shift * 1.1)),
+              );
+            }
             inst.setColorAt(i, tint);
           }
           inst.instanceMatrix.needsUpdate = true;

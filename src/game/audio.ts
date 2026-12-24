@@ -624,11 +624,11 @@ class RockAudioEngine {
   // Cooldowns to prevent overlapping impact spam
   private lastCollisionAt = 0;
   private lastGuardrailAt = 0;
-  private lastArmorHitAt = 0;
+  private lastArmorHitAt = -10;
   private lastAnnounceAt = 0;
-  private lastMassiveExplosionAt = 0;
-  private lastBigExplosionAt = 0;
-  private lastClusterSubAt = 0;
+  private lastMassiveExplosionAt = -10;
+  private lastBigExplosionAt = -10;
+  private lastClusterSubAt = -10;
   private lastLockWarningAt = 0;
   private lastPassByAt = 0;
   private lastEngineRoarAt = 0;
@@ -1544,9 +1544,32 @@ class RockAudioEngine {
       return Promise.all(urls.map((u) => urlCache.get(u) ?? Promise.resolve(null)));
     };
 
+    // Priority wave: decode & assign critical combat/explosion/impact SFX immediately
+    // so hits never wait behind 20+ car engine MP3s or fall silent mid-race.
+    const priorityTasks: Promise<void>[] = [
+      this.loadAudioBuffer(ctx, CAR_HIT_EXPLOSION_SFX_SRC).then((buf) => {
+        if (buf && this.ctx === ctx) this.carHitExplosionBuffer = buf;
+      }),
+      this.loadAudioBuffer(ctx, BIG_EXPLOSION_SFX_SRC).then((buf) => {
+        if (buf && this.ctx === ctx) this.bigExplosionBuffer = buf;
+      }),
+      this.loadAudioBuffer(ctx, MISSILE_FIRE_SFX_SRC).then((buf) => {
+        if (buf && this.ctx === ctx) this.missileFireBuffer = buf;
+      }),
+      this.loadAudioBuffer(ctx, LASER_SFX_SRC).then((buf) => {
+        if (buf && this.ctx === ctx) this.laserBuffer = buf;
+      }),
+      this.loadAudioBuffer(ctx, CAR_COLLISION_SFX_SRC).then((buf) => {
+        if (buf && this.ctx === ctx) this.carCollisionBuffer = buf;
+      }),
+      this.loadAudioBuffer(ctx, WALL_CRASH_SFX_SRC).then((buf) => {
+        if (buf && this.ctx === ctx) this.wallCrashBuffer = buf;
+      }),
+    ];
+    await Promise.all(priorityTasks);
+    if (this.ctx !== ctx || (ctx.state as string) === 'closed') return;
+
     const sfxUrls = [
-      MISSILE_FIRE_SFX_SRC,
-      CAR_HIT_EXPLOSION_SFX_SRC,
       ENGINE_IGNITION_SFX_SRC,
       ENGINE_ROAR_SFX_SRC,
       CAR_PASSBY_STREET_SFX_SRC,
@@ -1555,11 +1578,7 @@ class RockAudioEngine {
       DRIFT_ENTRY_SFX_SRC,
       DRIFT_SQUEAL_SFX_SRC,
       LANDING_SLAM_SFX_SRC,
-      CAR_COLLISION_SFX_SRC,
-      WALL_CRASH_SFX_SRC,
-      BIG_EXPLOSION_SFX_SRC,
       TRAP_DROP_SFX_SRC,
-      LASER_SFX_SRC,
       POWER_UP_SFX_SRC,
       BOMB_COUNTDOWN_SFX_SRC,
       LOCK_ON_WARNING_SFX_SRC,
@@ -1577,8 +1596,6 @@ class RockAudioEngine {
     if (this.ctx !== ctx || (ctx.state as string) === 'closed') return;
 
     const [
-      missileBuf,
-      hitExplosionBuf,
       ignitionBuf,
       roarBuf,
       passStreetBuf,
@@ -1587,11 +1604,7 @@ class RockAudioEngine {
       driftEntryBuf,
       driftSquealBuf,
       landingBuf,
-      carCrashBuf,
-      wallCrashBuf,
-      bigExplosionBuf,
       trapDropBuf,
-      laserBuf,
       powerUpBuf,
       bombCountdownBuf,
       lockOnWarningBuf,
@@ -1605,19 +1618,13 @@ class RockAudioEngine {
       ...carRawBufs
     ] = loaded;
 
-    this.missileFireBuffer = missileBuf;
-    this.carHitExplosionBuffer = hitExplosionBuf;
     this.engineIgnitionBuffer = ignitionBuf;
     this.engineRoarBuffer = roarBuf;
     this.passByStreetBuffer = passStreetBuf;
     this.passByRaceBuffer = passRaceBuf;
     this.nitroActivationBuffer = nitroBuf;
     this.landingSlamBuffer = landingBuf;
-    this.carCollisionBuffer = carCrashBuf;
-    this.wallCrashBuffer = wallCrashBuf;
-    this.bigExplosionBuffer = bigExplosionBuf;
     this.trapDropBuffer = trapDropBuf;
-    this.laserBuffer = laserBuf;
     this.powerUpBuffer = powerUpBuf;
     this.bombCountdownBuffer = bombCountdownBuf;
     this.lockOnWarningBuffer = lockOnWarningBuf;
@@ -1791,19 +1798,23 @@ class RockAudioEngine {
     gainLevel: number,
     playbackRate = 1.0,
     reverbAmt = 0.14,
+    startOffset = 0,
+    priority = false,
   ): boolean {
     if (!this.ctx || !this.sfxGain || !buffer || this.sfxMuted) return false;
     if ((this.ctx.state as string) === 'closed') return false;
     if ((this.ctx.state as string) !== 'running') {
       this.ensureContextRunning(false);
     }
-    if (this.activeSfxVoices >= this.maxSfxVoices) {
-      return true;
+    const voiceLimit = priority ? this.maxSfxVoices + 6 : this.maxSfxVoices;
+    if (this.activeSfxVoices >= voiceLimit) {
+      return !priority;
     }
 
     const safeRate = Math.max(0.2, Math.min(4.0, this.safeFinite(playbackRate, 1.0)));
     const safeGain = Math.max(0.001, Math.min(2.5, this.safeFinite(gainLevel, 0.5)));
     const safeReverb = Math.max(0, Math.min(1.0, this.safeFinite(reverbAmt, 0.14)));
+    const safeOffset = Math.max(0, Math.min(Math.max(0, buffer.duration - 0.05), this.safeFinite(startOffset, 0)));
 
     try {
       const now = this.ctx.currentTime;
@@ -1824,9 +1835,14 @@ class RockAudioEngine {
         rs.connect(this.reverbSend);
       }
 
-      const maxHoldMs = Math.min(15000, Math.max(500, Math.ceil((buffer.duration / safeRate) * 1000) + 400));
+      const playDur = Math.max(0.05, buffer.duration - safeOffset);
+      const maxHoldMs = Math.min(15000, Math.max(500, Math.ceil((playDur / safeRate) * 1000) + 400));
       this.attachAutoDisconnect(src, [g, rs], true, undefined, maxHoldMs);
-      src.start(now);
+      if (safeOffset > 0) {
+        src.start(now, safeOffset);
+      } else {
+        src.start(now);
+      }
       return true;
     } catch {
       return false;
@@ -2376,7 +2392,7 @@ class RockAudioEngine {
     if (this.missileFireBuffer) {
       const rate = kind === 'plasma' ? 1.14 : kind === 'scatter' ? 0.96 : 1.0;
       const level = (kind === 'plasma' ? 0.85 : kind === 'scatter' ? 1.15 : 1.08) * volumeScale;
-      if (this.playSampleBuffer(this.missileFireBuffer, level, rate, 0.15)) {
+      if (this.playSampleBuffer(this.missileFireBuffer, level, rate, 0.15, 0.42)) {
         return;
       }
     }
@@ -2465,7 +2481,14 @@ class RockAudioEngine {
     if (this.carCollisionBuffer) {
       const rate = 0.94 + Math.random() * 0.12 + (1 - power) * 0.08;
       this.playSampleBuffer(this.carCollisionBuffer, 0.45 + power * 0.55, rate, 0.18);
-      if (power >= 0.78 && this.wallCrashBuffer) {
+      if (
+        power >= 0.78 &&
+        this.wallCrashBuffer &&
+        this.activeSfxVoices < this.maxSfxVoices &&
+        now - this.lastMassiveExplosionAt >= 1.2 &&
+        now - this.lastAerialExplosionAt >= 1.2 &&
+        now - this.lastArmorHitAt >= 0.9
+      ) {
         const src = this.ctx.createBufferSource();
         src.buffer = this.wallCrashBuffer;
         src.playbackRate.setValueAtTime(0.96, now);
@@ -2504,6 +2527,15 @@ class RockAudioEngine {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
     if (now - this.lastGuardrailAt < 0.24) return;
+    // Never let a wall/guardrail crash override or chase a combat/explosion hit
+    if (
+      now - this.lastMassiveExplosionAt < 1.35 ||
+      now - this.lastAerialExplosionAt < 1.35 ||
+      now - this.lastArmorHitAt < 1.05
+    ) {
+      return;
+    }
+    if (this.activeSfxVoices >= this.maxSfxVoices) return;
     this.lastGuardrailAt = now;
 
     const power = Math.max(0.25, Math.min(1.0, intensity));
@@ -2558,10 +2590,10 @@ class RockAudioEngine {
     this.lastArmorHitAt = now;
 
     if (this.carHitExplosionBuffer) {
-      this.lastMassiveExplosionAt = now;
       const level = heavy ? 1.38 : 1.16;
       const rate = heavy ? 0.95 : 1.03;
-      if (this.playSampleBuffer(this.carHitExplosionBuffer, level, rate, 0.18)) {
+      if (this.playSampleBuffer(this.carHitExplosionBuffer, level, rate, 0.18, 0.11, true)) {
+        this.lastMassiveExplosionAt = now;
         return;
       }
     }
@@ -2588,16 +2620,18 @@ class RockAudioEngine {
     const now = this.ctx.currentTime;
     if (now - this.lastAerialExplosionAt < 0.055) return;
     this.lastAerialExplosionAt = now;
-    this.lastMassiveExplosionAt = now;
     this.aerialExplosionToggle = !this.aerialExplosionToggle;
 
-    const primaryBuf = this.aerialExplosionToggle
-      ? this.carHitExplosionBuffer ?? this.bigExplosionBuffer
-      : this.bigExplosionBuffer ?? this.carHitExplosionBuffer;
+    const useCarHit = this.aerialExplosionToggle
+      ? Boolean(this.carHitExplosionBuffer)
+      : !this.bigExplosionBuffer && Boolean(this.carHitExplosionBuffer);
+    const primaryBuf = useCarHit ? this.carHitExplosionBuffer : this.bigExplosionBuffer;
     if (primaryBuf) {
       const rate = 0.9 + Math.random() * 0.16;
       const level = heavy ? 1.42 : 1.24;
-      if (this.playSampleBuffer(primaryBuf, level, rate, 0.24)) {
+      const offset = useCarHit ? 0.11 : 0;
+      if (this.playSampleBuffer(primaryBuf, level, rate, 0.24, offset, true)) {
+        this.lastMassiveExplosionAt = now;
         return;
       }
     }
@@ -2678,12 +2712,12 @@ class RockAudioEngine {
     const now = this.ctx.currentTime;
     if (now - this.lastBigExplosionAt < 0.16) return;
     this.lastBigExplosionAt = now;
-    this.lastMassiveExplosionAt = now;
 
     if (this.bigExplosionBuffer) {
       const rate = kind === 'barrel' ? 1.03 + Math.random() * 0.06 : 0.94 + Math.random() * 0.06;
       const level = kind === 'car' ? 1.32 : 1.2;
-      if (this.playSampleBuffer(this.bigExplosionBuffer, level, rate, 0.22)) {
+      if (this.playSampleBuffer(this.bigExplosionBuffer, level, rate, 0.22, 0, true)) {
+        this.lastMassiveExplosionAt = now;
         return;
       }
     }
@@ -2694,9 +2728,8 @@ class RockAudioEngine {
   public playDemolitionBlast(): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
-    this.lastMassiveExplosionAt = now;
-    if (this.bigExplosionBuffer) {
-      this.playSampleBuffer(this.bigExplosionBuffer, 1.45, 0.86, 0.28);
+    if (this.bigExplosionBuffer && this.playSampleBuffer(this.bigExplosionBuffer, 1.45, 0.86, 0.28, 0, true)) {
+      this.lastMassiveExplosionAt = now;
     } else {
       this.playExplosion(1.6);
     }
@@ -2779,13 +2812,16 @@ class RockAudioEngine {
     const distScale = distance <= 25 ? 1.0 : Math.max(0.35, 1 - (distance - 25) / 80);
     if (this.carHitExplosionBuffer) {
       const rate = 1.08 + Math.random() * 0.18;
-      if (this.playSampleBuffer(this.carHitExplosionBuffer, 0.92 * distScale, rate, 0.18)) {
+      if (this.playSampleBuffer(this.carHitExplosionBuffer, 0.92 * distScale, rate, 0.18, 0.11, true)) {
+        this.lastMassiveExplosionAt = now;
         return;
       }
     }
     if (this.bigExplosionBuffer) {
       const rate = 1.18 + Math.random() * 0.15;
-      this.playSampleBuffer(this.bigExplosionBuffer, 0.78 * distScale, rate, 0.16);
+      if (this.playSampleBuffer(this.bigExplosionBuffer, 0.78 * distScale, rate, 0.16, 0, true)) {
+        this.lastMassiveExplosionAt = now;
+      }
     }
   }
 
@@ -2805,9 +2841,9 @@ class RockAudioEngine {
     }
 
     if (this.carHitExplosionBuffer && scale >= 0.7) {
-      this.lastMassiveExplosionAt = now;
       const rate = 0.92 + Math.random() * 0.12;
-      if (this.playSampleBuffer(this.carHitExplosionBuffer, Math.min(1.42, 0.98 + scale * 0.28), rate, 0.2)) {
+      if (this.playSampleBuffer(this.carHitExplosionBuffer, Math.min(1.42, 0.98 + scale * 0.28), rate, 0.2, 0.11, true)) {
+        this.lastMassiveExplosionAt = now;
         return;
       }
     }
@@ -3413,7 +3449,7 @@ class RockAudioEngine {
 
     if (mode === 'rocket' && this.missileFireBuffer) {
       const rate = friendly ? 1.06 + Math.random() * 0.05 : 0.96 + Math.random() * 0.05;
-      if (this.playSampleBuffer(this.missileFireBuffer, 0.75, rate, 0.18)) {
+      if (this.playSampleBuffer(this.missileFireBuffer, 0.75, rate, 0.18, 0.42)) {
         return;
       }
     }

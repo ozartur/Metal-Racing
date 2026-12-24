@@ -3728,6 +3728,7 @@ export interface HudSnapshot {
   minimapPath: string;
   shortcutMinimapPaths?: string[];
   minimapDots: MinimapDot[];
+  playerHeadingRad?: number;
   callout: AnnouncerCallout | null;
   bombAlert: { timer: number; dist: number; angleDeg: number } | null;
   threatAlert: {

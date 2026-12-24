@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { AVAILABLE_3D_ASSETS } from 'virtual:3d-assets';
 import { downscaleMaterialTextures, getActiveGraphicsSettings } from './graphicsSettings';
 
@@ -266,41 +267,150 @@ export function resolveEmissiveCandidates(urls: string[]): string[] {
   return Array.from(ordered);
 }
 
-// Single shared Draco + GLTF + Texture loader pool across the entire app
+// Unified global LoadingManager + ASSETS_CACHE across GLTF, PBR textures, HDRI, and UI images
+export const globalLoadingManager = new THREE.LoadingManager();
+
+// Fix .gltf assets whose external image URIs reference a missing "textures/" subfolder
+// (e.g., public/3d/tree_small/tree_small_02_1k.gltf -> flat files in /3d/tree_small/)
+globalLoadingManager.setURLModifier((url) => {
+  try {
+    const decoded = decodeURI(url);
+    if (decoded.startsWith('/3d/') && !availableAssetSet.has(stripQuery(decoded))) {
+      const withoutTexturesSubdir = decoded.replace('/textures/', '/');
+      if (availableAssetSet.has(stripQuery(withoutTexturesSubdir))) {
+        return encodeURI(withoutTexturesSubdir);
+      }
+    }
+  } catch {
+    // Leave URL unchanged if decode fails
+  }
+  return url;
+});
+
+let managerItemsLoaded = 0;
+let managerItemsTotal = 0;
+let managerActive = false;
+let managerLastItem = '';
+
+const rawStart = globalLoadingManager.onStart;
+globalLoadingManager.onStart = (url, itemsLoaded, itemsTotal) => {
+  managerActive = true;
+  managerItemsLoaded = itemsLoaded;
+  managerItemsTotal = Math.max(managerItemsTotal, itemsTotal);
+  managerLastItem = url;
+  rawStart?.(url, itemsLoaded, itemsTotal);
+};
+
+globalLoadingManager.onProgress = (url, itemsLoaded, itemsTotal) => {
+  managerActive = true;
+  managerItemsLoaded = itemsLoaded;
+  managerItemsTotal = Math.max(managerItemsTotal, itemsTotal);
+  managerLastItem = url;
+};
+
+globalLoadingManager.onLoad = () => {
+  managerActive = false;
+  managerItemsLoaded = managerItemsTotal;
+};
+
+globalLoadingManager.onError = (url) => {
+  console.warn(`[Metal Racing] LoadingManager failed to fetch: ${url}`);
+};
+
+export interface AssetLoadStats {
+  active: boolean;
+  loaded: number;
+  total: number;
+  pendingGlbs: number;
+  pendingTextures: number;
+  pendingImages: number;
+  lastItem: string;
+}
+
+export function resetAssetLoadCounters(): void {
+  managerItemsLoaded = 0;
+  managerItemsTotal = 0;
+  managerLastItem = '';
+}
+
+// Single shared Draco + GLTF + Texture + RGBE loader pool across the entire app
 let sharedDracoLoader: DRACOLoader | null = null;
 let sharedGltfLoader: GLTFLoader | null = null;
 let sharedTexLoader: THREE.TextureLoader | null = null;
+let sharedRgbeLoader: RGBELoader | null = null;
+
+const dracoLibraryCache = new Map<string, Promise<string | ArrayBuffer>>();
+
+async function fetchDracoLibraryWithRetry(
+  fullUrl: string,
+  responseType: 'text' | 'arraybuffer',
+): Promise<string | ArrayBuffer> {
+  const delays = [0, 500, 1200, 2400, 4000];
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < delays.length; attempt++) {
+    if (delays[attempt] > 0) {
+      await new Promise((r) => window.setTimeout(r, delays[attempt]));
+    }
+    try {
+      const res = await fetch(fullUrl, { cache: 'force-cache' });
+      if (res.ok) {
+        return responseType === 'arraybuffer' ? await res.arrayBuffer() : await res.text();
+      }
+      if (res.status !== 429 && res.status < 500) {
+        throw new Error(`HTTP ${res.status} loading ${fullUrl}`);
+      }
+      lastErr = new Error(`HTTP ${res.status} loading ${fullUrl}`);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr ?? new Error(`Failed loading ${fullUrl}`);
+}
 
 export function getSharedDracoLoader(): DRACOLoader {
   if (!sharedDracoLoader) {
-    sharedDracoLoader = new DRACOLoader();
-    sharedDracoLoader.setDecoderPath('/draco/');
-    sharedDracoLoader.preload();
+    // Keep DRACOLoader on its own manager so internal WASM/worker fetches don't trigger unhandled global failures
+    const draco = new DRACOLoader();
+    draco.setDecoderPath('/draco/');
+
+    const dracoAny = draco as unknown as {
+      _loadLibrary: (url: string, responseType: string) => Promise<string | ArrayBuffer>;
+    };
+    dracoAny._loadLibrary = (url: string, responseType: string) => {
+      const fullUrl = url.startsWith('/') || url.startsWith('http') ? url : `/draco/${url}`;
+      const existing = dracoLibraryCache.get(fullUrl);
+      if (existing) return existing;
+      const promise = fetchDracoLibraryWithRetry(
+        fullUrl,
+        responseType === 'arraybuffer' ? 'arraybuffer' : 'text',
+      ).catch((err) => {
+        dracoLibraryCache.delete(fullUrl);
+        (draco as unknown as { decoderPending: Promise<unknown> | null }).decoderPending = null;
+        throw err;
+      });
+      dracoLibraryCache.set(fullUrl, promise);
+      return promise;
+    };
+
+    sharedDracoLoader = draco;
+    // Safely pre-warm Draco decoder once without throwing unhandled rejections
+    try {
+      const initResult = (draco as unknown as { _initDecoder?: () => Promise<unknown> | void })._initDecoder?.();
+      if (initResult && typeof (initResult as Promise<unknown>).catch === 'function') {
+        (initResult as Promise<unknown>).catch(() => {
+          // Will retry cleanly when a Draco-compressed GLB is requested
+        });
+      }
+    } catch {
+      // Ignore transient preload error
+    }
   }
   return sharedDracoLoader;
 }
 
 export function getSharedGltfLoader(): GLTFLoader {
   if (!sharedGltfLoader) {
-    const manager = new THREE.LoadingManager();
-    // Fix .gltf assets whose external image URIs reference a missing "textures/" subfolder
-    // (e.g., public/3d/tree_small/tree_small_02_1k.gltf -> flat files in /3d/tree_small/)
-    manager.setURLModifier((url) => {
-      try {
-        const decoded = decodeURI(url);
-        if (decoded.startsWith('/3d/') && !availableAssetSet.has(stripQuery(decoded))) {
-          const withoutTexturesSubdir = decoded.replace('/textures/', '/');
-          if (availableAssetSet.has(stripQuery(withoutTexturesSubdir))) {
-            return encodeURI(withoutTexturesSubdir);
-          }
-        }
-      } catch {
-        // Leave URL unchanged if decode fails
-      }
-      return url;
-    });
-
-    sharedGltfLoader = new GLTFLoader(manager);
+    sharedGltfLoader = new GLTFLoader(globalLoadingManager);
     sharedGltfLoader.setCrossOrigin('anonymous');
     sharedGltfLoader.setDRACOLoader(getSharedDracoLoader());
   }
@@ -309,9 +419,18 @@ export function getSharedGltfLoader(): GLTFLoader {
 
 export function getSharedTextureLoader(): THREE.TextureLoader {
   if (!sharedTexLoader) {
-    sharedTexLoader = new THREE.TextureLoader();
+    sharedTexLoader = new THREE.TextureLoader(globalLoadingManager);
+    sharedTexLoader.setCrossOrigin('anonymous');
   }
   return sharedTexLoader;
+}
+
+export function getSharedRgbeLoader(): RGBELoader {
+  if (!sharedRgbeLoader) {
+    sharedRgbeLoader = new RGBELoader(globalLoadingManager);
+    sharedRgbeLoader.setCrossOrigin('anonymous');
+  }
+  return sharedRgbeLoader;
 }
 
 function isNearBlackColor(color: THREE.Color): boolean {
@@ -401,13 +520,166 @@ export function normalizeGlbSceneMaterials(
 
 const glbSceneCache = new Map<string, Promise<THREE.Group | null>>();
 const glbEmissiveCache = new Map<string, Promise<THREE.Texture | null>>();
+const rawTextureCache = new Map<string, THREE.Texture>();
+const textureLoadPromises = new Map<string, Promise<THREE.Texture | null>>();
+const imagePreloadCache = new Map<string, Promise<void>>();
 const warnedMissingUrls = new Set<string>();
 
+let activeTextureLoads = 0;
+let activeImageLoads = 0;
+
+export const ASSETS_CACHE = {
+  glbs: glbSceneCache,
+  emissives: glbEmissiveCache,
+  rawTextures: rawTextureCache,
+  textures: textureLoadPromises,
+  images: imagePreloadCache,
+};
+
+/**
+ * Loads a 2K PBR texture ONCE over globalLoadingManager and returns an independent clone
+ * configured with the caller's colorSpace/repeat/anisotropy. Safe to dispose on track unload
+ * without discarding the cached base texture in ASSETS_CACHE.
+ */
+export function loadCachedPbrTextureClone(
+  url: string,
+  options?: {
+    srgb?: boolean;
+    repeatX?: number;
+    repeatY?: number;
+    anisotropy?: number;
+  },
+): THREE.Texture {
+  const srgb = options?.srgb ?? false;
+  const repeatX = options?.repeatX ?? 1;
+  const repeatY = options?.repeatY ?? 1;
+  const anisotropy = options?.anisotropy ?? 8;
+
+  let baseTex = rawTextureCache.get(url);
+  if (!baseTex) {
+    activeTextureLoads += 1;
+    const loader = getSharedTextureLoader();
+    let resolvePromise!: (tex: THREE.Texture | null) => void;
+    const loadPromise = new Promise<THREE.Texture | null>((resolve) => {
+      resolvePromise = resolve;
+    });
+    textureLoadPromises.set(url, loadPromise);
+
+    baseTex = loader.load(
+      url,
+      (loaded) => {
+        activeTextureLoads = Math.max(0, activeTextureLoads - 1);
+        loaded.needsUpdate = true;
+        resolvePromise(loaded);
+      },
+      undefined,
+      () => {
+        activeTextureLoads = Math.max(0, activeTextureLoads - 1);
+        resolvePromise(null);
+      },
+    );
+    rawTextureCache.set(url, baseTex);
+  }
+
+  const clone = baseTex.clone();
+  if (srgb) {
+    clone.colorSpace = THREE.SRGBColorSpace;
+  }
+  clone.wrapS = THREE.RepeatWrapping;
+  clone.wrapT = THREE.RepeatWrapping;
+  clone.repeat.set(repeatX, repeatY);
+  clone.anisotropy = anisotropy;
+
+  const existingPromise = textureLoadPromises.get(url);
+  if (existingPromise && !baseTex.image) {
+    existingPromise.then((loaded) => {
+      if (loaded && loaded.image) {
+        clone.image = loaded.image;
+        clone.needsUpdate = true;
+      }
+    });
+  } else {
+    clone.needsUpdate = true;
+  }
+
+  return clone;
+}
+
+export async function preloadUiImages(urls: readonly string[]): Promise<void> {
+  // Load sequentially so UI images never cause a burst of 429 requests during race preload
+  for (const url of urls) {
+    let p = imagePreloadCache.get(url);
+    if (!p) {
+      activeImageLoads += 1;
+      p = new Promise<void>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          activeImageLoads = Math.max(0, activeImageLoads - 1);
+          resolve();
+        };
+        img.onerror = () => {
+          activeImageLoads = Math.max(0, activeImageLoads - 1);
+          resolve();
+        };
+        img.src = url;
+      });
+      imagePreloadCache.set(url, p);
+    }
+    await p;
+  }
+}
+
 let activeGlbLoads = 0;
-const MAX_CONCURRENT_GLB_LOADS = 4;
+const MAX_CONCURRENT_GLB_LOADS = 2;
 const glbLoadQueue: Array<() => void> = [];
+let glbPumpScheduled = false;
+
+export function getAssetLoadStats(): AssetLoadStats {
+  const pendingGlbs = activeGlbLoads + glbLoadQueue.length + (glbPumpScheduled ? 1 : 0);
+  const total = Math.max(
+    managerItemsTotal,
+    managerItemsLoaded + pendingGlbs + activeTextureLoads + activeImageLoads,
+  );
+  return {
+    active: managerActive || pendingGlbs > 0 || activeTextureLoads > 0 || activeImageLoads > 0,
+    loaded: managerItemsLoaded,
+    total,
+    pendingGlbs,
+    pendingTextures: activeTextureLoads,
+    pendingImages: activeImageLoads,
+    lastItem: managerLastItem,
+  };
+}
+
+export async function whenAllPendingLoadsSettled(timeoutMs = 30000): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  let quietTicks = 0;
+  while (performance.now() < deadline) {
+    const glbPromises = Array.from(glbSceneCache.values());
+    const texPromises = Array.from(textureLoadPromises.values());
+    const imgPromises = Array.from(imagePreloadCache.values());
+    const emiPromises = Array.from(glbEmissiveCache.values());
+    await Promise.allSettled([...glbPromises, ...texPromises, ...imgPromises, ...emiPromises]);
+
+    const busy =
+      activeGlbLoads > 0 ||
+      glbLoadQueue.length > 0 ||
+      glbPumpScheduled ||
+      activeTextureLoads > 0 ||
+      activeImageLoads > 0 ||
+      managerActive;
+    if (!busy) {
+      quietTicks += 1;
+      if (quietTicks >= 2) return;
+    } else {
+      quietTicks = 0;
+    }
+    await new Promise((r) => window.setTimeout(r, 60));
+  }
+}
 
 function pumpGlbQueue(): void {
+  glbPumpScheduled = false;
   while (activeGlbLoads < MAX_CONCURRENT_GLB_LOADS && glbLoadQueue.length > 0) {
     const start = glbLoadQueue.shift();
     if (!start) break;
@@ -416,7 +688,13 @@ function pumpGlbQueue(): void {
   }
 }
 
-function loadSingleGlb(url: string): Promise<THREE.Group | null> {
+function schedulePumpGlbQueue(): void {
+  if (glbPumpScheduled || glbLoadQueue.length === 0) return;
+  glbPumpScheduled = true;
+  window.setTimeout(pumpGlbQueue, 60);
+}
+
+function loadSingleGlb(url: string, retried = false): Promise<THREE.Group | null> {
   return new Promise((resolve) => {
     const run = () => {
       getSharedGltfLoader().load(
@@ -425,15 +703,21 @@ function loadSingleGlb(url: string): Promise<THREE.Group | null> {
           normalizeGlbSceneMaterials(gltf.scene);
           resolve(gltf.scene);
           activeGlbLoads = Math.max(0, activeGlbLoads - 1);
-          // Yield one frame so Chrome paints UI & responds to clicks between heavy GLB decodes
-          window.setTimeout(pumpGlbQueue, 16);
+          schedulePumpGlbQueue();
         },
         undefined,
         (err) => {
-          console.warn(`[Metal Racing] Failed to load GLB ${url}:`, err);
-          resolve(null);
           activeGlbLoads = Math.max(0, activeGlbLoads - 1);
-          window.setTimeout(pumpGlbQueue, 16);
+          if (!retried) {
+            // Back off once on transient HTTP 429 / network hiccup before giving up
+            window.setTimeout(() => {
+              loadSingleGlb(url, true).then(resolve);
+            }, 900);
+          } else {
+            console.warn(`[Metal Racing] Failed to load GLB ${url}:`, err);
+            resolve(null);
+          }
+          schedulePumpGlbQueue();
         },
       );
     };

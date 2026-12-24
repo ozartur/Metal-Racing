@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Crosshair } from 'lucide-react';
+import type { RaceLoadProgress } from '../game/engine';
 import { getPlanetInfo } from '../game/i18n';
 import { Language, PlanetId } from '../game/types';
 
@@ -61,13 +62,15 @@ const GAMEPLAY_TIPS: GameplayTip[] = [
   },
 ];
 
-const LOAD_DURATION_MS = 12600;
-
 interface RaceLoadingScreenProps {
   planetId: PlanetId;
   imageIdx: number;
   tipStartIdx: number;
   language: Language;
+  onPrepare: (
+    planetId: PlanetId,
+    onProgress: (info: RaceLoadProgress) => void,
+  ) => Promise<void>;
   onComplete: () => void;
 }
 
@@ -76,10 +79,18 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
   imageIdx = 0,
   tipStartIdx = 0,
   language,
+  onPrepare,
   onComplete,
 }) => {
   const [progress, setProgress] = useState(0);
   const [tipOffset, setTipOffset] = useState(0);
+  const [loadInfo, setLoadInfo] = useState<RaceLoadProgress>({
+    phase: 'models',
+    progress: 0,
+    loaded: 0,
+    total: 1,
+    currentItem: '',
+  });
 
   const planet = useMemo(() => getPlanetInfo(planetId, language), [planetId, language]);
   const safeImgIdx = Number.isFinite(imageIdx)
@@ -94,33 +105,61 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
   const tip = GAMEPLAY_TIPS[safeTipIdx] ?? GAMEPLAY_TIPS[0];
   const uk = language === 'uk';
 
+  // Rotate tips steadily while real assets are downloading & compiling
   useEffect(() => {
-    let rafId = 0;
-    let finished = false;
-    const start = performance.now();
+    const tipTimer = window.setInterval(() => {
+      setTipOffset((prev) => prev + 1);
+    }, 4200);
+    return () => window.clearInterval(tipTimer);
+  }, []);
 
-    const tick = (now: number) => {
-      if (finished) return;
-      const pct = Math.min(1, (now - start) / LOAD_DURATION_MS);
-      setProgress(pct);
-      setTipOffset(Math.min(2, Math.floor(pct * 3)));
-      if (pct >= 1) {
-        finished = true;
-        onComplete();
-        return;
-      }
-      rafId = requestAnimationFrame(tick);
+  // Real blocking preloader: cannot be skipped until all assets + shaders finish
+  useEffect(() => {
+    let cancelled = false;
+    let maxPct = 0;
+
+    const handleProgress = (info: RaceLoadProgress) => {
+      if (cancelled) return;
+      maxPct = Math.max(maxPct, Math.min(1, info.progress));
+      setProgress(maxPct);
+      setLoadInfo(info);
     };
-    rafId = requestAnimationFrame(tick);
+
+    Promise.resolve()
+      .then(() => onPrepare(planetId, handleProgress))
+      .catch((err) => {
+        console.warn('[Metal Racing] Preload encountered error:', err);
+      })
+      .finally(() => {
+        if (cancelled) return;
+        maxPct = 1;
+        setProgress(1);
+        setLoadInfo((prev) => ({
+          ...prev,
+          phase: 'ready',
+          progress: 1,
+          loaded: Math.max(1, prev.total),
+          total: Math.max(1, prev.total),
+        }));
+        window.setTimeout(() => {
+          if (!cancelled) onComplete();
+        }, 220);
+      });
 
     return () => {
-      finished = true;
-      cancelAnimationFrame(rafId);
+      cancelled = true;
     };
-  }, [onComplete]);
+  }, [planetId, onPrepare, onComplete]);
 
   const pctInt = Math.round(progress * 100);
   const zoomScale = 1.0 + progress * 0.055;
+  const phaseLabel = (() => {
+    if (loadInfo.phase === 'ready') return uk ? 'ГОТОВО ДО СТАРТУ' : 'READY TO LAUNCH';
+    if (loadInfo.phase === 'shaders') return uk ? 'КОМПІЛЯЦІЯ ШЕЙДЕРІВ GPU' : 'COMPILING GPU SHADERS';
+    if (loadInfo.phase === 'environment') return uk ? 'ЗАВАНТАЖЕННЯ HDRI-СЕРЕДОВИЩА' : 'LOADING HDRI ENVIRONMENT';
+    if (loadInfo.phase === 'textures') return uk ? 'ЗАВАНТАЖЕННЯ 2K-ТЕКСТУР' : 'LOADING 2K TEXTURES';
+    return uk ? 'ЗАВАНТАЖЕННЯ 3D-МОДЕЛЕЙ ТА АСЕТІВ' : 'LOADING 3D MODELS & ASSETS';
+  })();
 
   return (
     <div
@@ -153,13 +192,9 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onComplete}
-          className="px-3 py-1.5 text-[11px] font-mono-tabular font-bold uppercase tracking-widest text-slate-300 hover:text-white border border-white/20 hover:border-amber-400/70 bg-slate-950/70 transition-colors cursor-pointer shrink-0"
-        >
-          {uk ? 'ПРОПУСТИТИ' : 'SKIP'}
-        </button>
+        <div className="text-[10px] sm:text-[11px] font-mono-tabular font-bold uppercase tracking-[0.2em] text-amber-300 border border-amber-400/40 bg-slate-950/80 px-3 py-1.5 shrink-0">
+          {uk ? 'ЗАВАНТАЖЕННЯ В ПАМ\'ЯТЬ' : 'PRELOADING TO RAM'}
+        </div>
       </div>
 
       {/* Bottom cinematic letterbox bar with hazard-stripes progress bar & rotating gameplay tips */}
@@ -178,18 +213,25 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
             </div>
           </div>
 
-          {/* Loading label + hazard-stripes diagonal progress bar */}
+          {/* Real loading stage + file counter + hazard-stripes diagonal progress bar */}
           <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between text-[11px] sm:text-xs font-mono-tabular font-bold uppercase tracking-[0.22em]">
-              <span className="text-amber-300">
-                {uk ? 'ЗАВАНТАЖЕННЯ' : 'LOADING'}...
+            <div className="flex items-center justify-between gap-3 text-[11px] sm:text-xs font-mono-tabular font-bold uppercase tracking-[0.2em]">
+              <span className="text-amber-300 truncate">
+                {phaseLabel}...
+                {loadInfo.currentItem && loadInfo.phase !== 'ready' && (
+                  <span className="text-slate-400 font-normal ml-2 lowercase tracking-normal">
+                    {loadInfo.currentItem}
+                  </span>
+                )}
               </span>
-              <span className="text-cyan-300">{pctInt}%</span>
+              <span className="text-cyan-300 shrink-0">
+                {loadInfo.loaded}/{Math.max(1, loadInfo.total)} · {pctInt}%
+              </span>
             </div>
 
             <div className="w-full h-3.5 sm:h-4 bg-slate-900 border border-amber-500/45 overflow-hidden relative">
               <div
-                className="h-full hazard-stripes transition-[width] duration-75 ease-linear"
+                className="h-full hazard-stripes transition-[width] duration-150 ease-out"
                 style={{ width: `${pctInt}%` }}
               />
             </div>
