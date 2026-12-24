@@ -24,6 +24,7 @@ import {
   getAssetLoadStats,
   getSharedRgbeLoader,
   getSharedTextureLoader,
+  loadFirstEmissiveTexture,
   loadGlbSceneOnce,
   preloadUiImages,
   resetAssetLoadCounters,
@@ -497,6 +498,9 @@ export class RockRacingEngine {
   private rimLight: THREE.DirectionalLight;
   private lampLightPool: THREE.PointLight[] = [];
   private lampPoolSlotIdx: number[] = [-1, -1, -1, -1];
+  // Permanently mounted pooled lights for police pursuit cruiser & police air unit (zero mid-race shader churn)
+  private policePursuitLight!: THREE.PointLight;
+  private policeAirLight!: THREE.PointLight;
   private baseSunIntensity = 2.15;
   private _lampColorTmp = new THREE.Color();
   private _rimTargetColor = new THREE.Color();
@@ -852,6 +856,17 @@ export class RockRacingEngine {
       this.lampLightPool.push(pl);
     }
 
+    // Pre-allocated scene lights for pursuit cruiser & police air unit so spawning them never recompiles shaders
+    this.policePursuitLight = new THREE.PointLight(0xff1e3a, 0, 22, 1.7);
+    this.policePursuitLight.position.set(0, -500, 0);
+    this.policePursuitLight.castShadow = false;
+    this.scene.add(this.policePursuitLight);
+
+    this.policeAirLight = new THREE.PointLight(0x3b82f6, 0, 42, 1.7);
+    this.policeAirLight.position.set(0, -500, 0);
+    this.policeAirLight.castShadow = false;
+    this.scene.add(this.policeAirLight);
+
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(maxAniso);
 
@@ -1137,7 +1152,8 @@ export class RockRacingEngine {
     }
     this.scene.traverse((obj) => {
       if ((obj as THREE.Light).isLight && obj !== this.sunLight && 'castShadow' in obj) {
-        (obj as THREE.DirectionalLight | THREE.PointLight | THREE.SpotLight).castShadow = false;
+        const light = obj as THREE.DirectionalLight | THREE.PointLight | THREE.SpotLight;
+        light.castShadow = Boolean(light.userData.isHeadlightSpot) && settings.shadows === 'high' && shadowsEnabled;
       }
       if (!(obj as THREE.Mesh).isMesh) return;
       const mesh = obj as THREE.Mesh;
@@ -1698,6 +1714,8 @@ export class RockRacingEngine {
     if (this.activeChopper) {
       if (this.activeChopper.isPolice) {
         soundEngine.stopPoliceVoice('heli');
+        this.policeAirLight.intensity = 0;
+        this.policeAirLight.position.set(0, -500, 0);
       }
       this.scene.remove(this.activeChopper.rig.root);
       disposeObject3D(this.activeChopper.rig.root);
@@ -2144,7 +2162,11 @@ export class RockRacingEngine {
     this.scene.add(this.routeChangers.group);
     this.scene.traverse((obj) => {
       if ((obj as THREE.Light).isLight && obj !== this.sunLight && 'castShadow' in obj) {
-        (obj as THREE.DirectionalLight | THREE.PointLight | THREE.SpotLight).castShadow = false;
+        const light = obj as THREE.DirectionalLight | THREE.PointLight | THREE.SpotLight;
+        light.castShadow =
+          Boolean(light.userData.isHeadlightSpot) &&
+          !this.isSoftwareGl &&
+          getActiveGraphicsSettings().shadows === 'high';
       }
     });
     this.trafficEvents = new TrafficEventsDirector(this.scene, {
@@ -2212,6 +2234,15 @@ export class RockRacingEngine {
           const diff = Math.abs(rbProj.t - t);
           return Math.min(diff, 1 - diff) < 0.04;
         }),
+      acquirePoliceLight: () => {
+        this.policePursuitLight.intensity = 0;
+        this.policePursuitLight.position.set(0, -500, 0);
+        return this.policePursuitLight;
+      },
+      releasePoliceLight: (light) => {
+        light.intensity = 0;
+        light.position.set(0, -500, 0);
+      },
     });
     this.spawnRacers();
   }
@@ -2567,7 +2598,38 @@ export class RockRacingEngine {
     this.preparedPlanetId = targetPlanet.id;
     this.preparedCarId = this.saveState.selectedCar;
 
+    // Preload dynamic mid-race encounter models & emissives (pursuit interceptor + biome air units)
+    // so zero large GLB downloads or texture downscales happen during gameplay.
+    const encounterPreloads: Array<Promise<unknown>> = [
+      loadGlbSceneOnce('/3d/police_interceptor_spec/base_basic_pbr.glb'),
+      loadFirstEmissiveTexture([
+        '/3d/police_interceptor_spec/texture_emissive.png',
+        '/3d/POLICE INTERCEPTOR SPEC/texture_emissive.png',
+      ]),
+    ];
+    if (targetPlanet.biomeTheme === 'luna') {
+      encounterPreloads.push(loadGlbSceneOnce('/3d/orbital_dropship_spec/base_basic_pbr.glb'));
+    } else if (targetPlanet.biomeTheme === 'mars') {
+      encounterPreloads.push(
+        loadGlbSceneOnce('/3d/mars_tiltjet_spec/base_basic_pbr.glb'),
+        loadFirstEmissiveTexture([
+          '/3d/mars_tiltjet_spec/texture_emissive.png',
+          '/3d/MARS TILT-JET SPEC/texture_emissive.png',
+        ]),
+      );
+    } else {
+      encounterPreloads.push(
+        loadGlbSceneOnce('/3d/police_gunship_spec/base_basic_pbr.glb'),
+        loadGlbSceneOnce('/3d/gunship_spec/base_basic_pbr.glb'),
+        loadFirstEmissiveTexture([
+          '/3d/gunship_spec/texture_emissive.png',
+          '/3d/GUNSHIP SPEC/texture_emissive.png',
+        ]),
+      );
+    }
+
     const imageTask = uiImageUrls.length > 0 ? preloadUiImages(uiImageUrls) : Promise.resolve();
+    const encounterTask = Promise.allSettled(encounterPreloads);
 
     let polling = true;
     const emitStats = () => {
@@ -2605,6 +2667,7 @@ export class RockRacingEngine {
     try {
       await Promise.allSettled([
         imageTask,
+        encounterTask,
         whenAllPendingLoadsSettled(35000),
       ]);
       // Ensure any HDRI + PMREM environment compilation triggered during load also settles
@@ -4976,6 +5039,14 @@ export class RockRacingEngine {
     r.rig.bodyGroup.rotation.x = r.pitch + r.suspPitch;
     r.rig.bodyGroup.rotation.y = 0;
     r.rig.bodyGroup.rotation.z = -r.bankRoll + turnLean + r.bodyTilt;
+    const isBrakingVisual =
+      r.isPlayer &&
+      (this.keysHeld.has('KeyS') ||
+        this.keysHeld.has('ArrowDown') ||
+        this.keysHeld.has('Space') ||
+        driftHeld ||
+        accelIn < -0.15);
+    r.rig.updateBrakeLights?.(isBrakingVisual, dt);
     const squashScaleY = r.squashTimer > 0 ? 0.56 + (1 - r.squashTimer / 0.45) * 0.44 : 1.0;
     r.rig.bodyGroup.scale.set(1, squashScaleY, 1);
     r.rig.setDamageFlash(r.damageFlashTimer / 0.22, r.damageFlashRed);
@@ -6226,6 +6297,7 @@ export class RockRacingEngine {
       isPolice,
       ownerPaint,
       ownerFinish,
+      isPolice ? this.policeAirLight : null,
     );
     const entryAngle = Math.atan2(target.x, target.z) + 0.75;
     const isCloseView = this.cameraMode === 'cockpit' || this.cameraMode === 'hood';
@@ -6593,6 +6665,9 @@ export class RockRacingEngine {
 
     ch.rig.root.position.set(ch.x, ch.y, ch.z);
     ch.rig.root.rotation.y = ch.yaw;
+    if (ch.rig.isPolice && ch.rig.policeLight === this.policeAirLight) {
+      this.policeAirLight.position.set(ch.x, ch.y - 0.9, ch.z);
+    }
     if (ch.rig.laserBeam.visible && target) {
       ch.rig.root.updateMatrixWorld(true);
       const distToTarget = Math.hypot(target.x - ch.x, target.y + 0.8 - (ch.y - 0.35), target.z - ch.z);
@@ -8507,6 +8582,13 @@ export class RockRacingEngine {
         5.0,
         dt,
       );
+    }
+
+    // 4. Camera-angle-reactive optical headlight lens flare sprites (zero allocations)
+    if (isLowVis) {
+      for (let i = 0; i < this.racers.length; i++) {
+        this.racers[i].rig.updateHeadlightFlares?.(this.camera.position);
+      }
     }
   }
 

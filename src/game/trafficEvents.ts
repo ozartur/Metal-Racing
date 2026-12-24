@@ -103,6 +103,8 @@ export interface TrafficEventsCallbacks {
   playMetalCrash: (heavy: boolean) => void;
   playConeHit: () => void;
   hasRoadblockNearT?: (t: number) => boolean;
+  acquirePoliceLight?: () => THREE.PointLight | null;
+  releasePoliceLight?: (light: THREE.PointLight) => void;
 }
 
 interface ActiveTruckHazard {
@@ -244,6 +246,9 @@ export class TrafficEventsDirector {
     this.roadworks = [];
 
     for (const cop of this.cops) {
+      if (cop.rig.strobeLight && this.cb.releasePoliceLight) {
+        this.cb.releasePoliceLight(cop.rig.strobeLight);
+      }
       this.scene.remove(cop.rig.root);
       disposeObjectTree(cop.rig.root);
     }
@@ -526,10 +531,17 @@ export class TrafficEventsDirector {
       const heading = Math.atan2(s.tx, s.tz);
       const startSpeed = Math.max(38, Math.hypot(player.vx, player.vz) * 1.1);
 
-      const rig = buildPursuitInterceptorRig(idx === 0);
+      const pooledLight = idx === 0 && this.cb.acquirePoliceLight ? this.cb.acquirePoliceLight() : undefined;
+      const rig =
+        pooledLight !== undefined
+          ? buildPursuitInterceptorRig(Boolean(pooledLight), pooledLight)
+          : buildPursuitInterceptorRig(idx === 0);
       rig.root.position.set(cx, cy, cz);
       rig.root.rotation.y = heading;
       rig.updateHpBar(1);
+      if (pooledLight) {
+        pooledLight.position.set(cx, cy + 2.38, cz);
+      }
       this.scene.add(rig.root);
 
       this.cops.push({
@@ -996,6 +1008,9 @@ export class TrafficEventsDirector {
       cop.rig.root.rotation.y = cop.heading;
       cop.rig.bodyGroup.rotation.x = cop.pitch;
       cop.rig.bodyGroup.rotation.z = -cop.bankRoll;
+      if (cop.rig.strobeLight && this.cb.releasePoliceLight) {
+        cop.rig.strobeLight.position.set(cop.x, cop.y + 2.38, cop.z);
+      }
       for (const w of cop.rig.wheels) {
         w.rotation.x = cop.wheelSpin;
       }
@@ -1340,6 +1355,9 @@ export class TrafficEventsDirector {
   private removeCop(index: number): void {
     const cop = this.cops[index];
     if (!cop) return;
+    if (cop.rig.strobeLight && this.cb.releasePoliceLight) {
+      this.cb.releasePoliceLight(cop.rig.strobeLight);
+    }
     this.scene.remove(cop.rig.root);
     disposeObjectTree(cop.rig.root);
     this.cops.splice(index, 1);

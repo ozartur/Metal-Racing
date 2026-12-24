@@ -54,6 +54,7 @@ import {
   loadGrassTuftTemplates,
   loadMagmaCanyonAresTemplate,
   loadPineTreeTemplate,
+  loadSaguaroCactusTemplate,
   loadWhiteDayHouseTemplate,
   updateGrassWindUniforms,
 } from './models';
@@ -6947,11 +6948,11 @@ export class RaceTrack {
         roughnessMap: roadRoughTex,
         clearcoatRoughnessMap: isWetTrack ? roadRoughTex : undefined,
         color: isWetTrack ? 0x8e9bad : 0xf2f4f7,
-        roughness: isWetTrack ? 0.66 : 0.88,
-        metalness: isWetTrack ? 0.22 : 0.08,
-        clearcoat: isWetTrack ? 1.0 : 0.20,
-        clearcoatRoughness: isWetTrack ? 0.14 : 0.56,
-        envMapIntensity: isWetTrack ? 1.8 : 0.95,
+        roughness: isWetTrack ? 0.36 : 0.48,
+        metalness: isWetTrack ? 0.12 : 0.06,
+        clearcoat: isWetTrack ? 0.92 : 0.30,
+        clearcoatRoughness: isWetTrack ? 0.14 : 0.42,
+        envMapIntensity: isWetTrack ? 1.8 : 1.05,
       }),
     );
     roadMesh.receiveShadow = true;
@@ -6991,9 +6992,9 @@ export class RaceTrack {
         map: railTex,
         bumpMap: textures.metalBump,
         bumpScale: 0.045,
-        roughness: 0.42,
-        metalness: 0.85,
-        envMapIntensity: 1.4,
+        roughness: 0.36,
+        metalness: 0.86,
+        envMapIntensity: 1.35,
         side: THREE.DoubleSide,
       }),
     );
@@ -7003,16 +7004,84 @@ export class RaceTrack {
     railMesh.updateMatrix();
     this.group.add(railMesh);
 
+    const railReflectorUniforms = {
+      uPlayerPos: { value: new THREE.Vector3(0, 0, 0) },
+      uPlayerFwd: { value: new THREE.Vector2(0, 1) },
+    };
+    this.railReflectorUniforms = railReflectorUniforms;
+    const isLowVisTrack =
+      planet.timeOfDay === 'night' ||
+      planet.timeOfDay === 'dusk' ||
+      planet.weather === 'fog' ||
+      planet.weather === 'sandstorm';
+
     const neonGeo = new THREE.BufferGeometry();
     neonGeo.setAttribute('position', new THREE.Float32BufferAttribute(neonVerts, 3));
     neonGeo.setIndex(neonIndices);
-    const neonMesh = new THREE.Mesh(
-      neonGeo,
-      new THREE.MeshBasicMaterial({
-        color: planet.accentHex,
-        side: THREE.DoubleSide,
-      }),
-    );
+    neonGeo.computeVertexNormals();
+    const guardrailAccentMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uPlayerPos: railReflectorUniforms.uPlayerPos,
+        uPlayerFwd: railReflectorUniforms.uPlayerFwd,
+        uAccentColor: { value: new THREE.Color(planet.accentHex) },
+        uLowVis: { value: isLowVisTrack ? 1.0 : 0.0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uPlayerPos;
+        uniform vec2 uPlayerFwd;
+        uniform vec3 uAccentColor;
+        uniform float uLowVis;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        void main() {
+          vec3 toFrag = vWorldPos - uPlayerPos;
+          float dist = length(toFrag);
+          vec2 fwd = normalize(uPlayerFwd + vec2(0.0001));
+          vec2 rightXZ = vec2(-fwd.y, fwd.x);
+          vec2 dirXZ = normalize(toFrag.xz + vec2(0.0001));
+          float forwardDot = dot(dirXZ, fwd);
+          float rightSide = dot(dirXZ, rightXZ);
+
+          // Real ECE R112 asymmetric highway reach: right guardrail reflects slightly farther than left,
+          // and rails behind the front axle drop cleanly into dark shadow.
+          float maxReach = mix(66.0, 82.0, smoothstep(-0.25, 0.25, rightSide));
+          float inCone = smoothstep(0.04, 0.56, forwardDot);
+          float distFall = 1.0 - smoothstep(8.0, maxReach, dist);
+          float closeSweep = 1.0 - smoothstep(2.0, 28.0, dist);
+          float beam = inCone * distFall;
+
+          // Subtle architectural shadow modulation from passing canyon walls / overhead gantries
+          float shadowBand = 0.72 + 0.28 * smoothstep(-0.35, 0.55, sin(vWorldPos.x * 0.085 + vWorldPos.z * 0.085));
+          // Grazing-angle retro-reflection boost (glass-bead highway tape bounces light back to the driver)
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float grazing = pow(1.0 - abs(dot(normalize(vWorldNormal), viewDir)), 1.6);
+
+          float dayBase = 0.86 * shadowBand;
+          float nightBase = 0.16 * shadowBand;
+          float baseLevel = mix(dayBase, nightBase, uLowVis);
+
+          float headlightBounce = beam * (0.98 + closeSweep * 0.78 + grazing * 0.42) * uLowVis;
+          vec3 col = uAccentColor * (baseLevel + headlightBounce);
+          // Subtle crisp white-gold specular glint strictly inside the brightest headlight sweep
+          col += vec3(1.0, 0.94, 0.84) * (pow(max(beam, 0.0), 2.1) * (0.18 + grazing * 0.22) * uLowVis);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      side: THREE.DoubleSide,
+      toneMapped: true,
+    });
+    const neonMesh = new THREE.Mesh(neonGeo, guardrailAccentMat);
+    this.sharedDisposableMats.push(guardrailAccentMat);
     this.group.add(neonMesh);
 
     const skirtGeo = new THREE.BufferGeometry();
@@ -7112,11 +7181,6 @@ export class RaceTrack {
     railCaps.castShadow = false;
 
     const reflectorGeo = new THREE.BoxGeometry(0.24, 0.085, 0.29);
-    const railReflectorUniforms = {
-      uPlayerPos: { value: new THREE.Vector3(0, 0, 0) },
-      uPlayerFwd: { value: new THREE.Vector2(0, 1) },
-    };
-    this.railReflectorUniforms = railReflectorUniforms;
     const reflectorMat = new THREE.ShaderMaterial({
       uniforms: railReflectorUniforms,
       vertexShader: /* glsl */ `
@@ -7141,10 +7205,13 @@ export class RaceTrack {
         void main() {
           vec3 toPost = vWorldPos - uPlayerPos;
           float dist = length(toPost);
+          vec2 fwd = normalize(uPlayerFwd + vec2(0.0001));
+          vec2 rightXZ = vec2(-fwd.y, fwd.x);
           vec2 dirXZ = normalize(toPost.xz + vec2(0.0001));
-          float inFront = smoothstep(-0.15, 0.62, dot(dirXZ, normalize(uPlayerFwd + vec2(0.0001))));
-          // Real highway retro-reflector falloff: dark matte from far away, flares bright inside headlight cone
-          float range = 1.0 - smoothstep(10.0, 78.0, dist);
+          float inFront = smoothstep(0.05, 0.62, dot(dirXZ, fwd));
+          float maxReach = mix(66.0, 82.0, smoothstep(-0.25, 0.25, dot(dirXZ, rightXZ)));
+          // Real highway retro-reflector falloff: dark matte in shadow/behind car, flares bright inside headlight cone
+          float range = 1.0 - smoothstep(10.0, maxReach, dist);
           float closeBoost = 1.0 - smoothstep(2.0, 34.0, dist);
           float flare = range * inFront * (0.95 + closeBoost * 1.15);
           // Subtle base glass sheen so caps read crisply as real hardware even unlit
@@ -8550,6 +8617,75 @@ export class RaceTrack {
     // Lower panoramic red mesa profile for Olympus Caldera (80/20 loading-screen sky framing!)
     const olympusMesaTiers = [0.38, 0.66, 0.44, 0.78, 0.42, 0.58, 0.86, 0.48, 0.68, 0.36];
     const diamondHeightTiers = [0.65, 1.55, 0.9, 1.85, 0.72, 1.32, 2.05, 0.96, 1.48, 0.78];
+    const isSaguaroDunes = planet.id === 'saguaro_dunes';
+    const saguaroCactusPlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotX: number;
+      rotY: number;
+      rotZ: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      variant: number;
+    }> = [];
+    const saguaroCactusFallbackHolder = new THREE.Group();
+    if (isSaguaroDunes) this.group.add(saguaroCactusFallbackHolder);
+    // Alternating height rhythm inspired by Magma Canyon so neighboring saguaros never look like clones
+    const saguaroHeightTiers = [0.68, 1.38, 0.88, 1.56, 0.74, 1.18, 1.66, 0.94, 1.28, 0.62];
+    const cactusHash01 = (seed: number) => {
+      const v = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    const tryAddSaguaroCactus = (
+      cx: number,
+      cz: number,
+      floorY: number,
+      baseHeight: number,
+      seed: number,
+      minClearRoad: number,
+      minSep: number,
+    ): boolean => {
+      const projCheck = this.projectDrivingSurface(cx, cz);
+      if (projCheck.distSq < minClearRoad * minClearRoad) return false;
+      for (let i = 0; i < saguaroCactusPlacements.length; i++) {
+        const prev = saguaroCactusPlacements[i];
+        const dx = cx - prev.x;
+        const dz = cz - prev.z;
+        if (dx * dx + dz * dz < minSep * minSep) return false;
+      }
+      const r1 = cactusHash01(seed * 3.17);
+      const r2 = cactusHash01(seed * 5.93);
+      const r3 = cactusHash01(seed * 8.41);
+      const hTier = saguaroHeightTiers[seed % saguaroHeightTiers.length];
+      const sy = baseHeight * hTier * (0.9 + r1 * 0.24);
+      // Independent width & depth variation relative to height keeps realistic saguaro arm thickness
+      const sx = sy * (0.86 + r2 * 0.42);
+      const sz = sy * (0.88 + r3 * 0.44);
+      const rotY = cactusHash01(seed * 11.73) * Math.PI * 2;
+      const rotX = (cactusHash01(seed * 19.3) - 0.5) * 0.09;
+      const rotZ = (cactusHash01(seed * 23.7) - 0.5) * 0.09;
+      // Anchor slightly below the dune surface so no root corner floats on slopes
+      const seatedY = floorY - Math.max(0.85, sy * 0.09);
+      saguaroCactusPlacements.push({
+        x: cx,
+        y: seatedY,
+        z: cz,
+        rotX,
+        rotY,
+        rotZ,
+        sx,
+        sy,
+        sz,
+        variant: seed,
+      });
+      const fb = buildCactusRig(Math.max(0.75, sy / 9.2), seed);
+      fb.position.set(cx, seatedY, cz);
+      fb.rotation.set(rotX, rotY, rotZ);
+      saguaroCactusFallbackHolder.add(fb);
+      return true;
+    };
     const maxAttempts = isKronos || isLuna || isVolcano || isForest || isFrost ? 3200 : 1400;
     const isDenseMagmaCanyon = envBiome === 'mars_dustsea';
     const isDenseGlaciusCrystal = planet.id === 'aegir_ice_canyon';
@@ -9093,6 +9229,12 @@ export class RaceTrack {
             });
           }
         } else {
+          if (isSaguaroDunes) {
+            if (tryAddSaguaroCactus(px, pz, baseY + 0.6, 12.2, placed + 1, proj.sample.halfWidth + 15.0 + propRadius, 7.5)) {
+              placed++;
+            }
+            continue;
+          }
           prop = buildCactusRig(0.95 + (placed % 4) * 0.24, placed);
         }
       } else if (isCliffs && !isVolcano) {
@@ -9247,6 +9389,19 @@ export class RaceTrack {
               : 0.82 + ci * 0.16 + r2 * 0.58;
             const rotY = r3 * Math.PI * 2;
             const variant = groveIdx * 3 + ci;
+
+            if (isSaguaroDunes) {
+              tryAddSaguaroCactus(
+                px,
+                pz,
+                baseY + 0.75,
+                10.6 + ci * 1.4,
+                variant + 300,
+                proj.sample.halfWidth + 6.4,
+                5.8,
+              );
+              continue;
+            }
 
             pineTreePlacements.push({
               x: px,
@@ -9637,6 +9792,61 @@ export class RaceTrack {
           instGroup.add(inst);
         }
 
+        this.group.add(instGroup);
+      });
+    }
+
+    if (saguaroCactusPlacements.length > 0) {
+      void loadSaguaroCactusTemplate().then((parts) => {
+        if (!parts || this.disposed) return;
+        const count = saguaroCactusPlacements.length;
+        const instGroup = new THREE.Group();
+        instGroup.name = 'instanced_saguaro_cacti';
+        const cactusMat4 = new THREE.Matrix4();
+        const partMat = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+        const tint = new THREE.Color();
+
+        for (const part of parts) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = true;
+          inst.matrixAutoUpdate = false;
+          inst.userData.sharedGeometry = true;
+          inst.userData.sharedMaterial = true;
+
+          for (let i = 0; i < count; i++) {
+            const p = saguaroCactusPlacements[i];
+            pos.set(p.x, p.y, p.z);
+            euler.set(p.rotX, p.rotY, p.rotZ);
+            quat.setFromEuler(euler);
+            scl.set(p.sx, p.sy, p.sz);
+            cactusMat4.compose(pos, quat, scl);
+            partMat.multiplyMatrices(cactusMat4, part.localMatrix);
+            inst.setMatrixAt(i, partMat);
+
+            // Organic desert botanical shading across deep saguaro green, warm olive, and dusty sage
+            const tone = ((p.variant * 37) % 11) / 10;
+            const shift = (tone - 0.5) * 0.24;
+            tint.setRGB(
+              Math.min(1.14, Math.max(0.78, 0.96 + shift * 0.85)),
+              Math.min(1.16, Math.max(0.82, 1.0 + shift * 0.72)),
+              Math.min(1.06, Math.max(0.72, 0.88 + shift * 0.65)),
+            );
+            inst.setColorAt(i, tint);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.updateMatrix();
+          instGroup.add(inst);
+        }
+
+        this.group.remove(saguaroCactusFallbackHolder);
         this.group.add(instGroup);
       });
     }

@@ -31,7 +31,7 @@ export interface CombatCarRig {
   nitroFlames: THREE.Mesh[];
   jumpJets: THREE.Mesh[];
   exhaustOffsets: THREE.Vector3[];
-  headlightLights: THREE.PointLight[];
+  headlightLights: Array<THREE.PointLight | THREE.SpotLight>;
   shieldBubble: THREE.Mesh;
   hpBarGroup: THREE.Group;
   hpFillMesh: THREE.Mesh;
@@ -58,6 +58,8 @@ export interface CombatCarRig {
   setFlameStyle: (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo') => void;
   setNemesis: (active: boolean) => void;
   setHeadlightMode?: (lowVis: boolean) => void;
+  updateHeadlightFlares?: (cameraPos: THREE.Vector3) => void;
+  updateBrakeLights?: (isBraking: boolean, dt: number) => void;
   setWheelSpinBlur?: (speedRatio: number) => void;
   setHoverThrust?: (thrust: number) => void;
   onAnimate?: (dt: number, elapsed: number, steerAngle: number) => void;
@@ -2481,58 +2483,233 @@ function getBeamConeFadeTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-let cachedBeamPoolTex: THREE.CanvasTexture | null = null;
-function getBeamPoolFadeTexture(): THREE.CanvasTexture {
-  if (cachedBeamPoolTex) return cachedBeamPoolTex;
-  const size = 256;
+function smoothstepJS(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+let cachedHeadlightCookieTex: THREE.CanvasTexture | null = null;
+
+// Pre-allocated scratch vectors for zero-allocation per-frame lens flare angle calculations
+const _hlWorldPos = new THREE.Vector3();
+const _hlWorldFwd = new THREE.Vector3();
+const _hlToCam = new THREE.Vector3();
+const _hlWorldQuat = new THREE.Quaternion();
+
+/**
+ * Generates a 512x512 procedural automotive low-beam projection cookie (SpotLight.map).
+ * Projects a WIDE horizontal elliptical band rather than a round circle:
+ * - Top 45% (ny < 0.45) is strictly pitch black (#000000) to prevent upward light spill.
+ * - Classic European ECE _/ _ asymmetric step-up notch on the right side of the cutoff line.
+ * - Horizontally stretched bright core across the lower-middle zone with smooth vertical
+ *   falloff toward the front bumper so zero sharp geometric edges appear on the road.
+ */
+function getHeadlightCookieTexture(): THREE.CanvasTexture {
+  if (cachedHeadlightCookieTex) return cachedHeadlightCookieTex;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, size, size);
-  // Two soft overlapping elliptical light lobes fanning outward from the bumper (top y=0 -> bottom y=size)
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  const drawLobe = (cx: number, spreadW: number) => {
-    const grad = ctx.createRadialGradient(cx, size * 0.14, size * 0.02, cx, size * 0.42, size * 0.48);
-    grad.addColorStop(0.0, 'rgba(255,255,255,0.92)');
-    grad.addColorStop(0.28, 'rgba(255,255,255,0.48)');
-    grad.addColorStop(0.65, 'rgba(255,255,255,0.12)');
-    grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
-    ctx.save();
-    ctx.translate(cx, size * 0.42);
-    ctx.scale(spreadW, 1.0);
-    ctx.translate(-cx, -size * 0.42);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
-    ctx.restore();
-  };
-  drawLobe(size * 0.36, 0.56);
-  drawLobe(size * 0.64, 0.56);
-  ctx.restore();
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
 
-  // Ensure smooth fade to 0 on all 4 edges so no rectangular boundary can ever show
-  ctx.globalCompositeOperation = 'destination-in';
-  const vMask = ctx.createLinearGradient(0, 0, 0, size);
-  vMask.addColorStop(0.0, 'rgba(255,255,255,0.0)');
-  vMask.addColorStop(0.08, 'rgba(255,255,255,1.0)');
-  vMask.addColorStop(0.72, 'rgba(255,255,255,0.55)');
-  vMask.addColorStop(1.0, 'rgba(255,255,255,0.0)');
-  ctx.fillStyle = vMask;
-  ctx.fillRect(0, 0, size, size);
-  const hMask = ctx.createLinearGradient(0, 0, size, 0);
-  hMask.addColorStop(0.0, 'rgba(255,255,255,0.0)');
-  hMask.addColorStop(0.18, 'rgba(255,255,255,1.0)');
-  hMask.addColorStop(0.82, 'rgba(255,255,255,1.0)');
-  hMask.addColorStop(1.0, 'rgba(255,255,255,0.0)');
-  ctx.fillStyle = hMask;
-  ctx.fillRect(0, 0, size, size);
-  ctx.globalCompositeOperation = 'source-over';
+  for (let py = 0; py < size; py++) {
+    const ny = py / (size - 1); // 0 = top (sky/above cutoff), 1 = bottom (near front bumper)
+    for (let px = 0; px < size; px++) {
+      const nx = px / (size - 1); // 0 = driver left (+X), 1 = right curb (-X)
+      const idx = (py * size + px) * 4;
 
+      // Top 45% is strictly pitch black (#000000)
+      if (ny < 0.45) {
+        data[idx] = 0;
+        data[idx + 1] = 0;
+        data[idx + 2] = 0;
+        data[idx + 3] = 255;
+        continue;
+      }
+
+      // 1. Classic European ECE _/ _ asymmetric step-up cutoff line:
+      //    Left flat shelf at y=0.505 -> crisp ~17° ramp (nx 0.48..0.63) -> upper right shelf at y=0.458
+      let cutoffY = 0.505;
+      if (nx > 0.48 && nx <= 0.63) {
+        const rampT = (nx - 0.48) / 0.15;
+        cutoffY = 0.505 - rampT * 0.047;
+      } else if (nx > 0.63) {
+        cutoffY = 0.458;
+      }
+
+      // Crisp horizontal cutoff with zero upward bleed above the line
+      if (ny <= cutoffY - 0.008) {
+        data[idx] = 0;
+        data[idx + 1] = 0;
+        data[idx + 2] = 0;
+        data[idx + 3] = 255;
+        continue;
+      }
+      const belowCutoff = smoothstepJS(cutoffY - 0.008, cutoffY + 0.014, ny);
+
+      // 2. Intense wide horizontal hotspot band tucked RIGHT below the upper cutoff line
+      //    (aimed far down the road near the horizon, not at the bottom foreground!)
+      const hx = (nx - 0.51) / 0.27;
+      const hy = (ny - 0.535) / 0.055;
+      const hotBand = Math.exp(-(hx * hx * 1.2 + hy * hy * 1.8)) * 1.0;
+
+      // 3. Right-shoulder kick peak tucked tightly beneath the ECE step-up shelf
+      const rx = (nx - 0.70) / 0.22;
+      const ry = (ny - 0.505) / 0.068;
+      const rightShoulder = Math.exp(-(rx * rx * 1.25 + ry * ry * 1.6)) * 0.72;
+
+      // 4. Wide horizontal mid-road sheet illuminating both lanes & guardrails
+      const ex = (nx - 0.50) / 0.46;
+      const ey = (ny - 0.575) / 0.145;
+      const wideSheet = Math.exp(-(ex * ex * 1.1 + ey * ey * 1.4)) * 0.76;
+
+      // 5. Softer foreground scattered light fading smoothly down toward the front bumper
+      const gx = (nx - 0.50) / 0.44;
+      const gy = (ny - 0.74) / 0.20;
+      const fgGrad = Math.exp(-(gx * gx * 1.15 + gy * gy * 1.2)) * 0.26;
+
+      // 6. Wide horizontal elliptical outer envelope & soft border falloff (no circle, no hard edges)
+      const envX = (nx - 0.50) / 0.495;
+      const envY = (ny - 0.67) / 0.325;
+      const envR = Math.sqrt(envX * envX + envY * envY);
+      const ellipticalMask = 1.0 - smoothstepJS(0.62, 0.99, envR);
+      const sideFade = 1.0 - smoothstepJS(0.42, 0.495, Math.abs(nx - 0.5));
+      const bottomFade = 1.0 - smoothstepJS(0.84, 0.995, ny);
+
+      const rawBeam = hotBand + rightShoulder + wideSheet + fgGrad;
+      const intensity = Math.max(
+        0,
+        Math.min(1, rawBeam * belowCutoff * ellipticalMask * sideFade * bottomFade),
+      );
+
+      const v = Math.round(255 * Math.pow(intensity, 0.88));
+      data[idx] = v;
+      data[idx + 1] = v;
+      data[idx + 2] = v;
+      data[idx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  cachedBeamPoolTex = tex;
+  tex.anisotropy = 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  cachedHeadlightCookieTex = tex;
   return tex;
+}
+
+/**
+ * Gently curved wide horizontal fan geometry for subtle atmospheric headlight mist.
+ * Starts spanning both headlights and opens smoothly wide downrange along +Z.
+ */
+function createWideMistGeometry(
+  nearWidth: number,
+  farWidth: number,
+  length: number,
+  widthSegs = 12,
+  lengthSegs = 10,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let iz = 0; iz <= lengthSegs; iz++) {
+    const v = iz / lengthSegs;
+    const z = v * length;
+    const halfW = (nearWidth + (farWidth - nearWidth) * Math.pow(v, 0.92)) * 0.5;
+    for (let ix = 0; ix <= widthSegs; ix++) {
+      const u = ix / widthSegs;
+      const nx = u * 2 - 1; // -1..+1
+      const x = nx * halfW;
+      // Gentle downward dome so the mist reads with subtle 3D volume from low & high angles
+      const y = (1 - nx * nx) * 0.22 * (0.25 + 0.75 * v) - v * 0.15;
+      positions.push(x, y, z);
+      normals.push(0, 1, 0);
+      uvs.push(u, v);
+    }
+  }
+
+  const stride = widthSegs + 1;
+  for (let iz = 0; iz < lengthSegs; iz++) {
+    for (let ix = 0; ix < widthSegs; ix++) {
+      const a = iz * stride + ix;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/**
+ * Ultra-soft wide horizontal night-air headlight mist shader (base opacity ~0.06).
+ * Zero hard edges from any viewing angle: smooth lateral dissolve, exponential distance decay,
+ * asymmetric curb-side reach, and soft head-on / edge-on attenuation.
+ */
+function createWideMistMaterial(opacity: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColorLeft: { value: new THREE.Color(0xeef6ff) },
+      uColorRight: { value: new THREE.Color(0xfff4e0) },
+      uOpacity: { value: opacity },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColorLeft;
+      uniform vec3 uColorRight;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        float u = vUv.x; // 0 = right curb (-X), 1 = driver left (+X) depending on winding
+        float v = vUv.y; // 0 = near bumper, 1 = far downrange
+        float cx = abs(u - 0.5) * 2.0; // 0 center .. 1 outer edge
+        // Silky wide horizontal dissolve so zero side borders ever appear
+        float latFade = pow(clamp(1.0 - cx, 0.0, 1.0), 1.85);
+        // Gentle near fade right past the lenses + exponential atmospheric decay far ahead
+        float nearFade = smoothstep(0.0, 0.09, v);
+        // Slight asymmetric longer reach on the right curb side (u < 0.5 => -X)
+        float rightReach = mix(1.0, 0.78, smoothstep(0.32, 0.72, u));
+        float distFade = exp(-v * (2.25 / rightReach)) * (1.0 - smoothstep(0.72, 1.0, v));
+        // Subtle grazing angle softening so mist feels volumetric without harsh card visibility
+        vec3 toCam = normalize(cameraPosition - vWorldPos);
+        float ndotv = abs(dot(normalize(vWorldNormal), toCam));
+        float viewSoft = 0.55 + 0.45 * smoothstep(0.0, 0.45, ndotv);
+        vec3 col = mix(uColorRight, uColorLeft, smoothstep(0.25, 0.75, u));
+        float alpha = uOpacity * nearFade * distFade * latFade * viewSoft;
+        gl_FragColor = vec4(col * alpha, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
 }
 
 export function buildCombatCar(
@@ -2599,9 +2776,9 @@ export function buildCombatCar(
     }),
     taillightMat: new THREE.MeshStandardMaterial({
       color: 0xff2222,
-      emissive: 0xef4444,
-      emissiveIntensity: 2.2,
-      roughness: 0.25,
+      emissive: 0xff0000,
+      emissiveIntensity: 3.0,
+      roughness: 0.22,
     }),
     plasmaMat: new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
@@ -2671,138 +2848,252 @@ export function buildCombatCar(
       hl.position.set(x, hlY, hlZ);
       const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.19, 0.08), mats.chromeMat);
       bezel.position.set(x, hlY, hlZ - 0.03);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.1), mats.taillightMat);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.15, 0.11), mats.taillightMat);
       tl.position.set(x, tlY, tlZ);
       bodyGroup.add(hl, bezel, tl);
     });
+    // Sleek full-width emissive rear lightbar strip for hot modern tail signature
+    const tailBar = new THREE.Mesh(
+      new THREE.BoxGeometry(hlX * 1.92, 0.055, 0.065),
+      mats.taillightMat,
+    );
+    tailBar.position.set(0, tlY, tlZ - 0.02);
+    bodyGroup.add(tailBar);
   }
 
-  const headlightLights: THREE.PointLight[] = [];
+  const headlightLights: Array<THREE.PointLight | THREE.SpotLight> = [];
+  // Chassis-attached optical lens glow halos & subtle wide horizontal front mist
   const headlightBeams = new THREE.Group();
   headlightBeams.visible = false;
+  // Separate always-mounted rear taillight glow group so brake lights flare visibly day or night
+  const rearTailHalosGroup = new THREE.Group();
 
-  const beamPoolTex = getBeamPoolFadeTexture();
   const softHaloTex = getSoftGlowHaloTexture();
 
-  const frontBeamLen = 20.0;
-  const rearBeamLen = 8.2; // Elongated glossy wet-asphalt red brake streak
-
-  const beamConeMat = new THREE.MeshBasicMaterial({
-    color: 0xeef6ff,
-    map: softHaloTex,
-    transparent: true,
-    opacity: 0.52,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const beamPoolMat = new THREE.MeshBasicMaterial({
-    color: 0xf4f8ff,
-    map: beamPoolTex,
-    transparent: true,
-    opacity: 0.34,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
-  const tailConeMat = new THREE.MeshBasicMaterial({
-    color: 0xff2233,
-    map: softHaloTex,
-    transparent: true,
-    opacity: 0.58,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const tailPoolMat = new THREE.MeshBasicMaterial({
-    color: 0xff1a2b,
-    map: beamPoolTex,
-    transparent: true,
-    opacity: 0.36,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
-
-  // Soft headlight lens glow halos (replaces harsh triangular side cones!)
+  // Soft headlight lens glow halos — scaled & faded dynamically by camera-vs-forward angle
+  // (+X is driver left / oncoming side, -X is driver right / curb side in +Z forward space)
+  const headlightHaloSprites: THREE.Sprite[] = [];
   [-hlX, hlX].forEach((x) => {
     const halo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: softHaloTex,
-        color: 0xeef6ff,
+        color: x > 0 ? 0xeef6ff : 0xfff4e0,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.24,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
     );
-    halo.position.set(x, hlY, hlZ + 0.14);
-    halo.scale.set(1.55, 1.05, 1);
+    halo.position.set(x, hlY, hlZ + 0.16);
+    halo.scale.set(1.38, 0.90, 1);
     headlightBeams.add(halo);
+    headlightHaloSprites.push(halo);
   });
 
-  // Forward soft feathered wet-asphalt dual-beam reflection pool (+Z)
-  const frontPoolGeo = new THREE.PlaneGeometry(7.2, frontBeamLen);
-  frontPoolGeo.rotateX(-Math.PI / 2);
-  const frontPoolMesh = new THREE.Mesh(frontPoolGeo, beamPoolMat);
-  frontPoolMesh.position.set(0, 0.06, hlZ + frontBeamLen * 0.5 - 0.5);
-  headlightBeams.add(frontPoolMesh);
+  // Subtle wide horizontal volumetric light mist (opacity: 0.06) extending ahead of headlights
+  // so night depth reads naturally without forming narrow triangle cones or blocking visibility.
+  const baseMistOpacity = 0.06;
+  const wideMistMat = createWideMistMaterial(baseMistOpacity);
+  const wideMistMesh = new THREE.Mesh(
+    createWideMistGeometry(hlX * 2.4, 28.0, 36.0, 12, 10),
+    wideMistMat,
+  );
+  wideMistMesh.position.set(0, hlY - 0.06, hlZ + 0.22);
+  wideMistMesh.rotation.x = 0.022; // ~1.3° shallow grazing angle toward horizon
+  headlightBeams.add(wideMistMesh);
 
-  // Soft red taillight lens glow halos (replaces harsh triangular red cones!)
-  [-hlX, hlX].forEach((x) => {
+  // Additive red taillight glow sprites at left/right housings + subtle wide center bridge glow
+  // (zero cones, zero directional tubes — pure diffused hot lens bloom!)
+  const tailHaloSprites: THREE.Sprite[] = [];
+  const tailHaloPositions: Array<{ x: number; sx: number; sy: number; opScale: number }> = [
+    { x: -hlX, sx: 1.28, sy: 0.78, opScale: 1.0 },
+    { x: hlX, sx: 1.28, sy: 0.78, opScale: 1.0 },
+    { x: 0, sx: hlX * 2.2, sy: 0.42, opScale: 0.55 },
+  ];
+  tailHaloPositions.forEach((cfg) => {
     const tHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: softHaloTex,
-        color: 0xff2030,
+        color: 0xff1616,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.46 * cfg.opScale,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
     );
-    tHalo.position.set(x, tlY, tlZ - 0.14);
-    tHalo.scale.set(1.25, 0.78, 1);
-    headlightBeams.add(tHalo);
+    tHalo.position.set(cfg.x, tlY, tlZ - 0.14);
+    tHalo.scale.set(cfg.sx, cfg.sy, 1);
+    tHalo.userData.baseSx = cfg.sx;
+    tHalo.userData.baseSy = cfg.sy;
+    tHalo.userData.opScale = cfg.opScale;
+    rearTailHalosGroup.add(tHalo);
+    tailHaloSprites.push(tHalo);
   });
 
-  // Rear elongated crimson wet-road reflection smear (-Z)
-  const rearPoolGeo = new THREE.PlaneGeometry(4.2, rearBeamLen);
-  rearPoolGeo.rotateX(-Math.PI / 2);
-  const rearPoolMesh = new THREE.Mesh(rearPoolGeo, tailPoolMat);
-  rearPoolMesh.rotation.y = Math.PI;
-  rearPoolMesh.position.set(0, 0.06, tlZ - rearBeamLen * 0.5 + 0.25);
-  headlightBeams.add(rearPoolMesh);
-
   bodyGroup.add(headlightBeams);
+  bodyGroup.add(rearTailHalosGroup);
+
+  let headlightsActive = false;
+  let brakeBlend = 0.0;
+
+  let nearSpillLight: THREE.PointLight | null = null;
+  let rearTailLight: THREE.PointLight | null = null;
+
+  const baseRearTailIntensity = 2.4;
+  const baseRearTailDistance = 9.0;
+  const brakeRearTailDistance = 14.0;
 
   if (enableHeadlights) {
-    const beamLight = new THREE.PointLight(0xeef6ff, 4.2, 34, 1.45);
-    beamLight.castShadow = false;
-    beamLight.position.set(0, hlY + 0.25, hlZ + 3.4);
-    bodyGroup.add(beamLight);
-    headlightLights.push(beamLight);
+    // 1. Wide horizontal elliptical ECE cutoff cookie projected by dual overlapping SpotLights.
+    //    Positions remain unchanged; right-handed +Z forward puts driver-left at +X and curb-right at -X.
+    const cookieTex = getHeadlightCookieTexture();
+    const allowSpotShadows = !isSoftwareGl && getActiveGraphicsSettings().shadows === 'high';
+    const wideAngle = Math.PI / 2.6; // ~70° wide overlapping carpet
+
+    // Left Headlight (Driver side, +X — pitched shallowly toward horizon Y=0.25 at Z=+40, distance=110, decay=1.5)
+    const leftLamp = new THREE.SpotLight(0xeef6ff, 0.0, 110, wideAngle, 0.65, 1.5);
+    leftLamp.map = cookieTex;
+    leftLamp.castShadow = allowSpotShadows;
+    leftLamp.shadow.mapSize.set(512, 512);
+    leftLamp.shadow.bias = -0.0005;
+    leftLamp.shadow.normalBias = 0.025;
+    leftLamp.shadow.camera.near = 0.8;
+    leftLamp.shadow.camera.far = 110;
+    leftLamp.position.set(hlX, hlY + 0.08, hlZ + 0.20);
+    const leftTarget = new THREE.Object3D();
+    leftTarget.position.set(-1.6, 0.25 - (hlY + 0.08), 40.0);
+    leftLamp.add(leftTarget);
+    leftLamp.target = leftTarget;
+    leftLamp.userData.isRightBeam = false;
+    leftLamp.userData.isHeadlightSpot = true;
+
+    // Right Headlight (Curb side, -X — pitched slightly higher Y=0.45 at Z=+40, distance=140, decay=1.5)
+    const rightLamp = new THREE.SpotLight(0xfff4e0, 0.0, 140, wideAngle, 0.65, 1.5);
+    rightLamp.map = cookieTex;
+    rightLamp.castShadow = allowSpotShadows;
+    rightLamp.shadow.mapSize.set(512, 512);
+    rightLamp.shadow.bias = -0.0005;
+    rightLamp.shadow.normalBias = 0.025;
+    rightLamp.shadow.camera.near = 0.8;
+    rightLamp.shadow.camera.far = 140;
+    rightLamp.position.set(-hlX, hlY + 0.08, hlZ + 0.20);
+    const rightTarget = new THREE.Object3D();
+    rightTarget.position.set(-3.8, 0.45 - (hlY + 0.08), 40.0);
+    rightLamp.add(rightTarget);
+    rightLamp.target = rightTarget;
+    rightLamp.userData.isRightBeam = true;
+    rightLamp.userData.isHeadlightSpot = true;
+
+    // 2. Subtle wide near-field fill light right in front of the grille (distance = 12, low intensity)
+    //    blends the wide SpotLight carpet smoothly back up to the front tires with zero rear glare.
+    nearSpillLight = new THREE.PointLight(0xfff4e0, 0.0, 12.0, 2.0);
+    nearSpillLight.castShadow = false;
+    nearSpillLight.position.set(0, Math.max(0.42, hlY - 0.18), hlZ + 1.85);
+    nearSpillLight.userData.isNearSpill = true;
+
+    // 3. Diffused omnidirectional rear taillight reflection (deep crimson 0xff1111, shadowless)
+    //    casts a wide, seamless red glow across wet asphalt behind the bumper (boosts 2.5x when braking).
+    rearTailLight = new THREE.PointLight(0xff1111, 0.0, baseRearTailDistance, 2.0);
+    rearTailLight.castShadow = false;
+    rearTailLight.position.set(0, 0.65, tlZ - 0.30);
+    rearTailLight.userData.isRearTailLight = true;
+
+    bodyGroup.add(leftLamp, rightLamp, nearSpillLight, rearTailLight);
+    headlightLights.push(leftLamp, rightLamp, nearSpillLight, rearTailLight);
   }
 
+  const applyRearLightVisuals = () => {
+    const baseEmissive = headlightsActive ? 3.0 : 1.8;
+    // Boost emissive intensity smoothly up to 6.0 when braking
+    mats.taillightMat.emissive.setHex(0xff0000);
+    mats.taillightMat.emissiveIntensity = baseEmissive + (6.0 - baseEmissive) * brakeBlend;
+
+    const baseOp = headlightsActive ? 0.46 : 0.16;
+    const targetOp = baseOp + (0.94 - baseOp) * brakeBlend;
+    const scaleBoost = 1.0 + brakeBlend * 0.42;
+    for (let i = 0; i < tailHaloSprites.length; i++) {
+      const s = tailHaloSprites[i];
+      const mat = s.material as THREE.SpriteMaterial;
+      mat.opacity = targetOp * (s.userData.opScale as number);
+      s.scale.set(
+        (s.userData.baseSx as number) * scaleBoost,
+        (s.userData.baseSy as number) * scaleBoost,
+        1,
+      );
+    }
+
+    if (rearTailLight) {
+      // Night cruising: 1.0x -> Braking: 2.5x intensity and distance 9 -> 14
+      const activeBaseInt = headlightsActive ? baseRearTailIntensity : 0.0;
+      const brakePeakInt = headlightsActive ? baseRearTailIntensity * 2.5 : baseRearTailIntensity * 1.4;
+      const curInt = activeBaseInt + (brakePeakInt - activeBaseInt) * brakeBlend;
+      rearTailLight.intensity = curInt;
+      rearTailLight.distance =
+        baseRearTailDistance + (brakeRearTailDistance - baseRearTailDistance) * brakeBlend;
+      rearTailLight.decay = 2.0;
+    }
+  };
+
   const setHeadlightMode = (lowVis: boolean) => {
+    headlightsActive = lowVis;
     headlightBeams.visible = lowVis;
-    beamConeMat.opacity = lowVis ? 0.58 : 0.0;
-    beamPoolMat.opacity = lowVis ? 0.42 : 0.0;
-    tailConeMat.opacity = lowVis ? 0.62 : 0.0;
-    tailPoolMat.opacity = lowVis ? 0.40 : 0.0;
+    wideMistMat.uniforms.uOpacity.value = lowVis ? baseMistOpacity : 0.0;
     if (lowVis) {
       mats.headlightMat.emissive.setHex(0xf8fbff);
-      mats.headlightMat.emissiveIntensity = 3.4;
-      mats.taillightMat.emissive.setHex(0xff1a2b);
-      mats.taillightMat.emissiveIntensity = 3.6;
+      mats.headlightMat.emissiveIntensity = 3.8; // > 2.5 for crisp bloom / optical lens flare
     } else {
       mats.headlightMat.emissiveIntensity = 1.6;
-      mats.taillightMat.emissiveIntensity = 1.8;
     }
+    const allowSpotShadows = !isSoftwareGl && getActiveGraphicsSettings().shadows === 'high';
     headlightLights.forEach((l) => {
-      l.intensity = lowVis ? 22.0 : 3.2;
-      l.distance = lowVis ? 58 : 26;
-      l.decay = lowVis ? 1.32 : 1.6;
+      if (l instanceof THREE.SpotLight) {
+        const isRight = Boolean(l.userData.isRightBeam);
+        // Strong night-driving intensities calibrated for decay=1.5 long-range grazing throw
+        l.intensity = lowVis ? (isRight ? 460.0 : 340.0) : 0.0;
+        l.distance = lowVis ? (isRight ? 140 : 110) : 1;
+        l.decay = 1.5;
+        l.castShadow = lowVis && allowSpotShadows;
+      } else if (l.userData.isNearSpill) {
+        // Subtle wide near-field fill light right in front of the grille
+        l.intensity = lowVis ? 11.0 : 0.0;
+        l.distance = lowVis ? 12.0 : 1;
+        l.decay = 2.0;
+      }
     });
+    applyRearLightVisuals();
+  };
+
+  const updateHeadlightFlares = (cameraPos: THREE.Vector3) => {
+    if (!headlightsActive || headlightHaloSprites.length === 0) return;
+    bodyGroup.getWorldQuaternion(_hlWorldQuat);
+    _hlWorldFwd.set(0, 0, 1).applyQuaternion(_hlWorldQuat).normalize();
+    for (let i = 0; i < headlightHaloSprites.length; i++) {
+      const sprite = headlightHaloSprites[i];
+      sprite.getWorldPosition(_hlWorldPos);
+      _hlToCam.subVectors(cameraPos, _hlWorldPos).normalize();
+      const align = _hlWorldFwd.dot(_hlToCam);
+      // From behind the car: subtle lens edge glow. Facing the headlights: vivid optical flare!
+      const frontFactor = Math.max(0, align);
+      const flare = frontFactor * frontFactor;
+      const mat = sprite.material as THREE.SpriteMaterial;
+      mat.opacity = 0.14 + flare * 0.68;
+      const scaleX = 1.05 + flare * 1.65;
+      const scaleY = 0.72 + flare * 0.98;
+      sprite.scale.set(scaleX, scaleY, 1);
+    }
+  };
+
+  const updateBrakeLights = (isBraking: boolean, dt: number) => {
+    const target = isBraking ? 1.0 : 0.0;
+    const speed = isBraking ? 14.0 : 8.5;
+    const next = brakeBlend + (target - brakeBlend) * Math.min(1, dt * speed);
+    if (Math.abs(next - brakeBlend) < 0.002 && Math.abs(target - next) < 0.002) {
+      if (brakeBlend === target) return;
+      brakeBlend = target;
+    } else {
+      brakeBlend = next;
+    }
+    applyRearLightVisuals();
   };
 
   // Nitro Flames attached directly to each car's exhaust tips (sleek additive afterburner plumes)
@@ -3156,6 +3447,8 @@ export function buildCombatCar(
     setFlameStyle,
     setNemesis,
     setHeadlightMode,
+    updateHeadlightFlares,
+    updateBrakeLights,
     onAnimate: specialAnimate,
   };
 
@@ -4822,6 +5115,7 @@ export function buildAttackChopper(
   skipCustomGlb = false,
   ownerPaint?: PaintOption,
   ownerFinish: HullFinish = 'metallic',
+  externalStrobeLight?: THREE.PointLight | null,
 ): ChopperRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -5073,9 +5367,14 @@ export function buildAttackChopper(
     searchFlare.scale.set(0.95, 0.95, 1);
     searchFlare.renderOrder = 14;
 
-    policeLight = new THREE.PointLight(0x3b82f6, 4.8, 42, 1.7);
-    policeLight.castShadow = false;
-    policeLight.position.set(0, -0.9, 1.4);
+    const hasExternalLight = externalStrobeLight !== undefined;
+    if (hasExternalLight) {
+      policeLight = externalStrobeLight ?? undefined;
+    } else {
+      policeLight = new THREE.PointLight(0x3b82f6, 4.8, 42, 1.7);
+      policeLight.castShadow = false;
+      policeLight.position.set(0, -0.9, 1.4);
+    }
 
     // AAA optical strobe flares mounted right on the real GLB lightbar/wingtips/tail tip
     strobeRig = createPoliceStrobeRig(
@@ -5104,8 +5403,10 @@ export function buildAttackChopper(
       searchLens,
       searchFlare,
       searchCone,
-      policeLight,
     );
+    if (!hasExternalLight && policeLight) {
+      bodyGroup.add(policeLight);
+    }
   }
 
   // Live GPU paint + finish controller (used for Player 1, Player 2, NPCs & Garage showcase)
@@ -5197,6 +5498,7 @@ function buildLunarDropship(
   isPolice = false,
   ownerPaint?: PaintOption,
   ownerFinish: HullFinish = 'metallic',
+  externalStrobeLight?: THREE.PointLight | null,
 ): ChopperRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -5343,9 +5645,14 @@ function buildLunarDropship(
 
     searchCone = createVolumetricSearchCone(0.2, 3.4, 0xdbeafe);
     searchCone.position.set(0, -0.65, 3.0);
-    policeLight = new THREE.PointLight(0x3b82f6, 4.4, 38, 1.7);
-    policeLight.castShadow = false;
-    policeLight.position.set(0, -1.2, 2.0);
+    const hasExternalLight = externalStrobeLight !== undefined;
+    if (hasExternalLight) {
+      policeLight = externalStrobeLight ?? undefined;
+    } else {
+      policeLight = new THREE.PointLight(0x3b82f6, 4.4, 38, 1.7);
+      policeLight.castShadow = false;
+      policeLight.position.set(0, -1.2, 2.0);
+    }
     strobeRig = createPoliceStrobeRig(
       bodyGroup,
       [{ x: -0.45, y: 1.42, z: -0.35, coreSize: 1.3, streakW: 3.8, streakH: 0.78 }],
@@ -5355,7 +5662,10 @@ function buildLunarDropship(
       4.4,
       0.2,
     );
-    bodyGroup.add(barRack, redPod, bluePod, searchCone, policeLight);
+    bodyGroup.add(barRack, redPod, bluePod, searchCone);
+    if (!hasExternalLight && policeLight) {
+      bodyGroup.add(policeLight);
+    }
   }
 
   let currentFinish: HullFinish = ownerFinish;
@@ -5431,8 +5741,9 @@ function buildMarsTiltJet(
   isPolice = false,
   ownerPaint?: PaintOption,
   ownerFinish: HullFinish = 'metallic',
+  externalStrobeLight?: THREE.PointLight | null,
 ): ChopperRig {
-  const rig = buildAttackChopper(friendly, isPolice, true, ownerPaint, ownerFinish);
+  const rig = buildAttackChopper(friendly, isPolice, true, ownerPaint, ownerFinish, externalStrobeLight);
   rig.isHelicopter = false;
   const hideOnGlb: THREE.Object3D[] = [
     ...((rig.root.userData.hideOnSpaceGlb as THREE.Object3D[] | undefined) ?? []),
@@ -5516,14 +5827,15 @@ export function buildPlanetAirUnit(
   isPolice = false,
   ownerPaint?: PaintOption,
   ownerFinish: HullFinish = 'metallic',
+  externalStrobeLight?: THREE.PointLight | null,
 ): ChopperRig {
   if (biome === 'luna') {
-    return buildLunarDropship(friendly, isPolice, ownerPaint, ownerFinish);
+    return buildLunarDropship(friendly, isPolice, ownerPaint, ownerFinish, externalStrobeLight);
   }
   if (biome === 'mars') {
-    return buildMarsTiltJet(friendly, isPolice, ownerPaint, ownerFinish);
+    return buildMarsTiltJet(friendly, isPolice, ownerPaint, ownerFinish, externalStrobeLight);
   }
-  return buildAttackChopper(friendly, isPolice, false, ownerPaint, ownerFinish);
+  return buildAttackChopper(friendly, isPolice, false, ownerPaint, ownerFinish, externalStrobeLight);
 }
 
 export function buildHeavySiegeMissileMesh(isClusterCarrier = false): THREE.Group {
@@ -6628,7 +6940,10 @@ export interface PursuitInterceptorRig {
   updateHpBar: (ratio: number) => void;
 }
 
-export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterceptorRig {
+export function buildPursuitInterceptorRig(
+  withPointLight = true,
+  externalStrobeLight?: THREE.PointLight | null,
+): PursuitInterceptorRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
@@ -6698,7 +7013,9 @@ export function buildPursuitInterceptorRig(withPointLight = true): PursuitInterc
   bodyGroup.add(barBase, redDome, blueDome);
 
   let strobeLight: THREE.PointLight | null = null;
-  if (withPointLight) {
+  if (externalStrobeLight !== undefined) {
+    strobeLight = externalStrobeLight;
+  } else if (withPointLight) {
     strobeLight = new THREE.PointLight(0xff1e3a, 3.6, 22, 1.7);
     strobeLight.castShadow = false;
     strobeLight.position.set(0, 2.38, -0.20);
@@ -7281,6 +7598,64 @@ export function loadDiamondOreAresTemplate(): Promise<MagmaCanyonPartTemplate[] 
     return parts.length > 0 ? parts : null;
   });
   return diamondOreAresTemplatePromise;
+}
+
+let saguaroCactusTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+
+export function loadSaguaroCactusTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (saguaroCactusTemplatePromise) return saguaroCactusTemplatePromise;
+  // Note: folder name on disk & GitHub uses Cyrillic capital 'С' (U+0421)
+  const glbUrl = '/3d/\u0421actus/base_basic_pbr.glb';
+  saguaroCactusTemplatePromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    // Uniformly normalize by height so every InstancedMesh instance sits strictly flat at y = 0
+    // with unit height = 1.0, allowing natural varied height/width/depth scaling per cactus.
+    const maxHeight = Math.max(size.y, 0.001);
+    const s = 1.0 / maxHeight;
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * s, -box.min.y * s, -center.z * s),
+      new THREE.Quaternion(),
+      new THREE.Vector3(s, s, s),
+    );
+
+    const parts: MagmaCanyonPartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.color.setHex(0xffffff);
+        mat.roughness = 0.84;
+        mat.metalness = 0.02;
+        mat.envMapIntensity = 0.42;
+        mat.fog = true;
+        mat.side = THREE.DoubleSide;
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+          mat.map.anisotropy = 4;
+          mat.map.needsUpdate = true;
+        }
+        mat.needsUpdate = true;
+      }
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  return saguaroCactusTemplatePromise;
 }
 
 export interface GrassTuftTemplate {

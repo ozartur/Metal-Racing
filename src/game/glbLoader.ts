@@ -136,6 +136,10 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/Diamond_for_Ares IV/base_basic_shaded.glb',
     '/3d/Diamond_for_Ares IV/base_basic_pbr.glb',
   ],
+  '/3d/\u0421actus/base_basic_pbr.glb': [
+    '/3d/\u0421actus/base_basic_pbr.glb',
+    '/3d/\u0421actus/base_basic_shaded.glb',
+  ],
   '/3d/base_basic_pbr.glb': [
     '/3d/base_basic_pbr.glb',
     '/3d/base_basic_shaded.glb',
