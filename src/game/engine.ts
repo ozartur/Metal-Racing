@@ -106,6 +106,9 @@ const _rearCamLook = new THREE.Vector3();
 
 const REAR_MIRROR_W = 512;
 const REAR_MIRROR_H = 128;
+// Layer 1 isolates player-car VFX (flames, dust, smoke, sparks, skidmarks, HP bar, shield)
+// so they render normally on the main camera while staying completely hidden in the Rear Optics mirror.
+const LAYER_PLAYER_VFX = 1;
 const REAR_LINEAR_TO_SRGB_LUT = (() => {
   const lut = new Uint8Array(256);
   for (let i = 0; i < 256; i++) {
@@ -548,7 +551,7 @@ export class RockRacingEngine {
   private shakeKickZ = 0;
   private cutsceneFlareDamp = 0;
   private victoryLightDamp = 0;
-  private readonly rearCam = new THREE.PerspectiveCamera(75, REAR_MIRROR_W / REAR_MIRROR_H, 0.25, 1600);
+  private readonly rearCam = new THREE.PerspectiveCamera(40, REAR_MIRROR_W / REAR_MIRROR_H, 0.3, 1600);
   private rearRT: THREE.WebGLRenderTarget | null = null;
   private rearPixelBuf: Uint8Array | null = null;
   private rearImageData: ImageData | null = null;
@@ -849,6 +852,8 @@ export class RockRacingEngine {
 
     // Elevated wide isometric chase camera showing multi-tier track & distant horizon skybox
     this.camera = new THREE.PerspectiveCamera(34, w / h, 0.5, 4800);
+    this.camera.layers.enable(LAYER_PLAYER_VFX);
+    this.rearCam.layers.disable(LAYER_PLAYER_VFX);
     this.camera.position.set(44, 48, -110);
 
     // Post-processing composer: half-res cinematic UnrealBloomPass + peripheral radial speed blur + ACES OutputPass
@@ -951,6 +956,7 @@ export class RockRacingEngine {
     });
     const pPoints = new THREE.Points(this.particleGeo, pMat);
     pPoints.frustumCulled = false;
+    pPoints.layers.set(LAYER_PLAYER_VFX);
     this.scene.add(pPoints);
 
     // Pooled additive metallic sparks for guardrail impacts & scrapes (zero per-frame allocations)
@@ -987,6 +993,7 @@ export class RockRacingEngine {
     });
     const sparkPoints = new THREE.Points(this.sparkGeo, this.sparkMat);
     sparkPoints.frustumCulled = false;
+    sparkPoints.layers.set(LAYER_PLAYER_VFX);
     this.scene.add(sparkPoints);
 
     // Instanced 3D Tire Skidmarks Pool
@@ -1002,6 +1009,7 @@ export class RockRacingEngine {
     });
     this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, MAX_SKIDMARKS);
     this.skidMesh.frustumCulled = false;
+    this.skidMesh.layers.set(LAYER_PLAYER_VFX);
     this.skidDummy.position.set(0, -140, 0);
     this.skidDummy.scale.set(0.001, 0.001, 0.001);
     this.skidDummy.updateMatrix();
@@ -2420,6 +2428,22 @@ export class RockRacingEngine {
     const pRig = buildCombatCar(playerSpec.id, playerPaint, this.textures, this.isSoftwareGl, false, true);
     pRig.setFinish?.(this.saveState.hullFinish ?? 'metallic');
     pRig.setHeadlightMode?.(isLowVis);
+    // Keep player's rear red brake PointLights & subtle taillight glow on Layer 0,
+    // while moving nitro flames, jump jets, HP bar, and shield bubble to LAYER_PLAYER_VFX
+    // so the Rear Optics mirror stays crystal-clear.
+    const setLayerRecursive = (obj: THREE.Object3D, layer: number) => {
+      obj.traverse((child) => {
+        child.layers.set(layer);
+      });
+    };
+    for (let i = 0; i < pRig.nitroFlames.length; i++) {
+      setLayerRecursive(pRig.nitroFlames[i], LAYER_PLAYER_VFX);
+    }
+    for (let i = 0; i < pRig.jumpJets.length; i++) {
+      setLayerRecursive(pRig.jumpJets[i], LAYER_PLAYER_VFX);
+    }
+    setLayerRecursive(pRig.hpBarGroup, LAYER_PLAYER_VFX);
+    setLayerRecursive(pRig.shieldBubble, LAYER_PLAYER_VFX);
     const pHeading = Math.atan2(pSample.tx, pSample.tz);
     const pGroundY = pSample.y + Math.sin(pSample.bankAngle) * pLat + playerSpec.hoverHeight;
     pRig.root.position.set(pSample.x + pSample.nx * pLat, pGroundY, pSample.z + pSample.nz * pLat);
@@ -5282,50 +5306,66 @@ export class RockRacingEngine {
     // Exhaust Flame Style (Mini-Turbo -> Drift Tier 2 Red -> Drift Tier 1 Blue -> Nitro)
     const driftTier = isDrifting && r.driftCharge >= 1.45 ? 2 : isDrifting && r.driftCharge >= 0.45 ? 1 : 0;
     if (miniTurboActive) {
-      r.rig.setFlameStyle('miniTurbo');
+      r.rig.setFlameStyle('miniTurbo', this.elapsed);
     } else if (driftTier === 2 && !boosting) {
-      r.rig.setFlameStyle('drift2');
+      r.rig.setFlameStyle('drift2', this.elapsed);
     } else if (driftTier === 1 && !boosting) {
-      r.rig.setFlameStyle('drift1');
+      r.rig.setFlameStyle('drift1', this.elapsed);
     } else {
-      r.rig.setFlameStyle('nitro');
+      r.rig.setFlameStyle('nitro', this.elapsed);
     }
 
     const showFlames = boosting || driftTier > 0;
-    r.rig.nitroFlames.forEach((fl) => {
+    r.rig.nitroFlames.forEach((fl, idx) => {
       fl.visible = showFlames;
       if (showFlames) {
-        const len = boosting ? 0.85 + Math.random() * 0.7 : driftTier === 2 ? 0.65 + Math.random() * 0.35 : 0.42;
-        fl.scale.set(1, 1, len);
+        const baseRad = typeof fl.userData.baseRadiusScale === 'number' ? fl.userData.baseRadiusScale : 1.0;
+        const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 46 + idx * 2.1);
+        const len = boosting
+          ? (miniTurboActive ? 2.1 : 1.82) + pulse * 0.42 + Math.random() * 0.22
+          : driftTier === 2
+          ? 1.15 + pulse * 0.25
+          : 0.72 + pulse * 0.14;
+        const rad = boosting ? baseRad * (0.94 + pulse * 0.14) : baseRad * 0.78;
+        fl.scale.set(rad, rad, len);
       }
     });
     r.rig.jumpJets.forEach((jet) => {
       jet.visible = r.jumpJetTimer > 0;
     });
 
-    if (boosting && Math.random() < 0.88) {
+    // Subtle supersonic additive exhaust embers (replaces oversized opaque yellow blobs)
+    if (boosting && Math.random() < 0.42) {
       const hSin = Math.sin(r.heading);
       const hCos = Math.cos(r.heading);
-      const isPlasma = r.spec.id === 'air_blade' || miniTurboActive;
-      const isOmegaPlasma = r.spec.id === 'omega_archon';
       const isVerticalStack = r.spec.id === 'battle_trak';
       for (let ei = 0; ei < r.rig.exhaustOffsets.length; ei++) {
         const off = r.rig.exhaustOffsets[ei];
-        const px = r.x + hCos * off.x + hSin * off.z;
+        const px = r.x + hCos * off.x + hSin * (off.z - 0.8);
         const py = r.y + off.y;
-        const pz = r.z - hSin * off.x + hCos * off.z;
-        this.spawnParticle(
-          px + (Math.random() - 0.5) * 0.14,
-          py + (Math.random() - 0.5) * 0.14,
-          pz + (Math.random() - 0.5) * 0.14,
-          -hSin * (isVerticalStack ? 4 : 13) + (Math.random() - 0.5) * 2.5,
-          isVerticalStack ? 8 + Math.random() * 4 : 1.2 + Math.random() * 2.2,
-          -hCos * (isVerticalStack ? 4 : 13) + (Math.random() - 0.5) * 2.5,
-          0.26 + Math.random() * 0.14,
-          isOmegaPlasma ? 1.0 : isPlasma ? 0.25 : 1.0,
-          isOmegaPlasma ? 0.24 : isPlasma ? 0.82 : 0.45 + Math.random() * 0.45,
-          isOmegaPlasma ? 0.88 : isPlasma ? 1.0 : 0.12,
-        );
+        const pz = r.z - hSin * off.x + hCos * (off.z - 0.8);
+        const s = this.sparkPool[this.sparkCursor];
+        this.sparkCursor = (this.sparkCursor + 1) % MAX_GUARDRAIL_SPARKS;
+        s.active = true;
+        s.x = px + (Math.random() - 0.5) * 0.16;
+        s.y = py + (Math.random() - 0.5) * 0.12;
+        s.z = pz + (Math.random() - 0.5) * 0.16;
+        s.vx = -hSin * (isVerticalStack ? 4 : 18) + (Math.random() - 0.5) * 2.4;
+        s.vy = isVerticalStack ? 8 + Math.random() * 3 : (Math.random() - 0.35) * 1.4;
+        s.vz = -hCos * (isVerticalStack ? 4 : 18) + (Math.random() - 0.5) * 2.4;
+        s.maxLife = 0.14 + Math.random() * 0.12;
+        s.life = s.maxLife;
+        if (Math.random() < 0.32) {
+          // Subtle ionized amber tip ember
+          s.r = 1.0;
+          s.g = 0.56;
+          s.b = 0.16;
+        } else {
+          // Crisp electric blue-cyan core ember
+          s.r = 0.32;
+          s.g = 0.78;
+          s.b = 1.0;
+        }
       }
     }
 
@@ -8952,32 +8992,22 @@ export class RockRacingEngine {
     const imgData = this.rearImageData;
     if (!buf || !imgData) return;
 
-    const fwdX = Math.sin(player.heading);
-    const fwdZ = Math.cos(player.heading);
-    const roofY = player.rig.hoodCamOffset.y;
-    // Mount rear optics at rear roof edge facing backward (-forward) with slight downward tilt
-    _rearCamPos.set(
-      player.x - fwdX * 1.45,
-      player.y + Math.max(1.55, roofY + 0.08),
-      player.z - fwdZ * 1.45,
-    );
-    _rearCamLook.set(
-      _rearCamPos.x - fwdX * 28.0,
-      _rearCamPos.y - 1.35,
-      _rearCamPos.z - fwdZ * 28.0,
-    );
+    player.rig.root.updateMatrixWorld(true);
+    // True automotive rearview framing: mounted cleanly above the rear roofline / spoiler,
+    // aimed backward along -Z with a subtle ~3° downward tilt (tan(3°) ≈ 0.0524 -> -1.57m at 30m)
+    const rmOff = player.rig.rearMirrorOffset;
+    _rearCamPos.copy(rmOff).applyMatrix4(player.rig.bodyGroup.matrixWorld);
+    _rearCamLook.set(rmOff.x, rmOff.y - 1.57, rmOff.z - 30.0).applyMatrix4(player.rig.bodyGroup.matrixWorld);
     this.rearCam.position.copy(_rearCamPos);
     this.rearCam.lookAt(_rearCamLook);
 
     const prevRT = this.renderer.getRenderTarget();
     const prevShadowEnabled = this.renderer.shadowMap.enabled;
     const prevShadowAutoUpdate = this.renderer.shadowMap.autoUpdate;
-    const prevPlayerVisible = player.rig.root.visible;
 
     try {
       this.renderer.shadowMap.enabled = false;
       this.renderer.shadowMap.autoUpdate = false;
-      player.rig.root.visible = false;
       this.renderer.setRenderTarget(this.rearRT);
       this.renderer.render(this.scene, this.rearCam);
       this.renderer.readRenderTargetPixels(
@@ -8990,7 +9020,6 @@ export class RockRacingEngine {
       );
     } finally {
       this.renderer.setRenderTarget(prevRT);
-      player.rig.root.visible = prevPlayerVisible;
       this.renderer.shadowMap.enabled = prevShadowEnabled;
       this.renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
     }

@@ -581,6 +581,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     });
     const pPoints = new THREE.Points(pGeo, pMat);
     pPoints.frustumCulled = false;
+    pPoints.visible = true;
     scene.add(pPoints);
 
     let activeRig: CombatCarRig | null = null;
@@ -634,6 +635,34 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       rimRing.scale.set(tScale, tScale, 1);
       outerCyanRing.scale.set(tScale, tScale, 1);
       omegaFloorGlow.visible = spec.id === 'omega_archon';
+      // Showroom turntable cleanup: keep studio lighting clean (no front headlight beam mist or SpotLights),
+      // and wait until glbReady so taillight glow sprites & blue afterburner flames appear flush at Box3 anchors.
+      rig.nitroFlames.forEach((fl) => {
+        fl.visible = false;
+      });
+      rig.jumpJets.forEach((jj) => {
+        jj.visible = false;
+      });
+      rig.headlightLights.forEach((l) => {
+        l.intensity = 0;
+        l.visible = false;
+      });
+      rig.root.traverse((obj) => {
+        if (obj instanceof THREE.Sprite && obj.userData?.isFrontGlowSprite) {
+          obj.visible = false;
+        }
+        if (obj instanceof THREE.Sprite && obj.userData?.isRearGlowSprite) {
+          obj.visible = rig.root.userData.glbReady !== false;
+        }
+        if (
+          obj.userData?.preserveOnGlb &&
+          obj.children.some((c) => c instanceof THREE.Sprite && c.userData?.isFrontGlowSprite)
+        ) {
+          // Hide front headlight mist sheet inside brightly lit showroom
+          obj.visible = false;
+        }
+      });
+
       carAnchor.add(rig.root);
       activeRig = rig;
     };
@@ -808,33 +837,59 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         activeRig.setHoverThrust?.(isDemo ? 1.34 : 1.0);
         activeRig.onAnimate?.(dt, elapsed, steerSweep);
 
-        activeRig.nitroFlames.forEach((fl) => {
-          fl.visible = isDemo;
-          if (isDemo) {
-            const pulse = 0.82 + Math.sin(elapsed * 28 + fl.position.x * 3) * 0.14 + Math.random() * 0.24;
-            fl.scale.set(0.92 + Math.random() * 0.12, 0.92 + Math.random() * 0.12, pulse);
+        const ready = activeRig.root.userData.glbReady !== false;
+        // Reveal snapped flush rear taillight glow sprites only after Box3 fitting completes
+        if (ready && !activeRig.root.userData._rearSpritesRevealed) {
+          activeRig.root.userData._rearSpritesRevealed = true;
+          activeRig.root.traverse((obj) => {
+            if (obj instanceof THREE.Sprite && obj.userData?.isRearGlowSprite) {
+              obj.visible = true;
+            }
+          });
+        }
+
+        activeRig.setFlameStyle('nitro', elapsed);
+        activeRig.nitroFlames.forEach((fl, idx) => {
+          fl.visible = ready;
+          if (ready) {
+            const baseRad =
+              typeof fl.userData.baseRadiusScale === 'number' ? fl.userData.baseRadiusScale : 1.0;
+            const wave = 0.5 + 0.5 * Math.sin(elapsed * 38 + idx * 1.9);
+            const len = (isDemo ? 1.55 : 0.92) + wave * (isDemo ? 0.45 : 0.24) + Math.random() * 0.14;
+            const rad = baseRad * (isDemo ? 0.98 + wave * 0.12 : 0.8 + wave * 0.08);
+            fl.scale.set(rad, rad, len);
           }
         });
+        activeRig.jumpJets.forEach((jj) => {
+          jj.visible = false;
+        });
 
-        if (isDemo && Math.random() < 0.62) {
-          const isPlasma = carIdRef.current === 'air_blade';
-          const isOmegaPlasma = carIdRef.current === 'omega_archon';
+        // Live showroom additive exhaust sparks matched to each car's snapped Box3 exhaust tip & orientation
+        if (ready && Math.random() < (isDemo ? 0.72 : 0.35)) {
           const isStack = carIdRef.current === 'battle_trak';
           activeRig.exhaustOffsets.forEach((off) => {
             const p = particles[pCursor];
             pCursor = (pCursor + 1) % MAX_SHOWCASE_PARTICLES;
             p.active = true;
-            p.x = off.x + (Math.random() - 0.5) * 0.06;
-            p.y = off.y + spec.hoverHeight + (Math.random() - 0.5) * 0.06;
-            p.z = off.z - 0.25;
+            p.x = off.x + (Math.random() - 0.5) * 0.08;
+            p.y = off.y + spec.hoverHeight + (isStack ? 0.18 : 0) + (Math.random() - 0.5) * 0.06;
+            p.z = off.z + (isStack ? 0 : -0.35) + (Math.random() - 0.5) * 0.06;
             p.vx = (Math.random() - 0.5) * 0.55;
-            p.vy = isStack ? 2.8 + Math.random() * 1.2 : 0.25 + Math.random() * 0.55;
-            p.vz = isStack ? -0.6 : -4.4 - Math.random() * 2.0;
-            p.life = 0.26;
-            p.maxLife = 0.26;
-            p.r = isOmegaPlasma ? 1.0 : isPlasma ? 0.25 : 1.0;
-            p.g = isOmegaPlasma ? 0.24 : isPlasma ? 0.78 : 0.45 + Math.random() * 0.35;
-            p.b = isOmegaPlasma ? 0.88 : isPlasma ? 1.0 : 0.1;
+            p.vy = isStack ? 2.6 + Math.random() * 1.4 : (Math.random() - 0.3) * 0.45;
+            p.vz = isStack ? -0.35 + (Math.random() - 0.5) * 0.4 : -3.8 - Math.random() * 2.2;
+            p.life = 0.24 + Math.random() * 0.12;
+            p.maxLife = p.life;
+            if (Math.random() < 0.28) {
+              // Subtle ionized amber tip ember
+              p.r = 1.0;
+              p.g = 0.54;
+              p.b = 0.14;
+            } else {
+              // Electric blue-cyan supersonic spark
+              p.r = 0.28;
+              p.g = 0.74;
+              p.b = 1.0;
+            }
           });
         }
       }

@@ -43,6 +43,7 @@ export interface CombatCarRig {
   cockpitEyeOffset: THREE.Vector3;
   cockpitLookOffset: THREE.Vector3;
   hoodCamOffset: THREE.Vector3;
+  rearMirrorOffset: THREE.Vector3;
   setCameraView: (mode: CameraMode) => void;
   updateCockpitTelemetry: (
     speedRatio: number,
@@ -55,7 +56,7 @@ export interface CombatCarRig {
   getFinish?: () => HullFinish;
   updateHpBar: (ratio: number) => void;
   setDamageFlash: (strength: number, isRed?: boolean) => void;
-  setFlameStyle: (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo') => void;
+  setFlameStyle: (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo', elapsed?: number) => void;
   setNemesis: (active: boolean) => void;
   setHeadlightMode?: (lowVis: boolean) => void;
   updateHeadlightFlares?: (
@@ -2727,6 +2728,7 @@ export function buildCombatCar(
   skipCustomGlb = false,
 ): CombatCarRig {
   const root = new THREE.Group();
+  root.userData.carId = carId;
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
@@ -3155,40 +3157,154 @@ export function buildCombatCar(
     applyRearLightVisuals();
   };
 
-  // Nitro Flames attached directly to each car's exhaust tips (sleek additive afterburner plumes)
-  const flameGeo = new THREE.ConeGeometry(0.145, 0.96, 14, 1, true);
+  // Supersonic Afterburner Nitro Flames anchored tightly at z = 0 extending straight backward (-Z)
+  // Translucent Fresnel + Mach shock diamond GLSL shader so pursuing cars remain clearly visible through the jet.
+  const createJetFlameMaterial = (
+    colorCore: number,
+    colorMid: number,
+    colorTip: number,
+    opacity: number,
+    fresnelPow: number,
+    diamondBoost: number,
+  ) =>
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColorCore: { value: new THREE.Color(colorCore) },
+        uColorMid: { value: new THREE.Color(colorMid) },
+        uColorTip: { value: new THREE.Color(colorTip) },
+        uOpacity: { value: opacity },
+        uFresnelPow: { value: fresnelPow },
+        uDiamondBoost: { value: diamondBoost },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColorCore;
+        uniform vec3 uColorMid;
+        uniform vec3 uColorTip;
+        uniform float uOpacity;
+        uniform float uFresnelPow;
+        uniform float uDiamondBoost;
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          float axial = clamp(vUv.y, 0.0, 1.0);
+          float nozzleFade = smoothstep(0.0, 0.07, axial);
+          float tailFade = pow(max(0.0, 1.0 - axial), 1.65);
+          float edgeFade = nozzleFade * tailFade;
+
+          float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+          float radial = pow(max(0.0, ndv), uFresnelPow);
+
+          // High-velocity Mach shock diamond standing waves pulsing backward
+          float w1 = pow(max(0.0, cos(axial * 19.0 - uTime * 42.0)), 6.0);
+          float w2 = pow(max(0.0, cos(axial * 11.5 - uTime * 29.0 + 1.3)), 4.0);
+          float flicker = 0.90 + 0.10 * sin(uTime * 61.0 + axial * 8.0);
+          float diamonds = (w1 * 0.85 + w2 * 0.35) * (1.0 - axial * 0.68) * smoothstep(0.03, 0.14, axial);
+
+          vec3 col = mix(uColorCore, uColorMid, smoothstep(0.04, 0.42, axial));
+          col = mix(col, uColorTip, smoothstep(0.58, 0.95, axial));
+          col += mix(uColorCore, vec3(1.0), 0.55) * diamonds * uDiamondBoost;
+          col *= flicker;
+
+          float alpha = clamp(edgeFade * radial * (uOpacity + diamonds * 0.22), 0.0, 0.92);
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+
+  // Base at z = 0 (exhaust mouth), tapered tip extending backward to z = -1.0
+  const flameGeo = new THREE.ConeGeometry(0.145, 1.0, 20, 1, true);
+  flameGeo.translate(0, 0.5, 0);
   flameGeo.rotateX(-Math.PI / 2);
-  const flameCoreGeo = new THREE.ConeGeometry(0.075, 0.54, 12, 1, true);
+
+  const flameCoreGeo = new THREE.ConeGeometry(0.072, 0.68, 16, 1, true);
+  flameCoreGeo.translate(0, 0.34, 0);
   flameCoreGeo.rotateX(-Math.PI / 2);
-  const flameMat = new THREE.MeshBasicMaterial({
-    color: carId === 'air_blade' ? 0x38bdf8 : 0xff6b1a,
+
+  const flameMat = createJetFlameMaterial(0xeafaff, 0x44aaff, 0xff8822, 0.48, 1.35, 0.95);
+  const flameCoreMat = createJetFlameMaterial(0xffffff, 0x67e8f9, 0x38bdf8, 0.72, 0.9, 1.25);
+
+  const flameStreakGeo = new THREE.PlaneGeometry(0.18, 0.92, 1, 1);
+  flameStreakGeo.translate(0, 0.46, 0);
+  flameStreakGeo.rotateX(-Math.PI / 2);
+  const flameStreakMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColorCore: { value: new THREE.Color(0xffffff) },
+      uColorMid: { value: new THREE.Color(0x44aaff) },
+      uColorTip: { value: new THREE.Color(0xff8822) },
+      uOpacity: { value: 0.42 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColorCore;
+      uniform vec3 uColorMid;
+      uniform vec3 uColorTip;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        float across = abs(vUv.x - 0.5) * 2.0;
+        float crossFade = pow(max(0.0, 1.0 - across), 2.2);
+        float axial = vUv.y;
+        float lenFade = smoothstep(0.0, 0.08, axial) * pow(max(0.0, 1.0 - axial), 1.8);
+        float pulse = 0.85 + 0.15 * sin(axial * 24.0 - uTime * 48.0);
+        vec3 col = mix(uColorCore, uColorMid, smoothstep(0.05, 0.45, axial));
+        col = mix(col, uColorTip, smoothstep(0.62, 0.98, axial));
+        float alpha = crossFade * lenFade * pulse * uOpacity;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
     transparent: true,
-    opacity: 0.72,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+    toneMapped: false,
   });
-  const flameCoreMat = new THREE.MeshBasicMaterial({
-    color: carId === 'air_blade' ? 0xe0f2fe : 0xfff3c4,
-    transparent: true,
-    opacity: 0.9,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
+
   const nitroFlames: THREE.Mesh[] = [];
   exhaustOffsets.forEach((off) => {
     const flame = new THREE.Mesh(flameGeo, flameMat);
     const core = new THREE.Mesh(flameCoreGeo, flameCoreMat);
-    core.position.z = 0.2;
     flame.add(core);
-    flame.position.set(off.x, off.y, off.z - 0.44);
+    const streakA = new THREE.Mesh(flameStreakGeo, flameStreakMat);
+    const streakB = new THREE.Mesh(flameStreakGeo, flameStreakMat);
+    streakB.rotation.z = Math.PI / 2;
+    flame.add(streakA, streakB);
+    flame.position.set(off.x, off.y, off.z);
     if (carId === 'battle_trak') {
-      flame.rotation.x = -Math.PI / 2;
-      flame.position.set(off.x, off.y + 0.46, off.z);
-    } else if (carId === 'air_blade') {
-      flame.scale.setScalar(1.35);
+      // Point vertical stacks cleanly upward (+Y)
+      flame.rotation.x = Math.PI / 2;
+      flame.position.set(off.x, off.y + 0.04, off.z);
     }
+    flame.userData.baseRadiusScale = carId === 'air_blade' ? 1.15 : 1.0;
     flame.visible = false;
     bodyGroup.add(flame);
     nitroFlames.push(flame);
@@ -3443,20 +3559,59 @@ export function buildCombatCar(
     accentMat.emissiveIntensity = strength * 0.9;
   };
 
-  const defaultFlameHex = carId === 'air_blade' ? 0x38bdf8 : 0xfb923c;
-  const setFlameStyle = (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo') => {
+  const setFlameStyle = (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo', elapsed = 0) => {
+    flameMat.uniforms.uTime.value = elapsed;
+    flameCoreMat.uniforms.uTime.value = elapsed;
+    flameStreakMat.uniforms.uTime.value = elapsed;
     if (mode === 'drift1') {
-      flameMat.color.setHex(0x38bdf8);
-      flameMat.opacity = 0.85;
+      flameMat.uniforms.uColorCore.value.setHex(0xe0f7ff);
+      flameMat.uniforms.uColorMid.value.setHex(0x38bdf8);
+      flameMat.uniforms.uColorTip.value.setHex(0x0284c7);
+      flameMat.uniforms.uOpacity.value = 0.36;
+      flameCoreMat.uniforms.uColorCore.value.setHex(0xffffff);
+      flameCoreMat.uniforms.uColorMid.value.setHex(0x7dd3fc);
+      flameCoreMat.uniforms.uColorTip.value.setHex(0x38bdf8);
+      flameCoreMat.uniforms.uOpacity.value = 0.56;
+      flameStreakMat.uniforms.uColorMid.value.setHex(0x38bdf8);
+      flameStreakMat.uniforms.uColorTip.value.setHex(0x0284c7);
+      flameStreakMat.uniforms.uOpacity.value = 0.28;
     } else if (mode === 'drift2') {
-      flameMat.color.setHex(0xff3b30);
-      flameMat.opacity = 0.96;
+      flameMat.uniforms.uColorCore.value.setHex(0xfff4e6);
+      flameMat.uniforms.uColorMid.value.setHex(0xff7722);
+      flameMat.uniforms.uColorTip.value.setHex(0xff2a2a);
+      flameMat.uniforms.uOpacity.value = 0.44;
+      flameCoreMat.uniforms.uColorCore.value.setHex(0xffffff);
+      flameCoreMat.uniforms.uColorMid.value.setHex(0xffa94d);
+      flameCoreMat.uniforms.uColorTip.value.setHex(0xff4d2e);
+      flameCoreMat.uniforms.uOpacity.value = 0.66;
+      flameStreakMat.uniforms.uColorMid.value.setHex(0xff6b1a);
+      flameStreakMat.uniforms.uColorTip.value.setHex(0xff2a2a);
+      flameStreakMat.uniforms.uOpacity.value = 0.36;
     } else if (mode === 'miniTurbo') {
-      flameMat.color.setHex(0xfef08a);
-      flameMat.opacity = 0.98;
+      flameMat.uniforms.uColorCore.value.setHex(0xffffff);
+      flameMat.uniforms.uColorMid.value.setHex(0x22d3ee);
+      flameMat.uniforms.uColorTip.value.setHex(0xff9922);
+      flameMat.uniforms.uOpacity.value = 0.54;
+      flameCoreMat.uniforms.uColorCore.value.setHex(0xffffff);
+      flameCoreMat.uniforms.uColorMid.value.setHex(0x67e8f9);
+      flameCoreMat.uniforms.uColorTip.value.setHex(0x44aaff);
+      flameCoreMat.uniforms.uOpacity.value = 0.8;
+      flameStreakMat.uniforms.uColorMid.value.setHex(0x38bdf8);
+      flameStreakMat.uniforms.uColorTip.value.setHex(0xffaa33);
+      flameStreakMat.uniforms.uOpacity.value = 0.48;
     } else {
-      flameMat.color.setHex(defaultFlameHex);
-      flameMat.opacity = 0.92;
+      // High-temperature supersonic nitro afterburner: electric blue / cyan-white core -> amber tips
+      flameMat.uniforms.uColorCore.value.setHex(0xecfbff);
+      flameMat.uniforms.uColorMid.value.setHex(0x44aaff);
+      flameMat.uniforms.uColorTip.value.setHex(0xff8822);
+      flameMat.uniforms.uOpacity.value = 0.48;
+      flameCoreMat.uniforms.uColorCore.value.setHex(0xffffff);
+      flameCoreMat.uniforms.uColorMid.value.setHex(0x67e8f9);
+      flameCoreMat.uniforms.uColorTip.value.setHex(0x38bdf8);
+      flameCoreMat.uniforms.uOpacity.value = 0.72;
+      flameStreakMat.uniforms.uColorMid.value.setHex(0x44aaff);
+      flameStreakMat.uniforms.uColorTip.value.setHex(0xff8822);
+      flameStreakMat.uniforms.uOpacity.value = 0.42;
     }
   };
 
@@ -3513,6 +3668,7 @@ export function buildCombatCar(
     cockpitEyeOffset: cockpitData.cockpitEyeOffset,
     cockpitLookOffset: cockpitData.cockpitLookOffset,
     hoodCamOffset: cockpitData.hoodCamOffset,
+    rearMirrorOffset: new THREE.Vector3(0, 1.92, -0.85),
     setCameraView,
     updateCockpitTelemetry,
     updatePaint,
@@ -3582,8 +3738,8 @@ export function buildCombatCar(
         recolorSource: 'blue',
         paintMaskMode: 'hover_viper',
         nitroFlameOffsets: [
-          { x: -0.52, y: 1.29, z: -3.82, scale: 1.35 },
-          { x: 0.52, y: 1.29, z: -3.82, scale: 1.35 },
+          { x: -0.52, y: 1.29, z: -3.38, scale: 1.15 },
+          { x: 0.52, y: 1.29, z: -3.38, scale: 1.15 },
         ],
       },
     );
@@ -3870,6 +4026,7 @@ export function attachCustomGlbCarModel(
   const emissiveIntensity = options?.emissiveIntensity ?? 1.5;
   const recolorSource = options?.recolorSource ?? 'blue';
   const paintMaskMode = options?.paintMaskMode ?? 'default';
+  rig.root.userData.glbReady = false;
 
   const paintUniform =
     options?.recolorBlueTo !== undefined
@@ -4029,7 +4186,7 @@ export function attachCustomGlbCarModel(
         const cfg = options.nitroFlameOffsets![idx];
         if (!cfg) return;
         flame.position.set(cfg.x, cfg.y, cfg.z);
-        if (cfg.scale !== undefined) flame.scale.setScalar(cfg.scale);
+        if (cfg.scale !== undefined) flame.userData.baseRadiusScale = cfg.scale;
       });
     }
 
@@ -4042,7 +4199,7 @@ export function attachCustomGlbCarModel(
       ...rig.jumpJets,
       ...rig.headlightLights,
     ]);
-    // Compute the loaded GLB model's exact local bounding box for tight flush taillight placement
+    // Compute the loaded GLB model's exact local bounding box for flush exhaust & taillight placement
     modelRoot.updateMatrixWorld(true);
     const finalBox = new THREE.Box3().setFromObject(modelRoot);
     const finalSize = new THREE.Vector3();
@@ -4051,22 +4208,132 @@ export function attachCustomGlbCarModel(
     finalBox.getCenter(finalCenter);
 
     // True exterior Hood / Roof-Edge camera derived from the loaded GLB Box3 (zero interior clipping!):
-    // Height Y = ~96% of total box height (just above roof/windshield edge)
-    // Forward Z = ~8% ahead of car center (base of windshield, behind hood & supercharger)
-    // Lateral X = centered symmetrically so hood, fenders & supercharger frame the bottom of the screen
     rig.hoodCamOffset.set(
       finalCenter.x,
       finalBox.min.y + finalSize.y * 0.96,
       finalCenter.z + finalSize.z * 0.08,
     );
     rig.cockpitEyeOffset.copy(rig.hoodCamOffset);
+    // Automotive Rear Optics camera cleanly above the roofline / rear spoiler (no wing or flame occlusion!)
+    rig.rearMirrorOffset.set(
+      finalCenter.x,
+      finalBox.max.y + 0.24,
+      finalBox.min.z + finalSize.z * 0.26,
+    );
 
+    const carId = rig.root.userData.carId as CarId | undefined;
     const rearBumperZ = finalBox.min.z; // car faces +Z forward, so min.z is the rear face
-    const snappedRearX = finalSize.x * 0.35; // ±35% of exact GLB width from center
-    const snappedSpriteY = finalBox.min.y + finalSize.y * 0.65; // ~65% of exact GLB height
+    const frontBumperZ = finalBox.max.z; // car faces +Z forward, so max.z is the front face
+
+    // 1. Inspect loaded GLB hierarchy for named exhaust/thruster/pipe/nozzle meshes or empties
+    const namedExhaustAnchors: THREE.Vector3[] = [];
+    const exhaustNameRe = /exhaust|thruster|nozzle|tailpipe|pipe|jet|burner/i;
+    cloned.traverse((obj) => {
+      if (obj === cloned || obj.name === 'model') return;
+      if (obj.name && exhaustNameRe.test(obj.name)) {
+        const nodeBox = new THREE.Box3().setFromObject(obj);
+        if (!nodeBox.isEmpty()) {
+          const nc = new THREE.Vector3();
+          nodeBox.getCenter(nc);
+          if (carId === 'battle_trak') {
+            namedExhaustAnchors.push(new THREE.Vector3(nc.x, nodeBox.max.y, nc.z));
+          } else {
+            namedExhaustAnchors.push(new THREE.Vector3(nc.x, nc.y, nodeBox.min.z));
+          }
+        } else {
+          const wp = new THREE.Vector3();
+          obj.getWorldPosition(wp);
+          modelRoot.worldToLocal(wp);
+          namedExhaustAnchors.push(wp);
+        }
+      }
+    });
+    namedExhaustAnchors.sort((a, b) => a.x - b.x);
+
+    // 2. Snap exhaust flames & exhaustOffsets using named GLB nodes, explicit overrides,
+    //    or Box3 + vehicle-specific chassis anchors for merged single-mesh GLBs.
+    const flameCount = rig.nitroFlames.length;
+    if (flameCount > 0) {
+      const targetAnchors: THREE.Vector3[] = [];
+      let verticalStacks = false;
+      let radiusScaleOverride: number | null = null;
+
+      if (namedExhaustAnchors.length > 0) {
+        for (let i = 0; i < flameCount; i++) {
+          targetAnchors.push(namedExhaustAnchors[i % namedExhaustAnchors.length].clone());
+        }
+        verticalStacks = carId === 'battle_trak';
+      } else if (options?.nitroFlameOffsets && options.nitroFlameOffsets.length > 0) {
+        for (let i = 0; i < flameCount; i++) {
+          const cfg = options.nitroFlameOffsets[i] ?? options.nitroFlameOffsets[0];
+          targetAnchors.push(new THREE.Vector3(cfg.x, cfg.y, cfg.z));
+          if (cfg.scale !== undefined) radiusScaleOverride = cfg.scale;
+        }
+      } else if (carId === 'battle_trak') {
+        // 6x6 Heavy Truck (IRON RHINO): twin vertical exhaust stacks behind cab, pointing straight UP (+Y)
+        verticalStacks = true;
+        const stackX = finalSize.x * 0.28;
+        const stackY = finalBox.min.y + finalSize.y * 0.98;
+        const stackZ = finalCenter.z - finalSize.z * 0.10;
+        for (let i = 0; i < flameCount; i++) {
+          const side = flameCount === 1 ? 0 : i % 2 === 0 ? -1 : 1;
+          targetAnchors.push(new THREE.Vector3(finalCenter.x + side * stackX, stackY, stackZ));
+        }
+        radiusScaleOverride = 1.05;
+      } else if (carId === 'air_blade') {
+        // Tracked Hover/Jet Vehicle (HOVER-VIPER): twin large rear circular thruster nozzles
+        const nozzleX = finalSize.x * 0.12;
+        const nozzleY = finalBox.min.y + finalSize.y * 0.56;
+        const nozzleZ = rearBumperZ + 0.04;
+        for (let i = 0; i < flameCount; i++) {
+          const side = flameCount === 1 ? 0 : i % 2 === 0 ? -1 : 1;
+          targetAnchors.push(new THREE.Vector3(finalCenter.x + side * nozzleX, nozzleY, nozzleZ));
+        }
+        radiusScaleOverride = 1.15;
+      } else {
+        // Standard cars / muscle / sports / buggy / titan / archon: flush to lower rear bumper edge
+        const pipeY = Math.max(0.32, finalBox.min.y + finalSize.y * 0.20);
+        const pipeZ = rearBumperZ + 0.06;
+        const spreadX = finalSize.x * 0.20;
+        for (let i = 0; i < flameCount; i++) {
+          const u = flameCount === 1 ? 0 : (i / (flameCount - 1)) * 2 - 1;
+          targetAnchors.push(new THREE.Vector3(finalCenter.x + u * spreadX, pipeY, pipeZ));
+        }
+      }
+
+      for (let i = 0; i < flameCount; i++) {
+        const flame = rig.nitroFlames[i];
+        const anchor = targetAnchors[i];
+        if (!anchor) continue;
+        flame.position.copy(anchor);
+        flame.rotation.set(verticalStacks ? Math.PI / 2 : 0, 0, 0);
+        if (radiusScaleOverride !== null) {
+          flame.userData.baseRadiusScale = radiusScaleOverride;
+        }
+        if (rig.exhaustOffsets[i]) {
+          rig.exhaustOffsets[i].copy(anchor);
+        }
+      }
+      // Trim extra stale offsets if rig had fewer flames
+      if (rig.exhaustOffsets.length > flameCount) {
+        rig.exhaustOffsets.length = flameCount;
+      }
+    }
+
+    // 3. Snap rear taillight glow sprites & front halos flush to each vehicle's Box3
+    const snappedRearX =
+      carId === 'air_blade'
+        ? finalSize.x * 0.22 // narrower tapered rear hull on Hover-Viper so zero dots float to the sides
+        : finalSize.x * 0.34;
+    const snappedSpriteY =
+      carId === 'air_blade'
+        ? finalBox.min.y + finalSize.y * 0.58
+        : carId === 'battle_trak'
+        ? finalBox.min.y + finalSize.y * 0.34
+        : finalBox.min.y + finalSize.y * 0.44;
+    const snappedSpriteZ = carId === 'air_blade' ? rearBumperZ + 0.06 : rearBumperZ + 0.05;
     const snappedLightY = Math.max(0.45, finalBox.min.y + finalSize.y * 0.42); // tucked low to graze wet asphalt
 
-    const frontBumperZ = finalBox.max.z; // car faces +Z forward, so max.z is the front face
     const snappedFrontX = finalSize.x * 0.34;
     const snappedFrontY = Math.max(0.42, finalBox.min.y + finalSize.y * 0.32);
 
@@ -4074,7 +4341,7 @@ export function attachCustomGlbCarModel(
       if (keepInBody.has(child)) {
         if (child.userData?.isRearTailLight) {
           const side = Number(child.userData.rearSide) || 1;
-          child.position.set(side * snappedRearX, snappedLightY, rearBumperZ - 0.14);
+          child.position.set(finalCenter.x + side * snappedRearX, snappedLightY, rearBumperZ - 0.14);
         }
         continue;
       }
@@ -4083,10 +4350,10 @@ export function attachCustomGlbCarModel(
         child.children.forEach((sub) => {
           if (sub.userData?.isRearGlowSprite) {
             const side = Number(sub.userData?.rearSide) || 1;
-            sub.position.set(side * snappedRearX, snappedSpriteY, rearBumperZ + 0.02);
+            sub.position.set(finalCenter.x + side * snappedRearX, snappedSpriteY, snappedSpriteZ);
           } else if (sub.userData?.isFrontGlowSprite) {
             const side = Number(sub.userData?.frontSide) || 1;
-            sub.position.set(side * snappedFrontX, snappedFrontY, frontBumperZ + 0.08);
+            sub.position.set(finalCenter.x + side * snappedFrontX, snappedFrontY, frontBumperZ + 0.08);
           }
         });
         continue;
@@ -4119,6 +4386,7 @@ export function attachCustomGlbCarModel(
     }
 
     rig.bodyGroup.add(modelRoot);
+    rig.root.userData.glbReady = true;
 
     // Mount speed-reactive spinning wheel motion-blur overlays onto static GLB wheels
     const wheelBlurFn = attachGlbWheelSpinOverlays(modelRoot, glbUrl, rig.allWheelSpinners);
