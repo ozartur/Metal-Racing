@@ -550,10 +550,11 @@ export class HighwayTrafficBatch {
 
     const bodyMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      roughness: 0.26,
-      metalness: 0.72,
-      clearcoat: 0.88,
-      clearcoatRoughness: 0.12,
+      roughness: 0.5,
+      metalness: 0.42,
+      clearcoat: 0.0,
+      clearcoatRoughness: 0.55,
+      envMapIntensity: 0.35,
     });
     const trimMat = new THREE.MeshStandardMaterial({
       color: 0x161a22,
@@ -562,10 +563,11 @@ export class HighwayTrafficBatch {
     });
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: 0x091322,
-      roughness: 0.08,
-      metalness: 0.84,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
+      roughness: 0.24,
+      metalness: 0.55,
+      clearcoat: 0.25,
+      clearcoatRoughness: 0.38,
+      envMapIntensity: 0.38,
     });
     const alloyMat = new THREE.MeshStandardMaterial({
       color: 0xd0d9e4,

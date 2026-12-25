@@ -194,8 +194,9 @@ function addRoadwayAndShoulders(
   const railMat = new THREE.MeshStandardMaterial({
     map: cloneRepeatTex(textures.barrierSide, 1, repeatY * 2),
     color: 0x94a3b8,
-    roughness: 0.38,
+    roughness: 0.65,
     metalness: 0.7,
+    envMapIntensity: 0.3,
   });
   const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, length), railMat);
   leftRail.position.set(-(halfW + 0.42), 0.86, 0);

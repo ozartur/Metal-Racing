@@ -864,9 +864,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
           jj.visible = false;
         });
 
-        // Live showroom additive exhaust sparks matched to each car's snapped Box3 exhaust tip & orientation
+        // Live showroom additive exhaust sparks matched to each car's detected exhaust tip & orientation
         if (ready && Math.random() < (isDemo ? 0.72 : 0.35)) {
-          const isStack = carIdRef.current === 'battle_trak';
+          const isStack = Boolean(activeRig.root.userData.isVerticalExhaust);
           activeRig.exhaustOffsets.forEach((off) => {
             const p = particles[pCursor];
             pCursor = (pCursor + 1) % MAX_SHOWCASE_PARTICLES;

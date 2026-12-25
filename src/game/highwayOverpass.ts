@@ -2666,8 +2666,9 @@ export class HighwayOverpassSystem {
     });
     const barrierMat = new THREE.MeshStandardMaterial({
       map: textures.barrierSide,
-      roughness: 0.58,
+      roughness: 0.65,
       metalness: 0.28,
+      envMapIntensity: 0.3,
     });
     const steelMat = new THREE.MeshStandardMaterial({
       color: 0x374151,

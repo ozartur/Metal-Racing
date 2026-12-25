@@ -6858,14 +6858,10 @@ export class RaceTrack {
 
     const isWetTrack =
       planet.timeOfDay === 'night' ||
-      planet.timeOfDay === 'dusk' ||
-      planet.weather === 'fog' ||
-      planet.weather === 'blizzard' ||
-      planet.envBiome === 'snow' ||
-      planet.envBiome === 'forest' ||
-      planet.envBiome === 'city' ||
-      planet.id === 'drakonis' ||
-      planet.id === 'cryo_spire';
+      planet.id === 'ares_olympus_boss' ||
+      planet.id === 'caldera_foundry' ||
+      planet.id === 'olympus_domes_rev' ||
+      (planet.timeOfDay === 'dusk' && planet.weather === 'fog');
 
     const isAegirRoadRelief = planet.id === 'aegir_ice_canyon';
     const isMarsRoadRelief = planet.biomeTheme === 'mars';
@@ -6948,11 +6944,11 @@ export class RaceTrack {
         roughnessMap: roadRoughTex,
         clearcoatRoughnessMap: isWetTrack ? roadRoughTex : undefined,
         color: isWetTrack ? 0x555860 : 0xd8dce2,
-        roughness: 0.65,
-        metalness: isWetTrack ? 0.08 : 0.05,
-        clearcoat: isWetTrack ? 0.22 : 0.08,
-        clearcoatRoughness: isWetTrack ? 0.56 : 0.68,
-        envMapIntensity: 0.35,
+        roughness: isWetTrack ? 0.65 : 0.78,
+        metalness: isWetTrack ? 0.08 : 0.04,
+        clearcoat: isWetTrack ? 0.22 : 0.0,
+        clearcoatRoughness: isWetTrack ? 0.56 : 1.0,
+        envMapIntensity: isWetTrack ? 0.35 : 0.25,
       }),
     );
     roadMesh.receiveShadow = true;
@@ -6971,7 +6967,7 @@ export class RaceTrack {
       new THREE.MeshStandardMaterial({
         map: curbTex,
         color: planet.biomeTheme === 'kronos' ? planet.accentHex : 0xb8c4d4,
-        roughness: isWetTrack ? 0.38 : 0.62,
+        roughness: isWetTrack ? 0.42 : 0.74,
         metalness: 0.22,
       }),
     );
@@ -6992,9 +6988,9 @@ export class RaceTrack {
         map: railTex,
         bumpMap: textures.metalBump,
         bumpScale: 0.045,
-        roughness: 0.36,
+        roughness: 0.65,
         metalness: 0.86,
-        envMapIntensity: 1.35,
+        envMapIntensity: 0.3,
         side: THREE.DoubleSide,
       }),
     );
@@ -7599,18 +7595,24 @@ export class RaceTrack {
   }
 
   private buildShortcuts(planet: PlanetConfig, textures: ProceduralTextures): void {
+    const isWetTrack =
+      planet.timeOfDay === 'night' ||
+      planet.id === 'ares_olympus_boss' ||
+      planet.id === 'caldera_foundry' ||
+      planet.id === 'olympus_domes_rev' ||
+      (planet.timeOfDay === 'dusk' && planet.weather === 'fog');
     const scRoadMat = new THREE.MeshPhysicalMaterial({
       map: textures.trackRoad,
       bumpMap: textures.trackRoadBump,
       bumpScale: 0.02,
       roughnessMap: textures.trackRoadRoughness,
-      clearcoatRoughnessMap: textures.trackRoadRoughness,
-      color: 0x555860,
-      roughness: 0.65,
-      metalness: 0.08,
-      clearcoat: 0.22,
-      clearcoatRoughness: 0.56,
-      envMapIntensity: 0.35,
+      clearcoatRoughnessMap: isWetTrack ? textures.trackRoadRoughness : undefined,
+      color: isWetTrack ? 0x555860 : 0xcbd0d8,
+      roughness: isWetTrack ? 0.65 : 0.78,
+      metalness: isWetTrack ? 0.08 : 0.04,
+      clearcoat: isWetTrack ? 0.22 : 0.0,
+      clearcoatRoughness: isWetTrack ? 0.56 : 1.0,
+      envMapIntensity: isWetTrack ? 0.35 : 0.25,
     });
     const scCurbMat = new THREE.MeshStandardMaterial({
       map: textures.curbStripe,
@@ -7620,8 +7622,9 @@ export class RaceTrack {
     });
     const scRailMat = new THREE.MeshStandardMaterial({
       map: textures.barrierSide,
-      roughness: 0.42,
+      roughness: 0.65,
       metalness: 0.84,
+      envMapIntensity: 0.3,
       side: THREE.DoubleSide,
     });
     const portalMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });

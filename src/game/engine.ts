@@ -913,12 +913,12 @@ export class RockRacingEngine {
     }
 
     // Pre-allocated scene lights for pursuit cruiser & police air unit so spawning them never recompiles shaders
-    this.policePursuitLight = new THREE.PointLight(0xff1e3a, 0, 22, 1.7);
+    this.policePursuitLight = new THREE.PointLight(0xff1e3a, 0, 9, 1.8);
     this.policePursuitLight.position.set(0, -500, 0);
     this.policePursuitLight.castShadow = false;
     this.scene.add(this.policePursuitLight);
 
-    this.policeAirLight = new THREE.PointLight(0x3b82f6, 0, 42, 1.7);
+    this.policeAirLight = new THREE.PointLight(0x3b82f6, 0, 10, 1.8);
     this.policeAirLight.position.set(0, -500, 0);
     this.policeAirLight.castShadow = false;
     this.scene.add(this.policeAirLight);
@@ -5338,12 +5338,13 @@ export class RockRacingEngine {
     if (boosting && Math.random() < 0.42) {
       const hSin = Math.sin(r.heading);
       const hCos = Math.cos(r.heading);
-      const isVerticalStack = r.spec.id === 'battle_trak';
+      const isVerticalStack = Boolean(r.rig.root.userData.isVerticalExhaust ?? r.spec.id === 'battle_trak');
       for (let ei = 0; ei < r.rig.exhaustOffsets.length; ei++) {
         const off = r.rig.exhaustOffsets[ei];
-        const px = r.x + hCos * off.x + hSin * (off.z - 0.8);
-        const py = r.y + off.y;
-        const pz = r.z - hSin * off.x + hCos * (off.z - 0.8);
+        const zOff = isVerticalStack ? off.z : off.z - 0.8;
+        const px = r.x + hCos * off.x + hSin * zOff;
+        const py = r.y + off.y + (isVerticalStack ? 0.45 : 0);
+        const pz = r.z - hSin * off.x + hCos * zOff;
         const s = this.sparkPool[this.sparkCursor];
         this.sparkCursor = (this.sparkCursor + 1) % MAX_GUARDRAIL_SPARKS;
         s.active = true;
@@ -6926,7 +6927,7 @@ export class RockRacingEngine {
       }
       if (ch.rig.policeLight && !ch.rig.strobeRig) {
         ch.rig.policeLight.color.setHex(redVal >= blueVal ? 0xff2244 : 0x3b82f6);
-        ch.rig.policeLight.intensity = ch.phase === 'retreat' ? 1.5 : 4.2;
+        ch.rig.policeLight.intensity = ch.phase === 'retreat' ? 0.35 : 1.05;
       }
       if (ch.rig.searchCone) {
         ch.rig.searchCone.visible = ch.phase !== 'retreat' && !!target;

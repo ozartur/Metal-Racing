@@ -556,7 +556,7 @@ function createPoliceStrobeRig(
   blueEmitters: StrobeEmitterSpec[],
   whiteEmitters: StrobeEmitterSpec[],
   pointLight?: THREE.PointLight,
-  pointLightBaseIntensity = 4.2,
+  pointLightBaseIntensity = 1.05,
   phaseOffset = 0,
 ): PoliceStrobeRig {
   const coreTex = getOpticalFlareCoreTex();
@@ -948,23 +948,23 @@ export function updatePoliceStrobe(
 
   if (!rig) return { redVal, blueVal };
 
-  rig.redCoreMat.opacity = Math.min(1, 0.04 * intensityMul + redVal * 0.96);
-  rig.redStreakMat.opacity = Math.min(1, redVal * 0.78);
-  rig.blueCoreMat.opacity = Math.min(1, 0.04 * intensityMul + blueVal * 0.96);
-  rig.blueStreakMat.opacity = Math.min(1, blueVal * 0.78);
-  rig.whiteCoreMat.opacity = Math.min(1, 0.03 * intensityMul + whiteVal * 0.94);
+  rig.redCoreMat.opacity = Math.min(0.32, 0.02 * intensityMul + redVal * 0.29);
+  rig.redStreakMat.opacity = Math.min(0.24, redVal * 0.23);
+  rig.blueCoreMat.opacity = Math.min(0.32, 0.02 * intensityMul + blueVal * 0.29);
+  rig.blueStreakMat.opacity = Math.min(0.24, blueVal * 0.23);
+  rig.whiteCoreMat.opacity = Math.min(0.30, 0.015 * intensityMul + whiteVal * 0.28);
 
-  const rScale = 0.72 + redVal * 0.48;
+  const rScale = 0.24 + redVal * 0.14;
   for (let i = 0; i < rig.redSprites.length; i++) {
     const it = rig.redSprites[i];
     it.s.scale.set(it.x * rScale, it.y * rScale, 1);
   }
-  const bScale = 0.72 + blueVal * 0.48;
+  const bScale = 0.24 + blueVal * 0.14;
   for (let i = 0; i < rig.blueSprites.length; i++) {
     const it = rig.blueSprites[i];
     it.s.scale.set(it.x * bScale, it.y * bScale, 1);
   }
-  const wScale = 0.62 + whiteVal * 0.55;
+  const wScale = 0.22 + whiteVal * 0.15;
   for (let i = 0; i < rig.whiteSprites.length; i++) {
     const it = rig.whiteSprites[i];
     it.s.scale.set(it.x * wScale, it.y * wScale, 1);
@@ -973,12 +973,12 @@ export function updatePoliceStrobe(
   if (rig.pointLight) {
     if (redRaw >= blueRaw && redRaw > 0.05) {
       rig.pointLight.color.setHex(0xff1e38);
-      rig.pointLight.intensity = rig.pointLightBaseIntensity * (0.28 + redVal * 1.15);
+      rig.pointLight.intensity = rig.pointLightBaseIntensity * (0.20 + redVal * 0.95);
     } else if (blueRaw > 0.05) {
       rig.pointLight.color.setHex(0x2578ff);
-      rig.pointLight.intensity = rig.pointLightBaseIntensity * (0.28 + blueVal * 1.15);
+      rig.pointLight.intensity = rig.pointLightBaseIntensity * (0.20 + blueVal * 0.95);
     } else {
-      rig.pointLight.intensity = rig.pointLightBaseIntensity * 0.08 * intensityMul;
+      rig.pointLight.intensity = rig.pointLightBaseIntensity * 0.05 * intensityMul;
     }
   }
 
@@ -2748,15 +2748,17 @@ export function buildCombatCar(
 
   const primaryMat = new THREE.MeshPhysicalMaterial({
     color: paint.primary,
-    roughness: 0.24,
-    metalness: 0.68,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.12,
+    roughness: 0.48,
+    metalness: 0.42,
+    clearcoat: 0.06,
+    clearcoatRoughness: 0.52,
+    envMapIntensity: 0.35,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: paint.accent,
-    roughness: 0.28,
-    metalness: 0.78,
+    roughness: 0.46,
+    metalness: 0.52,
+    envMapIntensity: 0.35,
   });
 
   const mats: CarMaterialPalette = {
@@ -3492,29 +3494,29 @@ export function buildCombatCar(
   const applyProceduralFinish = (finish: HullFinish) => {
     currentFinish = finish;
     if (finish === 'gloss') {
-      primaryMat.roughness = 0.09;
-      primaryMat.metalness = 0.16;
-      primaryMat.clearcoat = 1.0;
-      primaryMat.clearcoatRoughness = 0.04;
-      primaryMat.envMapIntensity = 1.2;
-      accentMat.roughness = 0.14;
-      accentMat.metalness = 0.35;
+      primaryMat.roughness = 0.42;
+      primaryMat.metalness = 0.18;
+      primaryMat.clearcoat = 0.1;
+      primaryMat.clearcoatRoughness = 0.5;
+      primaryMat.envMapIntensity = 0.38;
+      accentMat.roughness = 0.44;
+      accentMat.metalness = 0.32;
     } else if (finish === 'matte') {
-      primaryMat.roughness = 0.9;
+      primaryMat.roughness = 0.82;
       primaryMat.metalness = 0.04;
       primaryMat.clearcoat = 0.0;
       primaryMat.clearcoatRoughness = 1.0;
-      primaryMat.envMapIntensity = 0.45;
-      accentMat.roughness = 0.85;
+      primaryMat.envMapIntensity = 0.3;
+      accentMat.roughness = 0.78;
       accentMat.metalness = 0.08;
     } else {
-      primaryMat.roughness = 0.24;
-      primaryMat.metalness = 0.84;
-      primaryMat.clearcoat = 0.82;
-      primaryMat.clearcoatRoughness = 0.16;
-      primaryMat.envMapIntensity = 1.3;
-      accentMat.roughness = 0.26;
-      accentMat.metalness = 0.82;
+      primaryMat.roughness = 0.48;
+      primaryMat.metalness = 0.42;
+      primaryMat.clearcoat = 0.05;
+      primaryMat.clearcoatRoughness = 0.55;
+      primaryMat.envMapIntensity = 0.35;
+      accentMat.roughness = 0.46;
+      accentMat.metalness = 0.48;
     }
     primaryMat.needsUpdate = true;
     accentMat.needsUpdate = true;
@@ -3737,10 +3739,6 @@ export function buildCombatCar(
         recolorBlueTo: paint.primary,
         recolorSource: 'blue',
         paintMaskMode: 'hover_viper',
-        nitroFlameOffsets: [
-          { x: -0.52, y: 1.29, z: -3.38, scale: 1.15 },
-          { x: 0.52, y: 1.29, z: -3.38, scale: 1.15 },
-        ],
       },
     );
   } else if (carId === 'havoc_titan' && !skipCustomGlb) {
@@ -3797,17 +3795,17 @@ function finishToModeNumber(finish: HullFinish): number {
 
 function applyFinishToPhysicalMat(mat: THREE.MeshPhysicalMaterial, finish: HullFinish): void {
   if (finish === 'gloss') {
-    mat.clearcoat = 1.0;
-    mat.clearcoatRoughness = 0.04;
-    mat.envMapIntensity = 1.15;
+    mat.clearcoat = 0.1;
+    mat.clearcoatRoughness = 0.5;
+    mat.envMapIntensity = 0.38;
   } else if (finish === 'matte') {
     mat.clearcoat = 0.0;
     mat.clearcoatRoughness = 1.0;
-    mat.envMapIntensity = 0.42;
+    mat.envMapIntensity = 0.3;
   } else {
-    mat.clearcoat = 0.82;
-    mat.clearcoatRoughness = 0.16;
-    mat.envMapIntensity = 1.25;
+    mat.clearcoat = 0.05;
+    mat.clearcoatRoughness = 0.55;
+    mat.envMapIntensity = 0.35;
   }
 }
 
@@ -3897,10 +3895,10 @@ float mrPaintMask = 0.0;
     vec3 mrRecoloredLinear = clamp(mrBaseTarget * mrRel + vec3(mrEdge * mrEdgeScale), vec3(0.0), vec3(1.18));
     diffuseColor.rgb = mix(diffuseColor.rgb, mrRecoloredLinear, mrPaintMask);
 
-    float mrTargetRough = uFinishMode < 0.5 ? 0.24 : (uFinishMode < 1.5 ? 0.90 : 0.07);
-    float mrRoughSpread = uFinishMode < 0.5 ? 0.14 : (uFinishMode < 1.5 ? 0.06 : 0.04);
+    float mrTargetRough = uFinishMode < 0.5 ? 0.48 : (uFinishMode < 1.5 ? 0.80 : 0.44);
+    float mrRoughSpread = uFinishMode < 0.5 ? 0.10 : (uFinishMode < 1.5 ? 0.06 : 0.06);
     float mrRoughVar = (roughnessFactor - 0.55) * mrRoughSpread;
-    roughnessFactor = mix(roughnessFactor, clamp(mrTargetRough + mrRoughVar, 0.04, 0.98), mrPaintMask);
+    roughnessFactor = mix(roughnessFactor, clamp(mrTargetRough + mrRoughVar, 0.38, 0.94), mrPaintMask);
   }
 }`,
       );
@@ -3909,7 +3907,7 @@ float mrPaintMask = 0.0;
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
 if (mrPaintMask > 0.001) {
-  float mrTargetMetal = uFinishMode < 0.5 ? 0.84 : (uFinishMode < 1.5 ? 0.03 : 0.14);
+  float mrTargetMetal = uFinishMode < 0.5 ? 0.42 : (uFinishMode < 1.5 ? 0.04 : 0.16);
   metalnessFactor = mix(metalnessFactor, mrTargetMetal, mrPaintMask);
 }`,
       );
@@ -3984,10 +3982,10 @@ float mrPaintMask = 0.0;
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
 if (mrPaintMask > 0.001) {
-  float mrTargetRough = uFinishMode < 0.5 ? 0.24 : (uFinishMode < 1.5 ? 0.90 : 0.07);
-  float mrRoughSpread = uFinishMode < 0.5 ? 0.14 : (uFinishMode < 1.5 ? 0.06 : 0.04);
+  float mrTargetRough = uFinishMode < 0.5 ? 0.48 : (uFinishMode < 1.5 ? 0.80 : 0.44);
+  float mrRoughSpread = uFinishMode < 0.5 ? 0.10 : (uFinishMode < 1.5 ? 0.06 : 0.06);
   float mrRoughVar = (roughnessFactor - 0.55) * mrRoughSpread;
-  roughnessFactor = mix(roughnessFactor, clamp(mrTargetRough + mrRoughVar, 0.04, 0.98), mrPaintMask);
+  roughnessFactor = mix(roughnessFactor, clamp(mrTargetRough + mrRoughVar, 0.38, 0.94), mrPaintMask);
 }`,
     );
 
@@ -3995,7 +3993,7 @@ if (mrPaintMask > 0.001) {
       '#include <metalnessmap_fragment>',
       `#include <metalnessmap_fragment>
 if (mrPaintMask > 0.001) {
-  float mrTargetMetal = uFinishMode < 0.5 ? 0.84 : (uFinishMode < 1.5 ? 0.03 : 0.14);
+  float mrTargetMetal = uFinishMode < 0.5 ? 0.42 : (uFinishMode < 1.5 ? 0.04 : 0.16);
   metalnessFactor = mix(metalnessFactor, mrTargetMetal, mrPaintMask);
 }`,
     );
@@ -4056,14 +4054,14 @@ export function attachCustomGlbCarModel(
       applyFinishToPhysicalMat(mat, finish);
       if (!paintUniform) {
         if (finish === 'gloss') {
-          mat.roughness = 0.14;
-          mat.metalness = 0.28;
+          mat.roughness = 0.45;
+          mat.metalness = 0.22;
         } else if (finish === 'matte') {
-          mat.roughness = 0.92;
+          mat.roughness = 0.8;
           mat.metalness = 0.06;
         } else {
-          mat.roughness = 0.34;
-          mat.metalness = 0.72;
+          mat.roughness = 0.5;
+          mat.metalness = 0.38;
         }
       }
       mat.needsUpdate = true;
@@ -4125,7 +4123,7 @@ export function attachCustomGlbCarModel(
                   });
             applyFinishToPhysicalMat(mat, desiredFinish);
             if (!mat.roughnessMap) {
-              mat.roughness = Math.min(0.84, mat.roughness * 0.88);
+              mat.roughness = THREE.MathUtils.clamp(mat.roughness, 0.45, 0.78);
             }
             if (emissiveTex && !mat.emissiveMap) {
               mat.emissiveMap = emissiveTex;
@@ -4138,11 +4136,14 @@ export function attachCustomGlbCarModel(
               applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, finishUniform, recolorSource, paintMaskMode);
             } else {
               if (desiredFinish === 'gloss') {
-                mat.roughness = 0.14;
-                mat.metalness = 0.28;
+                mat.roughness = 0.45;
+                mat.metalness = 0.22;
               } else if (desiredFinish === 'matte') {
-                mat.roughness = 0.92;
+                mat.roughness = 0.8;
                 mat.metalness = 0.06;
+              } else {
+                mat.roughness = 0.5;
+                mat.metalness = 0.38;
               }
             }
             mat.needsUpdate = true;
@@ -4221,139 +4222,391 @@ export function attachCustomGlbCarModel(
       finalBox.min.z + finalSize.z * 0.26,
     );
 
-    const carId = rig.root.userData.carId as CarId | undefined;
     const rearBumperZ = finalBox.min.z; // car faces +Z forward, so min.z is the rear face
     const frontBumperZ = finalBox.max.z; // car faces +Z forward, so max.z is the front face
 
-    // 1. Inspect loaded GLB hierarchy for named exhaust/thruster/pipe/nozzle meshes or empties
-    const namedExhaustAnchors: THREE.Vector3[] = [];
+    // Collect model-space vertices once (shared across stack, nozzle, pipe & taillight analyzers)
+    const _vTmp = new THREE.Vector3();
+    const _invModel = new THREE.Matrix4().copy(modelRoot.matrixWorld).invert();
+    const _mVert = new THREE.Matrix4();
+    const vertCoords: number[] = [];
+    const namedExhaustAnchors: Array<{ pos: THREE.Vector3; radiusScale: number; vertical: boolean }> = [];
     const exhaustNameRe = /exhaust|thruster|nozzle|tailpipe|pipe|jet|burner/i;
+
     cloned.traverse((obj) => {
-      if (obj === cloned || obj.name === 'model') return;
-      if (obj.name && exhaustNameRe.test(obj.name)) {
+      if (obj !== cloned && obj.name && obj.name !== 'model' && exhaustNameRe.test(obj.name)) {
         const nodeBox = new THREE.Box3().setFromObject(obj);
         if (!nodeBox.isEmpty()) {
           const nc = new THREE.Vector3();
+          const ns = new THREE.Vector3();
           nodeBox.getCenter(nc);
-          if (carId === 'battle_trak') {
-            namedExhaustAnchors.push(new THREE.Vector3(nc.x, nodeBox.max.y, nc.z));
-          } else {
-            namedExhaustAnchors.push(new THREE.Vector3(nc.x, nc.y, nodeBox.min.z));
-          }
+          nodeBox.getSize(ns);
+          const isTallVert = ns.y > Math.max(ns.x, ns.z) * 1.45 && nodeBox.max.y > finalBox.min.y + finalSize.y * 0.85;
+          const pos = isTallVert
+            ? new THREE.Vector3(nc.x, nodeBox.max.y, nc.z)
+            : new THREE.Vector3(nc.x, nc.y, nodeBox.min.z);
+          const crossDim = isTallVert ? (ns.x + ns.z) * 0.5 : (ns.x + ns.y) * 0.5;
+          const rScale = THREE.MathUtils.clamp((crossDim * 0.44) / 0.145, 0.8, 2.35);
+          namedExhaustAnchors.push({ pos, radiusScale: rScale, vertical: isTallVert });
         } else {
           const wp = new THREE.Vector3();
           obj.getWorldPosition(wp);
           modelRoot.worldToLocal(wp);
-          namedExhaustAnchors.push(wp);
+          namedExhaustAnchors.push({ pos: wp, radiusScale: 1.0, vertical: false });
+        }
+      }
+
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        const posAttr = mesh.geometry?.getAttribute('position');
+        if (!posAttr) return;
+        _mVert.multiplyMatrices(_invModel, mesh.matrixWorld);
+        // Subsample ultra-dense meshes smoothly (>60k verts) so analysis stays <2ms
+        const step = posAttr.count > 60000 ? Math.ceil(posAttr.count / 60000) : 1;
+        for (let i = 0; i < posAttr.count; i += step) {
+          _vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(_mVert);
+          vertCoords.push(_vTmp.x, _vTmp.y, _vTmp.z);
         }
       }
     });
-    namedExhaustAnchors.sort((a, b) => a.x - b.x);
+    namedExhaustAnchors.sort((a, b) => a.pos.x - b.pos.x);
 
-    // 2. Snap exhaust flames & exhaustOffsets using named GLB nodes, explicit overrides,
-    //    or Box3 + vehicle-specific chassis anchors for merged single-mesh GLBs.
-    const flameCount = rig.nitroFlames.length;
-    if (flameCount > 0) {
-      const targetAnchors: THREE.Vector3[] = [];
-      let verticalStacks = false;
-      let radiusScaleOverride: number | null = null;
+    const totalVerts = vertCoords.length / 3;
+    const cx = finalCenter.x;
+    const minY = finalBox.min.y;
+    const maxY = finalBox.max.y;
+    const sizeX = Math.max(0.1, finalSize.x);
+    const sizeY = Math.max(0.1, finalSize.y);
+    const sizeZ = Math.max(0.1, finalSize.z);
 
-      if (namedExhaustAnchors.length > 0) {
-        for (let i = 0; i < flameCount; i++) {
-          targetAnchors.push(namedExhaustAnchors[i % namedExhaustAnchors.length].clone());
-        }
-        verticalStacks = carId === 'battle_trak';
-      } else if (options?.nitroFlameOffsets && options.nitroFlameOffsets.length > 0) {
-        for (let i = 0; i < flameCount; i++) {
-          const cfg = options.nitroFlameOffsets[i] ?? options.nitroFlameOffsets[0];
-          targetAnchors.push(new THREE.Vector3(cfg.x, cfg.y, cfg.z));
-          if (cfg.scale !== undefined) radiusScaleOverride = cfg.scale;
-        }
-      } else if (carId === 'battle_trak') {
-        // 6x6 Heavy Truck (IRON RHINO): twin vertical exhaust stacks behind cab, pointing straight UP (+Y)
-        verticalStacks = true;
-        const stackX = finalSize.x * 0.28;
-        const stackY = finalBox.min.y + finalSize.y * 0.98;
-        const stackZ = finalCenter.z - finalSize.z * 0.10;
-        for (let i = 0; i < flameCount; i++) {
-          const side = flameCount === 1 ? 0 : i % 2 === 0 ? -1 : 1;
-          targetAnchors.push(new THREE.Vector3(finalCenter.x + side * stackX, stackY, stackZ));
-        }
-        radiusScaleOverride = 1.05;
-      } else if (carId === 'air_blade') {
-        // Tracked Hover/Jet Vehicle (HOVER-VIPER): twin large rear circular thruster nozzles
-        const nozzleX = finalSize.x * 0.12;
-        const nozzleY = finalBox.min.y + finalSize.y * 0.56;
-        const nozzleZ = rearBumperZ + 0.04;
-        for (let i = 0; i < flameCount; i++) {
-          const side = flameCount === 1 ? 0 : i % 2 === 0 ? -1 : 1;
-          targetAnchors.push(new THREE.Vector3(finalCenter.x + side * nozzleX, nozzleY, nozzleZ));
-        }
-        radiusScaleOverride = 1.15;
-      } else {
-        // Standard cars / muscle / sports / buggy / titan / archon: flush to lower rear bumper edge
-        const pipeY = Math.max(0.32, finalBox.min.y + finalSize.y * 0.20);
-        const pipeZ = rearBumperZ + 0.06;
-        const spreadX = finalSize.x * 0.20;
-        for (let i = 0; i < flameCount; i++) {
-          const u = flameCount === 1 ? 0 : (i / (flameCount - 1)) * 2 - 1;
-          targetAnchors.push(new THREE.Vector3(finalCenter.x + u * spreadX, pipeY, pipeZ));
+    // ─── Unified Dynamic Exhaust Detector (zero hardcoded car IDs!) ───
+    let targetAnchors: THREE.Vector3[] = [];
+    let verticalStacks = false;
+    let detectedRadiusScale = 1.0;
+
+    if (options?.nitroFlameOffsets && options.nitroFlameOffsets.length > 0) {
+      targetAnchors = options.nitroFlameOffsets.map((cfg) => new THREE.Vector3(cfg.x, cfg.y, cfg.z));
+      detectedRadiusScale = options.nitroFlameOffsets[0]?.scale ?? 1.0;
+    } else if (namedExhaustAnchors.length > 0) {
+      // Priority 1: Named GLB exhaust/thruster/nozzle sub-nodes
+      targetAnchors = namedExhaustAnchors.map((a) => a.pos);
+      verticalStacks = namedExhaustAnchors.some((a) => a.vertical);
+      detectedRadiusScale = namedExhaustAnchors[0].radiusScale;
+    } else if (totalVerts > 0) {
+      // Priority 2: Automatic tall twin vertical exhaust stack detection (heavy trucks, rigs)
+      const roofYs: number[] = [];
+      for (let i = 0; i < vertCoords.length; i += 3) {
+        if (Math.abs(vertCoords[i] - cx) < sizeX * 0.30 && vertCoords[i + 1] > minY + sizeY * 0.55) {
+          roofYs.push(vertCoords[i + 1]);
         }
       }
+      roofYs.sort((a, b) => a - b);
+      const p90Roof = roofYs.length > 0 ? roofYs[Math.floor(roofYs.length * 0.90)] : maxY;
+      const rise = maxY - p90Roof;
 
+      const topCut = maxY - sizeY * 0.12;
+      const lBins = new Map<string, { maxY: number; sx: number; sz: number; cnt: number }>();
+      const rBins = new Map<string, { maxY: number; sx: number; sz: number; cnt: number }>();
+      let topCount = 0;
+      for (let i = 0; i < vertCoords.length; i += 3) {
+        const x = vertCoords[i];
+        const y = vertCoords[i + 1];
+        const z = vertCoords[i + 2];
+        if (y < topCut) continue;
+        topCount++;
+        const key = `${Math.round(x / 0.14)},${Math.round(z / 0.14)}`;
+        const m = x < cx ? lBins : rBins;
+        let cur = m.get(key);
+        if (!cur) {
+          cur = { maxY: -Infinity, sx: 0, sz: 0, cnt: 0 };
+          m.set(key, cur);
+        }
+        cur.cnt++;
+        cur.sx += x;
+        cur.sz += z;
+        if (y > cur.maxY) cur.maxY = y;
+      }
+
+      const measurePeak = (map: Map<string, { maxY: number; sx: number; sz: number; cnt: number }>) => {
+        let best: { maxY: number; sx: number; sz: number; cnt: number } | null = null;
+        for (const b of map.values()) {
+          if (!best || b.maxY > best.maxY || (Math.abs(b.maxY - best.maxY) < 0.04 && b.cnt > best.cnt)) {
+            best = b;
+          }
+        }
+        if (!best) return null;
+        const px = best.sx / best.cnt;
+        const pz = best.sz / best.cnt;
+        let pMinX = Infinity, pMaxX = -Infinity, pMinZ = Infinity, pMaxZ = -Infinity, pMaxY = -Infinity;
+        let sx = 0, sz = 0, c = 0;
+        for (let i = 0; i < vertCoords.length; i += 3) {
+          const x = vertCoords[i];
+          const y = vertCoords[i + 1];
+          const z = vertCoords[i + 2];
+          if (y >= maxY - 0.16 && Math.hypot(x - px, z - pz) < 0.25) {
+            c++;
+            sx += x;
+            sz += z;
+            if (x < pMinX) pMinX = x;
+            if (x > pMaxX) pMaxX = x;
+            if (z < pMinZ) pMinZ = z;
+            if (z > pMaxZ) pMaxZ = z;
+            if (y > pMaxY) pMaxY = y;
+          }
+        }
+        if (c < 8) return null;
+        const w = pMaxX - pMinX;
+        const d = pMaxZ - pMinZ;
+        return {
+          x: sx / c,
+          y: pMaxY,
+          z: sz / c,
+          w,
+          d,
+          aspect: Math.max(w, d) / Math.max(0.01, Math.min(w, d)),
+        };
+      };
+
+      const pL = measurePeak(lBins);
+      const pR = measurePeak(rBins);
+      if (
+        pL &&
+        pR &&
+        rise >= sizeY * 0.18 &&
+        topCount / Math.max(1, totalVerts) < 0.018 &&
+        Math.abs((pL.x - cx) + (pR.x - cx)) < sizeX * 0.12 &&
+        Math.abs(pL.x - cx) > sizeX * 0.15 &&
+        Math.min(pL.w, pL.d) >= 0.14 &&
+        pL.aspect < 2.1 &&
+        Math.min(pR.w, pR.d) >= 0.14 &&
+        pR.aspect < 2.1
+      ) {
+        verticalStacks = true;
+        detectedRadiusScale = THREE.MathUtils.clamp(((pL.w + pL.d) * 0.25) / 0.145, 0.85, 1.5);
+        targetAnchors = [
+          new THREE.Vector3(pL.x, pL.y, pL.z),
+          new THREE.Vector3(pR.x, pR.y, pR.z),
+        ];
+      } else {
+        // Priority 3: Mirrored rear-face depth analysis for twin jet nozzles, protruding pipe clusters, or clean dual bumper centering
+        const cols = 16;
+        const rows = 16;
+        const xSpan = sizeX * 0.36;
+        const yMinBand = minY + sizeY * 0.16;
+        const yMaxBand = minY + sizeY * 0.72;
+        const zCut = rearBumperZ + sizeZ * 0.20;
+        const zGrid: Float32Array[] = Array.from({ length: rows }, () => new Float32Array(cols).fill(Infinity));
+
+        for (let i = 0; i < vertCoords.length; i += 3) {
+          const ax = Math.abs(vertCoords[i] - cx);
+          const y = vertCoords[i + 1];
+          const z = vertCoords[i + 2];
+          if (z > zCut || ax >= xSpan || y < yMinBand || y >= yMaxBand) continue;
+          const col = Math.min(cols - 1, Math.floor((ax / xSpan) * cols));
+          const row = Math.min(rows - 1, Math.floor(((y - yMinBand) / (yMaxBand - yMinBand)) * rows));
+          if (z < zGrid[row][col]) zGrid[row][col] = z;
+        }
+
+        let rearMinZ = Infinity;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (zGrid[r][c] < rearMinZ) rearMinZ = zGrid[r][c];
+          }
+        }
+        const cellW = xSpan / cols;
+        const cellH = (yMaxBand - yMinBand) / rows;
+
+        // Detect TRUE enclosed recessed twin circular thruster nozzles (all 4 rim sides closer than inner throat)
+        let bestNozzle: { score: number; x: number; y: number; z: number; boreH: number } | null = null;
+        if (Number.isFinite(rearMinZ)) {
+          for (let r = 3; r < rows - 3; r++) {
+            for (let c = 2; c < cols - 3; c++) {
+              const zC = zGrid[r][c];
+              if (!Number.isFinite(zC)) continue;
+              const dC = zC - rearMinZ;
+              if (dC < 0.08 || dC > 0.30) continue;
+              const yC = yMinBand + (r + 0.5) * cellH;
+              const xC = (c + 0.5) * cellW;
+              if (yC < minY + sizeY * 0.28 || yC > minY + sizeY * 0.54) continue;
+              if (xC < sizeX * 0.08 || xC > sizeX * 0.22) continue;
+
+              let topZ = Infinity, botZ = Infinity, leftZ = Infinity, rightZ = Infinity;
+              let topR = r, botR = r;
+              for (let dr = 1; dr <= 5; dr++) {
+                if (r + dr < rows && zGrid[r + dr][c] < topZ) { topZ = zGrid[r + dr][c]; topR = r + dr; }
+                if (r - dr >= 0 && zGrid[r - dr][c] < botZ) { botZ = zGrid[r - dr][c]; botR = r - dr; }
+              }
+              for (let dc = 1; dc <= 4; dc++) {
+                if (c - dc >= 0 && zGrid[r][c - dc] < leftZ) leftZ = zGrid[r][c - dc];
+                if (c + dc < cols && zGrid[r][c + dc] < rightZ) rightZ = zGrid[r][c + dc];
+              }
+              const topGap = zC - topZ;
+              const botGap = zC - botZ;
+              const leftGap = zC - leftZ;
+              const rightGap = zC - rightZ;
+              const spanH = (topR - botR) * cellH;
+              if (
+                topZ - rearMinZ < 0.10 &&
+                botZ - rearMinZ < 0.22 &&
+                topGap > 0.06 &&
+                botGap > 0.03 &&
+                (leftGap > 0.02 || rightGap > 0.02) &&
+                spanH >= sizeY * 0.22 &&
+                spanH <= sizeY * 0.48
+              ) {
+                const score = (topGap + botGap + leftGap + rightGap) * 10 - Math.abs(xC - sizeX * 0.13) * 2;
+                if (!bestNozzle || score > bestNozzle.score) {
+                  // Refine full hollow circular bore center inside the detected nozzle shroud
+                  let bSx = 0, bSy = 0, bSz = 0, bCnt = 0;
+                  for (let i = 0; i < vertCoords.length; i += 3) {
+                    const vx = vertCoords[i] - cx;
+                    const vy = vertCoords[i + 1];
+                    const vz = vertCoords[i + 2];
+                    if (
+                      vx > Math.max(0.05, xC - 0.36) &&
+                      vx < xC + 0.36 &&
+                      vy > yMinBand + botR * cellH &&
+                      vy < yMinBand + topR * cellH &&
+                      vz > rearMinZ + 0.15 &&
+                      vz < rearMinZ + 0.30
+                    ) {
+                      bSx += vx;
+                      bSy += vy;
+                      bSz += vz;
+                      bCnt++;
+                    }
+                  }
+                  if (bCnt >= 12) {
+                    bestNozzle = {
+                      score,
+                      x: bSx / bCnt,
+                      y: bSy / bCnt,
+                      z: bSz / bCnt,
+                      boreH: spanH,
+                    };
+                  } else {
+                    const midY = yMinBand + ((topR + botR + 1) * 0.5) * cellH;
+                    bestNozzle = { score, x: xC, y: midY, z: zC, boreH: spanH };
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        if (bestNozzle) {
+          // Size jet flame generously to fill the recessed circular thruster bore
+          detectedRadiusScale = THREE.MathUtils.clamp((bestNozzle.boreH * 0.46) / 0.145, 1.7, 2.25);
+          targetAnchors = [
+            new THREE.Vector3(cx - bestNozzle.x, bestNozzle.y, bestNozzle.z + 0.03),
+            new THREE.Vector3(cx + bestNozzle.x, bestNozzle.y, bestNozzle.z + 0.03),
+          ];
+        } else {
+          // Priority 4: Protruding rear exhaust pipe cluster OR clean dual bumper centering
+          let sx = 0, sy = 0, sz = 0, wSum = 0;
+          if (Number.isFinite(rearMinZ)) {
+            for (let r = 0; r < rows; r++) {
+              for (let c = 0; c < cols; c++) {
+                const zv = zGrid[r][c];
+                if (zv > rearMinZ + 0.12) continue;
+                const xC = (c + 0.5) * cellW;
+                const yC = yMinBand + (r + 0.5) * cellH;
+                if (yC < minY + sizeY * 0.22 || yC > minY + sizeY * 0.54) continue;
+                const wt = 1 / (0.04 + (zv - rearMinZ));
+                sx += xC * wt;
+                sy += yC * wt;
+                sz += zv * wt;
+                wSum += wt;
+              }
+            }
+          }
+          const ex = wSum > 0
+            ? THREE.MathUtils.clamp(sx / wSum, sizeX * 0.12, sizeX * 0.24)
+            : sizeX * 0.20;
+          const ey = wSum > 0 ? sy / wSum : minY + sizeY * 0.36;
+          const ez = wSum > 0 ? sz / wSum + 0.04 : rearBumperZ + 0.05;
+          detectedRadiusScale = 1.0;
+          targetAnchors = [
+            new THREE.Vector3(cx - ex, ey, ez),
+            new THREE.Vector3(cx + ex, ey, ez),
+          ];
+        }
+      }
+    }
+
+    rig.root.userData.isVerticalExhaust = verticalStacks;
+
+    const flameCount = rig.nitroFlames.length;
+    if (flameCount > 0 && targetAnchors.length > 0) {
       for (let i = 0; i < flameCount; i++) {
         const flame = rig.nitroFlames[i];
-        const anchor = targetAnchors[i];
+        const anchor = targetAnchors[i % targetAnchors.length];
         if (!anchor) continue;
         flame.position.copy(anchor);
         flame.rotation.set(verticalStacks ? Math.PI / 2 : 0, 0, 0);
-        if (radiusScaleOverride !== null) {
-          flame.userData.baseRadiusScale = radiusScaleOverride;
-        }
+        flame.userData.baseRadiusScale = detectedRadiusScale;
         if (rig.exhaustOffsets[i]) {
           rig.exhaustOffsets[i].copy(anchor);
         }
       }
-      // Trim extra stale offsets if rig had fewer flames
       if (rig.exhaustOffsets.length > flameCount) {
         rig.exhaustOffsets.length = flameCount;
       }
     }
 
-    // 3. Snap rear taillight glow sprites & front halos flush to each vehicle's Box3
-    const snappedRearX =
-      carId === 'air_blade'
-        ? finalSize.x * 0.22 // narrower tapered rear hull on Hover-Viper so zero dots float to the sides
-        : finalSize.x * 0.34;
-    const snappedSpriteY =
-      carId === 'air_blade'
-        ? finalBox.min.y + finalSize.y * 0.58
-        : carId === 'battle_trak'
-        ? finalBox.min.y + finalSize.y * 0.34
-        : finalBox.min.y + finalSize.y * 0.44;
-    const snappedSpriteZ = carId === 'air_blade' ? rearBumperZ + 0.06 : rearBumperZ + 0.05;
-    const snappedLightY = Math.max(0.45, finalBox.min.y + finalSize.y * 0.42); // tucked low to graze wet asphalt
+    // ─── Dynamic Rear Taillight Body-Width Fitting (zero floating side dots on tapered hulls!) ───
+    let bodyRearHalfW = sizeX * 0.34;
+    let bodyRearZ = rearBumperZ + 0.05;
+    let bodyRearY = minY + sizeY * 0.44;
+    if (totalVerts > 0) {
+      const bandLo = minY + sizeY * 0.40;
+      const bandHi = minY + sizeY * 0.62;
+      const rearSliceZ = rearBumperZ + sizeZ * 0.10;
+      let maxAbsX = 0;
+      let sumZ = 0, sumY = 0, cnt = 0;
+      for (let i = 0; i < vertCoords.length; i += 3) {
+        const ax = Math.abs(vertCoords[i] - cx);
+        const y = vertCoords[i + 1];
+        const z = vertCoords[i + 2];
+        if (y >= bandLo && y <= bandHi && z <= rearSliceZ) {
+          if (ax > maxAbsX) maxAbsX = ax;
+          sumZ += z;
+          sumY += y;
+          cnt++;
+        }
+      }
+      if (cnt >= 16 && maxAbsX > sizeX * 0.14) {
+        // Tuck slightly inside outer fender edge so sprites sit flush against real painted bodywork
+        bodyRearHalfW = Math.min(sizeX * 0.34, maxAbsX * 0.78);
+        bodyRearZ = Math.max(rearBumperZ + 0.04, Math.min(rearBumperZ + 0.18, sumZ / cnt));
+        bodyRearY = THREE.MathUtils.clamp(sumY / cnt, minY + sizeY * 0.34, minY + sizeY * 0.58);
+      }
+    }
 
-    const snappedFrontX = finalSize.x * 0.34;
-    const snappedFrontY = Math.max(0.42, finalBox.min.y + finalSize.y * 0.32);
+    const snappedRearX = verticalStacks ? sizeX * 0.32 : bodyRearHalfW;
+    const snappedSpriteY = verticalStacks ? minY + sizeY * 0.34 : bodyRearY;
+    const snappedSpriteZ = verticalStacks ? rearBumperZ + 0.05 : bodyRearZ;
+    const snappedLightY = Math.max(0.45, minY + sizeY * 0.42);
+
+    const snappedFrontX = sizeX * 0.34;
+    const snappedFrontY = Math.max(0.42, minY + sizeY * 0.32);
 
     for (const child of rig.bodyGroup.children) {
       if (keepInBody.has(child)) {
         if (child.userData?.isRearTailLight) {
           const side = Number(child.userData.rearSide) || 1;
-          child.position.set(finalCenter.x + side * snappedRearX, snappedLightY, rearBumperZ - 0.14);
+          child.position.set(cx + side * snappedRearX, snappedLightY, rearBumperZ - 0.14);
         }
         continue;
       }
       if (child.userData?.preserveOnGlb) {
-        // Snap compact glow sprites flush against the rear and front bumper faces
         child.children.forEach((sub) => {
           if (sub.userData?.isRearGlowSprite) {
             const side = Number(sub.userData?.rearSide) || 1;
-            sub.position.set(finalCenter.x + side * snappedRearX, snappedSpriteY, snappedSpriteZ);
+            sub.position.set(cx + side * snappedRearX, snappedSpriteY, snappedSpriteZ);
           } else if (sub.userData?.isFrontGlowSprite) {
             const side = Number(sub.userData?.frontSide) || 1;
-            sub.position.set(finalCenter.x + side * snappedFrontX, snappedFrontY, frontBumperZ + 0.08);
+            sub.position.set(cx + side * snappedFrontX, snappedFrontY, frontBumperZ + 0.08);
           }
         });
         continue;
@@ -5431,8 +5684,12 @@ export function attachGlbToRig(
               mat.emissiveIntensity = Math.max(mat.emissiveIntensity, clampedEmissive);
             }
             if (!options.shareMaterials) {
-              mat.envMapIntensity = 0.72;
-              mat.roughness = Math.max(mat.roughness, 0.32);
+              mat.envMapIntensity = 0.35;
+              mat.roughness = Math.max(mat.roughness, 0.48);
+              if (mat instanceof THREE.MeshPhysicalMaterial) {
+                mat.clearcoat = 0.0;
+                mat.clearcoatRoughness = 0.55;
+              }
             }
             if (options.alphaCutout !== undefined && (mat.transparent || mat.alphaTest > 0)) {
               mat.alphaTest = options.alphaCutout;
@@ -5533,8 +5790,9 @@ export function buildAttackChopper(
 
   const hullMat = new THREE.MeshStandardMaterial({
     color: hullColor,
-    roughness: isPolice ? 0.25 : ownerFinish === 'gloss' ? 0.16 : ownerFinish === 'matte' ? 0.88 : 0.34,
-    metalness: isPolice ? 0.65 : ownerFinish === 'gloss' ? 0.3 : ownerFinish === 'matte' ? 0.12 : 0.72,
+    roughness: isPolice ? 0.5 : ownerFinish === 'gloss' ? 0.45 : ownerFinish === 'matte' ? 0.8 : 0.52,
+    metalness: isPolice ? 0.4 : ownerFinish === 'gloss' ? 0.22 : ownerFinish === 'matte' ? 0.08 : 0.42,
+    envMapIntensity: 0.35,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentColor,
@@ -5766,7 +6024,7 @@ export function buildAttackChopper(
     if (hasExternalLight) {
       policeLight = externalStrobeLight ?? undefined;
     } else {
-      policeLight = new THREE.PointLight(0x3b82f6, 4.8, 42, 1.7);
+      policeLight = new THREE.PointLight(0x3b82f6, 1.2, 10, 1.8);
       policeLight.castShadow = false;
       policeLight.position.set(0, -0.9, 1.4);
     }
@@ -5784,7 +6042,7 @@ export function buildAttackChopper(
       ],
       [{ x: 0, y: 2.22, z: -5.28, coreSize: 0.95 }],
       policeLight,
-      4.8,
+      1.2,
       Math.random() * 0.6,
     );
 
@@ -6044,7 +6302,7 @@ function buildLunarDropship(
     if (hasExternalLight) {
       policeLight = externalStrobeLight ?? undefined;
     } else {
-      policeLight = new THREE.PointLight(0x3b82f6, 4.4, 38, 1.7);
+      policeLight = new THREE.PointLight(0x3b82f6, 1.1, 10, 1.8);
       policeLight.castShadow = false;
       policeLight.position.set(0, -1.2, 2.0);
     }
@@ -6054,7 +6312,7 @@ function buildLunarDropship(
       [{ x: 0.45, y: 1.42, z: -0.35, coreSize: 1.3, streakW: 3.8, streakH: 0.78 }],
       [{ x: 0, y: 1.5, z: -2.2, coreSize: 0.85 }],
       policeLight,
-      4.4,
+      1.1,
       0.2,
     );
     bodyGroup.add(barRack, redPod, bluePod, searchCone);
@@ -6596,7 +6854,7 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
       targetLength: 5.35,
       offsetY: 0.02,
       yaw: 0,
-      emissiveIntensity: 1.45,
+      emissiveIntensity: 1.35,
       hideObjects: hideOnGlb,
     },
   );
@@ -7420,7 +7678,7 @@ export function buildPursuitInterceptorRig(
   if (externalStrobeLight !== undefined) {
     strobeLight = externalStrobeLight;
   } else if (withPointLight) {
-    strobeLight = new THREE.PointLight(0xff1e3a, 3.6, 22, 1.7);
+    strobeLight = new THREE.PointLight(0xff1e3a, 0.9, 9, 1.8);
     strobeLight.castShadow = false;
     strobeLight.position.set(0, 2.38, -0.20);
     bodyGroup.add(strobeLight);
@@ -7439,7 +7697,7 @@ export function buildPursuitInterceptorRig(
     ],
     [],
     strobeLight ?? undefined,
-    3.6,
+    0.9,
     Math.random() * 0.6,
   );
 

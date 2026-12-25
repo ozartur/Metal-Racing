@@ -488,6 +488,11 @@ export function normalizeGlbSceneMaterials(
         rawMat.metalness = 0.08;
       }
 
+      if (rawMat instanceof THREE.MeshPhysicalMaterial && rawMat.clearcoat > 0.1) {
+        rawMat.clearcoat = 0;
+        rawMat.clearcoatRoughness = 0.55;
+      }
+
       if (rawMat.map) {
         rawMat.map.colorSpace = THREE.SRGBColorSpace;
         rawMat.map.anisotropy = Math.max(rawMat.map.anisotropy || 1, maxAniso);
