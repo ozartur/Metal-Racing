@@ -512,6 +512,7 @@ class RockAudioEngine {
   private engineSubFilter: BiquadFilterNode | null = null;
   private engineSynthFilter: BiquadFilterNode | null = null;
   private engineTurboOsc: OscillatorNode | null = null;
+  private engineTurboFilter: BiquadFilterNode | null = null;
   private engineNoiseSrc: AudioBufferSourceNode | null = null;
   private engineNoiseFilter: BiquadFilterNode | null = null;
   private engineNoiseGain: GainNode | null = null;
@@ -611,7 +612,7 @@ class RockAudioEngine {
   private truckHornBuffer: AudioBuffer | null = null;
   private chopperRealBuffer: AudioBuffer | null = null;
   private rocketLaunchBuffer: AudioBuffer | null = null;
-  private policeVoiceBuffers: Partial<Record<'car' | 'heli', { lang: Language; buffer: AudioBuffer }>> = {};
+  private policeVoiceBuffers: Partial<Record<'car' | 'heli', { lang: Language; buffer: AudioBuffer; normGain: number }>> = {};
   private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
   private engineLoopBufferByKey = new Map<string, AudioBuffer>();
   private engineUrlPromises = new Map<string, Promise<AudioBuffer | null>>();
@@ -620,6 +621,7 @@ class RockAudioEngine {
   private activeBombCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private activeCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private activePoliceSirenSrc: AudioBufferSourceNode | null = null;
+  private activePoliceSirenGain: GainNode | null = null;
   private activePoliceVoiceSrc: AudioBufferSourceNode | null = null;
   private activePoliceVoiceKind: 'car' | 'heli' | null = null;
   private policeVoiceRequestToken = 0;
@@ -1300,6 +1302,10 @@ class RockAudioEngine {
     const turboOsc = ctx.createOscillator();
     turboOsc.type = 'sine';
     turboOsc.frequency.value = 920;
+    const turboFilter = ctx.createBiquadFilter();
+    turboFilter.type = 'bandpass';
+    turboFilter.frequency.value = 1400;
+    turboFilter.Q.value = 1.6;
     const turboGain = ctx.createGain();
     turboGain.gain.value = 0;
 
@@ -1326,8 +1332,10 @@ class RockAudioEngine {
     engNoiseFilter.connect(engNoiseGain);
     engNoiseGain.connect(engGain);
 
-    turboOsc.connect(turboGain);
-    turboGain.connect(engGain);
+    // Connect turbo whine directly to SFX bus so it layers cleanly with real engine MP3 loops
+    turboOsc.connect(turboFilter);
+    turboFilter.connect(turboGain);
+    turboGain.connect(sfx);
     engGain.connect(sfx);
 
     osc1.start();
@@ -1342,6 +1350,7 @@ class RockAudioEngine {
     this.engineSubFilter = engSubFilter;
     this.engineSynthFilter = engSynthFilter;
     this.engineTurboOsc = turboOsc;
+    this.engineTurboFilter = turboFilter;
     this.engineTurboGain = turboGain;
     this.engineNoiseSrc = engNoise;
     this.engineNoiseFilter = engNoiseFilter;
@@ -1841,6 +1850,43 @@ class RockAudioEngine {
     }, delayMs);
   }
 
+  private computeVoiceNormGain(buf: AudioBuffer): number {
+    const chCount = Math.max(1, buf.numberOfChannels);
+    const len = buf.length;
+    if (len < 1024) return 1.0;
+    // Measure active-speech RMS in 50ms windows so pauses/silence don't skew loudness
+    const win = Math.max(256, Math.floor(buf.sampleRate * 0.05));
+    const channels: Float32Array[] = [];
+    for (let c = 0; c < chCount; c++) {
+      channels.push(buf.getChannelData(c));
+    }
+    let activeSumSq = 0;
+    let activeFrames = 0;
+    let peak = 0;
+    for (let start = 0; start + win <= len; start += win) {
+      let winSumSq = 0;
+      for (let i = start; i < start + win; i++) {
+        let s = 0;
+        for (let c = 0; c < chCount; c++) s += channels[c][i];
+        s /= chCount;
+        const abs = s < 0 ? -s : s;
+        if (abs > peak) peak = abs;
+        winSumSq += s * s;
+      }
+      const frameRms = Math.sqrt(winSumSq / win);
+      if (frameRms > 0.02) {
+        activeSumSq += frameRms * frameRms;
+        activeFrames += 1;
+      }
+    }
+    if (activeFrames === 0) return 1.0;
+    const activeRms = Math.sqrt(activeSumSq / activeFrames);
+    // Match all UK/EN car & heli radio lines to a consistent active-speech loudness (~ -16 dBFS)
+    const targetActiveRms = 0.16;
+    const rmsGain = targetActiveRms / Math.max(0.025, activeRms);
+    return Math.max(0.85, Math.min(2.2, rmsGain));
+  }
+
   private async prewarmPoliceVoices(ctx: AudioContext, lang: Language): Promise<void> {
     const kinds: Array<'car' | 'heli'> = ['car', 'heli'];
     for (const kind of kinds) {
@@ -1849,7 +1895,7 @@ class RockAudioEngine {
       if (cached && cached.lang === lang) continue;
       const buf = await this.loadAudioBuffer(ctx, POLICE_VOICE_SRCS[kind][lang]);
       if (buf && this.ctx === ctx && (ctx.state as string) !== 'closed' && this.activeLanguage === lang) {
-        this.policeVoiceBuffers[kind] = { lang, buffer: buf };
+        this.policeVoiceBuffers[kind] = { lang, buffer: buf, normGain: this.computeVoiceNormGain(buf) };
       }
       // Yield cleanly between decodes so audio/render threads keep full FPS
       await new Promise<void>((r) => window.setTimeout(r, 140));
@@ -2464,6 +2510,8 @@ class RockAudioEngine {
 
     const loadBoost = 0.55 + safeLoad * 0.45 + (boosting ? 0.18 : 0);
 
+    const engClass = getVehicleHandlingProfile(this.activeCarId).engineClass;
+
     // Primary: real normalized car engine MP3 sample loop (ZERO MIDI sawtooth/sine buzzing!)
     const spec = CAR_ENGINE_SPECS[this.activeCarId];
     const hasSampleLoop = this.ensureEngineSampleLoop(this.activeCarId);
@@ -2471,7 +2519,6 @@ class RockAudioEngine {
       if (!this.engineSynthMuted) {
         this.engineSynthMuted = true;
         this.engineGain.gain.setTargetAtTime(0, now, 0.035);
-        this.engineTurboGain?.gain.setTargetAtTime(0, now, 0.035);
       }
       const revCutDrop = isRevLimiting ? 0.9 : 1.0;
       const rate =
@@ -2493,7 +2540,6 @@ class RockAudioEngine {
       // Soft muffled temporary rumble ONLY while the car's real MP3 is still downloading/decoding
       this.engineSynthMuted = false;
       this.engineSampleGain.gain.setTargetAtTime(0, now, 0.04);
-      const engClass = getVehicleHandlingProfile(this.activeCarId).engineClass;
       const idleHz = engClass === 'heavy_truck' ? 34 : engClass === 'hover_turbine' ? 68 : 48;
       const peakHz = engClass === 'heavy_truck' ? 92 : engClass === 'hover_turbine' ? 185 : 138;
       const baseHz = idleHz + safeRpm * (peakHz - idleHz) + (boosting ? 14 : 0);
@@ -2504,8 +2550,37 @@ class RockAudioEngine {
       this.engineSynthFilter?.Q.setTargetAtTime(0.8, now, 0.05);
       this.engineNoiseFilter?.frequency.setTargetAtTime(180 + safeRpm * 420, now, 0.05);
       this.engineNoiseGain?.gain.setTargetAtTime(0.32 * (0.5 + safeRpm * 0.5), now, 0.05);
-      this.engineTurboGain?.gain.setTargetAtTime(0, now, 0.04);
       this.engineGain.gain.setTargetAtTime(0.085 * loadBoost, now, 0.05);
+    }
+
+    // Subtle zero-allocation supercharger / turbo / turbine whine tuned per engine class under throttle load
+    if (this.engineTurboOsc && this.engineTurboGain) {
+      const turboMinHz =
+        engClass === 'heavy_truck'
+          ? 640
+          : engClass === 'v8_muscle'
+          ? 760
+          : engClass === 'hover_turbine'
+          ? 520
+          : 960;
+      const turboMaxHz =
+        engClass === 'heavy_truck'
+          ? 1680
+          : engClass === 'v8_muscle'
+          ? 2150
+          : engClass === 'hover_turbine'
+          ? 1980
+          : 2850;
+      const spool = Math.max(0, (safeRpm - 0.22) / 0.78);
+      const loadGate = Math.max(0, (safeLoad - 0.25) / 0.75);
+      const turboHz = turboMinHz + spool * (turboMaxHz - turboMinHz) + (boosting ? 320 : 0);
+      const classLevel =
+        engClass === 'hover_turbine' ? 0.042 : engClass === 'v8_muscle' ? 0.032 : engClass === 'heavy_truck' ? 0.026 : 0.028;
+      const turboLevel =
+        (spool * loadGate * classLevel + (boosting ? classLevel * 0.55 : 0)) * (isRevLimiting ? 0.55 : 1.0);
+      this.engineTurboOsc.frequency.setTargetAtTime(turboHz, now, 0.055);
+      this.engineTurboFilter?.frequency.setTargetAtTime(turboHz, now, 0.055);
+      this.engineTurboGain.gain.setTargetAtTime(turboLevel, now, 0.065);
     }
 
     // Continuous tire screech / gravel skid layer (real MP3 squeal loop when loaded)
@@ -3524,14 +3599,15 @@ class RockAudioEngine {
     const baseProx = Math.max(0, Math.min(1, 1 - distance / 220));
     const proximity = inCutscene ? Math.max(0.85, baseProx) : baseProx;
 
+    const voiceRotorDuck = this.activePoliceVoiceSrc ? 0.54 : 1.0;
     if (isRealHelicopter && this.chopperRealSrc && this.chopperRealGain) {
       // Soft-normalized real helicopter MP3: audible on approach, front-and-center in chase & cutscenes
-      const realLevel = inCutscene ? 2.45 : 0.42 + proximity * 1.65;
+      const realLevel = (inCutscene ? 2.45 : 0.42 + proximity * 1.65) * voiceRotorDuck;
       this.chopperRealGain.gain.setTargetAtTime(realLevel, now, 0.06);
       this.chopperGain.gain.setTargetAtTime(0, now, 0.06);
     } else {
       // Non-helicopter spacecraft (e.g., lunar dropship) or brief preload fallback
-      const level = (inCutscene ? 0.85 : 0.16 + proximity * 0.62);
+      const level = (inCutscene ? 0.85 : 0.16 + proximity * 0.62) * voiceRotorDuck;
       this.chopperGain.gain.setTargetAtTime(level, now, 0.06);
       if (this.chopperRealGain) {
         this.chopperRealGain.gain.setTargetAtTime(0, now, 0.06);
@@ -3832,10 +3908,11 @@ class RockAudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
 
+    const sirenDuck = this.activePoliceVoiceSrc ? 0.52 : 1.0;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.46, now + 0.14);
-    g.gain.setValueAtTime(0.42, now + Math.max(0.3, dur - 0.55));
+    g.gain.linearRampToValueAtTime(0.46 * sirenDuck, now + 0.14);
+    g.gain.setValueAtTime(0.42 * sirenDuck, now + Math.max(0.3, dur - 0.55));
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     let rs: GainNode | null = null;
@@ -3849,6 +3926,7 @@ class RockAudioEngine {
     }
 
     this.activePoliceSirenSrc = src;
+    this.activePoliceSirenGain = g;
     this.attachAutoDisconnect(
       src,
       [g, rs],
@@ -3856,6 +3934,7 @@ class RockAudioEngine {
       () => {
         if (this.activePoliceSirenSrc === src) {
           this.activePoliceSirenSrc = null;
+          this.activePoliceSirenGain = null;
         }
       },
       Math.ceil((dur + 0.5) * 1000),
@@ -3865,6 +3944,7 @@ class RockAudioEngine {
     } catch {
       if (this.activePoliceSirenSrc === src) {
         this.activePoliceSirenSrc = null;
+        this.activePoliceSirenGain = null;
       }
     }
   }
@@ -3878,6 +3958,7 @@ class RockAudioEngine {
       // ignore
     }
     this.activePoliceSirenSrc = null;
+    this.activePoliceSirenGain = null;
   }
 
   public playPoliceVoice(kind: 'car' | 'heli', lang: Language = this.activeLanguage): void {
@@ -3898,7 +3979,7 @@ class RockAudioEngine {
 
     const token = ++this.policeVoiceRequestToken;
 
-    const startVoice = (buf: AudioBuffer): void => {
+    const startVoice = (buf: AudioBuffer, normGain: number): void => {
       if (
         token !== this.policeVoiceRequestToken ||
         this.ctx !== ctx ||
@@ -3918,8 +3999,29 @@ class RockAudioEngine {
       const src = ctx.createBufferSource();
       src.buffer = buf;
 
+      // Normalize active-speech RMS so EN & UK car/heli lines hit the exact same broadcast level
+      const preGain = ctx.createGain();
+      preGain.gain.value = normGain;
+
+      // Subtle speech presence boost so dialogue cuts cleanly over rotor & engine rumble
+      const presence = ctx.createBiquadFilter();
+      presence.type = 'peaking';
+      presence.frequency.value = 2100;
+      presence.Q.value = 0.85;
+      presence.gain.value = 2.6;
+
+      // Broadcast radio leveler lifts quiet opening syllables (e.g. EN heli intro) & tames sharp peaks
+      const leveler = ctx.createDynamicsCompressor();
+      leveler.threshold.value = -20;
+      leveler.knee.value = 14;
+      leveler.ratio.value = 3.2;
+      leveler.attack.value = 0.005;
+      leveler.release.value = 0.14;
+
       const g = ctx.createGain();
-      const level = (kind === 'heli' ? 1.28 : 1.22) * this.voiceVolumeScale;
+      const baseLevel = kind === 'heli' ? 1.38 : 1.32;
+      // Makeup gain (~1.32×) compensates cleanly for the gentle compressor gain reduction
+      const level = baseLevel * 1.32 * this.voiceVolumeScale;
       if (level <= 0.01) return;
       g.gain.setValueAtTime(0.001, t);
       g.gain.linearRampToValueAtTime(level, t + 0.03);
@@ -3927,59 +4029,75 @@ class RockAudioEngine {
       g.gain.exponentialRampToValueAtTime(0.001, t + dur);
 
       let rs: GainNode | null = null;
-      src.connect(g);
+      src.connect(preGain);
+      preGain.connect(presence);
+      presence.connect(leveler);
+      leveler.connect(g);
       g.connect(this.sfxGain);
       if (this.reverbSend) {
         rs = ctx.createGain();
-        rs.gain.value = 0.1;
+        rs.gain.value = 0.08;
         g.connect(rs);
         rs.connect(this.reverbSend);
       }
 
       this.activePoliceVoiceSrc = src;
       this.activePoliceVoiceKind = kind;
-      this.policeVoiceDuck = 0.62;
+      this.policeVoiceDuck = 0.54;
       this.syncMusicGain();
+      if (this.activePoliceSirenGain) {
+        try {
+          this.activePoliceSirenGain.gain.cancelScheduledValues(t);
+          this.activePoliceSirenGain.gain.setTargetAtTime(0.24, t, 0.06);
+        } catch {
+          // ignore
+        }
+      }
+
+      const restoreDuck = (): void => {
+        if (this.activePoliceVoiceSrc === src) {
+          this.activePoliceVoiceSrc = null;
+          this.activePoliceVoiceKind = null;
+          this.policeVoiceDuck = 1.0;
+          this.syncMusicGain();
+          if (this.activePoliceSirenGain && this.ctx && (this.ctx.state as string) !== 'closed') {
+            try {
+              this.activePoliceSirenGain.gain.setTargetAtTime(0.42, this.ctx.currentTime, 0.12);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      };
 
       this.attachAutoDisconnect(
         src,
-        [g, rs],
+        [preGain, presence, leveler, g, rs],
         true,
-        () => {
-          if (this.activePoliceVoiceSrc === src) {
-            this.activePoliceVoiceSrc = null;
-            this.activePoliceVoiceKind = null;
-            this.policeVoiceDuck = 1.0;
-            this.syncMusicGain();
-          }
-        },
+        restoreDuck,
         Math.ceil((dur + 0.8) * 1000),
       );
 
       try {
         src.start(t, 0, dur);
       } catch {
-        if (this.activePoliceVoiceSrc === src) {
-          this.activePoliceVoiceSrc = null;
-          this.activePoliceVoiceKind = null;
-          this.policeVoiceDuck = 1.0;
-          this.syncMusicGain();
-        }
+        restoreDuck();
       }
     };
 
     const cached = this.policeVoiceBuffers[kind];
     if (cached && cached.lang === lang) {
-      startVoice(cached.buffer);
+      startVoice(cached.buffer, cached.normGain);
       return;
     }
 
     void this.loadAudioBuffer(ctx, POLICE_VOICE_SRCS[kind][lang]).then((buf) => {
       if (!buf || this.ctx !== ctx || (ctx.state as string) === 'closed') return;
+      const normGain = this.computeVoiceNormGain(buf);
       if (this.activeLanguage === lang) {
-        this.policeVoiceBuffers[kind] = { lang, buffer: buf };
+        this.policeVoiceBuffers[kind] = { lang, buffer: buf, normGain };
       }
-      startVoice(buf);
+      startVoice(buf, normGain);
     });
   }
 
@@ -4001,6 +4119,13 @@ class RockAudioEngine {
     if (this.policeVoiceDuck !== 1.0) {
       this.policeVoiceDuck = 1.0;
       this.syncMusicGain();
+    }
+    if (this.activePoliceSirenGain && this.ctx && (this.ctx.state as string) !== 'closed') {
+      try {
+        this.activePoliceSirenGain.gain.setTargetAtTime(0.42, this.ctx.currentTime, 0.12);
+      } catch {
+        // ignore
+      }
     }
   }
 

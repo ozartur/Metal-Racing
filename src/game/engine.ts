@@ -4935,6 +4935,30 @@ export class RockRacingEngine {
       }
       this.lastPlayerGear = tx.gear;
     }
+    if (txOut.backfireIntensity > 0 && r.respawnTimer <= 0 && !r.airborne) {
+      const bfAmt = Math.min(1, txOut.backfireIntensity);
+      this.spawnSparks(
+        r.x - nfx * 2.2,
+        r.y + 0.45,
+        r.z - nfz * 2.2,
+        -nfx * 10,
+        -nfz * 10,
+        Math.max(3, Math.round(6 * bfAmt)),
+        0.75 + bfAmt * 0.35,
+      );
+      this.spawnParticle(
+        r.x - nfx * 2.25,
+        r.y + 0.46,
+        r.z - nfz * 2.25,
+        -nfx * 5,
+        0.9,
+        -nfz * 5,
+        0.16,
+        1.0,
+        0.58,
+        0.18,
+      );
+    }
 
     // Banking & Drift Grip + Drift-Boost Charge & Slingshot Release
     if (isDrifting) {
@@ -8946,10 +8970,7 @@ export class RockRacingEngine {
               }
             }
             if (bNitroRam && a.ramHitCooldown <= 0 && a.shieldTimer <= 0) {
-              const ramDmg =
-                b.spec.id === 'battle_trak' || b.spec.id === 'havoc_titan' || b.spec.id === 'omega_archon'
-                  ? 18
-                  : 12;
+              const ramDmg = Math.round(12 * b.handling.ramDamageMult);
               a.ramHitCooldown = 0.55;
               a.damageFlashTimer = 0.24;
               a.damageFlashRed = true;
