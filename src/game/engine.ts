@@ -124,6 +124,9 @@ const _rearCamLook = new THREE.Vector3();
 
 const REAR_MIRROR_W = 512;
 const REAR_MIRROR_H = 128;
+const REAR_APPROACH_MAX_TIME = 1.45;
+const REAR_IMPACT_DURATION = 1.65;
+const REAR_RETURN_DURATION = 0.45;
 // Layer 1 isolates player-car VFX (flames, dust, smoke, sparks, skidmarks, HP bar, shield)
 // so they render normally on the main camera while staying completely hidden in the Rear Optics mirror.
 const LAYER_PLAYER_VFX = 1;
@@ -492,10 +495,13 @@ const RadialBlurShader = {
     uSirenBiasX: { value: 0.0 },
     uLensDirtTex: { value: null },
     uLensStrength: { value: 0.0 },
-    uLensWeights: { value: new THREE.Vector3(0.5, 1.0, 0.5) },
+    uLensWeights: { value: new THREE.Vector3(0.85, 1.0, 0.7) },
     uLensTint: { value: new THREE.Vector3(1.0, 1.0, 1.0) },
+    uLensSplatter: { value: 0.0 },
+    uLensSplatterTint: { value: new THREE.Vector3(0.76, 0.86, 0.96) },
     uLensBoost: { value: 0.0 },
     uLensBoostColor: { value: new THREE.Vector3(1.0, 0.85, 0.65) },
+    uLensSpark: { value: 0.0 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -518,8 +524,11 @@ const RadialBlurShader = {
     uniform float uLensStrength;
     uniform vec3 uLensWeights;
     uniform vec3 uLensTint;
+    uniform float uLensSplatter;
+    uniform vec3 uLensSplatterTint;
     uniform float uLensBoost;
     uniform vec3 uLensBoostColor;
+    uniform float uLensSpark;
     varying vec2 vUv;
 
     void main() {
@@ -528,7 +537,9 @@ const RadialBlurShader = {
         uChroma <= 0.0001 &&
         uSirenWash <= 0.0001 &&
         uSirenChroma <= 0.0001 &&
-        uLensStrength <= 0.0001
+        uLensStrength <= 0.0001 &&
+        uLensSplatter <= 0.0001 &&
+        uLensSpark <= 0.0001
       ) {
         gl_FragColor = texture2D(tDiffuse, vUv);
         return;
@@ -595,15 +606,15 @@ const RadialBlurShader = {
         outCol.rgb = outCol.rgb + tint * (1.0 - outCol.rgb * 0.68);
       }
 
-      // Light-reactive biome-aware camera lens dirt, dust, snow-melt, mud & raindrops (central 45% stays 100% pure)
-      if (uLensStrength > 0.0001) {
+      // Organic biome-aware lens optics, anamorphic light flybys & dynamic splatter (center 50% stays 100% pure)
+      if (uLensStrength > 0.0001 || uLensSplatter > 0.0001 || uLensSpark > 0.0001) {
         vec3 dirt = texture2D(uLensDirtTex, vUv).rgb;
-        float dirtEnergy = dirt.r * uLensWeights.x * 0.44
-                         + dirt.g * uLensWeights.y * 0.64
-                         + dirt.b * uLensWeights.z * 0.56;
-        if (dirtEnergy > 0.003) {
-          // Sample neighboring scene brightness only on outer dirty pixels (zero cost inside clean center)
-          vec2 off = vec2(0.032, 0.032 * uAspect);
+        float filmMask = dirt.r * uLensWeights.x;
+        float streakMask = dirt.b * uLensWeights.z;
+        float splatMask = dirt.g * uLensWeights.y * uLensSplatter;
+        if (filmMask > 0.004 || streakMask > 0.004 || splatMask > 0.004) {
+          // Sample neighboring scene brightness only on outer edge pixels (zero cost inside clean center)
+          vec2 off = vec2(0.028, 0.028 * uAspect);
           vec3 envLight = (
             outCol.rgb +
             texture2D(tDiffuse, clamp(vUv + vec2(off.x, off.y), 0.001, 0.999)).rgb +
@@ -612,18 +623,30 @@ const RadialBlurShader = {
             texture2D(tDiffuse, clamp(vUv + vec2(-off.x, -off.y), 0.001, 0.999)).rgb
           ) * 0.2;
           float envLuma = dot(envLight, vec3(0.299, 0.587, 0.114));
-          // Completely invisible in dark shadows; catches bright streetlamps, lava, crystals, sky glare
-          float brightGate = smoothstep(0.40, 1.05, envLuma);
-          vec3 sceneCatch = envLight * uLensTint * brightGate * 1.12;
+          // Ambient biome glow + scene highlights (volcanic ash/dust or cool frost/mist on outer 50%)
+          float brightGate = smoothstep(0.28, 0.95, envLuma);
+          vec3 sceneCatch = uLensTint * (0.14 + brightGate * 0.62);
 
-          // Saturated Electric Blue / Crimson Red flare synced to pursuing police strobes
-          float sirenDir = clamp(0.68 + (vUv.x - 0.5) * uSirenBiasX * 0.92, 0.28, 1.24);
-          vec3 sirenCatch = uSirenColor * (uSirenWash * 4.8 * sirenDir);
+          // Saturated Electric Blue / Crimson Red flare synced to pursuing police strobes (< 30 units)
+          float sirenDir = clamp(0.68 + (vUv.x - 0.5) * uSirenBiasX * 0.95, 0.28, 1.32);
+          vec3 sirenCatch = uSirenColor * (uSirenWash * 4.6 * sirenDir);
 
-          // Warm amber overhead streetlamp / crisp boost surge illumination
-          vec3 surgeCatch = uLensBoostColor * uLensBoost;
+          // Trackside streetlamps, crystals, lava falls, floodlights & arches -> soft anamorphic glare streaks
+          vec3 flybyCatch = uLensBoostColor * uLensBoost;
 
-          outCol.rgb += (sceneCatch + sirenCatch + surgeCatch) * dirtEnergy * uLensStrength;
+          // Brief warm-gold guardrail scrape spark glint
+          vec3 sparkCatch = vec3(1.0, 0.78, 0.28) * (uLensSpark * 0.95);
+
+          float activeScale = clamp(uLensStrength / 0.22, 0.0, 1.0);
+          float combinedFilm = filmMask * 0.85 + streakMask * 1.15;
+          vec3 filmAdd = (sceneCatch * filmMask * 0.52 + (flybyCatch + sirenCatch + sparkCatch) * combinedFilm) * activeScale * 0.22;
+
+          // Dynamic outer-edge dust/frost specks from lane shoulder crossing & drafting (< 18 units)
+          vec3 splatTint = uLensSplatterTint * 0.55 + flybyCatch * 0.45 + sirenCatch * 0.35 + sparkCatch * 0.25;
+          vec3 splatAdd = splatTint * splatMask * 0.20;
+
+          // Strict peak opacity cap <= 0.22
+          outCol.rgb += clamp(filmAdd + splatAdd, vec3(0.0), vec3(0.22));
         }
       }
 
@@ -719,7 +742,11 @@ export class RockRacingEngine {
   private activeLensProfile: LensProfileConfig = resolveLensProfile(undefined);
   private lensDirtActiveStrength = 0;
   private lensBoostFlare = 0;
+  private lensSplatterIntensity = 0;
+  private lensSparkGlint = 0;
   private readonly _lensBoostColorVec = new THREE.Vector3(1.0, 0.82, 0.56);
+  private readonly _lensTargetColorVec = new THREE.Vector3(1.0, 0.82, 0.56);
+  private readonly _lensSplatterTintVec = new THREE.Vector3(0.76, 0.86, 0.96);
   private policeEdgeEl: HTMLDivElement | null = null;
   private policeEdgeLeftEl: HTMLDivElement | null = null;
   private policeEdgeRightEl: HTMLDivElement | null = null;
@@ -756,6 +783,23 @@ export class RockRacingEngine {
   private rearMirrorCanvas: HTMLCanvasElement | null = null;
   private rearMirrorCtx: CanvasRenderingContext2D | null = null;
   private rearMirrorFrame = 0;
+  private rearKillcamActive = false;
+  private rearKillcamPhase: 'idle' | 'approach' | 'impact' | 'return' = 'idle';
+  private rearKillcamTimer = 0;
+  private rearKillcamElapsed = 0;
+  private rearKillcamOrbitAngle = 0;
+  private rearKillcamSide: -1 | 1 = 1;
+  private rearKillcamMinePos = new THREE.Vector3();
+  private rearKillcamHasMine = false;
+  private readonly rearKillcamTarget = new THREE.Vector3();
+  private rearKillcamTrackRacerId: string | null = null;
+  private rearKillcamTrackCopId: string | null = null;
+  private rearKillcamIsAerial = false;
+  private rearKillcamLabel = '';
+  private rearKillcamBlend = 0;
+  private rearKillcamCooldown = 0;
+  private readonly _rearLookTmp = new THREE.Vector3();
+  private readonly _rearClosePosTmp = new THREE.Vector3();
   private readonly _obbContact: ObbContact2D = { overlap: 0, nx: 0, nz: 1, contactX: 0, contactZ: 0 };
   private readonly _txResult = createTransmissionStepResult();
   private cinematic!: CinematicDirector;
@@ -1748,6 +1792,9 @@ export class RockRacingEngine {
     if (player && !this.cinematic.isActive && this.phase === 'playing') {
       player.rig.setCameraView(this.cameraMode === 'cockpit' ? 'third' : this.cameraMode);
     }
+    if (this.cameraMode !== 'hood' && this.rearKillcamActive) {
+      this.resetRearKillcam();
+    }
     this.emitHud();
     return this.cameraMode;
   }
@@ -2322,21 +2369,38 @@ export class RockRacingEngine {
   private loadPlanetScene(planet: PlanetConfig): void {
     this.clearTrackEntities();
     this.planet = planet;
-    // Bind biome- & weather-aware procedural 1024x1024 lens imperfection map (cached once per profile)
+    // Bind biome- & weather-aware procedural organic fractal lens optics map (cached once per profile)
     const lensProfile = resolveLensProfile(planet);
     this.activeLensProfile = lensProfile;
+    this.lensSplatterIntensity = 0;
+    this.lensBoostFlare = 0;
+    this.lensSparkGlint = 0;
+    this._lensSplatterTintVec.set(
+      lensProfile.splatterTint[0],
+      lensProfile.splatterTint[1],
+      lensProfile.splatterTint[2],
+    );
+    this._lensBoostColorVec.set(
+      lensProfile.tint[0],
+      lensProfile.tint[1],
+      lensProfile.tint[2],
+    );
+    this._lensTargetColorVec.copy(this._lensBoostColorVec);
     if (this.radialBlurPass) {
       this.radialBlurPass.uniforms.uLensDirtTex.value = getLensDirtTexture(lensProfile.id);
       this.radialBlurPass.uniforms.uLensWeights.value.set(
-        lensProfile.dustWeight,
-        lensProfile.dropWeight,
-        lensProfile.scratchWeight,
+        lensProfile.filmWeight,
+        lensProfile.splatterWeight,
+        lensProfile.streakWeight,
       );
       this.radialBlurPass.uniforms.uLensTint.value.set(
         lensProfile.tint[0],
         lensProfile.tint[1],
         lensProfile.tint[2],
       );
+      this.radialBlurPass.uniforms.uLensSplatter.value = 0;
+      this.radialBlurPass.uniforms.uLensSpark.value = 0;
+      this.radialBlurPass.uniforms.uLensSplatterTint.value.copy(this._lensSplatterTintVec);
     }
     this.scene.background = new THREE.Color(planet.skyHex);
     this.scene.backgroundIntensity = 1.0;
@@ -3344,6 +3408,7 @@ export class RockRacingEngine {
     this.nemesisId = null;
     this.slowMoTimer = 0;
     this.slowMoScale = 1.0;
+    this.resetRearKillcam(true);
     this.finishCamTimer = 0;
     this.countdownTimer = 3.0;
     this.cutsceneFlareDamp = 1.0;
@@ -3711,6 +3776,8 @@ export class RockRacingEngine {
                   this.sirenWashIntensity > 0.0001 ||
                   this.sirenChromaIntensity > 0.0001 ||
                   this.lensDirtActiveStrength > 0.0001 ||
+                  this.lensSplatterIntensity > 0.0001 ||
+                  this.lensSparkGlint > 0.0001 ||
                   (this.bloomPass && this.bloomPass.enabled))
               ) {
                 this.speedBlurComposer.render();
@@ -3941,7 +4008,8 @@ export class RockRacingEngine {
       return;
     }
 
-    // Apply Micro Slow-Mo / Cinematic time dilation when active
+    // Apply Micro Slow-Mo / Cinematic / Rear Mirror Killcam time dilation (gameplay & steering stay live!)
+    this.updateRearKillcam(dt);
     let simDt = dt;
     if (this.slowMoTimer > 0) {
       this.slowMoTimer -= dt;
@@ -3951,6 +4019,15 @@ export class RockRacingEngine {
     }
     if (this.cinematic.isActive) {
       simDt = dt * this.cinematic.timeScale;
+    } else if (this.rearKillcamActive) {
+      // Smooth steady slow-mo with zero speed jump from nested triggerSlowMo
+      const rScale =
+        this.rearKillcamPhase === 'approach'
+          ? 0.56
+          : this.rearKillcamPhase === 'impact'
+          ? 0.36
+          : THREE.MathUtils.lerp(1.0, 0.38, this.rearKillcamBlend);
+      simDt = dt * rScale;
     } else if (this.slowMoTimer > 0) {
       simDt = dt * this.slowMoScale;
     }
@@ -5027,6 +5104,10 @@ export class RockRacingEngine {
         );
 
         if (r.isPlayer) {
+          this.lensSparkGlint = Math.max(
+            this.lensSparkGlint,
+            Math.min(1.0, 0.55 + Math.max(0, vnIntoWall) * 0.03),
+          );
           const inChopperBlast =
             (this.elapsed >= this.lastExplosiveHitAt && this.elapsed - this.lastExplosiveHitAt < 1.35) ||
             r.damageFlashTimer > 0 ||
@@ -5100,6 +5181,10 @@ export class RockRacingEngine {
             );
           }
           if (r.isPlayer && (scrapeIntensity > 0.14 || vnIntoWall > 4.0)) {
+            this.lensSparkGlint = Math.max(
+              this.lensSparkGlint,
+              Math.min(1.0, 0.42 + scrapeIntensity * 0.58),
+            );
             const impactBoost = Math.min(0.26, Math.max(0, vnIntoWall - 3.0) * 0.022);
             const scrapeShake = Math.min(0.26, 0.04 + scrapeIntensity * 0.12 + impactBoost);
             this.shakeIntensity = Math.max(this.shakeIntensity, scrapeShake);
@@ -7212,6 +7297,16 @@ export class RockRacingEngine {
             uk ? 'Ефектний підрив у повітрі!' : 'Cinematic mid-air overpass takedown!',
             'gold',
           );
+          if (aid === 'player') {
+            this.tryTriggerRearKillcam(
+              cx,
+              cy,
+              cz,
+              uk ? 'ВЕРТОЛІТ ЗБИТО' : 'CHOPPER DOWN',
+              null,
+              true,
+            );
+          }
         }
       }
       return;
@@ -8412,6 +8507,74 @@ export class RockRacingEngine {
 
       let triggered = false;
       if (tr.landed && tr.armTimer <= 0) {
+        // Pre-impact live close-up: if an enemy or cop is barreling straight toward a player mine behind us,
+        // snap the rear mirror camera right next to the mine BEFORE detonation so the player sees the approach + blast!
+        if (
+          tr.ownerId === 'player' &&
+          !this.rearKillcamActive &&
+          this.rearKillcamCooldown <= 0 &&
+          this.cameraMode === 'hood' &&
+          this.phase === 'playing' &&
+          !this.cinematic.isActive
+        ) {
+          for (const r of this.racers) {
+            if (r.isPlayer || r.respawnTimer > 0 || r.shieldTimer > 0) continue;
+            const dx = tr.x - r.x;
+            const dz = tr.z - r.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 2.2 && dist < 16.5) {
+              const rSpd = Math.hypot(r.vx, r.vz);
+              if (rSpd > 8) {
+                const headingDot = (dx * r.vx + dz * r.vz) / (dist * rSpd);
+                if (headingDot > 0.68) {
+                  const uk = this.saveState.language === 'uk';
+                  this.tryTriggerRearApproach(
+                    tr.x,
+                    tr.y + 0.55,
+                    tr.z,
+                    r.x,
+                    r.y + 1.0,
+                    r.z,
+                    uk ? 'ЗАХОПЛЕННЯ · МІНА' : 'MINE LOCK',
+                    r.id,
+                    null,
+                  );
+                  break;
+                }
+              }
+            }
+          }
+          if (!this.rearKillcamActive && this.trafficEvents) {
+            const cops = this.trafficEvents.getPursuitCops();
+            for (let ci = 0; ci < cops.length; ci++) {
+              const cop = cops[ci];
+              const dx = tr.x - cop.x;
+              const dz = tr.z - cop.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist > 2.2 && dist < 16.5) {
+                const copSpd = Math.hypot(cop.vx, cop.vz);
+                if (copSpd > 8) {
+                  const headingDot = (dx * cop.vx + dz * cop.vz) / (dist * copSpd);
+                  if (headingDot > 0.68) {
+                    const uk = this.saveState.language === 'uk';
+                    this.tryTriggerRearApproach(
+                      tr.x,
+                      tr.y + 0.55,
+                      tr.z,
+                      cop.x,
+                      cop.y + 1.0,
+                      cop.z,
+                      uk ? 'ЗАХОПЛЕННЯ · КОП' : 'PURSUIT LOCK',
+                      null,
+                      cop.id,
+                    );
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        }
         for (const r of this.racers) {
           if (r.respawnTimer > 0 || r.shieldTimer > 0 || r.airborne) continue;
           if (r.isPlayer && this.isAlliedAutopilotActive()) continue;
@@ -8440,10 +8603,41 @@ export class RockRacingEngine {
               r.spinTimer = 0.55;
               this.applyDamage(r, trapSpec.damage, tr.ownerId, 0, 0, true);
             }
+            if (tr.ownerId === 'player' && !r.isPlayer) {
+              const uk = this.saveState.language === 'uk';
+              this.tryTriggerRearKillcam(
+                r.x,
+                r.y + 1.0,
+                r.z,
+                uk ? 'ПІДРИВ НА МІНІ' : 'MINE IMPACT',
+                r.id,
+                false,
+                tr.x,
+                tr.y + 0.5,
+                tr.z,
+              );
+            }
             break;
           }
         }
         if (!triggered && this.trafficEvents) {
+          let hitCopX = tr.x;
+          let hitCopY = tr.y + 1.0;
+          let hitCopZ = tr.z;
+          let hitCopId: string | null = null;
+          let bestCopDist = 5.5;
+          const copsBefore = this.trafficEvents.getPursuitCops();
+          for (let ci = 0; ci < copsBefore.length; ci++) {
+            const c = copsBefore[ci];
+            const d = Math.hypot(c.x - tr.x, c.z - tr.z);
+            if (d < bestCopDist) {
+              bestCopDist = d;
+              hitCopX = c.x;
+              hitCopY = c.y + 1.0;
+              hitCopZ = c.z;
+              hitCopId = c.id;
+            }
+          }
           const trapSpec = REAR_WEAPONS.find((w) => w.id === tr.kind) ?? REAR_WEAPONS[0];
           if (
             this.trafficEvents.applyTrapHitToCops(
@@ -8458,6 +8652,21 @@ export class RockRacingEngine {
             triggered = true;
             if (trapSpec.effect === 'knockback') {
               soundEngine.playRepulsor();
+            }
+            if (tr.ownerId === 'player') {
+              const uk = this.saveState.language === 'uk';
+              this.tryTriggerRearKillcam(
+                hitCopX,
+                hitCopY,
+                hitCopZ,
+                uk ? 'ПІДРИВ ПЕРЕСЛІДУВАЧА' : 'PURSUIT BLAST',
+                null,
+                false,
+                tr.x,
+                tr.y + 0.5,
+                tr.z,
+                hitCopId,
+              );
             }
           }
         }
@@ -8511,6 +8720,15 @@ export class RockRacingEngine {
       this.triggerSlowMo(0.38, 0.28);
 
       if (attackerId === 'player' && !target.isPlayer) {
+        const ukKill = this.saveState.language === 'uk';
+        this.tryTriggerRearKillcam(
+          target.x,
+          target.y + 1.2,
+          target.z,
+          ukKill ? 'ЗНИЩЕННЯ ЗЗАДУ' : 'REAR TAKEDOWN',
+          target.id,
+          false,
+        );
         this.takedowns += 1;
         const isNemesis = this.nemesisId === target.id;
         const bounty = isNemesis ? 540 : 180;
@@ -8972,8 +9190,9 @@ export class RockRacingEngine {
     if (this.nitroChromaIntensity < 0.00015 && targetChroma === 0) {
       this.nitroChromaIntensity = 0;
     }
-    // Smoothly enable biome lens dirt strictly during active race (crystal clear in Garage/Showroom/Title)
-    const targetLensStrength = inActiveRace && !this.isSoftwareGl ? this.activeLensProfile.baseGain : 0;
+    // Smoothly enable biome lens optics strictly during active race (crystal clear in Garage/Showroom/Title)
+    const targetLensStrength =
+      inActiveRace && !this.isSoftwareGl ? Math.min(0.22, this.activeLensProfile.maxOpacity) : 0;
     this.lensDirtActiveStrength = THREE.MathUtils.damp(
       this.lensDirtActiveStrength,
       targetLensStrength,
@@ -8984,45 +9203,142 @@ export class RockRacingEngine {
       this.lensDirtActiveStrength = 0;
     }
 
-    // Drive smooth overhead streetlamp glare & Nitro/Mini-Turbo boost lens catchlights
-    let lampPeak = 0;
+    // Guaranteed light-source flybys across EVERY planet (streetlamps, floodlights, arches, crystals, lava, chopper searchlight)
+    let bestFlyby = 0;
+    let flybyHex = -1;
+    let useHeliTint = false;
     if (inActiveRace && player) {
-      for (let i = 0; i < this.lampLightPool.length; i++) {
-        const pl = this.lampLightPool[i];
-        if (pl.intensity <= 1.0) continue;
-        const dx = pl.position.x - player.x;
-        const dz = pl.position.z - player.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < 625) {
-          const proximity = 1 - Math.sqrt(dSq) / 25;
-          const contrib = proximity * Math.min(1, pl.intensity / 28);
-          if (contrib > lampPeak) lampPeak = contrib;
+      const nodes = this.track?.lensLightNodes;
+      if (nodes && nodes.length > 0) {
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          const dx = n.x - player.x;
+          const dz = n.z - player.z;
+          const dSq = dx * dx + dz * dz;
+          const rSq = n.radius * n.radius;
+          if (dSq < rSq) {
+            const prox = 1 - Math.sqrt(dSq) / n.radius;
+            const contrib = prox * (0.45 + 0.55 * prox) * n.strength;
+            if (contrib > bestFlyby) {
+              bestFlyby = contrib;
+              flybyHex = n.color;
+              useHeliTint = false;
+            }
+          }
+        }
+      }
+      if (this.activeChopper && this.activeChopper.phase !== 'retreat') {
+        const chDx = this.activeChopper.x - player.x;
+        const chDz = this.activeChopper.z - player.z;
+        const chDSq = chDx * chDx + chDz * chDz;
+        if (chDSq < 4624) {
+          const chProx = 1 - Math.sqrt(chDSq) / 68;
+          const chContrib = chProx * chProx * (this.activeChopper.isPolice ? 1.0 : 0.78);
+          if (chContrib > bestFlyby) {
+            bestFlyby = chContrib;
+            useHeliTint = true;
+          }
         }
       }
     }
-    const boostPeak = inActiveRace && isOverdrive ? (player && player.miniTurboTimer > 0 ? 0.55 : 0.42) : 0;
-    const targetLensBoost = Math.min(0.68, lampPeak * 0.48 + boostPeak);
+    const targetLensBoost = Math.min(1.0, bestFlyby);
+    // Smooth rise on approach, ~0.4s smooth fade after passing (lambda 7.5 -> ~5% remaining at 0.4s)
     this.lensBoostFlare = THREE.MathUtils.damp(
       this.lensBoostFlare,
       targetLensBoost,
-      targetLensBoost > this.lensBoostFlare ? 8.5 : 4.2,
+      targetLensBoost > this.lensBoostFlare ? 12.0 : 7.5,
       dt,
     );
-    if (this.lensBoostFlare < 0.001 && targetLensBoost === 0) {
+    if (this.lensBoostFlare < 0.002 && targetLensBoost === 0) {
       this.lensBoostFlare = 0;
     }
-    if (boostPeak >= lampPeak * 0.48 && boostPeak > 0) {
-      if (player && player.miniTurboTimer > 0) {
-        this._lensBoostColorVec.set(1.0, 0.92, 0.78);
-      } else {
-        this._lensBoostColorVec.set(0.68, 0.92, 1.0);
-      }
+    if (useHeliTint) {
+      this._lensTargetColorVec.set(0.84, 0.94, 1.0);
+    } else if (flybyHex >= 0) {
+      this._lensTargetColorVec.set(
+        ((flybyHex >> 16) & 255) / 255,
+        ((flybyHex >> 8) & 255) / 255,
+        (flybyHex & 255) / 255,
+      );
     } else {
-      this._lensBoostColorVec.set(
+      this._lensTargetColorVec.set(
         this.activeLensProfile.tint[0],
         this.activeLensProfile.tint[1],
         this.activeLensProfile.tint[2],
       );
+    }
+    const colBlend = 1 - Math.exp(-10.0 * dt);
+    this._lensBoostColorVec.lerp(this._lensTargetColorVec, colBlend);
+
+    // Smooth fade for warm-gold guardrail scrape spark glints (~0.28s decay)
+    this.lensSparkGlint = THREE.MathUtils.damp(this.lensSparkGlint, 0, inActiveRace ? 9.5 : 14.0, dt);
+    if (this.lensSparkGlint < 0.002) {
+      this.lensSparkGlint = 0;
+    }
+
+    // Dynamic outer-edge dust/frost splatter from road shoulder crossing & drafting (< 18 units), cleared by wind (> 160 km/h)
+    if (!inActiveRace || !player || this.isSoftwareGl || player.respawnTimer > 0) {
+      this.lensSplatterIntensity = THREE.MathUtils.damp(this.lensSplatterIntensity, 0, 8.0, dt);
+      if (this.lensSplatterIntensity < 0.001) this.lensSplatterIntensity = 0;
+    } else {
+      const speedKmh = Math.hypot(player.vx, player.vz) * 3.4;
+      let isDrafting = false;
+      let draftStrength = 0;
+      if (speedKmh > 55) {
+        const fx = Math.sin(player.heading);
+        const fz = Math.cos(player.heading);
+        for (let i = 1; i < this.racers.length; i++) {
+          const other = this.racers[i];
+          if (!other || other.isPlayer || other.respawnTimer > 0) continue;
+          const rx = other.x - player.x;
+          const rz = other.z - player.z;
+          const fwdDot = rx * fx + rz * fz;
+          if (fwdDot > 3.5 && fwdDot < 18.0) {
+            const latDot = Math.abs(rx * fz - rz * fx);
+            if (latDot < 4.6) {
+              isDrafting = true;
+              const prox = 1 - (fwdDot - 3.5) / 14.5;
+              const latProx = 1 - latDot / 4.6;
+              const s = prox * latProx;
+              if (s > draftStrength) draftStrength = s;
+            }
+          }
+        }
+      }
+
+      let isShoulder = false;
+      if (!player.airborne && speedKmh > 35) {
+        const proj = this.track.projectDrivingSurface(player.x, player.z);
+        if (Math.abs(proj.lateral) > proj.sample.halfWidth * 0.62) {
+          isShoulder = true;
+        }
+      }
+
+      const isFrostMist =
+        this.activeLensProfile.isWetBiome && !player.airborne && speedKmh > 80;
+
+      if (isDrafting) {
+        this.lensSplatterIntensity += (0.55 + draftStrength * 0.65) * dt;
+      }
+      if (isShoulder) {
+        const speedFactor = Math.min(1.3, speedKmh / 140);
+        this.lensSplatterIntensity += 0.62 * speedFactor * dt;
+      }
+      if (isFrostMist && this.lensSplatterIntensity < 0.34) {
+        const mistFactor = Math.min(1, (speedKmh - 80) / 140);
+        this.lensSplatterIntensity = Math.min(0.34, this.lensSplatterIntensity + 0.14 * mistFactor * dt);
+      }
+
+      // Smooth wind clearing in open air when speed exceeds 160 km/h
+      if (!isShoulder && !isDrafting) {
+        if (speedKmh > 160) {
+          const windRate = 0.34 + Math.min(0.24, (speedKmh - 160) / 500);
+          this.lensSplatterIntensity -= windRate * dt;
+        } else {
+          this.lensSplatterIntensity -= 0.08 * dt;
+        }
+      }
+      this.lensSplatterIntensity = THREE.MathUtils.clamp(this.lensSplatterIntensity, 0, 1);
     }
 
     if (this.radialBlurPass) {
@@ -9033,8 +9349,11 @@ export class RockRacingEngine {
       this.radialBlurPass.uniforms.uSirenBiasX.value = this.sirenBiasX;
       this.radialBlurPass.uniforms.uSirenColor.value.copy(this._sirenColorVec);
       this.radialBlurPass.uniforms.uLensStrength.value = this.lensDirtActiveStrength;
+      this.radialBlurPass.uniforms.uLensSplatter.value = this.lensSplatterIntensity;
       this.radialBlurPass.uniforms.uLensBoost.value = this.lensBoostFlare;
+      this.radialBlurPass.uniforms.uLensSpark.value = this.lensSparkGlint;
       this.radialBlurPass.uniforms.uLensBoostColor.value.copy(this._lensBoostColorVec);
+      this.radialBlurPass.uniforms.uLensSplatterTint.value.copy(this._lensSplatterTintVec);
     }
 
     // Update single InstancedMesh for pooled 3D peripheral wind slipstream streaks (1 draw call total)
@@ -10029,6 +10348,205 @@ export class RockRacingEngine {
     this.rearMirrorFrame = 0;
   }
 
+  private resetRearKillcam(clearCooldown = false): void {
+    this.rearKillcamActive = false;
+    this.rearKillcamPhase = 'idle';
+    this.rearKillcamTimer = 0;
+    this.rearKillcamElapsed = 0;
+    this.rearKillcamHasMine = false;
+    this.rearKillcamTrackRacerId = null;
+    this.rearKillcamTrackCopId = null;
+    this.rearKillcamIsAerial = false;
+    this.rearKillcamLabel = '';
+    this.rearKillcamBlend = 0;
+    this.rearCam.fov = 40;
+    this.rearCam.updateProjectionMatrix();
+    if (clearCooldown) {
+      this.rearKillcamCooldown = 0;
+    }
+  }
+
+  private tryTriggerRearApproach(
+    mx: number,
+    my: number,
+    mz: number,
+    tx: number,
+    ty: number,
+    tz: number,
+    label: string,
+    trackRacerId: string | null,
+    trackCopId: string | null = null,
+  ): void {
+    if (
+      this.disposed ||
+      this.phase !== 'playing' ||
+      this.cameraMode !== 'hood' ||
+      this.cinematic.isActive ||
+      this.finishCamTimer > 0 ||
+      this.countdownTimer > 0 ||
+      this.rearKillcamActive ||
+      this.rearKillcamCooldown > 0
+    ) {
+      return;
+    }
+    const player = this.racers[0];
+    if (!player || player.respawnTimer > 0) return;
+    const dx = mx - player.x;
+    const dz = mz - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 2.0 || dist > 165) return;
+    const fwdX = Math.sin(player.heading);
+    const fwdZ = Math.cos(player.heading);
+    if ((dx * fwdX + dz * fwdZ) / dist > 0.35) return;
+
+    this.rearKillcamActive = true;
+    this.rearKillcamPhase = 'approach';
+    this.rearKillcamTimer = REAR_APPROACH_MAX_TIME;
+    this.rearKillcamElapsed = 0;
+    this.rearKillcamMinePos.set(mx, my, mz);
+    this.rearKillcamHasMine = true;
+    this.rearKillcamTarget.set(tx, ty, tz);
+    this.rearKillcamTrackRacerId = trackRacerId;
+    this.rearKillcamTrackCopId = trackCopId;
+    this.rearKillcamIsAerial = false;
+    this.rearKillcamLabel = label;
+    this.rearKillcamSide = Math.random() > 0.5 ? 1 : -1;
+    // Frame nearly perpendicular to the mine->car line so the wide 4:1 mirror puts BOTH right across the lens!
+    this.rearKillcamOrbitAngle = Math.atan2(mz - tz, mx - tx) + this.rearKillcamSide * 1.28;
+    this.rearKillcamBlend = 1.0;
+    this.emitHud();
+  }
+
+  private tryTriggerRearKillcam(
+    wx: number,
+    wy: number,
+    wz: number,
+    label: string,
+    trackRacerId: string | null,
+    isAerial: boolean,
+    mineX?: number,
+    mineY?: number,
+    mineZ?: number,
+    trackCopId: string | null = null,
+  ): void {
+    if (
+      this.disposed ||
+      this.phase !== 'playing' ||
+      this.cameraMode !== 'hood' ||
+      this.cinematic.isActive ||
+      this.finishCamTimer > 0 ||
+      this.countdownTimer > 0 ||
+      this.rearKillcamCooldown > 0
+    ) {
+      return;
+    }
+    // Seamlessly upgrade an active pre-impact approach shot straight into the close-up impact shot!
+    if (this.rearKillcamActive) {
+      if (this.rearKillcamPhase === 'approach') {
+        this.rearKillcamPhase = 'impact';
+        this.rearKillcamTimer = REAR_IMPACT_DURATION;
+        this.rearKillcamElapsed = 0;
+        this.rearKillcamTarget.set(wx, wy, wz);
+        if (trackRacerId) this.rearKillcamTrackRacerId = trackRacerId;
+        if (trackCopId) this.rearKillcamTrackCopId = trackCopId;
+        if (mineX !== undefined && mineY !== undefined && mineZ !== undefined) {
+          this.rearKillcamHasMine = true;
+          this.rearKillcamMinePos.set(mineX, mineY, mineZ);
+        }
+        this.rearKillcamLabel = label;
+        this.rearKillcamBlend = 1.0;
+        this.emitHud();
+      }
+      return;
+    }
+
+    const player = this.racers[0];
+    if (!player || player.respawnTimer > 0) return;
+    const dx = wx - player.x;
+    const dz = wz - player.z;
+    const dist = Math.hypot(dx, dz);
+    const maxDist = isAerial ? 220 : 175;
+    if (dist < 1.5 || dist > maxDist) return;
+    const fwdX = Math.sin(player.heading);
+    const fwdZ = Math.cos(player.heading);
+    if ((dx * fwdX + dz * fwdZ) / dist > 0.3) return;
+
+    this.rearKillcamActive = true;
+    this.rearKillcamPhase = 'impact';
+    this.rearKillcamTimer = REAR_IMPACT_DURATION;
+    this.rearKillcamElapsed = 0;
+    this.rearKillcamTarget.set(wx, wy, wz);
+    this.rearKillcamHasMine = mineX !== undefined && mineY !== undefined && mineZ !== undefined;
+    if (this.rearKillcamHasMine) {
+      this.rearKillcamMinePos.set(mineX!, mineY!, mineZ!);
+    }
+    this.rearKillcamTrackRacerId = trackRacerId;
+    this.rearKillcamTrackCopId = trackCopId;
+    this.rearKillcamIsAerial = isAerial;
+    this.rearKillcamLabel = label;
+    this.rearKillcamSide = Math.random() > 0.5 ? 1 : -1;
+    this.rearKillcamOrbitAngle = player.heading + this.rearKillcamSide * 1.1;
+    this.rearKillcamBlend = 1.0;
+    this.emitHud();
+  }
+
+  private updateRearKillcam(dt: number): void {
+    if (this.rearKillcamCooldown > 0) {
+      this.rearKillcamCooldown = Math.max(0, this.rearKillcamCooldown - dt);
+    }
+    if (!this.rearKillcamActive) {
+      this.rearKillcamBlend = 0;
+      return;
+    }
+    if (this.phase !== 'playing' || this.cameraMode !== 'hood' || this.cinematic.isActive || this.finishCamTimer > 0) {
+      this.resetRearKillcam();
+      this.emitHud();
+      return;
+    }
+
+    this.rearKillcamElapsed += dt;
+    if (this.rearKillcamTrackRacerId) {
+      const tr = this.racers.find((r) => r.id === this.rearKillcamTrackRacerId);
+      if (tr) {
+        this.rearKillcamTarget.lerp(this._rearLookTmp.set(tr.x, tr.y + 1.15, tr.z), 1 - Math.exp(-16 * dt));
+      }
+    } else if (this.rearKillcamTrackCopId && this.trafficEvents) {
+      const cops = this.trafficEvents.getPursuitCops();
+      const cop = cops.find((c) => c.id === this.rearKillcamTrackCopId);
+      if (cop) {
+        this.rearKillcamTarget.lerp(this._rearLookTmp.set(cop.x, cop.y + 1.15, cop.z), 1 - Math.exp(-16 * dt));
+      }
+    }
+
+    if (this.rearKillcamPhase === 'approach') {
+      this.rearKillcamBlend = 1.0;
+      this.rearKillcamTimer -= dt;
+      if (this.rearKillcamTimer <= 0) {
+        // Missed the mine — return smoothly without firing an empty blast shot
+        this.rearKillcamPhase = 'return';
+        this.rearKillcamTimer = REAR_RETURN_DURATION;
+        this.emitHud();
+      }
+    } else if (this.rearKillcamPhase === 'impact') {
+      this.rearKillcamBlend = 1.0;
+      this.rearKillcamOrbitAngle += this.rearKillcamSide * 0.48 * dt;
+      this.rearKillcamTimer -= dt;
+      if (this.rearKillcamTimer <= 0) {
+        this.rearKillcamPhase = 'return';
+        this.rearKillcamTimer = REAR_RETURN_DURATION;
+        this.emitHud();
+      }
+    } else if (this.rearKillcamPhase === 'return') {
+      this.rearKillcamBlend = Math.max(0, this.rearKillcamTimer / REAR_RETURN_DURATION);
+      this.rearKillcamTimer -= dt;
+      if (this.rearKillcamTimer <= 0) {
+        this.resetRearKillcam();
+        this.rearKillcamCooldown = 1.0;
+        this.emitHud();
+      }
+    }
+  }
+
   private renderRearOpticalFeed(): void {
     if (
       this.disposed ||
@@ -10044,8 +10562,9 @@ export class RockRacingEngine {
       return;
     }
 
-    // Throttle rearview feed update to every 2nd frame (30Hz) for locked 60+ FPS gameplay
-    if ((this.rearMirrorFrame++ & 1) !== 0) return;
+    const isCloseKillcam = this.rearKillcamActive;
+    // Throttle rearview feed to 30Hz normally; run silky 60Hz during close-up mine/explosion killcam!
+    if (!isCloseKillcam && (this.rearMirrorFrame++ & 1) !== 0) return;
 
     const player = this.racers.find((r) => r.isPlayer);
     if (!player || player.respawnTimer > 0) return;
@@ -10065,11 +10584,69 @@ export class RockRacingEngine {
     if (!buf || !imgData) return;
 
     player.rig.root.updateMatrixWorld(true);
-    // True automotive rearview framing: mounted cleanly above the rear roofline / spoiler,
-    // aimed backward along -Z with a subtle ~3° downward tilt (tan(3°) ≈ 0.0524 -> -1.57m at 30m)
+    // Standard automotive rearview framing mounted above rear roofline / spoiler
     const rmOff = player.rig.rearMirrorOffset;
     _rearCamPos.copy(rmOff).applyMatrix4(player.rig.bodyGroup.matrixWorld);
     _rearCamLook.set(rmOff.x, rmOff.y - 1.57, rmOff.z - 30.0).applyMatrix4(player.rig.bodyGroup.matrixWorld);
+
+    if (isCloseKillcam && this.rearKillcamBlend > 0.002) {
+      const kEase = this.rearKillcamBlend * this.rearKillcamBlend * (3 - 2 * this.rearKillcamBlend);
+      const isApproach = this.rearKillcamPhase === 'approach';
+      const zoomIn = 1 - Math.exp(-9.0 * this.rearKillcamElapsed);
+
+      // Frame squarely between the mine and the approaching car, or right on the exploding car/chopper!
+      if (isApproach && this.rearKillcamHasMine) {
+        this._rearLookTmp.lerpVectors(this.rearKillcamMinePos, this.rearKillcamTarget, 0.45);
+      } else if (this.rearKillcamHasMine && this.rearKillcamElapsed < 0.35) {
+        const blastBlend = Math.min(1, this.rearKillcamElapsed / 0.35);
+        this._rearLookTmp.lerpVectors(this.rearKillcamMinePos, this.rearKillcamTarget, 0.35 + blastBlend * 0.65);
+      } else {
+        this._rearLookTmp.copy(this.rearKillcamTarget);
+      }
+      if (this.rearKillcamIsAerial) {
+        this._rearLookTmp.y += 1.0;
+      }
+
+      let orbitDist: number;
+      let targetFov: number;
+      if (this.rearKillcamIsAerial) {
+        orbitDist = THREE.MathUtils.lerp(15.5, 12.6, zoomIn) + Math.min(2.6, this.rearKillcamElapsed * 1.4);
+        targetFov = THREE.MathUtils.lerp(36, 27, zoomIn);
+      } else if (isApproach) {
+        const sep = this.rearKillcamHasMine
+          ? Math.hypot(
+              this.rearKillcamMinePos.x - this.rearKillcamTarget.x,
+              this.rearKillcamMinePos.z - this.rearKillcamTarget.z,
+            )
+          : 8;
+        const tightDist = THREE.MathUtils.clamp(sep * 0.66 + 3.1, 7.0, 11.4);
+        orbitDist = THREE.MathUtils.lerp(tightDist + 2.8, tightDist, zoomIn);
+        targetFov = THREE.MathUtils.lerp(36, 23, zoomIn);
+      } else {
+        // Punch right in on detonation, then ease back slightly so the soaring wreck fills the 4:1 mirror
+        const impactPull = Math.min(2.8, this.rearKillcamElapsed * 1.85);
+        orbitDist = THREE.MathUtils.lerp(9.8, 7.6, zoomIn) + impactPull;
+        targetFov = THREE.MathUtils.lerp(24, 30, Math.min(1, this.rearKillcamElapsed / 1.1));
+      }
+
+      const camX = this._rearLookTmp.x + Math.cos(this.rearKillcamOrbitAngle) * orbitDist;
+      const camZ = this._rearLookTmp.z + Math.sin(this.rearKillcamOrbitAngle) * orbitDist;
+      const floorY = this.track ? this.track.getTerrainHeightAt(camX, camZ) : this._rearLookTmp.y - 1.0;
+      const camY = this.rearKillcamIsAerial
+        ? Math.max(floorY + 2.6, this._rearLookTmp.y - 1.4)
+        : Math.max(floorY + 1.45, this._rearLookTmp.y + (isApproach ? 0.95 : 1.35));
+
+      this._rearClosePosTmp.set(camX, camY, camZ);
+      _rearCamPos.lerp(this._rearClosePosTmp, kEase);
+      _rearCamLook.lerp(this._rearLookTmp, kEase);
+
+      this.rearCam.fov = THREE.MathUtils.lerp(40, targetFov, kEase);
+      this.rearCam.updateProjectionMatrix();
+    } else if (Math.abs(this.rearCam.fov - 40) > 0.05) {
+      this.rearCam.fov = 40;
+      this.rearCam.updateProjectionMatrix();
+    }
+
     this.rearCam.position.copy(_rearCamPos);
     this.rearCam.lookAt(_rearCamLook);
 
@@ -10446,6 +11023,14 @@ export class RockRacingEngine {
         }
         return false;
       })(),
+      rearKillcam: this.rearKillcamActive
+        ? {
+            active: this.rearKillcamPhase !== 'return',
+            phase: this.rearKillcamPhase === 'idle' ? 'return' : this.rearKillcamPhase,
+            label: this.rearKillcamLabel,
+            isAerial: this.rearKillcamIsAerial,
+          }
+        : undefined,
       minimapPath: this.track.minimapPath,
       shortcutMinimapPaths: this.track.shortcutMinimapPaths,
       minimapDots: dots,

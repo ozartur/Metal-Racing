@@ -94,6 +94,15 @@ export interface StreetLampLightData {
   t: number;
 }
 
+export interface LensLightNode {
+  x: number;
+  y: number;
+  z: number;
+  color: number;
+  radius: number;
+  strength: number;
+}
+
 export type RoadGapKind = 'left' | 'right' | 'center' | 'full';
 
 export interface RoadGap {
@@ -3682,6 +3691,7 @@ export class RaceTrack {
 
   public minimapPath = '';
   public streetLampLights: StreetLampLightData[] = [];
+  public lensLightNodes: LensLightNode[] = [];
   private disposed = false;
   private isMarsCanyonFloor = false;
   private minX = -240;
@@ -8403,6 +8413,14 @@ export class RaceTrack {
       arch.rotation.y = Math.atan2(s.tx, s.tz);
       this.group.add(arch);
       this.registerOccluder(arch, s.x, s.y, s.y + 12.6, s.z, hw + 3.2);
+      this.lensLightNodes.push({
+        x: s.x,
+        y: s.y + 10.5,
+        z: s.z,
+        color: planet.accentHex,
+        radius: 40,
+        strength: 0.78,
+      });
     });
 
     const envBiome = planet.envBiome ?? 'industrial';
@@ -8462,6 +8480,14 @@ export class RaceTrack {
           color: lampColor,
           t: s.t,
         });
+        this.lensLightNodes.push({
+          x: hx,
+          y: hy,
+          z: hz,
+          color: lampColor,
+          radius: 36,
+          strength: 1.0,
+        });
       }
     }
 
@@ -8479,6 +8505,45 @@ export class RaceTrack {
       tower.lookAt(s.x, s.y, s.z);
       this.group.add(tower);
       this.registerOccluder(tower, tx, ty, ty + 15.6, tz, 3.0);
+      this.lensLightNodes.push({
+        x: tx,
+        y: ty + 14.0,
+        z: tz,
+        color:
+          planet.worldId === 'glacius_vii' || planet.id === 'new_mojave'
+            ? 0x7dd3fc
+            : planet.envBiome === 'lava_tubes' || planet.envBiome === 'mars_volcano'
+            ? 0xff7a2f
+            : planet.accentHex,
+        radius: 46,
+        strength: 0.92,
+      });
+    }
+
+    // Trackside volcanic lava river / molten vent light nodes (works even during daytime Mars/caldera runs)
+    if (
+      planet.envBiome === 'lava_tubes' ||
+      planet.envBiome === 'mars_volcano' ||
+      planet.envBiome === 'mars_forge' ||
+      planet.id === 'ares_olympus_boss' ||
+      planet.id === 'new_mojave' ||
+      planet.id === 'caldera_foundry'
+    ) {
+      const lavaStep = 34;
+      for (let i = 10; i < this.samples.length; i += lavaStep) {
+        const s = this.samples[i];
+        if (this.isTInAbyssZone(s.t)) continue;
+        const side = ((Math.floor(i / lavaStep)) % 2 === 0 ? 1 : -1) as -1 | 1;
+        const dist = s.halfWidth + 14.0;
+        this.lensLightNodes.push({
+          x: s.x + s.nx * dist * side,
+          y: s.y + 1.8,
+          z: s.z + s.nz * dist * side,
+          color: 0xff5a1f,
+          radius: 48,
+          strength: 0.85,
+        });
+      }
     }
 
     // 2. Trackside Industrial Complexes (skip heavy industrial tanks on pure forest/desert/city maps)
@@ -9721,6 +9786,19 @@ export class RaceTrack {
     }
 
     if (diamondCanyonPlacements.length > 0) {
+      // Register glowing crystal clusters as lens flyby light nodes (synchronously so zero frame delay)
+      const crystalHex = isOlympusHybrid ? 0x5eead4 : 0x7dd3fc;
+      for (let i = 0; i < diamondCanyonPlacements.length; i += 2) {
+        const p = diamondCanyonPlacements[i];
+        this.lensLightNodes.push({
+          x: p.x,
+          y: p.y + Math.min(18, p.sy * 0.25),
+          z: p.z,
+          color: crystalHex,
+          radius: Math.max(46, Math.min(72, Math.max(p.sx, p.sz) * 0.6 + 26)),
+          strength: 0.82,
+        });
+      }
       void loadDiamondOreAresTemplate().then((parts) => {
         if (!parts || this.disposed) return;
         const count = diamondCanyonPlacements.length;

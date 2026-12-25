@@ -11,72 +11,85 @@ export type LensProfileId =
 
 export interface LensProfileConfig {
   id: LensProfileId;
-  /** Diffuse dust, dried rings, smudges, mud or frost haze weight (R channel). */
-  dustWeight: number;
-  /** Crisp refracting droplets / melted snow spots weight (G channel). */
-  dropWeight: number;
-  /** Micro-scratches & optical catchlight streaks weight (B channel). */
-  scratchWeight: number;
-  /** Overall optical light-reactivity multiplier (kept crisp and cinematic). */
-  baseGain: number;
-  /** Subtle ambient tint multiplier for boost/lamp catchlights (RGB 0..1). */
+  /** Subtle organic dried film & dust haze weight (R channel). */
+  filmWeight: number;
+  /** Dynamic gameplay-driven splatter micro-speck weight (G channel). */
+  splatterWeight: number;
+  /** Fine micro-scratches & soft hexagonal bokeh glints weight (B channel). */
+  streakWeight: number;
+  /** Hard cap gain keeping maximum optical visibility subtle (<= 0.15). */
+  maxOpacity: number;
+  /** Subtle biome tint for real scene / streetlamp catchlights (RGB 0..1). */
   tint: readonly [number, number, number];
+  /** Tint for dynamic road splatter kicked up by rivals/off-road/puddles (RGB 0..1). */
+  splatterTint: readonly [number, number, number];
+  /** True on wet/snow/fog tracks where fast driving kicks up fine moisture spray. */
+  isWetBiome: boolean;
 }
 
 const PROFILE_CONFIGS: Record<LensProfileId, LensProfileConfig> = {
   desert_dust: {
     id: 'desert_dust',
-    dustWeight: 1.0,
-    dropWeight: 0.14,
-    scratchWeight: 0.68,
-    baseGain: 0.92,
-    tint: [1.0, 0.72, 0.42],
+    filmWeight: 1.0,
+    splatterWeight: 1.0,
+    streakWeight: 0.92,
+    maxOpacity: 0.22,
+    tint: [1.0, 0.58, 0.28], // Warm amber-crimson dust glow
+    splatterTint: [0.92, 0.52, 0.24],
+    isWetBiome: false,
   },
   volcanic_ash: {
     id: 'volcanic_ash',
-    dustWeight: 0.88,
-    dropWeight: 0.46,
-    scratchWeight: 0.62,
-    baseGain: 0.95,
-    tint: [1.0, 0.58, 0.34],
+    filmWeight: 1.0,
+    splatterWeight: 1.0,
+    streakWeight: 0.9,
+    maxOpacity: 0.22,
+    tint: [1.0, 0.42, 0.22], // Warm amber / crimson volcanic ash
+    splatterTint: [0.78, 0.34, 0.2],
+    isWetBiome: false,
   },
   snow_ice: {
     id: 'snow_ice',
-    dustWeight: 0.54,
-    dropWeight: 1.05,
-    scratchWeight: 0.48,
-    baseGain: 1.0,
-    tint: [0.76, 0.91, 1.0],
+    filmWeight: 0.96,
+    splatterWeight: 1.0,
+    streakWeight: 0.94,
+    maxOpacity: 0.22,
+    tint: [0.68, 0.92, 1.0], // Cool cyan-white frost condensation
+    splatterTint: [0.8, 0.95, 1.0],
+    isWetBiome: true,
   },
   rain_wet: {
     id: 'rain_wet',
-    dustWeight: 0.46,
-    dropWeight: 1.08,
-    scratchWeight: 0.52,
-    baseGain: 0.98,
-    tint: [0.82, 0.93, 1.0],
+    filmWeight: 0.9,
+    splatterWeight: 1.0,
+    streakWeight: 0.92,
+    maxOpacity: 0.22,
+    tint: [0.74, 0.92, 1.0], // Cool moisture mist
+    splatterTint: [0.78, 0.92, 1.0],
+    isWetBiome: true,
   },
   industrial_mud: {
     id: 'industrial_mud',
-    dustWeight: 0.9,
-    dropWeight: 0.42,
-    scratchWeight: 0.72,
-    baseGain: 0.9,
-    tint: [1.0, 0.83, 0.6],
+    filmWeight: 0.96,
+    splatterWeight: 1.0,
+    streakWeight: 0.88,
+    maxOpacity: 0.2,
+    tint: [1.0, 0.72, 0.42],
+    splatterTint: [0.72, 0.54, 0.34],
+    isWetBiome: false,
   },
   cosmic_crystal: {
     id: 'cosmic_crystal',
-    dustWeight: 0.42,
-    dropWeight: 0.38,
-    scratchWeight: 0.84,
-    baseGain: 0.88,
-    tint: [0.78, 0.88, 1.0],
+    filmWeight: 0.88,
+    splatterWeight: 0.94,
+    streakWeight: 0.98,
+    maxOpacity: 0.22,
+    tint: [0.7, 0.92, 1.0],
+    splatterTint: [0.76, 0.9, 1.0],
+    isWetBiome: false,
   },
 };
 
-/**
- * Fundamental mapping from every EnvironmentBiome in types.ts to a physical lens imperfection pool.
- */
 const BIOME_TO_LENS_PROFILE: Record<EnvironmentBiome, LensProfileId> = {
   industrial: 'industrial_mud',
   cliffs: 'desert_dust',
@@ -84,12 +97,12 @@ const BIOME_TO_LENS_PROFILE: Record<EnvironmentBiome, LensProfileId> = {
   forest: 'rain_wet',
   city: 'rain_wet',
   desert: 'desert_dust',
-  crater_colony: 'cosmic_crystal',
-  orbital_ring: 'cosmic_crystal',
-  helium_mines: 'industrial_mud',
+  crater_colony: 'snow_ice',
+  orbital_ring: 'snow_ice',
+  helium_mines: 'snow_ice',
   polar_ice: 'snow_ice',
   lava_tubes: 'volcanic_ash',
-  radar_array: 'industrial_mud',
+  radar_array: 'snow_ice',
   spaceport_dock: 'industrial_mud',
   mare_dunes: 'desert_dust',
   mars_volcano: 'volcanic_ash',
@@ -105,17 +118,28 @@ const BIOME_TO_LENS_PROFILE: Record<EnvironmentBiome, LensProfileId> = {
   kronos_hyperrail: 'cosmic_crystal',
   kronos_dock: 'industrial_mud',
   kronos_prism: 'cosmic_crystal',
-  kronos_turbine: 'industrial_mud',
+  kronos_turbine: 'volcanic_ash',
   kronos_voidgate: 'cosmic_crystal',
 };
 
-/**
- * Track-specific overrides for flagship biomes whose atmosphere blends dust/lava/wetness/ice.
- */
 const TRACK_LENS_OVERRIDES: Partial<Record<string, LensProfileId>> = {
-  new_mojave: 'volcanic_ash', // Olympus Caldera: hot ash + wet volcanic steam condensation
+  // Olympus Caldera & Caldera tracks -> cool cyan-white frost condensation & moisture mist
+  new_mojave: 'snow_ice',
+  caldera_foundry: 'snow_ice',
+  // Volcanic / Desert / Phobos canyon tracks -> warm amber-crimson volcanic ash & fine dust
   ares_olympus_boss: 'volcanic_ash',
-  aegir_ice_canyon: 'snow_ice', // Glacius-VII: melted snow spots + crisp ice droplets + corner frost
+  phobos_plains: 'desert_dust',
+  phobos_plains_rev: 'desert_dust',
+  marineris_rift: 'volcanic_ash',
+  marineris_rift_rev: 'volcanic_ash',
+  iron_foundry: 'volcanic_ash',
+  iron_foundry_rev: 'volcanic_ash',
+  obsidian_core: 'volcanic_ash',
+  red_dust_storm: 'desert_dust',
+  saguaro_dunes: 'desert_dust',
+  rust_gorge: 'desert_dust',
+  // Ice / Night / Luna tracks -> cool cyan-white frost condensation & moisture mist
+  aegir_ice_canyon: 'snow_ice',
   frost_pines: 'snow_ice',
   cryo_spire: 'snow_ice',
   midnight_glacier: 'snow_ice',
@@ -126,34 +150,32 @@ const TRACK_LENS_OVERRIDES: Partial<Record<string, LensProfileId>> = {
   kronos_ice_ring: 'snow_ice',
   kronos_frost_shard: 'snow_ice',
   kronos_cryo_comet: 'snow_ice',
+  luna_crater: 'snow_ice',
+  luna_citadel_boss: 'snow_ice',
   fog_downtown: 'rain_wet',
   neon_metropolis: 'rain_wet',
   mist_timberline: 'rain_wet',
   terra_apex_boss: 'rain_wet',
-  red_dust_storm: 'desert_dust',
-  saguaro_dunes: 'desert_dust',
 };
 
 export function resolveLensProfile(planet: PlanetConfig | undefined): LensProfileConfig {
-  if (!planet) return PROFILE_CONFIGS.rain_wet;
+  if (!planet) return PROFILE_CONFIGS.snow_ice;
 
-  // 1. Explicit flagship track override
   let id: LensProfileId | undefined = TRACK_LENS_OVERRIDES[planet.id];
-
-  // 2. Strong weather adaptation overrides base biome when active
   if (!id) {
-    if (planet.weather === 'blizzard') {
+    const pid = planet.id.toLowerCase();
+    if (pid.includes('caldera') || pid.includes('luna') || pid.includes('glacius') || pid.includes('frost') || pid.includes('ice') || pid.includes('cryo')) {
       id = 'snow_ice';
-    } else if (planet.weather === 'sandstorm') {
+    } else if (planet.worldId === 'glacius_vii' || planet.worldId === 'luna_ix' || planet.weather === 'blizzard') {
+      id = 'snow_ice';
+    } else if (pid.includes('phobos') || pid.includes('desert') || pid.includes('dune') || pid.includes('canyon') || planet.weather === 'sandstorm') {
       id = 'desert_dust';
+    } else if (planet.worldId === 'ares_iv' || pid.includes('volcan') || pid.includes('magma') || pid.includes('lava')) {
+      id = 'volcanic_ash';
+    } else if (planet.timeOfDay === 'night') {
+      id = 'snow_ice';
     } else if (planet.envBiome && BIOME_TO_LENS_PROFILE[planet.envBiome]) {
       id = BIOME_TO_LENS_PROFILE[planet.envBiome];
-    } else if (planet.worldId === 'glacius_vii') {
-      id = 'snow_ice';
-    } else if (planet.worldId === 'ares_iv') {
-      id = 'volcanic_ash';
-    } else if (planet.worldId === 'luna_ix') {
-      id = 'cosmic_crystal';
     } else if (planet.worldId === 'kronos_v') {
       id = 'cosmic_crystal';
     } else {
@@ -161,19 +183,14 @@ export function resolveLensProfile(planet: PlanetConfig | undefined): LensProfil
     }
   }
 
-  // Wet/night/foggy tuning without losing the biome's base identity
   const base = PROFILE_CONFIGS[id];
-  if (planet.weather === 'fog' || planet.timeOfDay === 'night') {
-    return {
-      ...base,
-      dropWeight: Math.min(1.22, base.dropWeight + (planet.weather === 'fog' ? 0.24 : 0.1)),
-      baseGain: Math.min(1.12, base.baseGain + (planet.timeOfDay === 'night' ? 0.08 : 0.04)),
-    };
+  if (planet.weather === 'fog' || planet.weather === 'blizzard') {
+    return { ...base, isWetBiome: true, maxOpacity: 0.22 };
   }
   return base;
 }
 
-// Fast deterministic PRNG (Mulberry32) so every biome lens looks curated & repeatable across reloads
+// Fast deterministic PRNG (Mulberry32)
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -183,6 +200,47 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+// Fast smooth 2D hash value noise for organic multi-scale fractal lens films & irregular splatter
+function makeValueNoise(seed: number) {
+  const s = seed >>> 0;
+  const hash = (ix: number, iy: number): number => {
+    let h = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(s, 1442695041);
+    h = (h ^ (h >>> 13)) | 0;
+    h = Math.imul(h, 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+
+  const sample = (x: number, y: number): number => {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const a = hash(ix, iy);
+    const b = hash(ix + 1, iy);
+    const c = hash(ix, iy + 1);
+    const d = hash(ix + 1, iy + 1);
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  };
+
+  const fbm = (x: number, y: number, octaves: number): number => {
+    let sum = 0;
+    let amp = 0.5;
+    let freq = 1.0;
+    let norm = 0;
+    for (let i = 0; i < octaves; i++) {
+      sum += amp * sample(x * freq, y * freq);
+      norm += amp;
+      amp *= 0.5;
+      freq *= 2.04;
+    }
+    return sum / norm;
+  };
+
+  return { fbm };
 }
 
 const PROFILE_SEEDS: Record<LensProfileId, number> = {
@@ -195,283 +253,205 @@ const PROFILE_SEEDS: Record<LensProfileId, number> = {
 };
 
 /**
- * Returns smooth 0..1 periphery mask guaranteeing central 45% of the screen
- * (radius <= 0.225 in normalized 0..1 space) stays completely clean and unobstructed.
+ * Guarantees central 50% of the screen (normalized radius <= 0.25) stays 100% crystal clear,
+ * smoothly ramping organic lens optics into the outer 50% periphery and corners.
  */
-function edgeFactor(nx: number, ny: number): number {
+function outerMask(nx: number, ny: number): number {
   const dx = nx - 0.5;
   const dy = ny - 0.5;
-  // Slightly elliptical to match widescreen camera FOV naturally
-  const dist = Math.hypot(dx * 0.92, dy * 1.06);
-  if (dist <= 0.235) return 0;
-  const t = Math.min(1, (dist - 0.235) / 0.36);
+  const dist = Math.hypot(dx * 0.96, dy * 1.04);
+  if (dist <= 0.25) return 0;
+  const t = Math.min(1, (dist - 0.25) / 0.32);
   return t * t * (3 - 2 * t);
 }
 
-function makeScratchCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, size, size);
-  return [c, ctx];
-}
-
 /**
- * Generates a single 1024x1024 RGB-packed procedural lens imperfection CanvasTexture:
- * - R: organic dust specks, dried water/mud rings, soft smudges, edge frost/condensation
- * - G: crisp refracting water droplets & melted snow spots with meniscus rings
- * - B: micro-scratches & optical catchlight streaks
- * Zero external image assets; cached once per biome profile.
+ * Generates an RGB-packed organic lens optics CanvasTexture (ZERO circular arcs/bubbles!):
+ * - R: multi-scale domain-warped fBM fractal film (irregular volcanic ash, fine dust, or frost condensation)
+ * - G: dynamic irregular high-frequency ridged splatter & wind-streaked micro-specks (shoulder/drafting)
+ * - B: soft horizontal anamorphic glare streaks & fine optical coating micro-scratches
  */
 function buildLensTextureForProfile(profileId: LensProfileId): THREE.CanvasTexture {
-  const SIZE = 1024;
-  const rand = mulberry32(PROFILE_SEEDS[profileId]);
+  const SIZE = 512; // 512x512 silky bilinear upsampled organic noise — instant init, zero GPU bandwidth spike
+  const seed = PROFILE_SEEDS[profileId];
+  const rand = mulberry32(seed ^ 0x55aa55aa);
+  const nFilm = makeValueNoise(seed);
+  const nWarp = makeValueNoise(seed + 131);
+  const nSplat = makeValueNoise(seed + 919);
 
-  const [rCanvas, rCtx] = makeScratchCanvas(SIZE);
-  const [gCanvas, gCtx] = makeScratchCanvas(SIZE);
-  const [bCanvas, bCtx] = makeScratchCanvas(SIZE);
+  // Layer B: Micro-scratches & soft hexagonal bokeh drawn with strokes/polygons ONLY (zero circles!)
+  const bCanvas = document.createElement('canvas');
+  bCanvas.width = SIZE;
+  bCanvas.height = SIZE;
+  const bCtx = bCanvas.getContext('2d')!;
+  bCtx.fillStyle = '#000';
+  bCtx.fillRect(0, 0, SIZE, SIZE);
+  bCtx.globalCompositeOperation = 'lighter';
 
-  // Subtle helper to pick a point guaranteed outside the clean central 45%
-  const pickOuterPoint = (minEdge = 0.08): [number, number, number] => {
-    for (let attempt = 0; attempt < 16; attempt++) {
+  const pickOuter = (minMask = 0.14): [number, number, number] => {
+    for (let k = 0; k < 20; k++) {
       const nx = rand();
       const ny = rand();
-      const e = edgeFactor(nx, ny);
-      if (e >= minEdge) return [nx * SIZE, ny * SIZE, e];
+      const m = outerMask(nx, ny);
+      if (m >= minMask) return [nx * SIZE, ny * SIZE, m];
     }
     const ang = rand() * Math.PI * 2;
-    const rad = 0.34 + rand() * 0.26;
-    const nx = Math.min(0.99, Math.max(0.01, 0.5 + Math.cos(ang) * rad));
-    const ny = Math.min(0.99, Math.max(0.01, 0.5 + Math.sin(ang) * rad));
-    return [nx * SIZE, ny * SIZE, edgeFactor(nx, ny)];
+    const rad = 0.36 + rand() * 0.22;
+    const nx = Math.min(0.98, Math.max(0.02, 0.5 + Math.cos(ang) * rad));
+    const ny = Math.min(0.98, Math.max(0.02, 0.5 + Math.sin(ang) * rad));
+    return [nx * SIZE, ny * SIZE, outerMask(nx, ny)];
   };
 
-  // --- R CHANNEL: Organic smudges, dried rings, dust specks, mud splatters, corner frost ---
-  rCtx.globalCompositeOperation = 'lighter';
-
-  // Soft outer corner condensation / atmospheric haze film
-  const hazeCount = profileId === 'snow_ice' ? 42 : profileId === 'rain_wet' ? 30 : 24;
-  for (let i = 0; i < hazeCount; i++) {
-    const [x, y, e] = pickOuterPoint(0.28);
-    const radius = (48 + rand() * 140) * (0.65 + e * 0.6);
-    const alpha = (profileId === 'snow_ice' ? 0.095 : profileId === 'desert_dust' ? 0.08 : 0.055) * e;
-    const grad = rCtx.createRadialGradient(x, y, radius * 0.08, x, y, radius);
-    grad.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(4)})`);
-    grad.addColorStop(0.65, `rgba(255,255,255,${(alpha * 0.36).toFixed(4)})`);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    rCtx.fillStyle = grad;
-    rCtx.beginPath();
-    rCtx.arc(x, y, radius, 0, Math.PI * 2);
-    rCtx.fill();
-  }
-
-  // Dried water / mud / mineral deposit rings
-  const ringCount =
-    profileId === 'industrial_mud'
-      ? 58
-      : profileId === 'desert_dust'
-        ? 42
-        : profileId === 'volcanic_ash'
-          ? 38
-          : profileId === 'snow_ice'
-            ? 34
-            : 26;
-  for (let i = 0; i < ringCount; i++) {
-    const [x, y, e] = pickOuterPoint(0.14);
-    const rad = 10 + rand() * (profileId === 'industrial_mud' ? 46 : 30);
-    const alpha = (0.06 + rand() * 0.14) * e;
-    // Soft interior film
-    const inner = rCtx.createRadialGradient(x, y, rad * 0.25, x, y, rad);
-    inner.addColorStop(0, `rgba(255,255,255,${(alpha * 0.18).toFixed(4)})`);
-    inner.addColorStop(0.8, `rgba(255,255,255,${(alpha * 0.85).toFixed(4)})`);
-    inner.addColorStop(0.95, `rgba(255,255,255,${(alpha * 1.15).toFixed(4)})`);
-    inner.addColorStop(1, 'rgba(255,255,255,0)');
-    rCtx.fillStyle = inner;
-    rCtx.beginPath();
-    rCtx.arc(x, y, rad, 0, Math.PI * 2);
-    rCtx.fill();
-  }
-
-  // Fine organic dust / sand / ash / soot specks
-  const speckCount =
-    profileId === 'desert_dust'
-      ? 680
-      : profileId === 'volcanic_ash'
-        ? 560
-        : profileId === 'industrial_mud'
-          ? 520
-          : profileId === 'cosmic_crystal'
-            ? 240
-            : 320;
-  for (let i = 0; i < speckCount; i++) {
-    const [x, y, e] = pickOuterPoint(0.06);
-    const rad = 0.8 + Math.pow(rand(), 2.8) * (profileId === 'industrial_mud' ? 7.5 : 5.4);
-    const alpha = (0.12 + rand() * 0.42) * e;
-    const grad = rCtx.createRadialGradient(x, y, 0, x, y, rad);
-    grad.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(4)})`);
-    grad.addColorStop(0.6, `rgba(255,255,255,${(alpha * 0.42).toFixed(4)})`);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    rCtx.fillStyle = grad;
-    rCtx.beginPath();
-    rCtx.arc(x, y, rad, 0, Math.PI * 2);
-    rCtx.fill();
-  }
-
-  // --- G CHANNEL: Crisp refracting water droplets & melted snow spots ---
-  gCtx.globalCompositeOperation = 'lighter';
-  const dropCount =
-    profileId === 'rain_wet'
-      ? 155
-      : profileId === 'snow_ice'
-        ? 145
-        : profileId === 'volcanic_ash'
-          ? 44
-          : profileId === 'industrial_mud'
-            ? 38
-            : profileId === 'cosmic_crystal'
-              ? 34
-              : 18;
-
-  for (let i = 0; i < dropCount; i++) {
-    const [x, y, e] = pickOuterPoint(0.10);
-    const rad = 3.2 + Math.pow(rand(), 1.9) * (profileId === 'snow_ice' ? 24 : 20);
-    const alpha = (0.28 + rand() * 0.54) * e;
-
-    // Slightly elongated outward along velocity vector for realistic car-mounted lens feel
-    const dx = x - SIZE * 0.5;
-    const dy = y - SIZE * 0.5;
-    const ang = Math.atan2(dy, dx);
-    const stretch = profileId === 'rain_wet' ? 1.0 + rand() * 0.55 : 1.0 + rand() * 0.25;
-
-    gCtx.save();
-    gCtx.translate(x, y);
-    gCtx.rotate(ang);
-    gCtx.scale(stretch, 1.0);
-
-    // Subtle droplet body refraction halo
-    const bodyGrad = gCtx.createRadialGradient(0, 0, rad * 0.15, 0, 0, rad);
-    bodyGrad.addColorStop(0, `rgba(255,255,255,${(alpha * 0.08).toFixed(4)})`);
-    bodyGrad.addColorStop(0.68, `rgba(255,255,255,${(alpha * 0.24).toFixed(4)})`);
-    bodyGrad.addColorStop(0.90, `rgba(255,255,255,${(alpha * 0.96).toFixed(4)})`);
-    bodyGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    gCtx.fillStyle = bodyGrad;
-    gCtx.beginPath();
-    gCtx.arc(0, 0, rad, 0, Math.PI * 2);
-    gCtx.fill();
-
-    // Bright pinpoint specular catchlight inside upper meniscus
-    const specX = -rad * 0.28;
-    const specY = -rad * 0.24;
-    const specR = Math.max(1.2, rad * 0.26);
-    const specGrad = gCtx.createRadialGradient(specX, specY, 0, specX, specY, specR);
-    specGrad.addColorStop(0, `rgba(255,255,255,${Math.min(1, alpha * 1.25).toFixed(4)})`);
-    specGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    gCtx.fillStyle = specGrad;
-    gCtx.beginPath();
-    gCtx.arc(specX, specY, specR, 0, Math.PI * 2);
-    gCtx.fill();
-
-    gCtx.restore();
-
-    // Tiny speed-blown trail for wet raindrop streaks
-    if ((profileId === 'rain_wet' || profileId === 'snow_ice') && rand() > 0.58) {
-      const trailLen = rad * (1.8 + rand() * 3.8);
-      const nxDir = Math.cos(ang);
-      const nyDir = Math.sin(ang);
-      const tx = x + nxDir * trailLen;
-      const ty = y + nyDir * trailLen;
-      const tGrad = gCtx.createLinearGradient(x, y, tx, ty);
-      tGrad.addColorStop(0, `rgba(255,255,255,${(alpha * 0.34).toFixed(4)})`);
-      tGrad.addColorStop(1, 'rgba(255,255,255,0)');
-      gCtx.strokeStyle = tGrad;
-      gCtx.lineWidth = Math.max(1.0, rad * 0.22);
-      gCtx.lineCap = 'round';
-      gCtx.beginPath();
-      gCtx.moveTo(x, y);
-      gCtx.lineTo(tx, ty);
-      gCtx.stroke();
-    }
-  }
-
-  // Extra crystalline frost flecks in extreme outer corners for snow/ice biomes
-  if (profileId === 'snow_ice') {
-    for (let i = 0; i < 210; i++) {
-      const [x, y, e] = pickOuterPoint(0.42);
-      const rad = 1.1 + rand() * 3.2;
-      const alpha = (0.18 + rand() * 0.44) * e;
-      gCtx.fillStyle = `rgba(255,255,255,${alpha.toFixed(4)})`;
-      gCtx.beginPath();
-      gCtx.arc(x, y, rad, 0, Math.PI * 2);
-      gCtx.fill();
-    }
-  }
-
-  // --- B CHANNEL: Fine micro-scratches & subtle optical bokeh catchlights ---
-  bCtx.globalCompositeOperation = 'lighter';
-  const scratchCount = profileId === 'cosmic_crystal' ? 78 : profileId === 'industrial_mud' ? 66 : 48;
+  // Fine directional optical micro-scratches (tapered hairlines)
+  const scratchCount = profileId === 'cosmic_crystal' ? 76 : profileId === 'industrial_mud' ? 68 : 54;
   for (let i = 0; i < scratchCount; i++) {
-    const [x, y, e] = pickOuterPoint(0.16);
-    const len = 18 + rand() * 110;
-    const ang = rand() * Math.PI * 2;
+    const [x, y, m] = pickOuter(0.16);
+    const len = 14 + rand() * 76;
+    // Slight brushed wipe bias
+    const ang = (rand() - 0.5) * Math.PI * 1.4;
     const ex = x + Math.cos(ang) * len;
     const ey = y + Math.sin(ang) * len;
-    const alpha = (0.08 + rand() * 0.22) * e;
-    const grad = bCtx.createLinearGradient(x, y, ex, ey);
-    grad.addColorStop(0, 'rgba(255,255,255,0)');
-    grad.addColorStop(0.5, `rgba(255,255,255,${alpha.toFixed(4)})`);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    bCtx.strokeStyle = grad;
-    bCtx.lineWidth = 0.65 + rand() * 1.15;
+    const alpha = (0.06 + rand() * 0.18) * m;
+    const g = bCtx.createLinearGradient(x, y, ex, ey);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.5, `rgba(255,255,255,${alpha.toFixed(4)})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    bCtx.strokeStyle = g;
+    bCtx.lineWidth = 0.5 + rand() * 0.85;
     bCtx.beginPath();
     bCtx.moveTo(x, y);
     bCtx.lineTo(ex, ey);
     bCtx.stroke();
   }
 
-  // Sparse soft out-of-focus bokeh discs on outer rim (catchlights under police strobes & lamps)
-  const bokehCount = profileId === 'cosmic_crystal' ? 22 : 16;
-  for (let i = 0; i < bokehCount; i++) {
-    const [x, y, e] = pickOuterPoint(0.32);
-    const rad = 16 + rand() * 44;
-    const alpha = (0.04 + rand() * 0.08) * e;
-    const grad = bCtx.createRadialGradient(x, y, rad * 0.55, x, y, rad);
-    grad.addColorStop(0, `rgba(255,255,255,${(alpha * 0.28).toFixed(4)})`);
-    grad.addColorStop(0.84, `rgba(255,255,255,${alpha.toFixed(4)})`);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    bCtx.fillStyle = grad;
+  // Soft horizontal anamorphic glare streaks along outer upper/lower edges (zero circles!)
+  for (let i = 0; i < 16; i++) {
+    const [x, y, m] = pickOuter(0.28);
+    const halfLen = 42 + rand() * 110;
+    const thick = 2.0 + rand() * 7.5;
+    const alpha = (0.09 + rand() * 0.16) * m;
+    const ag = bCtx.createLinearGradient(x - halfLen, y, x + halfLen, y);
+    ag.addColorStop(0, 'rgba(255,255,255,0)');
+    ag.addColorStop(0.5, `rgba(255,255,255,${alpha.toFixed(4)})`);
+    ag.addColorStop(1, 'rgba(255,255,255,0)');
+    bCtx.strokeStyle = ag;
+    bCtx.lineWidth = thick;
     bCtx.beginPath();
-    bCtx.arc(x, y, rad, 0, Math.PI * 2);
-    bCtx.fill();
+    bCtx.moveTo(x - halfLen, y);
+    bCtx.lineTo(x + halfLen, y);
+    bCtx.stroke();
   }
 
-  // Combine R, G, B channels into one 1024x1024 RGB CanvasTexture & guarantee central 45% pure zero
+  // Sparse soft 6-sided hexagonal bokeh glints along extreme outer corners (strictly polygons, zero arcs)
+  const hexCount = profileId === 'cosmic_crystal' ? 16 : 10;
+  for (let i = 0; i < hexCount; i++) {
+    const [x, y, m] = pickOuter(0.45);
+    const r = 10 + rand() * 22;
+    const rot = rand() * (Math.PI / 3);
+    const alpha = (0.05 + rand() * 0.1) * m;
+    bCtx.save();
+    bCtx.translate(x, y);
+    bCtx.rotate(rot);
+    bCtx.beginPath();
+    for (let s = 0; s < 6; s++) {
+      const a = (s * Math.PI) / 3;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (s === 0) bCtx.moveTo(px, py);
+      else bCtx.lineTo(px, py);
+    }
+    bCtx.closePath();
+    const hg = bCtx.createLinearGradient(-r, -r, r, r);
+    hg.addColorStop(0, `rgba(255,255,255,${(alpha * 0.9).toFixed(4)})`);
+    hg.addColorStop(0.5, `rgba(255,255,255,${(alpha * 0.25).toFixed(4)})`);
+    hg.addColorStop(1, `rgba(255,255,255,${(alpha * 0.75).toFixed(4)})`);
+    bCtx.fillStyle = hg;
+    bCtx.fill();
+    bCtx.restore();
+  }
+
+  const bData = bCtx.getImageData(0, 0, SIZE, SIZE).data;
+
+  // Dynamic irregular wind-streaked micro-specks painted via tapered diagonal strokes into G channel
+  const sCanvas = document.createElement('canvas');
+  sCanvas.width = SIZE;
+  sCanvas.height = SIZE;
+  const sCtx = sCanvas.getContext('2d')!;
+  sCtx.fillStyle = '#000';
+  sCtx.fillRect(0, 0, SIZE, SIZE);
+  sCtx.globalCompositeOperation = 'lighter';
+
+  const streakCount = profileId === 'desert_dust' || profileId === 'industrial_mud' ? 420 : 360;
+  for (let i = 0; i < streakCount; i++) {
+    const [x, y, m] = pickOuter(0.10);
+    const dx = x - SIZE * 0.5;
+    const dy = y - SIZE * 0.5;
+    const ang = Math.atan2(dy, dx) + (rand() - 0.5) * 0.22;
+    const len = 3 + Math.pow(rand(), 2.1) * (profileId === 'rain_wet' || profileId === 'snow_ice' ? 26 : 12);
+    const alpha = (0.14 + rand() * 0.34) * m;
+    const ex = x + Math.cos(ang) * len;
+    const ey = y + Math.sin(ang) * len;
+    const sg = sCtx.createLinearGradient(x, y, ex, ey);
+    sg.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(4)})`);
+    sg.addColorStop(0.35, `rgba(255,255,255,${(alpha * 0.65).toFixed(4)})`);
+    sg.addColorStop(1, 'rgba(255,255,255,0)');
+    sCtx.strokeStyle = sg;
+    sCtx.lineWidth = 0.7 + rand() * (profileId === 'industrial_mud' ? 2.4 : 1.6);
+    sCtx.lineCap = 'butt';
+    sCtx.beginPath();
+    sCtx.moveTo(x, y);
+    sCtx.lineTo(ex, ey);
+    sCtx.stroke();
+  }
+  const sData = sCtx.getImageData(0, 0, SIZE, SIZE).data;
+
+  // Combine organic multi-scale domain-warped fBM (R), irregular fractal splatter + micro-streaks (G), scratches/hex bokeh (B)
   const outCanvas = document.createElement('canvas');
   outCanvas.width = SIZE;
   outCanvas.height = SIZE;
   const outCtx = outCanvas.getContext('2d')!;
   const outImg = outCtx.createImageData(SIZE, SIZE);
-  const rData = rCtx.getImageData(0, 0, SIZE, SIZE).data;
-  const gData = gCtx.getImageData(0, 0, SIZE, SIZE).data;
-  const bData = bCtx.getImageData(0, 0, SIZE, SIZE).data;
   const dst = outImg.data;
+
+  const isCoarseFilm = profileId === 'desert_dust' || profileId === 'industrial_mud' || profileId === 'volcanic_ash';
+  const filmScale = isCoarseFilm ? 6.5 : 5.2;
+  const splatScale = 18.0;
 
   for (let py = 0; py < SIZE; py++) {
     const ny = py / SIZE;
     for (let px = 0; px < SIZE; px++) {
+      const nx = px / SIZE;
       const idx = (py * SIZE + px) * 4;
-      const mask = edgeFactor(px / SIZE, ny);
-      if (mask <= 0) {
+      const m = outerMask(nx, ny);
+      if (m <= 0) {
         dst[idx] = 0;
         dst[idx + 1] = 0;
         dst[idx + 2] = 0;
         dst[idx + 3] = 255;
         continue;
       }
-      dst[idx] = Math.min(255, Math.round(rData[idx] * mask));
-      dst[idx + 1] = Math.min(255, Math.round(gData[idx] * mask));
-      dst[idx + 2] = Math.min(255, Math.round(bData[idx] * mask));
+
+      // Domain-warped organic volcanic ash / frost condensation film (zero geometric circles)
+      const wx = nWarp.fbm(nx * 4.0 + 3.1, ny * 4.0 + 1.7, 3) - 0.5;
+      const wy = nWarp.fbm(nx * 4.0 + 8.3, ny * 4.0 + 5.9, 3) - 0.5;
+      const filmBase = nFilm.fbm((nx + wx * 0.26) * filmScale, (ny + wy * 0.26) * filmScale, 4);
+      // Soft mineral/frost edge ridge where film settles organically toward outer corners
+      const filmEdge = 1.0 - Math.min(1, Math.abs(filmBase - 0.54) * 5.2);
+      const filmVal = Math.min(1, Math.max(0, (filmBase - 0.34) * 1.65) * 0.8 + Math.max(0, filmEdge) * 0.52);
+
+      // High-frequency irregular splatter flecks combined with outward wind micro-streaks
+      const spNoise = nSplat.fbm((nx + wx * 0.12) * splatScale, (ny + wy * 0.12) * splatScale, 4);
+      const spFine = nSplat.fbm(nx * 36.0 + 11.4, ny * 36.0 + 7.2, 2);
+      const irregularFleck = Math.max(0, (spNoise * 0.65 + spFine * 0.35 - 0.48) * 3.8);
+      const streakVal = sData[idx] / 255;
+      const splatVal = Math.min(1, irregularFleck * 0.74 + streakVal * 0.98);
+
+      // Anamorphic streaks + micro-scratches + sparse soft hex bokeh
+      const scratchVal = Math.min(1, (bData[idx] / 255) * 1.35);
+
+      dst[idx] = Math.min(255, Math.round(filmVal * m * 255));
+      dst[idx + 1] = Math.min(255, Math.round(splatVal * m * 255));
+      dst[idx + 2] = Math.min(255, Math.round(scratchVal * m * 255));
       dst[idx + 3] = 255;
     }
   }

@@ -3738,6 +3738,12 @@ export interface HudSnapshot {
   chopperActive: 'none' | 'allied' | 'hostile' | 'police';
   cameraMode: CameraMode;
   rearThreatActive?: boolean;
+  rearKillcam?: {
+    active: boolean;
+    phase: 'approach' | 'impact' | 'return';
+    label: string;
+    isAerial?: boolean;
+  };
   musicTrackIdx: number;
   minimapPath: string;
   shortcutMinimapPaths?: string[];
