@@ -528,6 +528,45 @@
   animation: sirenEdgeRight var(--siren-dur, 0.9s) ease-in-out infinite;
 }
 
+/* Directional peripheral police strobe reflection (outer 12% only; central 76% completely clean) */
+.police-edge-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.police-edge-left,
+.police-edge-right,
+.police-edge-bottom {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity, background;
+}
+
+.police-edge-left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 12%;
+}
+
+.police-edge-right {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 12%;
+}
+
+.police-edge-bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 12%;
+}
+
 /* Crisp glowing HUD typography */
 .hud-glow-amber {
   text-shadow: 0 0 14px rgba(255, 175, 0, 0.55);

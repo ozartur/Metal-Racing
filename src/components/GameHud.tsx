@@ -492,21 +492,6 @@ export const GameHud: React.FC<GameHudProps> = ({
       >
         {/* Panoramic Curved Helmet Visor Arc Frame & Edge Vignette */}
         <div className="fixed inset-0 pointer-events-none hud-visor-vignette" />
-        {/* Proximity Police / Chopper Danger Edge Vignette (outer border only, center crystal clear) */}
-        {hud.pursuitTension && hud.pursuitTension.intensity > 0.04 && (
-          <div
-            className="fixed inset-0 pointer-events-none"
-            style={
-              {
-                opacity: Math.min(0.72, 0.22 + hud.pursuitTension.intensity * 0.5),
-                '--siren-dur': `${Math.max(0.36, 1.16 - hud.pursuitTension.intensity * 0.74).toFixed(2)}s`,
-              } as React.CSSProperties
-            }
-          >
-            <div className="hud-siren-edge-left" />
-            <div className="hud-siren-edge-right" />
-          </div>
-        )}
         <svg
           viewBox="0 0 1440 900"
           preserveAspectRatio="none"

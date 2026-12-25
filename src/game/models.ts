@@ -912,73 +912,104 @@ function attachOmegaHoverTurbineFx(modelRoot: THREE.Object3D): {
 }
 
 /**
- * Authentic high-voltage LED emergency strobe burst curve (zero-GC).
- * Fires rapid triple-flash crimson, dark gap, rapid triple-flash electric blue,
- * plus crisp xenon anti-collision tail beacon double-pulse.
+ * Zero-GC realistic asymmetric emergency LED strobe envelope:
+ * - Instant sharp attack (~0.04s)
+ * - Smooth exponential afterglow decay (~0.18s tau)
+ * - Rapid double-pulse Electric Blue (0x0055ff) -> brief overlap (rich violet tint)
+ *   -> rapid double-pulse Crimson Red (0xff0d1a) -> dark tail -> loop.
+ */
+export function samplePoliceDoubleStrobe(
+  elapsed: number,
+  phaseOffset = 0,
+  out: { red: number; blue: number } = { red: 0, blue: 0 },
+): { red: number; blue: number } {
+  const period = 1.28;
+  let t = (elapsed + phaseOffset * period) % period;
+  if (t < 0) t += period;
+
+  const attack = 0.04;
+  const decayTau = 0.18;
+
+  const asymmetricPulse = (time: number, start: number): number => {
+    let dt = time - start;
+    if (dt < 0) dt += period;
+    if (dt < attack) {
+      const u = dt / attack;
+      // Fast snap-in curve peaking at 1.0 in 0.04s
+      return 1 - (1 - u) * (1 - u) * (1 - u);
+    }
+    const val = Math.exp(-(dt - attack) / decayTau);
+    return val > 0.004 ? val : 0;
+  };
+
+  // Double-pulse blue (0.02s, 0.17s) whose afterglow overlaps into red (0.46s, 0.61s) -> rich violet transition
+  const b1 = asymmetricPulse(t, 0.02);
+  const b2 = asymmetricPulse(t, 0.17);
+  const r1 = asymmetricPulse(t, 0.46);
+  const r2 = asymmetricPulse(t, 0.61);
+
+  out.blue = Math.min(1, Math.max(b1, b2));
+  out.red = Math.min(1, Math.max(r1, r2));
+  return out;
+}
+
+const _strobeSampleTmp = { red: 0, blue: 0 };
+
+/**
+ * Authentic high-voltage LED emergency double-strobe burst curve (zero-GC).
+ * Uses sharp flash + exponential afterglow while keeping roof lightbar meshes compact (no white blob).
  */
 export function updatePoliceStrobe(
   rig: PoliceStrobeRig | undefined,
   elapsed: number,
   intensityMul = 1.0,
 ): { redVal: number; blueVal: number } {
-  const cyc = ((elapsed * 1.45) + (rig?.phaseOffset ?? 0)) % 1.0;
-
-  const pulse = (t: number, center: number, width: number): number => {
-    const d = Math.abs(t - center);
-    if (d >= width) return 0;
-    const u = 1 - d / width;
-    return u * u * u;
-  };
-
-  const redRaw = Math.max(
-    pulse(cyc, 0.06, 0.055),
-    pulse(cyc, 0.17, 0.055),
-    pulse(cyc, 0.29, 0.065),
-  );
-  const blueRaw = Math.max(
-    pulse(cyc, 0.54, 0.055),
-    pulse(cyc, 0.65, 0.055),
-    pulse(cyc, 0.77, 0.065),
-  );
-  const whiteRaw = Math.max(pulse(cyc, 0.42, 0.045), pulse(cyc, 0.90, 0.045));
-
+  const sample = samplePoliceDoubleStrobe(elapsed, rig?.phaseOffset ?? 0, _strobeSampleTmp);
+  const redRaw = sample.red;
+  const blueRaw = sample.blue;
   const redVal = redRaw * intensityMul;
   const blueVal = blueRaw * intensityMul;
-  const whiteVal = whiteRaw * intensityMul;
 
   if (!rig) return { redVal, blueVal };
 
-  rig.redCoreMat.opacity = Math.min(0.32, 0.02 * intensityMul + redVal * 0.29);
-  rig.redStreakMat.opacity = Math.min(0.24, redVal * 0.23);
-  rig.blueCoreMat.opacity = Math.min(0.32, 0.02 * intensityMul + blueVal * 0.29);
-  rig.blueStreakMat.opacity = Math.min(0.24, blueVal * 0.23);
-  rig.whiteCoreMat.opacity = Math.min(0.30, 0.015 * intensityMul + whiteVal * 0.28);
+  // Keep roof lightbar sprites compact & deeply saturated (no giant white glare blob)
+  rig.redCoreMat.color.setHex(0xff0d1a);
+  rig.redStreakMat.color.setHex(0xff0d1a);
+  rig.blueCoreMat.color.setHex(0x0055ff);
+  rig.blueStreakMat.color.setHex(0x0055ff);
 
-  const rScale = 0.24 + redVal * 0.14;
+  rig.redCoreMat.opacity = Math.min(0.42, 0.018 * intensityMul + redVal * 0.38);
+  rig.redStreakMat.opacity = Math.min(0.28, redVal * 0.25);
+  rig.blueCoreMat.opacity = Math.min(0.42, 0.018 * intensityMul + blueVal * 0.38);
+  rig.blueStreakMat.opacity = Math.min(0.28, blueVal * 0.25);
+  rig.whiteCoreMat.opacity = 0;
+
+  const rScale = 0.20 + redVal * 0.16;
   for (let i = 0; i < rig.redSprites.length; i++) {
     const it = rig.redSprites[i];
     it.s.scale.set(it.x * rScale, it.y * rScale, 1);
   }
-  const bScale = 0.24 + blueVal * 0.14;
+  const bScale = 0.20 + blueVal * 0.16;
   for (let i = 0; i < rig.blueSprites.length; i++) {
     const it = rig.blueSprites[i];
     it.s.scale.set(it.x * bScale, it.y * bScale, 1);
   }
-  const wScale = 0.22 + whiteVal * 0.15;
   for (let i = 0; i < rig.whiteSprites.length; i++) {
     const it = rig.whiteSprites[i];
-    it.s.scale.set(it.x * wScale, it.y * wScale, 1);
+    it.s.scale.set(0.001, 0.001, 1);
   }
 
-  if (rig.pointLight) {
-    if (redRaw >= blueRaw && redRaw > 0.05) {
-      rig.pointLight.color.setHex(0xff1e38);
-      rig.pointLight.intensity = rig.pointLightBaseIntensity * (0.20 + redVal * 0.95);
-    } else if (blueRaw > 0.05) {
-      rig.pointLight.color.setHex(0x2578ff);
-      rig.pointLight.intensity = rig.pointLightBaseIntensity * (0.20 + blueVal * 0.95);
+  if (rig.pointLight && rig.pointLightBaseIntensity > 0) {
+    const peak = Math.max(blueRaw, redRaw);
+    if (peak > 0.03) {
+      // Smoothly mix Electric Blue (0x0055ff) and Crimson Red (0xff0d1a) -> rich violet during overlap
+      const rMix = (redRaw * 1.0 + blueRaw * 0.0) / Math.max(0.001, redRaw + blueRaw);
+      const gMix = (redRaw * 0.05 + blueRaw * 0.333) / Math.max(0.001, redRaw + blueRaw);
+      const bMix = (redRaw * 0.102 + blueRaw * 1.0) / Math.max(0.001, redRaw + blueRaw);
+      rig.pointLight.color.setRGB(rMix, gMix, bMix);
+      rig.pointLight.intensity = rig.pointLightBaseIntensity * peak * intensityMul;
     } else {
-      rig.pointLight.intensity = rig.pointLightBaseIntensity * 0.05 * intensityMul;
+      rig.pointLight.intensity = 0;
     }
   }
 

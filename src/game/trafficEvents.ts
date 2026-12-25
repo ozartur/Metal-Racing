@@ -993,19 +993,15 @@ export class TrafficEventsDirector {
       const roleSpec = ROLE_SPECS[spec.role];
       const startSpeed = Math.max(42, Math.hypot(player.vx, player.vz) * (spec.role === 'anchor' ? 1.24 : 1.12));
 
-      const pooledLight = idx === 0 && this.cb.acquirePoliceLight ? this.cb.acquirePoliceLight() : undefined;
-      const rig =
-        pooledLight !== undefined
-          ? buildPursuitInterceptorRig(Boolean(pooledLight), pooledLight, true)
-          : buildPursuitInterceptorRig(idx === 0, undefined, true);
+      const rig = buildPursuitInterceptorRig(false, null, true);
+      if (rig.strobeRig) {
+        rig.strobeRig.phaseOffset = (idx * 0.31 + Math.random() * 0.09) % 1.0;
+      }
       const lowVis = this.cb.isLowVis ? this.cb.isLowVis() : false;
       rig.setHeadlightMode?.(lowVis);
       rig.root.position.set(cx, cy, cz);
       rig.root.rotation.y = heading;
       rig.updateHpBar(1);
-      if (pooledLight) {
-        pooledLight.position.set(cx, cy + 2.38, cz);
-      }
       this.scene.add(rig.root);
 
       this.cops.push({
@@ -1634,8 +1630,8 @@ export class TrafficEventsDirector {
       }
 
       const { redVal, blueVal } = updatePoliceStrobe(cop.rig.strobeRig, elapsed, 1.0);
-      cop.rig.redMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
-      cop.rig.blueMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
+      cop.rig.redMat.color.setRGB(0.16 + redVal * 0.84, 0.01 + redVal * 0.06, 0.02 + redVal * 0.12);
+      cop.rig.blueMat.color.setRGB(0.01 + blueVal * 0.02, 0.04 + blueVal * 0.30, 0.18 + blueVal * 0.82);
       cop.rig.hpBarGroup.lookAt(cameraPos);
 
       if (!player || cop.life <= 0) {
@@ -2276,6 +2272,61 @@ export class TrafficEventsDirector {
       const anchorY = c.y + Math.max(2.6, c.rig.hpBarGroup.position.y);
       fn(c.id, c.x, anchorY, c.z, c.hp, c.maxHp);
     }
+  }
+
+  /**
+   * Zero-allocation lookup of the closest 1-2 active pursuing police interceptors
+   * within maxDist units. Writes straight into caller-provided pre-allocated entries.
+   */
+  public getClosestPursuitCops(
+    x: number,
+    z: number,
+    maxDist: number,
+    out: Array<{ x: number; y: number; z: number; dist: number; phaseOffset: number }>,
+  ): number {
+    const maxSq = maxDist * maxDist;
+    let firstIdx = -1;
+    let firstSq = maxSq;
+    let secondIdx = -1;
+    let secondSq = maxSq;
+
+    for (let i = 0; i < this.cops.length; i++) {
+      const c = this.cops[i];
+      const dx = c.x - x;
+      const dz = c.z - z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > maxSq) continue;
+      if (dSq < firstSq) {
+        secondIdx = firstIdx;
+        secondSq = firstSq;
+        firstIdx = i;
+        firstSq = dSq;
+      } else if (dSq < secondSq && out.length >= 2) {
+        secondIdx = i;
+        secondSq = dSq;
+      }
+    }
+
+    let count = 0;
+    if (firstIdx >= 0 && out.length >= 1) {
+      const c = this.cops[firstIdx];
+      const slot = out[count++];
+      slot.x = c.x;
+      slot.y = c.y;
+      slot.z = c.z;
+      slot.dist = Math.sqrt(firstSq);
+      slot.phaseOffset = c.rig.strobeRig?.phaseOffset ?? 0;
+    }
+    if (secondIdx >= 0 && out.length >= 2) {
+      const c = this.cops[secondIdx];
+      const slot = out[count++];
+      slot.x = c.x;
+      slot.y = c.y;
+      slot.z = c.z;
+      slot.dist = Math.sqrt(secondSq);
+      slot.phaseOffset = c.rig.strobeRig?.phaseOffset ?? 0;
+    }
+    return count;
   }
 
   public damageCop(

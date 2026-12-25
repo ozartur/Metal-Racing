@@ -61,12 +61,20 @@ import {
   MlrsRig,
   RoadblockCarRig,
   StrikeDroneRig,
+  samplePoliceDoubleStrobe,
   updatePoliceStrobe,
 } from './models';
 import { ThreatAttackMode, ThreatDirector } from './threatDirector';
 import { RouteChangerCallbacks, RouteChangerSystem } from './routeChanger';
 import { TrafficEventsDirector } from './trafficEvents';
 import { createProceduralTextures, ProceduralTextures } from './textures';
+import {
+  disposeLensDirtTextures,
+  getEmptyLensTexture,
+  getLensDirtTexture,
+  LensProfileConfig,
+  resolveLensProfile,
+} from './lensDirt';
 import { isDesktopShowcaseViewport, TitleHeroShowcase } from './titleShowcase';
 import { TitleIntroSnapshot, TitleIntroTeaser } from './titleIntroTeaser';
 import { OccluderProp, RaceTrack } from './track';
@@ -478,6 +486,16 @@ const RadialBlurShader = {
     uChroma: { value: 0.0 },
     uCenter: { value: new THREE.Vector2(0.5, 0.45) },
     uAspect: { value: 16 / 9 },
+    uSirenColor: { value: new THREE.Vector3(0.0, 0.33, 1.0) },
+    uSirenWash: { value: 0.0 },
+    uSirenChroma: { value: 0.0 },
+    uSirenBiasX: { value: 0.0 },
+    uLensDirtTex: { value: null },
+    uLensStrength: { value: 0.0 },
+    uLensWeights: { value: new THREE.Vector3(0.5, 1.0, 0.5) },
+    uLensTint: { value: new THREE.Vector3(1.0, 1.0, 1.0) },
+    uLensBoost: { value: 0.0 },
+    uLensBoostColor: { value: new THREE.Vector3(1.0, 0.85, 0.65) },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -492,10 +510,26 @@ const RadialBlurShader = {
     uniform float uChroma;
     uniform vec2 uCenter;
     uniform float uAspect;
+    uniform vec3 uSirenColor;
+    uniform float uSirenWash;
+    uniform float uSirenChroma;
+    uniform float uSirenBiasX;
+    uniform sampler2D uLensDirtTex;
+    uniform float uLensStrength;
+    uniform vec3 uLensWeights;
+    uniform vec3 uLensTint;
+    uniform float uLensBoost;
+    uniform vec3 uLensBoostColor;
     varying vec2 vUv;
 
     void main() {
-      if (uIntensity <= 0.0001 && uChroma <= 0.0001) {
+      if (
+        uIntensity <= 0.0001 &&
+        uChroma <= 0.0001 &&
+        uSirenWash <= 0.0001 &&
+        uSirenChroma <= 0.0001 &&
+        uLensStrength <= 0.0001
+      ) {
         gl_FragColor = texture2D(tDiffuse, vUv);
         return;
       }
@@ -505,14 +539,19 @@ const RadialBlurShader = {
       // Keep the center road and car razor-sharp, blur only the periphery
       float edgeMask = smoothstep(0.15, 0.75, dist);
 
-      vec4 color = vec4(0.0);
-      const int SAMPLES = 8;
-      for (int i = 0; i < SAMPLES; i++) {
-        float scale = 1.0 - (uIntensity * edgeMask * (float(i) / float(SAMPLES)));
-        vec2 sampleUv = clamp(uCenter + dir * scale, vec2(0.001), vec2(0.999));
-        color += texture2D(tDiffuse, sampleUv);
+      vec4 outCol;
+      if (uIntensity > 0.0001) {
+        vec4 color = vec4(0.0);
+        const int SAMPLES = 8;
+        for (int i = 0; i < SAMPLES; i++) {
+          float scale = 1.0 - (uIntensity * edgeMask * (float(i) / float(SAMPLES)));
+          vec2 sampleUv = clamp(uCenter + dir * scale, vec2(0.001), vec2(0.999));
+          color += texture2D(tDiffuse, sampleUv);
+        }
+        outCol = color / float(SAMPLES);
+      } else {
+        outCol = texture2D(tDiffuse, vUv);
       }
-      vec4 outCol = color / float(SAMPLES);
 
       // Subtle outer-edge RGB chromatic shift strictly during Nitro / Mini-Turbo (center 70%+ untouched)
       if (uChroma > 0.0001) {
@@ -524,6 +563,67 @@ const RadialBlurShader = {
           float blend = chromaMask * 0.65;
           outCol.r = mix(outCol.r, rEdge, blend);
           outCol.b = mix(outCol.b, bEdge, blend);
+        }
+      }
+
+      // Micro strobe RGB pulse on peak siren flashes (< 15 units, road center stays crisp)
+      if (uSirenChroma > 0.0001) {
+        float sChromaMask = smoothstep(0.18, 0.85, dist);
+        vec2 sShift = normalize(dir + vec2(1e-4)) * (uSirenChroma * sChromaMask);
+        float rS = texture2D(tDiffuse, clamp(vUv + sShift, vec2(0.001), vec2(0.999))).r;
+        float bS = texture2D(tDiffuse, clamp(vUv - sShift, vec2(0.001), vec2(0.999))).b;
+        outCol.r = mix(outCol.r, rS, 0.78);
+        outCol.b = mix(outCol.b, bS, 0.78);
+      }
+
+      // Full-frame soft atmospheric police lens wash & subtle anamorphic glare
+      if (uSirenWash > 0.0001) {
+        float luma = dot(outCol.rgb, vec3(0.299, 0.587, 0.114));
+        // Favor lower/outer frame & shadow regions so center road stays ultra-readable
+        float outerMask = smoothstep(0.12, 0.92, dist);
+        float lowerMask = 1.0 - smoothstep(0.05, 0.78, vUv.y);
+        float sideBias = clamp(0.72 + (vUv.x - 0.5) * uSirenBiasX * 0.85, 0.32, 1.18);
+        float shadowBoost = mix(1.0, 0.42, smoothstep(0.10, 0.78, luma));
+        float washAlpha = clamp(uSirenWash * (outerMask * 0.72 + lowerMask * 0.62) * sideBias * shadowBoost, 0.0, 0.24);
+
+        // Subtle horizontal anamorphic lens glare across lower-mid outer horizon
+        float bandY = exp(-pow((vUv.y - 0.24) / 0.11, 2.0));
+        float anamorphic = bandY * smoothstep(0.16, 0.62, abs(vUv.x - 0.5)) * uSirenWash * 0.42;
+
+        // Soft screen/additive blend for rich cinematic blue -> violet -> red glare
+        vec3 tint = uSirenColor * (washAlpha + anamorphic);
+        outCol.rgb = outCol.rgb + tint * (1.0 - outCol.rgb * 0.68);
+      }
+
+      // Light-reactive biome-aware camera lens dirt, dust, snow-melt, mud & raindrops (central 45% stays 100% pure)
+      if (uLensStrength > 0.0001) {
+        vec3 dirt = texture2D(uLensDirtTex, vUv).rgb;
+        float dirtEnergy = dirt.r * uLensWeights.x * 0.44
+                         + dirt.g * uLensWeights.y * 0.64
+                         + dirt.b * uLensWeights.z * 0.56;
+        if (dirtEnergy > 0.003) {
+          // Sample neighboring scene brightness only on outer dirty pixels (zero cost inside clean center)
+          vec2 off = vec2(0.032, 0.032 * uAspect);
+          vec3 envLight = (
+            outCol.rgb +
+            texture2D(tDiffuse, clamp(vUv + vec2(off.x, off.y), 0.001, 0.999)).rgb +
+            texture2D(tDiffuse, clamp(vUv + vec2(-off.x, off.y), 0.001, 0.999)).rgb +
+            texture2D(tDiffuse, clamp(vUv + vec2(off.x, -off.y), 0.001, 0.999)).rgb +
+            texture2D(tDiffuse, clamp(vUv + vec2(-off.x, -off.y), 0.001, 0.999)).rgb
+          ) * 0.2;
+          float envLuma = dot(envLight, vec3(0.299, 0.587, 0.114));
+          // Completely invisible in dark shadows; catches bright streetlamps, lava, crystals, sky glare
+          float brightGate = smoothstep(0.40, 1.05, envLuma);
+          vec3 sceneCatch = envLight * uLensTint * brightGate * 1.12;
+
+          // Saturated Electric Blue / Crimson Red flare synced to pursuing police strobes
+          float sirenDir = clamp(0.68 + (vUv.x - 0.5) * uSirenBiasX * 0.92, 0.28, 1.24);
+          vec3 sirenCatch = uSirenColor * (uSirenWash * 4.8 * sirenDir);
+
+          // Warm amber overhead streetlamp / crisp boost surge illumination
+          vec3 surgeCatch = uLensBoostColor * uLensBoost;
+
+          outCol.rgb += (sceneCatch + sirenCatch + surgeCatch) * dirtEnergy * uLensStrength;
         }
       }
 
@@ -602,9 +702,29 @@ export class RockRacingEngine {
   private rimLight: THREE.DirectionalLight;
   private lampLightPool: THREE.PointLight[] = [];
   private lampPoolSlotIdx: number[] = [-1, -1, -1, -1];
-  // Permanently mounted pooled lights for police pursuit cruiser & police air unit (zero mid-race shader churn)
+  // Permanently mounted pooled lights for closest 1-2 police pursuit interceptors & air unit (zero mid-race shader churn)
   private policePursuitLight!: THREE.PointLight;
+  private policePursuitLight2!: THREE.PointLight;
+  private policeThrowSpot!: THREE.SpotLight;
   private policeAirLight!: THREE.PointLight;
+  private readonly _closestCopsBuf: Array<{ x: number; y: number; z: number; dist: number; phaseOffset: number }> = [
+    { x: 0, y: 0, z: 0, dist: Infinity, phaseOffset: 0 },
+    { x: 0, y: 0, z: 0, dist: Infinity, phaseOffset: 0 },
+  ];
+  private readonly _policeStrobeSample = { red: 0, blue: 0 };
+  private readonly _sirenColorVec = new THREE.Vector3(0.0, 0.33, 1.0);
+  private sirenWashIntensity = 0;
+  private sirenChromaIntensity = 0;
+  private sirenBiasX = 0;
+  private activeLensProfile: LensProfileConfig = resolveLensProfile(undefined);
+  private lensDirtActiveStrength = 0;
+  private lensBoostFlare = 0;
+  private readonly _lensBoostColorVec = new THREE.Vector3(1.0, 0.82, 0.56);
+  private policeEdgeEl: HTMLDivElement | null = null;
+  private policeEdgeLeftEl: HTMLDivElement | null = null;
+  private policeEdgeRightEl: HTMLDivElement | null = null;
+  private policeEdgeBottomEl: HTMLDivElement | null = null;
+  private policeEdgeTone: '' | 'blue' | 'violet' | 'red' = '';
   private sirenBorrowedLamps = false;
   private baseSunIntensity = 2.15;
   private _lampColorTmp = new THREE.Color();
@@ -950,6 +1070,7 @@ export class RockRacingEngine {
     this.speedBlurComposer.addPass(this.bloomPass);
     this.radialBlurPass = new ShaderPass(RadialBlurShader);
     this.radialBlurPass.uniforms.uAspect.value = w / Math.max(1, h);
+    this.radialBlurPass.uniforms.uLensDirtTex.value = getEmptyLensTexture();
     this.speedBlurComposer.addPass(this.radialBlurPass);
     this.speedBlurComposer.addPass(new OutputPass());
 
@@ -991,11 +1112,24 @@ export class RockRacingEngine {
       this.lampLightPool.push(pl);
     }
 
-    // Pre-allocated scene lights for pursuit cruiser & police air unit so spawning them never recompiles shaders
-    this.policePursuitLight = new THREE.PointLight(0xff1e3a, 0, 9, 1.8);
+    // Pre-allocated long-throw shadowless pooled lights for closest 1-2 pursuit interceptors (distance=45, decay=1.4, zero GC)
+    this.policePursuitLight = new THREE.PointLight(0x0055ff, 0, 45, 1.4);
     this.policePursuitLight.position.set(0, -500, 0);
     this.policePursuitLight.castShadow = false;
     this.scene.add(this.policePursuitLight);
+
+    this.policePursuitLight2 = new THREE.PointLight(0xff0d1a, 0, 45, 1.4);
+    this.policePursuitLight2.position.set(0, -500, 0);
+    this.policePursuitLight2.castShadow = false;
+    this.scene.add(this.policePursuitLight2);
+
+    // Wide-angle forward-pitched shadowless SpotLight projecting siren waves ahead of the player's bumper & onto guardrails
+    this.policeThrowSpot = new THREE.SpotLight(0x0055ff, 0, 58, Math.PI * 0.44, 0.85, 1.35);
+    this.policeThrowSpot.position.set(0, -500, 0);
+    this.policeThrowSpot.castShadow = false;
+    this.policeThrowSpot.target.position.set(0, -500, 1);
+    this.scene.add(this.policeThrowSpot);
+    this.scene.add(this.policeThrowSpot.target);
 
     this.policeAirLight = new THREE.PointLight(0x3b82f6, 0, 10, 1.8);
     this.policeAirLight.position.set(0, -500, 0);
@@ -1097,6 +1231,24 @@ export class RockRacingEngine {
     }
     this.container.appendChild(hpOverlay);
     this.hpOverlayEl = hpOverlay;
+
+    // Directional peripheral police strobe edge vignette (outer 12% edges only, central 76% clean)
+    const policeEdge = document.createElement('div');
+    policeEdge.className = 'police-edge-overlay';
+    const peLeft = document.createElement('div');
+    peLeft.className = 'police-edge-left';
+    const peRight = document.createElement('div');
+    peRight.className = 'police-edge-right';
+    const peBottom = document.createElement('div');
+    peBottom.className = 'police-edge-bottom';
+    policeEdge.appendChild(peLeft);
+    policeEdge.appendChild(peRight);
+    policeEdge.appendChild(peBottom);
+    this.container.appendChild(policeEdge);
+    this.policeEdgeEl = policeEdge;
+    this.policeEdgeLeftEl = peLeft;
+    this.policeEdgeRightEl = peRight;
+    this.policeEdgeBottomEl = peBottom;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(maxAniso);
@@ -2170,6 +2322,22 @@ export class RockRacingEngine {
   private loadPlanetScene(planet: PlanetConfig): void {
     this.clearTrackEntities();
     this.planet = planet;
+    // Bind biome- & weather-aware procedural 1024x1024 lens imperfection map (cached once per profile)
+    const lensProfile = resolveLensProfile(planet);
+    this.activeLensProfile = lensProfile;
+    if (this.radialBlurPass) {
+      this.radialBlurPass.uniforms.uLensDirtTex.value = getLensDirtTexture(lensProfile.id);
+      this.radialBlurPass.uniforms.uLensWeights.value.set(
+        lensProfile.dustWeight,
+        lensProfile.dropWeight,
+        lensProfile.scratchWeight,
+      );
+      this.radialBlurPass.uniforms.uLensTint.value.set(
+        lensProfile.tint[0],
+        lensProfile.tint[1],
+        lensProfile.tint[2],
+      );
+    }
     this.scene.background = new THREE.Color(planet.skyHex);
     this.scene.backgroundIntensity = 1.0;
     this.scene.backgroundBlurriness = 0;
@@ -3539,7 +3707,11 @@ export class RockRacingEngine {
               } else if (
                 !this.isSoftwareGl &&
                 this.speedBlurComposer &&
-                (this.radialBlurIntensity > 0.0001 || (this.bloomPass && this.bloomPass.enabled))
+                (this.radialBlurIntensity > 0.0001 ||
+                  this.sirenWashIntensity > 0.0001 ||
+                  this.sirenChromaIntensity > 0.0001 ||
+                  this.lensDirtActiveStrength > 0.0001 ||
+                  (this.bloomPass && this.bloomPass.enabled))
               ) {
                 this.speedBlurComposer.render();
               } else {
@@ -8055,8 +8227,8 @@ export class RockRacingEngine {
       // Update cruisers: AAA optical lightbar strobes + knockback physics + collisions
       for (const c of rb.cruisers) {
         const { redVal, blueVal } = updatePoliceStrobe(c.rig.strobeRig, this.elapsed, c.knocked ? 0.55 : 1.0);
-        c.rig.redMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
-        c.rig.blueMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
+        c.rig.redMat.color.setRGB(0.16 + redVal * 0.84, 0.01 + redVal * 0.06, 0.02 + redVal * 0.12);
+        c.rig.blueMat.color.setRGB(0.01 + blueVal * 0.02, 0.04 + blueVal * 0.30, 0.18 + blueVal * 0.82);
 
         if (c.knocked) {
           c.vy -= 30 * dt;
@@ -8800,9 +8972,69 @@ export class RockRacingEngine {
     if (this.nitroChromaIntensity < 0.00015 && targetChroma === 0) {
       this.nitroChromaIntensity = 0;
     }
+    // Smoothly enable biome lens dirt strictly during active race (crystal clear in Garage/Showroom/Title)
+    const targetLensStrength = inActiveRace && !this.isSoftwareGl ? this.activeLensProfile.baseGain : 0;
+    this.lensDirtActiveStrength = THREE.MathUtils.damp(
+      this.lensDirtActiveStrength,
+      targetLensStrength,
+      targetLensStrength > this.lensDirtActiveStrength ? 5.5 : 8.0,
+      dt,
+    );
+    if (this.lensDirtActiveStrength < 0.0005 && targetLensStrength === 0) {
+      this.lensDirtActiveStrength = 0;
+    }
+
+    // Drive smooth overhead streetlamp glare & Nitro/Mini-Turbo boost lens catchlights
+    let lampPeak = 0;
+    if (inActiveRace && player) {
+      for (let i = 0; i < this.lampLightPool.length; i++) {
+        const pl = this.lampLightPool[i];
+        if (pl.intensity <= 1.0) continue;
+        const dx = pl.position.x - player.x;
+        const dz = pl.position.z - player.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < 625) {
+          const proximity = 1 - Math.sqrt(dSq) / 25;
+          const contrib = proximity * Math.min(1, pl.intensity / 28);
+          if (contrib > lampPeak) lampPeak = contrib;
+        }
+      }
+    }
+    const boostPeak = inActiveRace && isOverdrive ? (player && player.miniTurboTimer > 0 ? 0.55 : 0.42) : 0;
+    const targetLensBoost = Math.min(0.68, lampPeak * 0.48 + boostPeak);
+    this.lensBoostFlare = THREE.MathUtils.damp(
+      this.lensBoostFlare,
+      targetLensBoost,
+      targetLensBoost > this.lensBoostFlare ? 8.5 : 4.2,
+      dt,
+    );
+    if (this.lensBoostFlare < 0.001 && targetLensBoost === 0) {
+      this.lensBoostFlare = 0;
+    }
+    if (boostPeak >= lampPeak * 0.48 && boostPeak > 0) {
+      if (player && player.miniTurboTimer > 0) {
+        this._lensBoostColorVec.set(1.0, 0.92, 0.78);
+      } else {
+        this._lensBoostColorVec.set(0.68, 0.92, 1.0);
+      }
+    } else {
+      this._lensBoostColorVec.set(
+        this.activeLensProfile.tint[0],
+        this.activeLensProfile.tint[1],
+        this.activeLensProfile.tint[2],
+      );
+    }
+
     if (this.radialBlurPass) {
       this.radialBlurPass.uniforms.uIntensity.value = this.radialBlurIntensity;
       this.radialBlurPass.uniforms.uChroma.value = this.nitroChromaIntensity;
+      this.radialBlurPass.uniforms.uSirenWash.value = this.sirenWashIntensity;
+      this.radialBlurPass.uniforms.uSirenChroma.value = this.sirenChromaIntensity;
+      this.radialBlurPass.uniforms.uSirenBiasX.value = this.sirenBiasX;
+      this.radialBlurPass.uniforms.uSirenColor.value.copy(this._sirenColorVec);
+      this.radialBlurPass.uniforms.uLensStrength.value = this.lensDirtActiveStrength;
+      this.radialBlurPass.uniforms.uLensBoost.value = this.lensBoostFlare;
+      this.radialBlurPass.uniforms.uLensBoostColor.value.copy(this._lensBoostColorVec);
     }
 
     // Update single InstancedMesh for pooled 3D peripheral wind slipstream streaks (1 draw call total)
@@ -8886,8 +9118,6 @@ export class RockRacingEngine {
     this.camera.updateMatrixWorld();
     this._hpViewW = this.container.clientWidth || window.innerWidth;
     this._hpViewH = this.container.clientHeight || window.innerHeight;
-    const hidePlayerRoofBar =
-      this.cameraMode === 'hood' && this.fpAirCamBlend < 0.22;
 
     let slotIdx = 0;
     const projectAndDraw = (
@@ -8990,9 +9220,10 @@ export class RockRacingEngine {
     for (let i = 0; i < this.racers.length; i++) {
       const r = this.racers[i];
       if (r.respawnTimer > 0) continue;
-      if (r.isPlayer && hidePlayerRoofBar) continue;
+      // Player health is displayed exclusively in the side HUD panel (never floating above the car)
+      if (r.isPlayer) continue;
       const anchorY = r.y + Math.max(2.9, r.rig.hpBarGroup.position.y);
-      projectAndDraw(r.id, r.x, anchorY, r.z, r.hp, r.maxHp, r.isPlayer);
+      projectAndDraw(r.id, r.x, anchorY, r.z, r.hp, r.maxHp, false);
     }
 
     this.trafficEvents?.forEachPursuitCopHpAnchor((id, cx, cy, cz, hp, maxHp) => {
@@ -9592,15 +9823,156 @@ export class RockRacingEngine {
         : 0;
     const sirenProx = Math.max(copProx, airProx * 0.85);
 
-    if (sirenProx > 0.01 && pool.length >= 2) {
+    // 1. Long-throw shadowless pooled PointLights (distance=45, decay=1.4) + wide forward-pitched SpotLight
+    // on the closest 1-2 pursuing police interceptors (<= 40 units)
+    const copCount =
+      sirenActive && this.trafficEvents
+        ? this.trafficEvents.getClosestPursuitCops(player.x, player.z, 40, this._closestCopsBuf)
+        : 0;
+    const peakCopWash = isNight
+      ? 112
+      : isDusk
+        ? 76
+        : wx === 'fog' || wx === 'sandstorm'
+          ? 82
+          : 34;
+
+    for (let k = 0; k < 2; k++) {
+      const light = k === 0 ? this.policePursuitLight : this.policePursuitLight2;
+      if (k < copCount) {
+        const c = this._closestCopsBuf[k];
+        const prox = THREE.MathUtils.clamp(1 - (c.dist - 6) / 34, 0.22, 1.0);
+        const s = samplePoliceDoubleStrobe(this.elapsed, c.phaseOffset, this._policeStrobeSample);
+        const peak = Math.max(s.blue, s.red);
+        // Pitch the pool slightly ahead toward the player bumper & wet lane
+        light.position.set(c.x + pFwdX * 1.4, c.y + 2.45, c.z + pFwdZ * 1.4);
+        light.distance = 45;
+        light.decay = 1.4;
+        if (peak > 0.025) {
+          const sum = Math.max(0.001, s.blue + s.red);
+          // Electric Blue (0x0055ff) <-> rich violet overlap <-> Crimson Red (0xff0d1a)
+          const rMix = s.red / sum;
+          const gMix = (s.blue * 0.333 + s.red * 0.05) / sum;
+          const bMix = (s.blue + s.red * 0.102) / sum;
+          light.color.setRGB(rMix, gMix, bMix);
+          light.intensity = peakCopWash * prox * peak;
+        } else {
+          light.intensity = 0;
+        }
+      } else if (light.intensity > 0 || light.position.y > -400) {
+        light.intensity = 0;
+        light.position.set(0, -500, 0);
+      }
+    }
+
+    // Forward-pitched wide-angle SpotLight casting emergency waves past the player bumper onto wet road & guardrails
+    const closest = copCount > 0 ? this._closestCopsBuf[0] : null;
+    if (closest) {
+      const s = samplePoliceDoubleStrobe(this.elapsed, closest.phaseOffset, this._policeStrobeSample);
+      const peak = Math.max(s.blue, s.red);
+      const sum = Math.max(0.001, s.blue + s.red);
+      const rMix = s.red / sum;
+      const gMix = (s.blue * 0.333 + s.red * 0.05) / sum;
+      const bMix = (s.blue + s.red * 0.102) / sum;
+      const proxThrow = THREE.MathUtils.clamp(1 - (closest.dist - 6) / 34, 0.2, 1.0);
+
+      this.policeThrowSpot.position.set(closest.x, closest.y + 2.55, closest.z);
+      this.policeThrowSpot.target.position.set(
+        player.x + pFwdX * 19,
+        player.y + 0.15,
+        player.z + pFwdZ * 19,
+      );
+      this.policeThrowSpot.distance = 58;
+      this.policeThrowSpot.decay = 1.35;
+      if (peak > 0.025) {
+        this.policeThrowSpot.color.setRGB(rMix, gMix, bMix);
+        const spotPeak = isNight ? 135 : isDusk ? 88 : wx === 'fog' || wx === 'sandstorm' ? 92 : 36;
+        this.policeThrowSpot.intensity = spotPeak * proxThrow * peak;
+      } else {
+        this.policeThrowSpot.intensity = 0;
+      }
+
+      // 2. Full-screen post-processing camera lens wash (< 30 units, max opacity 0.22) & micro chroma pulse (< 15 units)
+      const pRightX = -pFwdZ;
+      const pRightZ = pFwdX;
+      const dx = closest.x - player.x;
+      const dz = closest.z - player.z;
+      const invDist = 1 / Math.max(0.001, closest.dist);
+      const relRight = (dx * pRightX + dz * pRightZ) * invDist;
+
+      this._sirenColorVec.set(rMix, gMix, bMix);
+      this.sirenBiasX = relRight;
+
+      const lensProx = closest.dist < 30 ? THREE.MathUtils.clamp((30 - closest.dist) / (30 - 5), 0, 1) : 0;
+      this.sirenWashIntensity = lensProx * 0.22 * peak;
+
+      if (closest.dist < 15 && peak > 0.55) {
+        const chromaProx = THREE.MathUtils.clamp((15 - closest.dist) / (15 - 5), 0, 1);
+        const flashSharp = THREE.MathUtils.clamp((peak - 0.55) / 0.45, 0, 1);
+        this.sirenChromaIntensity = chromaProx * flashSharp * 0.0024;
+      } else {
+        this.sirenChromaIntensity = 0;
+      }
+    } else {
+      if (this.policeThrowSpot.intensity > 0 || this.policeThrowSpot.position.y > -400) {
+        this.policeThrowSpot.intensity = 0;
+        this.policeThrowSpot.position.set(0, -500, 0);
+      }
+      this.sirenWashIntensity = 0;
+      this.sirenChromaIntensity = 0;
+      this.sirenBiasX = 0;
+    }
+
+    // Fallback DOM wash only when post-processing composer is inactive (e.g., low preset / software GL)
+    const composerHandlesWash =
+      !this.isSoftwareGl &&
+      Boolean(this.speedBlurComposer) &&
+      Boolean(this.radialBlurPass);
+    const peLeft = this.policeEdgeLeftEl;
+    const peRight = this.policeEdgeRightEl;
+    const peBottom = this.policeEdgeBottomEl;
+    if (peLeft && peRight && peBottom) {
+      if (!composerHandlesWash && closest && this.sirenWashIntensity > 0.002) {
+        const tone: 'blue' | 'violet' | 'red' =
+          this._sirenColorVec.x > 0.35 && this._sirenColorVec.z > 0.35
+            ? 'violet'
+            : this._sirenColorVec.z >= this._sirenColorVec.x
+              ? 'blue'
+              : 'red';
+        if (this.policeEdgeTone !== tone) {
+          this.policeEdgeTone = tone;
+          const rgb =
+            tone === 'violet'
+              ? '145, 45, 255'
+              : tone === 'blue'
+                ? '0, 85, 255'
+                : '255, 13, 26';
+          peLeft.style.background = `linear-gradient(to right, rgba(${rgb}, 1) 0%, rgba(${rgb}, 0.35) 55%, transparent 100%)`;
+          peRight.style.background = `linear-gradient(to left, rgba(${rgb}, 1) 0%, rgba(${rgb}, 0.35) 55%, transparent 100%)`;
+          peBottom.style.background = `linear-gradient(to top, rgba(${rgb}, 0.92) 0%, rgba(${rgb}, 0.32) 55%, transparent 100%)`;
+        }
+        const leftWeight = this.sirenBiasX < -0.18 ? 1.0 : this.sirenBiasX > 0.28 ? 0.22 : 0.65;
+        const rightWeight = this.sirenBiasX > 0.18 ? 1.0 : this.sirenBiasX < -0.28 ? 0.22 : 0.65;
+        peLeft.style.opacity = (this.sirenWashIntensity * leftWeight).toFixed(3);
+        peRight.style.opacity = (this.sirenWashIntensity * rightWeight).toFixed(3);
+        peBottom.style.opacity = (this.sirenWashIntensity * 0.78).toFixed(3);
+      } else {
+        peLeft.style.opacity = '0';
+        peRight.style.opacity = '0';
+        peBottom.style.opacity = '0';
+      }
+    }
+
+    // 3. Keep borrowed lamp fallback for police air unit only (ground pursuit cars use dedicated pooled lights above)
+    if (airProx > 0.01 && pool.length >= 2) {
       const sLeft = pool[pool.length - 2];
       const sRight = pool[pool.length - 1];
       this.lampPoolSlotIdx[pool.length - 2] = -1;
       this.lampPoolSlotIdx[pool.length - 1] = -1;
       this.sirenBorrowedLamps = true;
 
-      const sFwdX = Math.sin(player.heading);
-      const sFwdZ = Math.cos(player.heading);
+      const sFwdX = pFwdX;
+      const sFwdZ = pFwdZ;
       const sRightX = -sFwdZ;
       const sRightZ = sFwdX;
 
@@ -9611,43 +9983,30 @@ export class RockRacingEngine {
         halfW = trackSamples[sIdx].halfWidth;
       }
       const sideOffset = THREE.MathUtils.clamp(halfW * 0.86, 5.2, 9.2);
-      const liftY = airProx > copProx ? 4.4 : 2.35;
       const aheadOffset = 5.5;
 
-      sLeft.distance = 26;
-      sLeft.decay = 1.75;
-      sLeft.color.setHex(0xff1e3a);
+      const airSample = samplePoliceDoubleStrobe(this.elapsed, 0.15, this._policeStrobeSample);
+      const peakAir = isNight ? 46 : isDusk ? 30 : wx === 'fog' || wx === 'sandstorm' ? 32 : 12;
+
+      sLeft.distance = 45;
+      sLeft.decay = 1.4;
+      sLeft.color.setHex(0x0055ff);
       sLeft.position.set(
         player.x + sFwdX * aheadOffset - sRightX * sideOffset,
-        player.y + liftY,
+        player.y + 4.4,
         player.z + sFwdZ * aheadOffset - sRightZ * sideOffset,
       );
+      sLeft.intensity = peakAir * airProx * airSample.blue;
 
-      sRight.distance = 26;
-      sRight.decay = 1.75;
-      sRight.color.setHex(0x2563eb);
+      sRight.distance = 45;
+      sRight.decay = 1.4;
+      sRight.color.setHex(0xff0d1a);
       sRight.position.set(
         player.x + sFwdX * aheadOffset + sRightX * sideOffset,
-        player.y + liftY,
+        player.y + 4.4,
         player.z + sFwdZ * aheadOffset + sRightZ * sideOffset,
       );
-
-      const rate = 1.0 + sirenProx * 0.52;
-      const phase = (this.elapsed * 2.85 * rate) % 1;
-      const redPulse =
-        phase < 0.11 ? 1.0 : phase > 0.18 && phase < 0.28 ? 0.85 : 0.06;
-      const bluePulse =
-        phase > 0.5 && phase < 0.61 ? 1.0 : phase > 0.68 && phase < 0.78 ? 0.88 : 0.06;
-
-      const peakBounce = isNight
-        ? 38
-        : isDusk
-          ? 24
-          : wx === 'fog' || wx === 'sandstorm'
-            ? 26
-            : 12;
-      sLeft.intensity = peakBounce * sirenProx * redPulse;
-      sRight.intensity = peakBounce * sirenProx * bluePulse;
+      sRight.intensity = peakAir * airProx * airSample.red;
     } else if (this.sirenBorrowedLamps && pool.length >= 2) {
       const sLeft = pool[pool.length - 2];
       const sRight = pool[pool.length - 1];
@@ -10886,12 +11245,20 @@ export class RockRacingEngine {
     this.hpOverlayEl = null;
     this.hpSlotPool = [];
     this.hpBarStates.clear();
+    if (this.policeEdgeEl && this.policeEdgeEl.parentNode === this.container) {
+      this.container.removeChild(this.policeEdgeEl);
+    }
+    this.policeEdgeEl = null;
+    this.policeEdgeLeftEl = null;
+    this.policeEdgeRightEl = null;
+    this.policeEdgeBottomEl = null;
     this.bloomPass?.dispose();
     this.bloomPass = null;
     this.radialBlurPass?.dispose();
     this.radialBlurPass = null;
     this.speedBlurComposer?.dispose();
     this.speedBlurComposer = null;
+    disposeLensDirtTextures();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
