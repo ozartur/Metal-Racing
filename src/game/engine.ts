@@ -71,6 +71,16 @@ import { isDesktopShowcaseViewport, TitleHeroShowcase } from './titleShowcase';
 import { TitleIntroSnapshot, TitleIntroTeaser } from './titleIntroTeaser';
 import { OccluderProp, RaceTrack } from './track';
 import {
+  computeSpeedSensitiveYawDelta,
+  createTransmissionState,
+  createTransmissionStepResult,
+  getVehicleHandlingProfile,
+  resetTransmissionState,
+  stepVehicleTransmission,
+  TransmissionState,
+  VehicleHandlingProfile,
+} from './vehiclePhysics';
+import {
   AnnouncerCallout,
   CameraMode,
   CAR_CATALOG,
@@ -219,6 +229,10 @@ interface RacerState {
   aiRepulsorHits: number;
   onShortcut: boolean;
   abyssFallTriggered: boolean;
+  handling: VehicleHandlingProfile;
+  tx: TransmissionState;
+  lastBackfireFlag: boolean;
+  lastRevLimitFlag: boolean;
 }
 
 interface Projectile {
@@ -559,6 +573,7 @@ export class RockRacingEngine {
   private rearMirrorCtx: CanvasRenderingContext2D | null = null;
   private rearMirrorFrame = 0;
   private readonly _obbContact: ObbContact2D = { overlap: 0, nx: 0, nz: 1, contactX: 0, contactZ: 0 };
+  private readonly _txResult = createTransmissionStepResult();
   private cinematic!: CinematicDirector;
   private threatDirector!: ThreatDirector;
   private trafficEvents: TrafficEventsDirector | null = null;
@@ -2534,6 +2549,10 @@ export class RockRacingEngine {
       aiRepulsorHits: 0,
       onShortcut: false,
       abyssFallTriggered: false,
+      handling: getVehicleHandlingProfile(playerSpec.id),
+      tx: createTransmissionState(getVehicleHandlingProfile(playerSpec.id)),
+      lastBackfireFlag: false,
+      lastRevLimitFlag: false,
     });
 
     soundEngine.setCarProfile(playerSpec.id);
@@ -2654,6 +2673,10 @@ export class RockRacingEngine {
         aiRepulsorHits: 0,
         onShortcut: false,
         abyssFallTriggered: false,
+        handling: getVehicleHandlingProfile(spec.id),
+        tx: createTransmissionState(getVehicleHandlingProfile(spec.id)),
+        lastBackfireFlag: false,
+        lastRevLimitFlag: false,
       });
     });
   }
@@ -3763,6 +3786,7 @@ export class RockRacingEngine {
         r.rockets = r.maxRockets;
         r.mines = r.maxMines;
         r.shieldTimer = 2.4;
+        resetTransmissionState(r.tx, r.handling);
         r.wrongWay = false;
         r.wrongWayTimer = 0;
         if (r.isPlayer) {
@@ -4278,9 +4302,36 @@ export class RockRacingEngine {
 
     const steerFactor = Math.abs(accelIn) > 0.05 ? Math.max(0.55, Math.min(1, speed / 7.5)) : Math.min(1, speed / 7.5);
     const revSign = forwardVel < -1.5 ? -1 : 1;
-    const driftTurn = driftHeld && speed > 14 ? 1.28 : 1.0;
+    const handling = r.handling;
+    const tx = r.tx;
+    // Detect controlled drift initiation: handbrake/drift button OR hard brake+steer OR V8 power oversteer
+    const brakeDriftInit =
+      !r.airborne && accelIn < -0.28 && Math.abs(steerIn) > 0.35 && speed > 18;
+    const powerOversteerInit =
+      !r.airborne &&
+      handling.powerOversteer > 0.32 &&
+      accelIn > 0.65 &&
+      Math.abs(steerIn) > 0.68 &&
+      speed > 15 &&
+      speed < maxSpeed * 0.72;
+    const isDrifting =
+      !r.airborne &&
+      ((driftHeld && speed > 16 && Math.abs(steerIn) > 0.1) || brakeDriftInit || powerOversteerInit);
+
     if (!r.airborne && r.spinTimer <= 0 && r.repulseTimer <= 0) {
-      r.heading += steerIn * turnRate * driftTurn * steerFactor * revSign * dt;
+      r.heading += computeSpeedSensitiveYawDelta(
+        tx,
+        handling,
+        steerIn,
+        turnRate,
+        speed,
+        maxSpeed,
+        lateralVel,
+        driftHeld,
+        isDrifting,
+        revSign,
+        dt,
+      );
     } else if (r.airborne && r.isPlayer && r.spinTimer <= 0 && r.repulseTimer <= 0) {
       // Air Control: slight mid-air yaw & pitch stabilization
       r.heading += steerIn * 0.72 * dt;
@@ -4326,30 +4377,45 @@ export class RockRacingEngine {
       r.nitro = Math.min(100, r.nitro + (driftHeld && speed > 16 ? regen * 2.2 : regen) * dt);
     }
 
-    // Progressive 4-Gear Acceleration Torque Curve + Slope Gravity
+    // Real 6-Speed + Reverse Gearbox, Torque Curve, Rev-Limiter, Aero Drag & Engine Braking
     const projBefore = this.track.projectDrivingSurface(r.x, r.z);
     const slopeGravity = -projBefore.sample.ty * 24;
-    const speedRatio = Math.min(1, Math.max(0, forwardVel) / Math.max(1, maxSpeed));
-    const torqueCurve = speedRatio < 0.25 ? 1.18 : speedRatio < 0.6 ? 0.96 : speedRatio < 0.85 ? 0.78 : 0.58;
-
     const capSpeed = miniTurboActive ? maxSpeed * 1.34 : nitroActive ? maxSpeed * 1.28 : maxSpeed;
-    let newForward = forwardVel;
-    if (!r.airborne && r.repulseTimer <= 0) {
-      if (accelIn > 0 || miniTurboActive) {
-        const boostMult = miniTurboActive ? 1.85 : nitroActive ? 1.65 : 1.0;
-        newForward += (baseAccel * torqueCurve * boostMult + slopeGravity) * dt;
-      } else if (accelIn < 0) {
-        const brakePower = forwardVel > 1 ? baseAccel * 1.7 : baseAccel * 0.68;
-        newForward -= brakePower * dt;
-      } else {
-        newForward += slopeGravity * dt;
-        newForward *= Math.exp(-1.55 * dt);
+    const txOut = this._txResult;
+    stepVehicleTransmission(
+      tx,
+      handling,
+      forwardVel,
+      accelIn,
+      baseAccel,
+      maxSpeed,
+      capSpeed,
+      slopeGravity,
+      nitroActive,
+      miniTurboActive,
+      r.airborne,
+      r.repulseTimer > 0,
+      dt,
+      txOut,
+    );
+    let newForward = txOut.newForward;
+    r.lastRevLimitFlag = txOut.isRevLimiting;
+    r.lastBackfireFlag = txOut.backfireIntensity > 0;
+
+    if (r.isPlayer && r.respawnTimer <= 0) {
+      if (txOut.upshifted && speed > 12) {
+        soundEngine.playGearShift();
       }
+      if (txOut.blowOffIntensity > 0) {
+        soundEngine.playTurboBlowOff(txOut.blowOffIntensity);
+      }
+      if (txOut.backfireIntensity > 0) {
+        soundEngine.playBackfirePop(txOut.backfireIntensity);
+      }
+      this.lastPlayerGear = tx.gear;
     }
-    newForward = THREE.MathUtils.clamp(newForward, -maxSpeed * 0.36, capSpeed);
 
     // Banking & Drift Grip + Drift-Boost Charge & Slingshot Release
-    const isDrifting = !r.airborne && driftHeld && speed > 16 && Math.abs(steerIn) > 0.1;
     if (isDrifting) {
       if (r.isPlayer && !r.wasDrifting) {
         soundEngine.playDriftEntry();
@@ -4386,10 +4452,13 @@ export class RockRacingEngine {
     const planetSlip =
       this.planet.id === 'drakonis' || this.planet.id === 'cryo_spire' ? 0.8 : 1.0;
     const spikeGripMult = r.spikeSlowTimer > 0 ? 0.45 : 1.0;
+    // Dynamic weight transfer: forward load lightens rear slightly for agile drift initiation
+    const weightRearGripMult = 1.0 - tx.weightLong * 0.22;
+    const tireUpgBonus = r.isPlayer ? (upg.tires - 1) * 0.68 : 0;
     const grip =
       (isDrifting
-        ? 2.25
-        : (8.6 + (r.isPlayer ? (upg.tires - 1) * 0.75 : 0)) * planetSlip) * spikeGripMult;
+        ? handling.driftGrip * planetSlip
+        : (handling.normalGrip + tireUpgBonus) * planetSlip * weightRearGripMult) * spikeGripMult;
     const newLateral = r.airborne ? lateralVel : lateralVel * Math.exp(-grip * dt);
 
     if (r.repulseTimer <= 0) {
@@ -5214,17 +5283,12 @@ export class RockRacingEngine {
     r.lastT = currT;
     r.totalProgress += deltaT;
 
-    // Visual Chassis Suspension (Spring Squat on Accel/Nitro, Nose-Dive on Braking, Compression on Landing)
+    // Visual Chassis Suspension driven by dynamic weight transfer & per-class spring/damper profile
     const targetSuspPitch = r.airborne
       ? r.airPitchOffset
-      : accelIn > 0 || boosting
-      ? boosting
-        ? -0.095
-        : -0.055
-      : accelIn < 0 && forwardVel > 2
-      ? 0.085
-      : 0;
-    r.suspPitchVel += ((targetSuspPitch - r.suspPitch) * 110 - r.suspPitchVel * 13) * dt;
+      : (tx.weightLong * 0.088 + (boosting ? -0.042 : 0)) * handling.pitchDiveGain;
+    r.suspPitchVel +=
+      ((targetSuspPitch - r.suspPitch) * handling.pitchStiffness - r.suspPitchVel * handling.pitchDamping) * dt;
     r.suspPitch = THREE.MathUtils.clamp(r.suspPitch + r.suspPitchVel * dt, -0.45, 0.45);
 
     r.suspVelY += (-r.suspY * 145 - r.suspVelY * 12) * dt;
@@ -5252,17 +5316,16 @@ export class RockRacingEngine {
     r.rig.root.position.set(r.x, r.y + bob, r.z);
     r.rig.root.rotation.y = r.heading;
 
-    const turnLean = THREE.MathUtils.clamp(-newLateral * 0.012, -0.16, 0.16);
-    // Spring-damped collision suspension roll (bodyTilt)
-    r.bodyTiltVel += (-r.bodyTilt * 115 - r.bodyTiltVel * 11) * dt;
+    const turnLean = THREE.MathUtils.clamp(tx.weightLat * 0.115 * handling.bodyRollGain, -0.22, 0.22);
+    // Spring-damped collision suspension roll (bodyTilt) tuned per car class
+    r.bodyTiltVel += (-r.bodyTilt * handling.rollStiffness - r.bodyTiltVel * handling.rollDamping) * dt;
     r.bodyTilt = THREE.MathUtils.clamp(r.bodyTilt + r.bodyTiltVel * dt, -0.34, 0.34);
 
     r.rig.bodyGroup.position.set(0, r.suspY, 0);
     r.rig.bodyGroup.rotation.x = r.pitch + r.suspPitch;
     r.rig.bodyGroup.rotation.y = 0;
     r.rig.bodyGroup.rotation.z = -r.bankRoll + turnLean + r.bodyTilt;
-    const isDecelerating =
-      !r.airborne && forwardVel > 2.0 && (newForward - forwardVel) / Math.max(dt, 0.001) < -8.0;
+    const isDecelerating = !r.airborne && forwardVel > 2.0 && txOut.decelForce < -8.0;
     const isBrakeInput =
       r.isPlayer &&
       (this.keysHeld.has('KeyS') ||
@@ -5275,7 +5338,7 @@ export class RockRacingEngine {
     r.rig.bodyGroup.scale.set(1, squashScaleY, 1);
     r.rig.setDamageFlash(r.damageFlashTimer / 0.22, r.damageFlashRed);
 
-    r.steerAngle = THREE.MathUtils.damp(r.steerAngle, steerIn * 0.45, 12, dt);
+    r.steerAngle = THREE.MathUtils.damp(r.steerAngle, tx.steerCurrent * 0.45, 14, dt);
     r.rig.frontWheels.forEach((fw) => {
       fw.rotation.y = r.steerAngle;
     });
@@ -5294,10 +5357,9 @@ export class RockRacingEngine {
     r.rig.onAnimate?.(dt, this.elapsed, r.steerAngle);
     if (r.isPlayer) {
       const liveSpd = Math.hypot(r.vx, r.vz);
-      const { rpmRatio } = this.computeGearRpm(liveSpd, capSpeed);
       r.rig.updateCockpitTelemetry(
         THREE.MathUtils.clamp(liveSpd / Math.max(1, maxSpeed), 0, 1.35),
-        rpmRatio,
+        tx.rpmRatio,
         r.nitro / 100,
         r.steerAngle,
       );
@@ -5432,13 +5494,18 @@ export class RockRacingEngine {
       if (isDrifting) {
         this.addStrikePoints(14 * dt);
       }
-      const { gear, rpmRatio } = this.computeGearRpm(speed, capSpeed);
-      if (gear > this.lastPlayerGear && speed > 14) {
-        soundEngine.playGearShift();
-      }
-      this.lastPlayerGear = gear;
       const audioNitroPct = miniTurboActive ? Math.max(r.nitro, 100) : r.nitro;
-      soundEngine.updateEngine(true, rpmRatio, boosting, r.airborne, isDrifting, scrapeIntensity, audioNitroPct);
+      soundEngine.updateEngine(
+        true,
+        tx.rpmRatio,
+        boosting,
+        r.airborne,
+        isDrifting,
+        scrapeIntensity,
+        audioNitroPct,
+        tx.throttleLoad,
+        r.lastRevLimitFlag,
+      );
     } else if (player && r.passByCooldown <= 0 && r.respawnTimer <= 0 && player.respawnTimer <= 0) {
       const dx = r.x - player.x;
       const dz = r.z - player.z;
@@ -8146,11 +8213,16 @@ export class RockRacingEngine {
         ) {
           const nx = contact.nx;
           const nz = contact.nz;
-          const push = (contact.overlap + 0.04) * 0.52;
-          a.x -= nx * push;
-          a.z -= nz * push;
-          b.x += nx * push;
-          b.z += nz * push;
+          const invMassA = 1 / a.handling.mass;
+          const invMassB = 1 / b.handling.mass;
+          const invMassSum = invMassA + invMassB;
+          const ratioA = invMassA / invMassSum;
+          const ratioB = invMassB / invMassSum;
+          const totalPush = contact.overlap + 0.04;
+          a.x -= nx * totalPush * ratioA;
+          a.z -= nz * totalPush * ratioA;
+          b.x += nx * totalPush * ratioB;
+          b.z += nz * totalPush * ratioB;
 
           const relVx = b.vx - a.vx;
           const relVz = b.vz - a.vz;
@@ -8162,19 +8234,19 @@ export class RockRacingEngine {
             const aNitroRam = a.isBoostingNow && aPush > 8;
             const bNitroRam = b.isBoostingNow && bPush > 8;
 
-            const baseImpulse = Math.max(4.5, closing * 0.92);
+            const baseImpulse = Math.max(4.5, closing * 1.15);
             const aMult = bNitroRam ? 2.0 : 1.0;
             const bMult = aNitroRam ? 2.0 : 1.0;
 
-            a.vx -= nx * baseImpulse * aMult;
-            a.vz -= nz * baseImpulse * aMult;
-            b.vx += nx * baseImpulse * bMult;
-            b.vz += nz * baseImpulse * bMult;
+            a.vx -= nx * baseImpulse * aMult * ratioA * 1.45;
+            a.vz -= nz * baseImpulse * aMult * ratioA * 1.45;
+            b.vx += nx * baseImpulse * bMult * ratioB * 1.45;
+            b.vz += nz * baseImpulse * bMult * ratioB * 1.45;
 
             // Suspension roll shock + pooled metallic sparks at exact contact surface
             const rollSign = Math.sin(a.heading) * nz - Math.cos(a.heading) * nx >= 0 ? 1 : -1;
-            a.bodyTiltVel += rollSign * Math.min(9, 2.5 + closing * 0.28);
-            b.bodyTiltVel -= rollSign * Math.min(9, 2.5 + closing * 0.28);
+            a.bodyTiltVel += rollSign * Math.min(9, (2.5 + closing * 0.28) * (0.65 + ratioA * 0.7));
+            b.bodyTiltVel -= rollSign * Math.min(9, (2.5 + closing * 0.28) * (0.65 + ratioB * 0.7));
 
             if (closing > 5 || aNitroRam || bNitroRam) {
               this.emitGuardrailSparks(
@@ -8190,10 +8262,7 @@ export class RockRacingEngine {
 
             // Nitro Ramming Damage + Hull Flash
             if (aNitroRam && b.ramHitCooldown <= 0 && b.shieldTimer <= 0) {
-              const ramDmg =
-                a.spec.id === 'battle_trak' || a.spec.id === 'havoc_titan' || a.spec.id === 'omega_archon'
-                  ? 18
-                  : 12;
+              const ramDmg = Math.round(12 * a.handling.ramDamageMult);
               b.ramHitCooldown = 0.55;
               b.damageFlashTimer = 0.24;
               b.damageFlashRed = true;
@@ -9187,8 +9256,8 @@ export class RockRacingEngine {
     const place = sorted.findIndex((r) => r.id === 'player') + 1;
     const speed = Math.hypot(player.vx, player.vz);
     const speedKmh = Math.round(speed * 3.4);
-    const capSpeed = player.spec.maxSpeed + (this.saveState.upgrades.engine - 1) * 3.8;
-    const { gear, rpmRatio } = this.computeGearRpm(speed, capSpeed);
+    const gear = player.tx.gear;
+    const rpmRatio = player.tx.rpmRatio;
 
     const fwSpec = FRONT_WEAPONS.find((w) => w.id === player.frontWeapon) ?? FRONT_WEAPONS[0];
     const rwSpec = REAR_WEAPONS.find((w) => w.id === player.rearWeapon) ?? REAR_WEAPONS[0];

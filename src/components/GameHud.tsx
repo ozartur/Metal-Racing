@@ -578,7 +578,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {hud.speedKmh}{' '}
                     <span className="text-[8px] text-cyan-300/80 font-semibold">KM/H</span>
                   </span>
-                  <span className="text-amber-300 font-bold">G{hud.gear}</span>
+                  <span className="text-amber-300 font-bold">{hud.gear === -1 ? 'R' : `G${hud.gear}`}</span>
                   <span className={hpPct < 35 ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
                     {hpPct}%
                   </span>
@@ -1238,7 +1238,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </span>
                 <span className="text-[9px] font-mono-tabular text-cyan-300/80">KM/H</span>
                 <span className="font-mono-tabular text-xs font-extrabold text-amber-300 ml-1">
-                  G{hud.gear}
+                  {hud.gear === -1 ? 'R' : `G${hud.gear}`}
                 </span>
               </div>
               <div className="w-full space-y-1">
@@ -1557,7 +1557,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       {t.gear}
                     </span>
                     <span className="font-display text-lg font-bold text-amber-300 hud-glow-amber leading-tight tabular-nums">
-                      G{hud.gear}
+                      {hud.gear === -1 ? 'R' : `G${hud.gear}`}
                     </span>
                   </div>
                   <div className="flex flex-col items-center">

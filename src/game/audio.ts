@@ -1,4 +1,5 @@
 import { CarId, FrontWeaponId, Language } from './types';
+import { getVehicleHandlingProfile } from './vehiclePhysics';
 
 // Multi-Track MP3 Music Player + Sample-Driven Engine & Combat Audio Engine
 
@@ -508,8 +509,12 @@ class RockAudioEngine {
   private engineOsc1: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
   private engineSubOsc: OscillatorNode | null = null;
+  private engineSubFilter: BiquadFilterNode | null = null;
+  private engineSynthFilter: BiquadFilterNode | null = null;
   private engineTurboOsc: OscillatorNode | null = null;
   private engineNoiseSrc: AudioBufferSourceNode | null = null;
+  private engineNoiseFilter: BiquadFilterNode | null = null;
+  private engineNoiseGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private engineTurboGain: GainNode | null = null;
   private engineGain: GainNode | null = null;
@@ -1261,47 +1266,64 @@ class RockAudioEngine {
     const engGain = ctx.createGain();
     engGain.gain.value = 0;
 
+    // Layer 2: Mid-range harmonic growl (dual detuned oscillators -> soft-clip -> load/RPM resonant filter)
     const engDrive = ctx.createWaveShaper();
     engDrive.curve = this.softClipCurve;
 
+    const engSynthFilter = ctx.createBiquadFilter();
+    engSynthFilter.type = 'lowpass';
+    engSynthFilter.frequency.value = 620;
+    engSynthFilter.Q.value = 2.1;
+
     const osc1 = ctx.createOscillator();
     osc1.type = 'sawtooth';
-    osc1.frequency.value = 34;
+    osc1.frequency.value = 48;
 
     const osc2 = ctx.createOscillator();
     osc2.type = 'sawtooth';
-    osc2.frequency.value = 34.25;
+    osc2.frequency.value = 48.35;
 
+    // Layer 1: Low-end cylinder combustion rumble (sub-octave through dedicated warm lowpass)
     const subOsc = ctx.createOscillator();
     subOsc.type = 'triangle';
-    subOsc.frequency.value = 17;
+    subOsc.frequency.value = 24;
+    const engSubFilter = ctx.createBiquadFilter();
+    engSubFilter.type = 'lowpass';
+    engSubFilter.frequency.value = 135;
+    engSubFilter.Q.value = 1.4;
 
+    // Layer 4: Supercharger / Turbo whine (reacts to RPM + full throttle load + boost)
     const turboOsc = ctx.createOscillator();
     turboOsc.type = 'sine';
-    turboOsc.frequency.value = 360;
+    turboOsc.frequency.value = 920;
     const turboGain = ctx.createGain();
     turboGain.gain.value = 0;
 
+    // Layer 3: Intake & exhaust combustion rasp texture
     const engNoise = ctx.createBufferSource();
     engNoise.buffer = this.brownNoiseBuffer;
     engNoise.loop = true;
     const engNoiseFilter = ctx.createBiquadFilter();
     engNoiseFilter.type = 'bandpass';
-    engNoiseFilter.frequency.value = 180;
-    engNoiseFilter.Q.value = 1.2;
+    engNoiseFilter.frequency.value = 220;
+    engNoiseFilter.Q.value = 1.4;
     const engNoiseGain = ctx.createGain();
-    engNoiseGain.gain.value = 0.45;
+    engNoiseGain.gain.value = 0.28;
 
     osc1.connect(engDrive);
     osc2.connect(engDrive);
-    subOsc.connect(engGain);
-    engDrive.connect(engGain);
+    engDrive.connect(engSynthFilter);
+    engSynthFilter.connect(engGain);
+
+    subOsc.connect(engSubFilter);
+    engSubFilter.connect(engGain);
+
     engNoise.connect(engNoiseFilter);
     engNoiseFilter.connect(engNoiseGain);
     engNoiseGain.connect(engGain);
 
     turboOsc.connect(turboGain);
-    turboGain.connect(engSampleGain);
+    turboGain.connect(engGain);
     engGain.connect(sfx);
 
     osc1.start();
@@ -1313,9 +1335,13 @@ class RockAudioEngine {
     this.engineOsc1 = osc1;
     this.engineOsc2 = osc2;
     this.engineSubOsc = subOsc;
+    this.engineSubFilter = engSubFilter;
+    this.engineSynthFilter = engSynthFilter;
     this.engineTurboOsc = turboOsc;
     this.engineTurboGain = turboGain;
     this.engineNoiseSrc = engNoise;
+    this.engineNoiseFilter = engNoiseFilter;
+    this.engineNoiseGain = engNoiseGain;
     this.engineFilter = engSampleFilter;
     this.engineGain = engGain;
     this.engineSampleGain = engSampleGain;
@@ -2275,9 +2301,27 @@ class RockAudioEngine {
   public playGearShift(): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
-    // Exhaust crackle pop + subtle turbo wastegate flutter
-    this.triggerNoiseBurst(this.brownNoiseBuffer, now, 0.09, 'lowpass', 640, 140, 1.2, 0.34, 0.25, true);
-    this.triggerNoiseBurst(this.whiteNoiseBuffer, now + 0.02, 0.12, 'bandpass', 2600, 1300, 4.5, 0.09, 0.2);
+    // Brief exhaust pop + wastegate flutter on shift cut
+    this.triggerNoiseBurst(this.brownNoiseBuffer, now, 0.085, 'lowpass', 620, 130, 1.3, 0.30, 0.22, true);
+    this.triggerNoiseBurst(this.whiteNoiseBuffer, now + 0.015, 0.14, 'bandpass', 3000, 1150, 4.2, 0.12, 0.18);
+  }
+
+  public playTurboBlowOff(intensity = 0.75): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const amp = Math.max(0.1, Math.min(1, this.safeFinite(intensity, 0.75)));
+    const now = this.ctx.currentTime;
+    // Crisp high-pressure turbo blow-off hiss ("pssh") + subtle flutter tail
+    this.triggerNoiseBurst(this.whiteNoiseBuffer, now, 0.16, 'bandpass', 3400, 1250, 3.8, 0.14 * amp, 0.16);
+    this.triggerNoiseBurst(this.pinkNoiseBuffer, now + 0.055, 0.09, 'bandpass', 2400, 1100, 4.6, 0.065 * amp, 0.12);
+  }
+
+  public playBackfirePop(intensity = 0.75): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const amp = Math.max(0.1, Math.min(1, this.safeFinite(intensity, 0.75)));
+    const now = this.ctx.currentTime;
+    // Exhaust unburnt-fuel crackle pop (sharp lowpass crack + sub thump)
+    this.triggerNoiseBurst(this.brownNoiseBuffer, now, 0.075, 'lowpass', 780, 120, 1.5, 0.34 * amp, 0.22, true);
+    this.triggerNoiseBurst(this.pinkNoiseBuffer, now + 0.008, 0.045, 'bandpass', 1400, 480, 2.2, 0.14 * amp, 0.15);
   }
 
   public updateEngine(
@@ -2288,6 +2332,8 @@ class RockAudioEngine {
     drifting = false,
     scrapeLevel = 0,
     nitroPct = 100,
+    throttleLoad = 0.5,
+    isRevLimiting = false,
   ): void {
     if (!this.initialized || !this.ctx || !this.engineGain || !this.engineSampleGain) return;
     if ((this.ctx.state as string) === 'closed') return;
@@ -2296,6 +2342,7 @@ class RockAudioEngine {
     if (!active) {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       this.engineSampleGain.gain.setTargetAtTime(0, now, 0.08);
+      this.engineTurboGain?.gain.setTargetAtTime(0, now, 0.08);
       this.driftGain?.gain.setTargetAtTime(0, now, 0.08);
       this.driftSampleGain?.gain.setTargetAtTime(0, now, 0.08);
       this.scrapeSampleGain?.gain.setTargetAtTime(0, now, 0.06);
@@ -2305,45 +2352,121 @@ class RockAudioEngine {
     }
 
     const safeRpm = Math.max(0, Math.min(1, this.safeFinite(rpmRatio, 0)));
+    const safeLoad = Math.max(0, Math.min(1, this.safeFinite(throttleLoad, 0.5)));
     const safeScrape = Math.max(0, Math.min(1, this.safeFinite(scrapeLevel, 0)));
     const safeNitroPct = Math.max(0, Math.min(100, this.safeFinite(nitroPct, 100)));
 
+    // Zero-allocation multi-layer procedural engine synthesis tuned per vehicle class
+    const engClass = getVehicleHandlingProfile(this.activeCarId).engineClass;
+    let idleHz = 56;
+    let peakHz = 188;
+    let detuneMul = 1.008;
+    let subRatio = 0.5;
+    let baseFilterHz = 420;
+    let filterSpanHz = 2250;
+    let filterQ = 2.0;
+    let turboBaseHz = 950;
+    let turboSpanHz = 2400;
+    let turboGainMax = 0.055;
+    let noiseScale = 0.24;
+    let synthMixGain = 0.20;
+
+    if (engClass === 'v8_muscle') {
+      idleHz = 44;
+      peakHz = 148;
+      detuneMul = 1.016; // deep lumpy cross-plane V8 rumble beat
+      subRatio = 0.5;
+      baseFilterHz = 340;
+      filterSpanHz = 1950;
+      filterQ = 2.3;
+      turboBaseHz = 1150; // supercharger whine under load
+      turboSpanHz = 2500;
+      turboGainMax = 0.065;
+      noiseScale = 0.30;
+      synthMixGain = 0.24;
+    } else if (engClass === 'heavy_truck') {
+      idleHz = 34;
+      peakHz = 104;
+      detuneMul = 1.012; // heavy 6x6 turbo-diesel pulse
+      subRatio = 0.5;
+      baseFilterHz = 260;
+      filterSpanHz = 1350;
+      filterQ = 1.8;
+      turboBaseHz = 820;
+      turboSpanHz = 1850;
+      turboGainMax = 0.055;
+      noiseScale = 0.34;
+      synthMixGain = 0.25;
+    } else if (engClass === 'hover_turbine') {
+      idleHz = 82;
+      peakHz = 275;
+      detuneMul = 1.004; // sleek high-revving grav turbine
+      subRatio = 0.25;
+      baseFilterHz = 620;
+      filterSpanHz = 3200;
+      filterQ = 2.8;
+      turboBaseHz = 1400;
+      turboSpanHz = 3400;
+      turboGainMax = 0.095;
+      noiseScale = 0.20;
+      synthMixGain = 0.19;
+    }
+
+    const revCutDrop = isRevLimiting ? 0.86 : 1.0;
+    const baseHz =
+      (idleHz + Math.pow(safeRpm, 1.05) * (peakHz - idleHz) + (boosting ? 18 : 0) + (airborne ? 10 : 0)) *
+      revCutDrop;
+    const loadBoost = 0.45 + safeLoad * 0.55 + (boosting ? 0.22 : 0);
+
+    // Layer 1 & 2: combustion sub rumble + detuned harmonic growl
+    this.engineOsc1?.frequency.setTargetAtTime(baseHz, now, 0.032);
+    this.engineOsc2?.frequency.setTargetAtTime(baseHz * detuneMul, now, 0.032);
+    this.engineSubOsc?.frequency.setTargetAtTime(baseHz * subRatio, now, 0.035);
+    this.engineSubFilter?.frequency.setTargetAtTime(100 + safeRpm * 145 + safeLoad * 55, now, 0.04);
+
+    // Resonant lowpass opens dramatically under full throttle load and softens when coasting
+    const synthCutoff = Math.max(
+      140,
+      Math.min(12000, (baseFilterHz + safeRpm * filterSpanHz + (boosting ? 800 : 0)) * (0.48 + safeLoad * 0.62)),
+    );
+    this.engineSynthFilter?.frequency.setTargetAtTime(synthCutoff, now, 0.04);
+    this.engineSynthFilter?.Q.setTargetAtTime(filterQ + safeLoad * 0.8, now, 0.05);
+
+    // Layer 3: intake/exhaust air rasp texture
+    this.engineNoiseFilter?.frequency.setTargetAtTime(190 + safeRpm * 760 + safeLoad * 320, now, 0.045);
+    this.engineNoiseGain?.gain.setTargetAtTime(noiseScale * (0.45 + safeRpm * 0.65) * loadBoost, now, 0.045);
+
+    // Layer 4: supercharger / turbo whine rises steeply under full throttle & boost
+    const turboDrive =
+      engClass === 'hover_turbine'
+        ? 0.25 + safeRpm * 0.75 + (boosting ? 0.35 : 0)
+        : Math.max(0, safeRpm * 0.85 - 0.18) * (0.32 + safeLoad * 0.92) + (boosting ? 0.42 : 0);
+    this.engineTurboOsc?.frequency.setTargetAtTime(
+      turboBaseHz + safeRpm * turboSpanHz + (boosting ? 460 : 0),
+      now,
+      0.04,
+    );
+    this.engineTurboGain?.gain.setTargetAtTime(Math.max(0, Math.min(0.14, turboGainMax * turboDrive)), now, 0.045);
+
+    // Master procedural engine bus gain (reacts dynamically to both RPM and throttle load)
+    const masterEngineVol = synthMixGain * (0.48 + safeRpm * 0.46) * loadBoost * (isRevLimiting ? 0.72 : 1.0);
+    this.engineGain.gain.setTargetAtTime(Math.max(0, masterEngineVol), now, 0.04);
+
+    // Subtle harmonic layering from existing loop sample when available (keeps richness without overriding synth)
     const spec = CAR_ENGINE_SPECS[this.activeCarId];
     const hasSampleLoop = this.ensureEngineSampleLoop(this.activeCarId);
-
     if (hasSampleLoop && this.engineSampleSrc) {
-      // Silence old synth oscillators once real car audio buffer is active
-      this.engineGain.gain.setTargetAtTime(0, now, 0.04);
-
       const rate =
         spec.minRate +
         safeRpm * (spec.maxRate - spec.minRate) +
-        (boosting ? 0.18 : 0) +
-        (airborne ? 0.12 : 0);
+        (boosting ? 0.14 : 0) +
+        (airborne ? 0.08 : 0);
       this.engineSampleSrc.playbackRate.setTargetAtTime(Math.max(0.25, rate), now, 0.05);
-
-      const cutoff = spec.filterBaseHz + safeRpm * spec.filterSweepHz + (boosting ? 900 : 0);
+      const cutoff = spec.filterBaseHz + safeRpm * spec.filterSweepHz * (0.55 + safeLoad * 0.5) + (boosting ? 650 : 0);
       this.engineFilter?.frequency.setTargetAtTime(Math.max(80, Math.min(18000, cutoff)), now, 0.05);
-
-      const vol = spec.baseGain * (0.62 + safeRpm * 0.42 + (boosting ? 0.15 : 0));
-      this.engineSampleGain.gain.setTargetAtTime(Math.max(0, vol), now, 0.06);
-
-      // Keep subtle turbine whistle on Hover-Viper & boosted supercars
-      const turboLevel =
-        this.activeCarId === 'air_blade'
-          ? 0.02 + safeRpm * 0.04 + (boosting ? 0.03 : 0)
-          : boosting || safeRpm > 0.65
-          ? (safeRpm - 0.55) * 0.025 + (boosting ? 0.025 : 0)
-          : 0;
-      this.engineTurboOsc?.frequency.setTargetAtTime(380 + safeRpm * 900 + (boosting ? 400 : 0), now, 0.05);
-      this.engineTurboGain?.gain.setTargetAtTime(Math.max(0, turboLevel), now, 0.06);
+      const sampleBlend = spec.baseGain * 0.24 * (0.5 + safeRpm * 0.45) * loadBoost;
+      this.engineSampleGain.gain.setTargetAtTime(Math.max(0, sampleBlend), now, 0.06);
     } else {
-      // Temporary quiet fallback only while MP3 buffers finish fetching
-      const baseHz = 32 + safeRpm * 72 + (boosting ? 24 : 0) + (airborne ? 15 : 0);
-      this.engineOsc1?.frequency.setTargetAtTime(baseHz, now, 0.04);
-      this.engineOsc2?.frequency.setTargetAtTime(baseHz * 1.007, now, 0.04);
-      this.engineSubOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.04);
-      this.engineGain.gain.setTargetAtTime(0.08 + safeRpm * 0.06, now, 0.05);
       this.engineSampleGain.gain.setTargetAtTime(0, now, 0.04);
     }
 
@@ -3906,6 +4029,10 @@ class RockAudioEngine {
     this.ctx = null;
     this.engineSampleSrc = null;
     this.engineSampleCarId = null;
+    this.engineSubFilter = null;
+    this.engineSynthFilter = null;
+    this.engineNoiseFilter = null;
+    this.engineNoiseGain = null;
     this.driftSampleSrc = null;
     this.scrapeSampleSrc = null;
     this.nitroSampleSrc = null;
