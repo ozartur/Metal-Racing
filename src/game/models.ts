@@ -3376,6 +3376,10 @@ export function buildCombatCar(
   const hpFillMesh = new THREE.Mesh(hpFillGeo, hpFillMat);
   hpFillMesh.position.z = 0.032;
   hpFillMesh.renderOrder = 2;
+  // Crisp bloom-free 2D HUD overlay now renders the tactical armor bar from this group's roof anchor
+  hpBorder.visible = false;
+  hpBg.visible = false;
+  hpFillMesh.visible = false;
   hpBarGroup.add(hpBorder, hpBg, hpFillMesh);
 
   // Floating 3D Crimson Nemesis Reticle above HP bar
@@ -8048,6 +8052,10 @@ export function buildPursuitInterceptorRig(
   const hpFillMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.74, 0.064), hpFillMat);
   hpFillMesh.position.z = 0.032;
   hpFillMesh.renderOrder = 2;
+  // Crisp bloom-free 2D HUD overlay renders the tactical armor bar from this group's roof anchor
+  hpBorder.visible = false;
+  hpBg.visible = false;
+  hpFillMesh.visible = false;
   hpBarGroup.add(hpBorder, hpBg, hpFillMesh);
   root.add(hpBarGroup);
 

@@ -3678,6 +3678,19 @@ export interface StandingRow {
   respawning: boolean;
 }
 
+export interface PoliceBoxInHud {
+  state: 'pursuit' | 'forming' | 'clamp' | 'regroup';
+  boxPhase: 0 | 1 | 2 | 3;
+  arrestPct: number;
+  overheatPct: number;
+  rearTireWearPct: number;
+  evadePct?: number;
+  blackoutActive?: boolean;
+  hasAnchor: boolean;
+  hasLeft: boolean;
+  hasRight: boolean;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   planetId: PlanetId;
@@ -3742,6 +3755,11 @@ export interface HudSnapshot {
     dist: number;
     laneHint?: 'left' | 'right';
     activeCops?: number;
+  } | null;
+  policeBoxIn?: PoliceBoxInHud | null;
+  pursuitTension?: {
+    intensity: number;
+    kind: 'cop' | 'chopper' | 'both';
   } | null;
   routeChangerPrompt?: {
     kind: 'hangar' | 'overpass';

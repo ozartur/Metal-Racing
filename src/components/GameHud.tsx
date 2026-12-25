@@ -492,6 +492,21 @@ export const GameHud: React.FC<GameHudProps> = ({
       >
         {/* Panoramic Curved Helmet Visor Arc Frame & Edge Vignette */}
         <div className="fixed inset-0 pointer-events-none hud-visor-vignette" />
+        {/* Proximity Police / Chopper Danger Edge Vignette (outer border only, center crystal clear) */}
+        {hud.pursuitTension && hud.pursuitTension.intensity > 0.04 && (
+          <div
+            className="fixed inset-0 pointer-events-none"
+            style={
+              {
+                opacity: Math.min(0.72, 0.22 + hud.pursuitTension.intensity * 0.5),
+                '--siren-dur': `${Math.max(0.36, 1.16 - hud.pursuitTension.intensity * 0.74).toFixed(2)}s`,
+              } as React.CSSProperties
+            }
+          >
+            <div className="hud-siren-edge-left" />
+            <div className="hud-siren-edge-right" />
+          </div>
+        )}
         <svg
           viewBox="0 0 1440 900"
           preserveAspectRatio="none"
@@ -772,6 +787,172 @@ export const GameHud: React.FC<GameHudProps> = ({
                 ) : (
                   <AlertTriangle className="w-4 h-4 shrink-0 text-amber-300" />
                 ),
+              )}
+
+            {hud.policeBoxIn &&
+              (hud.policeBoxIn.state === 'forming' ||
+                hud.policeBoxIn.state === 'clamp' ||
+                hud.policeBoxIn.blackoutActive ||
+                (hud.policeBoxIn.evadePct ?? 0) > 0) && (
+                <>
+                  {/* 3 sleek red screen-edge tactical vectors for the Trident box-in formation */}
+                  {(hud.policeBoxIn.state === 'forming' || hud.policeBoxIn.state === 'clamp') && (
+                    <>
+                      {hud.policeBoxIn.hasAnchor && (
+                        <div
+                          className={`fixed top-0 left-1/2 -translate-x-1/2 w-[38vw] h-[3px] pointer-events-none z-30 ${
+                            hud.policeBoxIn.boxPhase >= 2
+                              ? 'bg-gradient-to-r from-transparent via-rose-500 to-transparent animate-pulse'
+                              : 'bg-gradient-to-r from-transparent via-rose-500/70 to-transparent'
+                          }`}
+                        />
+                      )}
+                      {hud.policeBoxIn.hasLeft && (
+                        <div
+                          className={`fixed left-0 top-1/2 -translate-y-1/2 h-[42vh] w-[4px] pointer-events-none z-30 ${
+                            hud.policeBoxIn.boxPhase >= 2
+                              ? 'bg-gradient-to-b from-transparent via-rose-500 to-transparent animate-pulse'
+                              : 'bg-gradient-to-b from-transparent via-rose-500/70 to-transparent'
+                          }`}
+                        />
+                      )}
+                      {hud.policeBoxIn.hasRight && (
+                        <div
+                          className={`fixed right-0 top-1/2 -translate-y-1/2 h-[42vh] w-[4px] pointer-events-none z-30 ${
+                            hud.policeBoxIn.boxPhase >= 2
+                              ? 'bg-gradient-to-b from-transparent via-sky-400 to-transparent animate-pulse'
+                              : 'bg-gradient-to-b from-transparent via-rose-500/70 to-transparent'
+                          }`}
+                        />
+                      )}
+                    </>
+                  )}
+
+                  {/* Compact chamfered Box-In / Evade / Blackout tactical bar */}
+                  <div
+                    className={`w-[260px] sm:w-[310px] px-3 py-1.5 hud-visor-panel hud-trapezoid-banner-sm border-b-2 bg-slate-950/78 ${
+                      hud.policeBoxIn.blackoutActive
+                        ? 'border-rose-500 animate-pulse'
+                        : (hud.policeBoxIn.evadePct ?? 0) > 0 && hud.policeBoxIn.boxPhase === 0
+                        ? 'border-emerald-400/90'
+                        : 'border-rose-500/85'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[9px] sm:text-[10px] font-display font-bold uppercase tracking-[0.14em] mb-1">
+                      <span
+                        className={
+                          hud.policeBoxIn.blackoutActive
+                            ? 'text-rose-400'
+                            : (hud.policeBoxIn.evadePct ?? 0) > 0 && hud.policeBoxIn.boxPhase === 0
+                            ? 'text-emerald-300'
+                            : hud.policeBoxIn.boxPhase === 3
+                            ? 'text-rose-400 animate-pulse'
+                            : hud.policeBoxIn.boxPhase >= 1
+                            ? 'text-amber-300'
+                            : 'text-cyan-300'
+                        }
+                      >
+                        {hud.policeBoxIn.blackoutActive
+                          ? language === 'uk'
+                            ? 'ЗНЕСТРУМЛЕННЯ EMP'
+                            : 'EMP BLACKOUT'
+                          : (hud.policeBoxIn.evadePct ?? 0) > 0 && hud.policeBoxIn.boxPhase === 0
+                          ? language === 'uk'
+                            ? 'ВІДРИВ ВІД ПОГОНІ'
+                            : 'EVADING PURSUIT'
+                          : hud.policeBoxIn.boxPhase === 3
+                          ? language === 'uk'
+                            ? 'ЗАТРИМАННЯ EMP'
+                            : 'EMP ARREST DRAIN'
+                          : hud.policeBoxIn.boxPhase === 2
+                          ? language === 'uk'
+                            ? 'СИЛОВИЙ ЗАТИСК'
+                            : 'TETHER SYNC LOCK'
+                          : hud.policeBoxIn.boxPhase === 1
+                          ? language === 'uk'
+                            ? 'ОТОЧЕННЯ · ТРИЗУБ'
+                            : 'TRIDENT LOCK-ON'
+                          : language === 'uk'
+                          ? 'ФОРМУВАННЯ ЗАТИСКУ'
+                          : 'FORMING BOX-IN'}
+                      </span>
+                      <div className="flex items-center gap-1 font-mono-tabular">
+                        <span
+                          className={`w-1.5 h-1.5 rotate-45 ${
+                            hud.policeBoxIn.hasLeft ? 'bg-rose-400' : 'bg-slate-600/60'
+                          }`}
+                        />
+                        <span
+                          className={`w-2 h-2 rotate-45 ${
+                            hud.policeBoxIn.hasAnchor ? 'bg-rose-500' : 'bg-slate-600/60'
+                          }`}
+                        />
+                        <span
+                          className={`w-1.5 h-1.5 rotate-45 ${
+                            hud.policeBoxIn.hasRight ? 'bg-sky-400' : 'bg-slate-600/60'
+                          }`}
+                        />
+                        {hud.policeBoxIn.boxPhase === 3 && (
+                          <span className="ml-1 text-rose-300">{hud.policeBoxIn.arrestPct}%</span>
+                        )}
+                        {(hud.policeBoxIn.evadePct ?? 0) > 0 &&
+                          hud.policeBoxIn.boxPhase === 0 &&
+                          !hud.policeBoxIn.blackoutActive && (
+                            <span className="ml-1 text-emerald-300">{hud.policeBoxIn.evadePct}%</span>
+                          )}
+                      </div>
+                    </div>
+                    <div className="h-1.5 w-full bg-slate-900/90 overflow-hidden">
+                      <div
+                        className={`h-full transition-[width] duration-75 ${
+                          hud.policeBoxIn.blackoutActive
+                            ? 'bg-rose-500'
+                            : (hud.policeBoxIn.evadePct ?? 0) > 0 && hud.policeBoxIn.boxPhase === 0
+                            ? 'bg-gradient-to-r from-cyan-400 to-emerald-400'
+                            : hud.policeBoxIn.boxPhase === 3
+                            ? 'bg-gradient-to-r from-amber-400 via-rose-500 to-rose-400'
+                            : hud.policeBoxIn.boxPhase === 2
+                            ? 'bg-gradient-to-r from-cyan-400 to-rose-500'
+                            : 'bg-gradient-to-r from-cyan-400/70 to-amber-300'
+                        }`}
+                        style={{
+                          width: `${
+                            hud.policeBoxIn.blackoutActive
+                              ? 100
+                              : (hud.policeBoxIn.evadePct ?? 0) > 0 && hud.policeBoxIn.boxPhase === 0
+                              ? hud.policeBoxIn.evadePct
+                              : hud.policeBoxIn.boxPhase === 3
+                              ? hud.policeBoxIn.arrestPct
+                              : hud.policeBoxIn.boxPhase === 2
+                              ? 52
+                              : hud.policeBoxIn.boxPhase === 1
+                              ? 26
+                              : 12
+                          }%`,
+                        }}
+                      />
+                    </div>
+                    {(hud.policeBoxIn.overheatPct > 12 || hud.policeBoxIn.rearTireWearPct > 12) && (
+                      <div className="mt-1 flex items-center justify-between text-[9px] font-mono-tabular uppercase tracking-wider">
+                        <span
+                          className={
+                            hud.policeBoxIn.overheatPct > 55 ? 'text-amber-300' : 'text-slate-400'
+                          }
+                        >
+                          {language === 'uk' ? 'ПЕРЕГРІВ' : 'HEAT'} {hud.policeBoxIn.overheatPct}%
+                        </span>
+                        <span
+                          className={
+                            hud.policeBoxIn.rearTireWearPct > 55 ? 'text-sky-300' : 'text-slate-400'
+                          }
+                        >
+                          {language === 'uk' ? 'ЗЧЕПЛЕННЯ' : 'REAR GRIP'}{' '}
+                          {Math.max(0, 100 - hud.policeBoxIn.rearTireWearPct)}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
 
             {/* Passive slim visor-brow bracket when no active warning */}

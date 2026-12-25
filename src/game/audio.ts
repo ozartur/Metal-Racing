@@ -274,14 +274,14 @@ const CAR_ENGINE_SPECS: Record<CarId, CarEngineSampleSpec> = {
   },
   marauder: {
     url: '/assets/aistudio/freesound_community-car-acceleration-inside-car-7087_a662a967.mp3',
-    loopStart: 12.2,
-    loopEnd: 24.0,
-    minRate: 0.76,
-    maxRate: 1.56,
-    baseGain: 0.68,
+    loopStart: 18.0,
+    loopEnd: 20.85,
+    minRate: 0.78,
+    maxRate: 1.58,
+    baseGain: 0.78,
     ignitionPitch: 0.94,
-    filterBaseHz: 460,
-    filterSweepHz: 2400,
+    filterBaseHz: 620,
+    filterSweepHz: 2800,
     useRacePassBy: false,
   },
   battle_trak: {
@@ -406,14 +406,14 @@ const CAR_ENGINE_SPECS: Record<CarId, CarEngineSampleSpec> = {
   },
   spec_police_car: {
     url: '/assets/aistudio/freesound_community-car-acceleration-inside-car-7087_a662a967.mp3',
-    loopStart: 12.2,
-    loopEnd: 24.0,
-    minRate: 0.78,
+    loopStart: 18.0,
+    loopEnd: 20.85,
+    minRate: 0.8,
     maxRate: 1.62,
-    baseGain: 0.66,
+    baseGain: 0.76,
     ignitionPitch: 0.98,
-    filterBaseHz: 500,
-    filterSweepHz: 2650,
+    filterBaseHz: 620,
+    filterSweepHz: 2750,
     useRacePassBy: false,
   },
   spec_semi_truck: {
@@ -613,6 +613,10 @@ class RockAudioEngine {
   private rocketLaunchBuffer: AudioBuffer | null = null;
   private policeVoiceBuffers: Partial<Record<'car' | 'heli', { lang: Language; buffer: AudioBuffer }>> = {};
   private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
+  private engineLoopBufferByKey = new Map<string, AudioBuffer>();
+  private engineUrlPromises = new Map<string, Promise<AudioBuffer | null>>();
+  private engineSynthMuted = false;
+  private lastEngineUpdateMs = 0;
   private activeBombCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private activeCountdownSrcs: Set<AudioBufferSourceNode> = new Set();
   private activePoliceSirenSrc: AudioBufferSourceNode | null = null;
@@ -1446,12 +1450,14 @@ class RockAudioEngine {
     this.chopperRealGain = chRealGain;
 
     this.initialized = true;
-    // Slight defer lets music playback and UI click finish cleanly before decoding SFX MP3s
+    // Start decoding the active player car engine MP3 immediately so cars never fall back to synth buzz
+    void this.ensureCarEngineLoaded(this.activeCarId);
+    // Slight defer lets music playback and UI click finish cleanly before decoding remaining SFX MP3s
     window.setTimeout(() => {
       if (this.ctx === ctx && (ctx.state as string) !== 'closed') {
         void this.preloadSampleSfx(ctx);
       }
-    }, 350);
+    }, 120);
 
     if (this.musicActive && this.pendingPlay && !this.musicMuted) {
       this.tryPlayActiveAudio();
@@ -1504,15 +1510,122 @@ class RockAudioEngine {
     return out;
   }
 
+  private getEngineLoopKey(spec: CarEngineSampleSpec): string {
+    return `${spec.url}|${spec.loopStart}|${spec.loopEnd}`;
+  }
+
+  private buildNormalizedEngineLoop(ctx: AudioContext, raw: AudioBuffer, spec: CarEngineSampleSpec): AudioBuffer {
+    const key = this.getEngineLoopKey(spec);
+    const existing = this.engineLoopBufferByKey.get(key);
+    if (existing) return existing;
+
+    const loopBuf = this.makeSeamlessLoopBuffer(ctx, raw, spec.loopStart, spec.loopEnd, 0.09);
+    let sumSq = 0;
+    let sampleCount = 0;
+    for (let ch = 0; ch < loopBuf.numberOfChannels; ch++) {
+      const data = loopBuf.getChannelData(ch);
+      for (let i = 0; i < data.length; i += 4) {
+        sumSq += data[i] * data[i];
+        sampleCount++;
+      }
+    }
+    const rms = sampleCount > 0 ? Math.sqrt(sumSq / sampleCount) : 0;
+    if (rms > 0.005) {
+      const targetRms = 0.19;
+      const gainScale = Math.min(3.5, Math.max(0.65, targetRms / rms));
+      if (Math.abs(gainScale - 1.0) > 0.06) {
+        for (let ch = 0; ch < loopBuf.numberOfChannels; ch++) {
+          const data = loopBuf.getChannelData(ch);
+          for (let i = 0; i < data.length; i++) {
+            const v = data[i] * gainScale;
+            data[i] = v > 0.95 ? 0.95 : v < -0.95 ? -0.95 : v;
+          }
+        }
+      }
+    }
+    this.engineLoopBufferByKey.set(key, loopBuf);
+    return loopBuf;
+  }
+
+  private loadSharedEngineUrl(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+    const existing = this.engineUrlPromises.get(url);
+    if (existing) return existing;
+    const p = this.loadAudioBuffer(ctx, url).then((buf) => {
+      if (!buf) {
+        // Allow retry if a transient network glitch failed the decode
+        this.engineUrlPromises.delete(url);
+      }
+      return buf;
+    });
+    this.engineUrlPromises.set(url, p);
+    return p;
+  }
+
+  private async ensureCarEngineLoaded(carId: CarId): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx || (ctx.state as string) === 'closed') return;
+    if (this.carEngineLoopBuffers[carId]) {
+      if (this.activeCarId === carId) this.ensureEngineSampleLoop(carId);
+      return;
+    }
+    const spec = CAR_ENGINE_SPECS[carId];
+    const key = this.getEngineLoopKey(spec);
+    const cachedLoop = this.engineLoopBufferByKey.get(key);
+    if (cachedLoop) {
+      this.carEngineLoopBuffers[carId] = cachedLoop;
+      if (this.activeCarId === carId) this.ensureEngineSampleLoop(carId);
+      return;
+    }
+    const raw = await this.loadSharedEngineUrl(ctx, spec.url);
+    if (!raw || this.ctx !== ctx || (ctx.state as string) === 'closed') return;
+    const loopBuf = this.buildNormalizedEngineLoop(ctx, raw, spec);
+    // Assign immediately to EVERY car sharing this exact loop window (zero duplicate PCM copies!)
+    const allIds = Object.keys(CAR_ENGINE_SPECS) as CarId[];
+    for (let i = 0; i < allIds.length; i++) {
+      const id = allIds[i];
+      if (this.getEngineLoopKey(CAR_ENGINE_SPECS[id]) === key) {
+        this.carEngineLoopBuffers[id] = loopBuf;
+      }
+    }
+    if (this.activeCarId === carId || this.getEngineLoopKey(CAR_ENGINE_SPECS[this.activeCarId]) === key) {
+      this.ensureEngineSampleLoop(this.activeCarId);
+    }
+  }
+
   private async preloadSampleSfx(ctx: AudioContext): Promise<void> {
     if (this.sfxPreloadStarted) return;
     this.sfxPreloadStarted = true;
-    // Decode start countdown beeps immediately without waiting on larger engine/explosion assets
+    const carIds = Object.keys(CAR_ENGINE_SPECS) as CarId[];
+
+    // Wave 0 (highest priority): active car engine MP3 + remaining unique engine MP3s FIRST
+    // so real car engines play instantly without waiting behind 20+ unrelated SFX files.
+    await this.ensureCarEngineLoaded(this.activeCarId);
+    if (this.ctx !== ctx || (ctx.state as string) === 'closed') return;
+
+    // Decode start countdown beeps immediately without waiting on larger SFX assets
     void this.loadAudioBuffer(ctx, RACE_START_BEEPS_SFX_SRC).then((buf) => {
       if (buf && this.ctx === ctx) {
         this.raceStartBeepsBuffer = buf;
       }
     });
+
+    // Load remaining unique car engines right away (only ~4 other files total!)
+    const engineLoadQueue = carIds.filter((id) => !this.carEngineLoopBuffers[id]);
+    const seenKeys = new Set<string>();
+    const uniqueEngineIds: CarId[] = [];
+    for (const id of engineLoadQueue) {
+      const k = this.getEngineLoopKey(CAR_ENGINE_SPECS[id]);
+      if (!seenKeys.has(k)) {
+        seenKeys.add(k);
+        uniqueEngineIds.push(id);
+      }
+    }
+    for (const id of uniqueEngineIds) {
+      if (this.ctx !== ctx || (ctx.state as string) === 'closed') return;
+      await this.ensureCarEngineLoaded(id);
+      await new Promise<void>((r) => window.setTimeout(r, 10));
+    }
+
     // Preload real helicopter ambience loop & rocket launch collage independently
     void this.loadAudioBuffer(ctx, HELICOPTER_AMBIENCE_SFX_SRC).then((buf) => {
       if (buf && this.ctx === ctx && (ctx.state as string) !== 'closed') {
@@ -1546,7 +1659,7 @@ class RockAudioEngine {
         this.rocketLaunchBuffer = buf;
       }
     });
-    const carIds = Object.keys(CAR_ENGINE_SPECS) as CarId[];
+
     const urlCache = new Map<string, Promise<AudioBuffer | null>>();
     const loadBatched = async (urls: string[], concurrency = 2): Promise<(AudioBuffer | null)[]> => {
       const uniqueUrls = Array.from(new Set(urls));
@@ -1570,8 +1683,7 @@ class RockAudioEngine {
       return Promise.all(urls.map((u) => urlCache.get(u) ?? Promise.resolve(null)));
     };
 
-    // Priority wave: decode & assign critical combat/explosion/impact SFX immediately
-    // so hits never wait behind 20+ car engine MP3s or fall silent mid-race.
+    // Priority combat/explosion/impact SFX wave
     const priorityTasks: Promise<void>[] = [
       this.loadAudioBuffer(ctx, CAR_HIT_EXPLOSION_SFX_SRC).then((buf) => {
         if (buf && this.ctx === ctx) this.carHitExplosionBuffer = buf;
@@ -1615,7 +1727,6 @@ class RockAudioEngine {
       TRUCK_REVERSE_BEEP_SFX_SRC,
       TRUCK_HORN_SFX_SRC,
       METAL_SCRAPE_SFX_SRC,
-      ...carIds.map((id) => CAR_ENGINE_SPECS[id].url),
     ];
 
     const loaded = await loadBatched(sfxUrls, 2);
@@ -1641,7 +1752,6 @@ class RockAudioEngine {
       truckReverseBeepBuf,
       truckHornBuf,
       scrapeBuf,
-      ...carRawBufs
     ] = loaded;
 
     this.engineIgnitionBuffer = ignitionBuf;
@@ -1712,21 +1822,6 @@ class RockAudioEngine {
       }
     }
 
-    carIds.forEach((id, idx) => {
-      const raw = carRawBufs[idx];
-      if (raw) {
-        const spec = CAR_ENGINE_SPECS[id];
-        this.carEngineLoopBuffers[id] = this.makeSeamlessLoopBuffer(
-          ctx,
-          raw,
-          spec.loopStart,
-          spec.loopEnd,
-          0.07,
-        );
-      }
-    });
-
-    this.ensureEngineSampleLoop(this.activeCarId);
     // Defer single-language police voice decoding until core SFX/engines finish so frame pacing never spikes
     this.schedulePoliceVoicePrewarm(1200);
   }
@@ -1815,7 +1910,9 @@ class RockAudioEngine {
   public setCarProfile(carId: CarId): void {
     this.activeCarId = carId;
     if (this.initialized) {
-      this.ensureEngineSampleLoop(carId);
+      if (!this.ensureEngineSampleLoop(carId)) {
+        void this.ensureCarEngineLoaded(carId);
+      }
     }
   }
 
@@ -2153,12 +2250,14 @@ class RockAudioEngine {
 
       src.connect(g);
       g.connect(this.sfxGain);
+      let rs: GainNode | null = null;
       if (this.reverbSend) {
-        const rs = this.ctx.createGain();
+        rs = this.ctx.createGain();
         rs.gain.value = 0.14;
         g.connect(rs);
         rs.connect(this.reverbSend);
       }
+      this.attachAutoDisconnect(src, [g, rs], true, undefined, 3400);
       src.start(now, 0, 2.8);
       return;
     }
@@ -2203,10 +2302,12 @@ class RockAudioEngine {
 
       src.connect(g);
       g.connect(this.sfxGain);
+      this.attachAutoDisconnect(src, [g], true, undefined, 1800);
       src.start(now);
       src.stop(now + 1.3);
       return;
     }
+    void this.ensureCarEngineLoaded(carId);
     this.playEngineRoar(carId, 0.52);
   }
 
@@ -2356,118 +2457,55 @@ class RockAudioEngine {
     const safeScrape = Math.max(0, Math.min(1, this.safeFinite(scrapeLevel, 0)));
     const safeNitroPct = Math.max(0, Math.min(100, this.safeFinite(nitroPct, 100)));
 
-    // Zero-allocation multi-layer procedural engine synthesis tuned per vehicle class
-    const engClass = getVehicleHandlingProfile(this.activeCarId).engineClass;
-    let idleHz = 56;
-    let peakHz = 188;
-    let detuneMul = 1.008;
-    let subRatio = 0.5;
-    let baseFilterHz = 420;
-    let filterSpanHz = 2250;
-    let filterQ = 2.0;
-    let turboBaseHz = 950;
-    let turboSpanHz = 2400;
-    let turboGainMax = 0.055;
-    let noiseScale = 0.24;
-    let synthMixGain = 0.20;
+    // Throttle WebAudio parameter scheduling (~60Hz max) so sub-step physics never flood the audio thread
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastEngineUpdateMs < 14) return;
+    this.lastEngineUpdateMs = nowMs;
 
-    if (engClass === 'v8_muscle') {
-      idleHz = 44;
-      peakHz = 148;
-      detuneMul = 1.016; // deep lumpy cross-plane V8 rumble beat
-      subRatio = 0.5;
-      baseFilterHz = 340;
-      filterSpanHz = 1950;
-      filterQ = 2.3;
-      turboBaseHz = 1150; // supercharger whine under load
-      turboSpanHz = 2500;
-      turboGainMax = 0.065;
-      noiseScale = 0.30;
-      synthMixGain = 0.24;
-    } else if (engClass === 'heavy_truck') {
-      idleHz = 34;
-      peakHz = 104;
-      detuneMul = 1.012; // heavy 6x6 turbo-diesel pulse
-      subRatio = 0.5;
-      baseFilterHz = 260;
-      filterSpanHz = 1350;
-      filterQ = 1.8;
-      turboBaseHz = 820;
-      turboSpanHz = 1850;
-      turboGainMax = 0.055;
-      noiseScale = 0.34;
-      synthMixGain = 0.25;
-    } else if (engClass === 'hover_turbine') {
-      idleHz = 82;
-      peakHz = 275;
-      detuneMul = 1.004; // sleek high-revving grav turbine
-      subRatio = 0.25;
-      baseFilterHz = 620;
-      filterSpanHz = 3200;
-      filterQ = 2.8;
-      turboBaseHz = 1400;
-      turboSpanHz = 3400;
-      turboGainMax = 0.095;
-      noiseScale = 0.20;
-      synthMixGain = 0.19;
-    }
+    const loadBoost = 0.55 + safeLoad * 0.45 + (boosting ? 0.18 : 0);
 
-    const revCutDrop = isRevLimiting ? 0.86 : 1.0;
-    const baseHz =
-      (idleHz + Math.pow(safeRpm, 1.05) * (peakHz - idleHz) + (boosting ? 18 : 0) + (airborne ? 10 : 0)) *
-      revCutDrop;
-    const loadBoost = 0.45 + safeLoad * 0.55 + (boosting ? 0.22 : 0);
-
-    // Layer 1 & 2: combustion sub rumble + detuned harmonic growl
-    this.engineOsc1?.frequency.setTargetAtTime(baseHz, now, 0.032);
-    this.engineOsc2?.frequency.setTargetAtTime(baseHz * detuneMul, now, 0.032);
-    this.engineSubOsc?.frequency.setTargetAtTime(baseHz * subRatio, now, 0.035);
-    this.engineSubFilter?.frequency.setTargetAtTime(100 + safeRpm * 145 + safeLoad * 55, now, 0.04);
-
-    // Resonant lowpass opens dramatically under full throttle load and softens when coasting
-    const synthCutoff = Math.max(
-      140,
-      Math.min(12000, (baseFilterHz + safeRpm * filterSpanHz + (boosting ? 800 : 0)) * (0.48 + safeLoad * 0.62)),
-    );
-    this.engineSynthFilter?.frequency.setTargetAtTime(synthCutoff, now, 0.04);
-    this.engineSynthFilter?.Q.setTargetAtTime(filterQ + safeLoad * 0.8, now, 0.05);
-
-    // Layer 3: intake/exhaust air rasp texture
-    this.engineNoiseFilter?.frequency.setTargetAtTime(190 + safeRpm * 760 + safeLoad * 320, now, 0.045);
-    this.engineNoiseGain?.gain.setTargetAtTime(noiseScale * (0.45 + safeRpm * 0.65) * loadBoost, now, 0.045);
-
-    // Layer 4: supercharger / turbo whine rises steeply under full throttle & boost
-    const turboDrive =
-      engClass === 'hover_turbine'
-        ? 0.25 + safeRpm * 0.75 + (boosting ? 0.35 : 0)
-        : Math.max(0, safeRpm * 0.85 - 0.18) * (0.32 + safeLoad * 0.92) + (boosting ? 0.42 : 0);
-    this.engineTurboOsc?.frequency.setTargetAtTime(
-      turboBaseHz + safeRpm * turboSpanHz + (boosting ? 460 : 0),
-      now,
-      0.04,
-    );
-    this.engineTurboGain?.gain.setTargetAtTime(Math.max(0, Math.min(0.14, turboGainMax * turboDrive)), now, 0.045);
-
-    // Master procedural engine bus gain (reacts dynamically to both RPM and throttle load)
-    const masterEngineVol = synthMixGain * (0.48 + safeRpm * 0.46) * loadBoost * (isRevLimiting ? 0.72 : 1.0);
-    this.engineGain.gain.setTargetAtTime(Math.max(0, masterEngineVol), now, 0.04);
-
-    // Subtle harmonic layering from existing loop sample when available (keeps richness without overriding synth)
+    // Primary: real normalized car engine MP3 sample loop (ZERO MIDI sawtooth/sine buzzing!)
     const spec = CAR_ENGINE_SPECS[this.activeCarId];
     const hasSampleLoop = this.ensureEngineSampleLoop(this.activeCarId);
     if (hasSampleLoop && this.engineSampleSrc) {
+      if (!this.engineSynthMuted) {
+        this.engineSynthMuted = true;
+        this.engineGain.gain.setTargetAtTime(0, now, 0.035);
+        this.engineTurboGain?.gain.setTargetAtTime(0, now, 0.035);
+      }
+      const revCutDrop = isRevLimiting ? 0.9 : 1.0;
       const rate =
-        spec.minRate +
-        safeRpm * (spec.maxRate - spec.minRate) +
-        (boosting ? 0.14 : 0) +
-        (airborne ? 0.08 : 0);
-      this.engineSampleSrc.playbackRate.setTargetAtTime(Math.max(0.25, rate), now, 0.05);
-      const cutoff = spec.filterBaseHz + safeRpm * spec.filterSweepHz * (0.55 + safeLoad * 0.5) + (boosting ? 650 : 0);
-      this.engineFilter?.frequency.setTargetAtTime(Math.max(80, Math.min(18000, cutoff)), now, 0.05);
-      const sampleBlend = spec.baseGain * 0.24 * (0.5 + safeRpm * 0.45) * loadBoost;
-      this.engineSampleGain.gain.setTargetAtTime(Math.max(0, sampleBlend), now, 0.06);
+        (spec.minRate +
+          safeRpm * (spec.maxRate - spec.minRate) +
+          (boosting ? 0.14 : 0) +
+          (airborne ? 0.08 : 0)) *
+        revCutDrop;
+      this.engineSampleSrc.playbackRate.setTargetAtTime(Math.max(0.25, rate), now, 0.045);
+      const cutoff =
+        spec.filterBaseHz +
+        safeRpm * spec.filterSweepHz * (0.72 + safeLoad * 0.36) +
+        (boosting ? 750 : 0);
+      this.engineFilter?.frequency.setTargetAtTime(Math.max(220, Math.min(18000, cutoff)), now, 0.045);
+      const sampleBlend =
+        spec.baseGain * 0.96 * (0.62 + safeRpm * 0.4) * loadBoost * (isRevLimiting ? 0.84 : 1.0);
+      this.engineSampleGain.gain.setTargetAtTime(Math.max(0, sampleBlend), now, 0.05);
     } else {
+      // Soft muffled temporary rumble ONLY while the car's real MP3 is still downloading/decoding
+      this.engineSynthMuted = false;
       this.engineSampleGain.gain.setTargetAtTime(0, now, 0.04);
+      const engClass = getVehicleHandlingProfile(this.activeCarId).engineClass;
+      const idleHz = engClass === 'heavy_truck' ? 34 : engClass === 'hover_turbine' ? 68 : 48;
+      const peakHz = engClass === 'heavy_truck' ? 92 : engClass === 'hover_turbine' ? 185 : 138;
+      const baseHz = idleHz + safeRpm * (peakHz - idleHz) + (boosting ? 14 : 0);
+      this.engineOsc1?.frequency.setTargetAtTime(baseHz, now, 0.04);
+      this.engineOsc2?.frequency.setTargetAtTime(baseHz * 1.008, now, 0.04);
+      this.engineSubOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.04);
+      this.engineSynthFilter?.frequency.setTargetAtTime(160 + safeRpm * 240, now, 0.05);
+      this.engineSynthFilter?.Q.setTargetAtTime(0.8, now, 0.05);
+      this.engineNoiseFilter?.frequency.setTargetAtTime(180 + safeRpm * 420, now, 0.05);
+      this.engineNoiseGain?.gain.setTargetAtTime(0.32 * (0.5 + safeRpm * 0.5), now, 0.05);
+      this.engineTurboGain?.gain.setTargetAtTime(0, now, 0.04);
+      this.engineGain.gain.setTargetAtTime(0.085 * loadBoost, now, 0.05);
     }
 
     // Continuous tire screech / gravel skid layer (real MP3 squeal loop when loaded)
@@ -4097,6 +4135,10 @@ class RockAudioEngine {
     this.rocketLaunchBuffer = null;
     this.policeVoiceBuffers = {};
     this.carEngineLoopBuffers = {};
+    this.engineLoopBufferByKey.clear();
+    this.engineUrlPromises.clear();
+    this.engineSynthMuted = false;
+    this.lastEngineUpdateMs = 0;
   }
 }
 

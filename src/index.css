@@ -480,6 +480,54 @@
     linear-gradient(to bottom, rgba(0, 240, 255, 0.06) 0%, transparent 7%, transparent 93%, rgba(0, 240, 255, 0.05) 100%);
 }
 
+@keyframes sirenEdgeLeft {
+  0%, 100% { opacity: 0.92; }
+  48% { opacity: 0.14; }
+  58% { opacity: 0.08; }
+  72% { opacity: 0.58; }
+  84% { opacity: 0.18; }
+}
+
+@keyframes sirenEdgeRight {
+  0%, 100% { opacity: 0.14; }
+  12% { opacity: 0.08; }
+  48% { opacity: 0.92; }
+  62% { opacity: 0.24; }
+  78% { opacity: 0.52; }
+}
+
+.hud-siren-edge-left,
+.hud-siren-edge-right {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: 14vw;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.hud-siren-edge-left {
+  left: 0;
+  background: linear-gradient(
+    to right,
+    rgba(255, 30, 58, 0.56) 0%,
+    rgba(255, 30, 58, 0.18) 38%,
+    transparent 100%
+  );
+  animation: sirenEdgeLeft var(--siren-dur, 0.9s) ease-in-out infinite;
+}
+
+.hud-siren-edge-right {
+  right: 0;
+  background: linear-gradient(
+    to left,
+    rgba(37, 99, 235, 0.58) 0%,
+    rgba(59, 130, 246, 0.2) 38%,
+    transparent 100%
+  );
+  animation: sirenEdgeRight var(--siren-dur, 0.9s) ease-in-out infinite;
+}
+
 /* Crisp glowing HUD typography */
 .hud-glow-amber {
   text-shadow: 0 0 14px rgba(255, 175, 0, 0.55);
@@ -493,6 +541,92 @@
   text-shadow: 0 0 12px rgba(255, 42, 85, 0.58);
 }
 
+/* AAA Tactical Translucent Vehicle Armor/HP Micro-Bars (projected 2D overlay — zero bloom bleed) */
+.tac-hp-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.tac-hp-slot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 58px;
+  height: 6px;
+  margin-left: -29px;
+  margin-top: -3px;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  display: none;
+  pointer-events: none;
+}
+
+.tac-hp-slot--player {
+  width: 66px;
+  margin-left: -33px;
+}
+
+.tac-hp-track {
+  position: relative;
+  box-sizing: content-box;
+  width: 100%;
+  height: 4px;
+  background: rgba(10, 15, 22, 0.38);
+  border: 1px solid rgba(220, 240, 255, 0.28);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transform: skewX(-24deg);
+  overflow: hidden;
+}
+
+.tac-hp-ghost {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.72);
+  transform-origin: left center;
+  transform: scaleX(1);
+  will-change: transform;
+}
+
+.tac-hp-fill {
+  position: absolute;
+  inset: 0;
+  opacity: 0.82;
+  background: linear-gradient(90deg, #a8f0ff 0%, #38bdf8 100%);
+  transform-origin: left center;
+  transform: scaleX(1);
+  will-change: transform;
+}
+
+.tac-hp-fill--amber {
+  background: linear-gradient(90deg, #fcd34d 0%, #f59e0b 100%);
+}
+
+@keyframes tacHpCritPulse {
+  0%, 100% { opacity: 0.92; }
+  50% { opacity: 0.48; }
+}
+
+.tac-hp-fill--crit {
+  background: linear-gradient(90deg, #f87171 0%, #ef4444 100%);
+  animation: tacHpCritPulse 0.7s ease-in-out infinite;
+}
+
+.tac-hp-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(220, 240, 255, 0.32) 1px, transparent 1px),
+    linear-gradient(to right, rgba(220, 240, 255, 0.32) 1px, transparent 1px),
+    linear-gradient(to right, rgba(220, 240, 255, 0.32) 1px, transparent 1px);
+  background-size: 1px 100%;
+  background-repeat: no-repeat;
+  background-position: 25% 0, 50% 0, 75% 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-layer-in,
   .animate-submodal-in,
@@ -501,7 +635,10 @@
   .btn-launch,
   .touch-pad-btn,
   .hud-radar-sweep,
-  .hud-hazard-wing::before {
+  .hud-hazard-wing::before,
+  .hud-siren-edge-left,
+  .hud-siren-edge-right,
+  .tac-hp-fill--crit {
     animation: none !important;
     transition: none !important;
   }
