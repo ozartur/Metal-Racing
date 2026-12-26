@@ -3,17 +3,12 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   Crosshair,
-  Eye,
   Flame,
   Gauge,
   Music,
-  Pause,
   Radio,
   Rocket,
   Shield,
-  Volume2,
-  VolumeX,
-  Wrench,
   Zap,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
@@ -41,26 +36,6 @@ interface GameHudProps {
 }
 
 type TouchControlKey = 'left' | 'right' | 'gas' | 'brake' | 'drift' | 'nitro';
-
-interface ParsedKeycap {
-  key: string;
-  label: string;
-}
-
-function parseControlsBar(controlsBar: string): ParsedKeycap[] {
-  return controlsBar
-    .split(/\s*·\s*/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map((part) => {
-      const spaceIdx = part.indexOf(' ');
-      if (spaceIdx === -1) return { key: part, label: '' };
-      return {
-        key: part.slice(0, spaceIdx),
-        label: part.slice(spaceIdx + 1),
-      };
-    });
-}
 
 function describeArc(cx: number, cy: number, r: number, startAngleDeg: number, endAngleDeg: number): string {
   const startRad = ((startAngleDeg - 90) * Math.PI) / 180;
@@ -98,8 +73,11 @@ export const GameHud: React.FC<GameHudProps> = ({
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100)));
   const nitroPct = Math.max(0, Math.min(100, Math.round(hud.nitro)));
   const isHighSpeed = hud.speedKmh > 180;
-
-  const keycaps = useMemo(() => parseControlsBar(t.controlsBar), [t.controlsBar]);
+  void isHighSpeed;
+  void onOpenShop;
+  void onPause;
+  void onToggleMute;
+  void onCycleCamera;
 
   // Detect touch-first devices (phones/tablets in portrait or landscape) or narrow viewports
   const [showTouchControls, setShowTouchControls] = useState<boolean>(() => {
@@ -1139,77 +1117,8 @@ export const GameHud: React.FC<GameHudProps> = ({
               })()}
           </div>
 
-          {/* Top-Right: Concave Control Strip + ZOOMED Partial-Track Circular Holographic Radar */}
-          <div className="hud-corner-tr flex flex-col items-end gap-2 sm:gap-2.5 shrink-0">
-            <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto">
-              <button
-                type="button"
-                onClick={onCycleCamera}
-                title={t.switchCameraHint}
-                className={`menu-row-chamfer flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                  hud.cameraMode === 'cockpit'
-                    ? 'bg-cyan-500/28 shadow-[inset_0_0_0_1px_rgba(0,240,255,0.88)] text-cyan-200'
-                    : hud.cameraMode === 'hood'
-                    ? 'bg-amber-500/28 shadow-[inset_0_0_0_1px_rgba(255,170,0,0.88)] text-amber-200'
-                    : 'hud-glass-btn text-slate-100'
-                }`}
-              >
-                <Eye className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-cyan-300 shrink-0" />
-                <span className="hidden md:inline font-display font-bold uppercase tracking-wide text-[11px]">
-                  {t.cameraModes[hud.cameraMode]}
-                </span>
-                <kbd className="hidden lg:inline px-1 py-[1px] bg-slate-950/70 border border-cyan-400/35 text-cyan-300 font-mono-tabular text-[9px] font-bold">
-                  V
-                </kbd>
-              </button>
-
-              <button
-                type="button"
-                onClick={onCycleMusic}
-                title={t.switchMusicHint}
-                className="menu-row-chamfer flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-1.5 hud-glass-btn text-xs font-semibold text-slate-100 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <Music className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-amber-400 shrink-0" />
-                <span className="hidden xl:inline max-w-[140px] truncate font-display font-bold tracking-wide text-[11px]">
-                  {soundEngine.getTrackName(hud.musicTrackIdx)}
-                </span>
-                <kbd className="hidden lg:inline px-1 py-[1px] bg-slate-950/70 border border-amber-400/35 text-amber-300 font-mono-tabular text-[9px] font-bold">
-                  M
-                </kbd>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenShop}
-                aria-label={t.garage}
-                className="menu-row-chamfer flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-1.5 hud-glass-btn text-[11px] font-display font-bold uppercase tracking-wide text-white transition-all cursor-pointer whitespace-nowrap"
-              >
-                <Wrench className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-cyan-300 shrink-0" />
-                <span className="hidden sm:inline">{t.garage}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleMute}
-                aria-label={muted ? t.unmute : t.mute}
-                className="menu-row-chamfer flex items-center justify-center min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 p-1.5 hud-glass-btn text-slate-100 transition-all cursor-pointer"
-              >
-                {muted ? (
-                  <VolumeX className="w-4 h-4 text-rose-400" />
-                ) : (
-                  <Volume2 className="w-4 h-4 text-cyan-300" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={onPause}
-                aria-label={t.pause}
-                className="menu-row-chamfer flex items-center justify-center min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 p-1.5 hud-glass-btn text-slate-100 transition-all cursor-pointer"
-              >
-                <Pause className="w-4 h-4 text-slate-100" />
-              </button>
-            </div>
+          {/* Top-Right: Clean Circular Holographic Radar (utility buttons moved to Escape menu / music moved bottom-left) */}
+          <div className="hud-corner-tr flex flex-col items-end gap-2 shrink-0">
 
             {/* Frameless Circular Holographic Cyan Radar — ZOOMED Local Partial Track, Heading-Up */}
             <div className="relative w-20 h-20 sm:w-28 sm:h-28 lg:w-44 lg:h-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(0,235,255,0.16)_0%,rgba(5,18,30,0.52)_58%,rgba(3,10,18,0.68)_100%)] shadow-[0_0_24px_rgba(0,240,255,0.22),inset_0_0_18px_rgba(0,240,255,0.26)] border border-cyan-300/55 overflow-hidden">
@@ -1596,24 +1505,53 @@ export const GameHud: React.FC<GameHudProps> = ({
         ) : (
           /* Desktop Concave Inward-Tapering Bottom Row */
           <div className="relative z-10 flex items-end justify-between gap-4">
-            {/* Bottom-Left: Minimal Floating Translucent Keycap Prompts (taper cleanly inward!) */}
-            <div
-              className={`hud-corner-bl flex flex-wrap items-center gap-x-2.5 gap-y-1 max-w-[58vw] transition-opacity duration-300 ${
-                isHighSpeed ? 'opacity-45' : 'opacity-90'
-              }`}
-            >
-              {keycaps.map((item) => (
-                <div key={`${item.key}-${item.label}`} className="flex items-center gap-1">
-                  <kbd className="px-1.5 py-[2px] bg-slate-950/65 border border-cyan-400/45 text-cyan-200 font-mono-tabular text-[10px] font-bold tracking-wider uppercase">
-                    {item.key}
-                  </kbd>
-                  {item.label && (
-                    <span className="font-display text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-100/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                      {item.label}
+            {/* Bottom-Left: Tilted Playlist Music Widget (Large Icon Square + Track Strip in 2nd of 5 vertical slots) */}
+            <div className="hud-corner-bl pointer-events-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  onCycleMusic();
+                }}
+                title={t.switchMusicHint}
+                aria-label={t.switchMusicHint}
+                className="group flex items-stretch gap-0 cursor-pointer text-left focus:outline-none"
+              >
+                {/* Large square icon tile mirroring bottom-right visual weight */}
+                <div className="relative w-[96px] h-[96px] sm:w-[112px] sm:h-[112px] shrink-0 garage-chamfer-card bg-[#060a12]/82 backdrop-blur-md border border-amber-400/35 group-hover:border-amber-300/65 flex items-center justify-center shadow-[0_14px_34px_rgba(0,0,0,0.62)] transition-colors">
+                  <span
+                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] bg-amber-400 group-hover:bg-amber-300 group-hover:shadow-[0_0_12px_rgba(251,191,36,0.9)] transition-all"
+                    aria-hidden="true"
+                  />
+                  <div className="relative flex flex-col items-center justify-center gap-1.5">
+                    <Music className="w-9 h-9 sm:w-10 sm:h-10 text-amber-400 group-hover:text-amber-300 drop-shadow-[0_0_14px_rgba(251,191,36,0.45)] transition-colors" />
+                    <span className="font-mono-tabular text-[9px] font-bold uppercase tracking-[0.22em] text-slate-400 group-hover:text-amber-200 transition-colors">
+                      {muted ? 'MUTED' : 'RADIO'}
                     </span>
-                  )}
+                  </div>
                 </div>
-              ))}
+
+                {/* 5-row vertical guide beside the square; thin track strip anchored in the 2nd of 5 parts */}
+                <div className="h-[96px] sm:h-[112px] grid grid-rows-5 items-center -ml-[1px]">
+                  <div aria-hidden="true" />
+                  <div className="menu-row-chamfer relative flex items-center gap-2 pl-3 pr-2.5 h-[30px] bg-[#060a12]/86 backdrop-blur-md border-y border-r border-white/12 group-hover:border-amber-400/45 shadow-[0_8px_20px_rgba(0,0,0,0.5)] transition-colors max-w-[260px]">
+                    <span
+                      className="absolute left-0 top-0 bottom-0 w-[2px] bg-amber-400/75"
+                      aria-hidden="true"
+                    />
+                    <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="font-display text-[11px] sm:text-xs font-bold tracking-[0.06em] text-white truncate max-w-[175px]">
+                      {soundEngine.getTrackName(hud.musicTrackIdx)}
+                    </span>
+                    <kbd className="px-1.5 py-[1px] bg-[#0a101d]/90 border border-amber-400/40 text-amber-300 font-mono-tabular text-[9px] font-bold shrink-0">
+                      M
+                    </kbd>
+                  </div>
+                  <div aria-hidden="true" />
+                  <div aria-hidden="true" />
+                  <div aria-hidden="true" />
+                </div>
+              </button>
             </div>
 
             {/* Bottom-Right: Airy Curved Radial Tachometer + Chamfered Telemetry Wing (exact 1:1 Screenshot 3!) */}
