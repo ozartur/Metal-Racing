@@ -5046,7 +5046,7 @@ function buildSpecialVehicleHull(
       exhaustOffsets.push(new THREE.Vector3(-1.35, 1.13, -3.15), new THREE.Vector3(1.35, 1.13, -3.15));
     }
 
-    const spinMain = carId !== 'spec_lunar_dropship';
+    const spinMain = carId === 'spec_chopper' || carId === 'spec_police_chopper';
     onAnimate = (dt, elapsed) => {
       if (spinMain) {
         ch.mainRotor.rotation.y += dt * 24;
@@ -5905,7 +5905,13 @@ export function attachGlbToRig(
       physicalMats: THREE.MeshPhysicalMaterial[];
       recolorSource?: 'blue' | 'red';
     };
-    onPlaced?: (bounds: { minY: number; maxY: number; minZ: number; maxZ: number }) => void;
+    onPlaced?: (bounds: {
+      minY: number;
+      maxY: number;
+      minZ: number;
+      maxZ: number;
+      modelRoot: THREE.Group;
+    }) => void;
   },
 ): void {
   const emissiveIntensity = options.emissiveIntensity ?? 1.35;
@@ -6096,9 +6102,169 @@ export function attachGlbToRig(
         maxY: box.max.y * scale + posY,
         minZ: box.min.z * scale + posZ,
         maxZ: box.max.z * scale + posZ,
+        modelRoot,
       });
     }
   });
+}
+
+interface HeliSplitGeometryCacheEntry {
+  bodyGeo: THREE.BufferGeometry;
+  bladesGeo: THREE.BufferGeometry;
+}
+
+const heliRotorSplitCache = new Map<string, HeliSplitGeometryCacheEntry>();
+
+/**
+ * Separates the sculpted static main-rotor blades out of a single-mesh gunship GLB into
+ * a dedicated geometry centered on (0, hubY, hubZ) so only the real textured blades spin
+ * cleanly with zero frozen duplicate blades. Non-mutating against cached source geometry.
+ */
+function extractHeliMainRotorBlades(
+  cacheKey: string,
+  modelRoot: THREE.Group,
+  hubY: number,
+  hubZ: number,
+  bladeBandHalfH: number,
+  innerCutR: number,
+): THREE.Mesh | null {
+  let targetMesh: THREE.Mesh | null = null;
+  modelRoot.traverse((obj) => {
+    if (!targetMesh && (obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      if (m.geometry && m.geometry.attributes.position) {
+        targetMesh = m;
+      }
+    }
+  });
+  if (!targetMesh) return null;
+  const mesh = targetMesh as THREE.Mesh;
+  const srcGeo = mesh.geometry;
+
+  let cached = heliRotorSplitCache.get(cacheKey);
+  if (!cached) {
+    modelRoot.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(modelRoot.matrixWorld).invert();
+    const relMat = new THREE.Matrix4().multiplyMatrices(invRoot, mesh.matrixWorld);
+    const invRel = new THREE.Matrix4().copy(relMat).invert();
+
+    const posAttr = srcGeo.attributes.position;
+    const vertCount = posAttr.count;
+    const isBladeVert = new Uint8Array(vertCount);
+    const v = new THREE.Vector3();
+
+    for (let i = 0; i < vertCount; i++) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(relMat);
+      const dx = v.x;
+      const dz = v.z - hubZ;
+      const r = Math.hypot(dx, dz);
+      if (
+        Math.abs(v.y - hubY) <= bladeBandHalfH &&
+        v.z > -4.5 &&
+        r > innerCutR &&
+        (Math.abs(dx) < 0.42 || Math.abs(dz) < 0.42)
+      ) {
+        isBladeVert[i] = 1;
+      }
+    }
+
+    const indexAttr = srcGeo.index;
+    const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(vertCount / 3);
+    const bodyIndices: number[] = [];
+    const bladeIndices: number[] = [];
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+      const sum = isBladeVert[i0] + isBladeVert[i1] + isBladeVert[i2];
+      if (sum === 3) {
+        bladeIndices.push(i0, i1, i2);
+      } else if (sum === 0) {
+        bodyIndices.push(i0, i1, i2);
+      }
+    }
+
+    if (bladeIndices.length < 30) return null;
+
+    const buildCompactGeo = (indices: number[], shiftToHub: boolean): THREE.BufferGeometry => {
+      const out = new THREE.BufferGeometry();
+      const remap = new Int32Array(vertCount);
+      remap.fill(-1);
+      const usedVerts: number[] = [];
+      const newIndices = new Uint32Array(indices.length);
+      for (let i = 0; i < indices.length; i++) {
+        const oldIdx = indices[i];
+        let ni = remap[oldIdx];
+        if (ni === -1) {
+          ni = usedVerts.length;
+          remap[oldIdx] = ni;
+          usedVerts.push(oldIdx);
+        }
+        newIndices[i] = ni;
+      }
+
+      const attrNames = Object.keys(srcGeo.attributes);
+      for (const name of attrNames) {
+        const attr = srcGeo.attributes[name];
+        const itemSize = attr.itemSize;
+        const arr = new Float32Array(usedVerts.length * itemSize);
+        if (name === 'position' && shiftToHub) {
+          for (let k = 0; k < usedVerts.length; k++) {
+            const old = usedVerts[k];
+            v.fromBufferAttribute(attr, old).applyMatrix4(relMat);
+            v.y -= hubY;
+            v.z -= hubZ;
+            arr[k * 3] = v.x;
+            arr[k * 3 + 1] = v.y;
+            arr[k * 3 + 2] = v.z;
+          }
+        } else if (name === 'normal' && shiftToHub) {
+          const nMat = new THREE.Matrix3().getNormalMatrix(relMat);
+          for (let k = 0; k < usedVerts.length; k++) {
+            const old = usedVerts[k];
+            v.fromBufferAttribute(attr, old).applyMatrix3(nMat).normalize();
+            arr[k * 3] = v.x;
+            arr[k * 3 + 1] = v.y;
+            arr[k * 3 + 2] = v.z;
+          }
+        } else {
+          for (let k = 0; k < usedVerts.length; k++) {
+            const old = usedVerts[k];
+            for (let c = 0; c < itemSize; c++) {
+              arr[k * itemSize + c] = attr.array[old * itemSize + c];
+            }
+          }
+        }
+        out.setAttribute(name, new THREE.BufferAttribute(arr, itemSize, attr.normalized));
+      }
+
+      // Suppress unused local warning while keeping math clear if non-indexed
+      void invRel;
+      out.setIndex(new THREE.BufferAttribute(newIndices, 1));
+      out.computeBoundingBox();
+      out.computeBoundingSphere();
+      return out;
+    };
+
+    cached = {
+      bodyGeo: buildCompactGeo(bodyIndices, false),
+      bladesGeo: buildCompactGeo(bladeIndices, true),
+    };
+    heliRotorSplitCache.set(cacheKey, cached);
+  }
+
+  // bodyGeo stays in original mesh local space, so preserve mesh & parent transforms intact
+  mesh.geometry = cached.bodyGeo;
+  mesh.userData.sharedGeometry = true;
+
+  const bladeMesh = new THREE.Mesh(cached.bladesGeo, mesh.material);
+  bladeMesh.castShadow = mesh.castShadow;
+  bladeMesh.receiveShadow = mesh.receiveShadow;
+  bladeMesh.userData.sharedGeometry = true;
+  bladeMesh.userData.sharedMaterial = true;
+  bladeMesh.name = 'glb_extracted_main_rotor_blades';
+  return bladeMesh;
 }
 
 export function buildAttackChopper(
@@ -6232,10 +6398,12 @@ export function buildAttackChopper(
   mast.position.set(0, 1.55, 0.1);
   hideOnGlb.push(mast);
 
-  const mainRotorRadius = isPolice ? 3.74 : 4.24;
+  const mainRotorRadius = isPolice ? 3.85 : 4.28;
   const mainBladeLen = mainRotorRadius * 1.98;
+  const mainHubY = isPolice ? 1.69 : 1.8;
+  const mainHubZ = isPolice ? 0.23 : -0.22;
   const mainRotor = new THREE.Group();
-  mainRotor.position.set(0, isPolice ? 1.691 : 1.804, isPolice ? 0.18 : -0.225);
+  mainRotor.position.set(0, mainHubY, mainHubZ);
   const bladeMat = new THREE.MeshStandardMaterial({
     color: 0x11161f,
     roughness: 0.36,
@@ -6250,26 +6418,31 @@ export function buildAttackChopper(
     new THREE.MeshBasicMaterial({
       map: getRotorBlurTex(true),
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.56,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
   );
   rotorDisc.rotation.x = -Math.PI / 2;
-  rotorDisc.position.y = 0.008;
-  mainRotor.add(blade1, blade2, rotorDisc);
+  rotorDisc.position.y = 0.012;
+  const rotorHubCollar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.29, 0.29, 0.14, 16),
+    metalMat,
+  );
+  rotorHubCollar.visible = false;
+  mainRotor.add(blade1, blade2, rotorDisc, rotorHubCollar);
 
-  // Tail Rotor (clean dark blades + subtle dark carbon motion-blur disc; NO yellow/white fin plate!)
+  // Tail Rotor seated directly on the tail fin rotor hub (NOT floating above the tail!)
   const tailRotor = new THREE.Group();
-  tailRotor.position.set(isPolice ? 0.24 : 0.18, isPolice ? 1.54 : 1.56, isPolice ? -5.32 : -5.22);
-  const tBlade1 = new THREE.Mesh(new THREE.BoxGeometry(0.032, 1.68, 0.15), bladeMat);
-  const tBlade2 = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.15, 1.68), bladeMat);
+  tailRotor.position.set(isPolice ? 0.2 : 0.16, isPolice ? 1.21 : 1.25, isPolice ? -5.31 : -5.5);
+  const tBlade1 = new THREE.Mesh(new THREE.BoxGeometry(0.032, 1.24, 0.13), bladeMat);
+  const tBlade2 = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.13, 1.24), bladeMat);
   const tBlurDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(0.86, 24),
+    new THREE.CircleGeometry(0.65, 24),
     new THREE.MeshBasicMaterial({
       map: getRotorBlurTex(false),
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.56,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
@@ -6281,6 +6454,7 @@ export function buildAttackChopper(
   const laserBeam = createVolumetricTargetingLaser(0.08, 0.16, laserColor);
   laserBeam.position.set(0, -0.35, 3.0);
   laserBeam.visible = false;
+  laserBeam.userData.excludeFromBounds = true;
 
   const muzzleFlash = new THREE.Mesh(
     new THREE.SphereGeometry(0.55, 8, 8),
@@ -6345,6 +6519,7 @@ export function buildAttackChopper(
     // Soft feathered volumetric searchlight beam (narrow lens at z=0, fades smoothly out before z=1)
     searchCone = createVolumetricSearchCone(0.16, 3.2, 0xdbeafe);
     searchCone.position.set(0, -0.58, 2.78);
+    searchCone.userData.excludeFromBounds = true;
 
     const searchFlareMat = new THREE.SpriteMaterial({
       color: 0xe0f2fe,
@@ -6457,14 +6632,34 @@ export function buildAttackChopper(
               physicalMats: glbPhysicalMats,
               recolorSource: 'blue',
             },
-        onPlaced: ({ minZ }) => {
-          // Exact measured static GLB rotor plane so spinning rotor fuses cleanly with static blades
-          mainRotor.position.set(0, isPolice ? 1.691 : 1.804, isPolice ? 0.18 : -0.225);
-          tailRotor.position.set(isPolice ? 0.24 : 0.18, isPolice ? 1.54 : 1.56, minZ + (isPolice ? 0.53 : 0.56));
+        onPlaced: ({ minZ, modelRoot }) => {
+          // Exact measured GLB mast hub & tail rotor hub coordinates
+          mainRotor.position.set(0, mainHubY, mainHubZ);
+          tailRotor.position.set(
+            isPolice ? 0.2 : 0.16,
+            isPolice ? 1.21 : 1.25,
+            minZ + (isPolice ? 0.44 : 0.25),
+          );
+          const extractedBlades = extractHeliMainRotorBlades(
+            isPolice ? 'police_gunship_spec_blades_v1' : 'gunship_spec_blades_v1',
+            modelRoot,
+            mainHubY,
+            mainHubZ,
+            0.11,
+            0.28,
+          );
+          if (extractedBlades) {
+            blade1.visible = false;
+            blade2.visible = false;
+            rotorHubCollar.visible = true;
+            mainRotor.add(extractedBlades);
+          }
         },
       },
     );
   } else {
+    mainRotor.visible = false;
+    tailRotor.visible = false;
     root.userData.hideOnSpaceGlb = [...hideOnGlb, mainRotor, tailRotor];
   }
 
@@ -6613,6 +6808,7 @@ function buildLunarDropship(
   const laserBeam = createVolumetricTargetingLaser(0.09, 0.18, laserColor);
   laserBeam.position.set(0, -0.45, 3.6);
   laserBeam.visible = false;
+  laserBeam.userData.excludeFromBounds = true;
 
   const muzzleFlash = new THREE.Mesh(
     new THREE.SphereGeometry(0.6, 8, 8),
@@ -6642,6 +6838,7 @@ function buildLunarDropship(
 
     searchCone = createVolumetricSearchCone(0.2, 3.4, 0xdbeafe);
     searchCone.position.set(0, -0.65, 3.0);
+    searchCone.userData.excludeFromBounds = true;
     const hasExternalLight = externalStrobeLight !== undefined;
     if (hasExternalLight) {
       policeLight = externalStrobeLight ?? undefined;
@@ -6745,6 +6942,9 @@ function buildMarsTiltJet(
 ): ChopperRig {
   const rig = buildAttackChopper(friendly, isPolice, true, ownerPaint, ownerFinish, externalStrobeLight);
   rig.isHelicopter = false;
+  rig.mainRotor.visible = false;
+  rig.tailRotor.visible = false;
+  rig.bodyGroup.remove(rig.mainRotor, rig.tailRotor);
   const hideOnGlb: THREE.Object3D[] = [
     ...((rig.root.userData.hideOnSpaceGlb as THREE.Object3D[] | undefined) ?? []),
   ];

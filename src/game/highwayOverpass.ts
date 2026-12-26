@@ -25,7 +25,7 @@ const RAW_SPAN_X = 1.7655; // bridge travel direction X: [-0.8825, +0.8830]
 const RAW_SPAN_Z = 0.8905; // bridge deck width Z: [-0.4450, +0.4455]
 const RAW_PILLAR_INNER_HALF_X = 0.668; // inner concrete face of V-pillars
 const RAW_UNDER_CLEAR_Y = 0.4167; // uniform flat soffit underside height
-const RAW_DECK_TOP_Y = 0.507; // flat upper roadway surface height
+const RAW_DECK_TOP_Y = 0.5356; // exact flat upper roadway surface height (raycasted from Highway_overpass GLB)
 const RAW_DECK_CLEAR_HALF_Z = 0.305; // clear lane half-width inside parapets/guardrails
 
 const UNDERPASS_CLEARANCE_HEIGHT = 9.2; // realistic 8–10m clearance above asphalt
@@ -2059,7 +2059,7 @@ export class HighwayOverpassSystem {
           // Eastbound traffic grounded flush on asphalt along +nx/+nz
           this.trafficStreaks.push({
             originX: up.centerX,
-            originY: up.deckTopY + 0.03,
+            originY: up.deckTopY + 0.06,
             originZ: up.centerZ,
             dirX: up.nx,
             dirZ: up.nz,
@@ -2078,7 +2078,7 @@ export class HighwayOverpassSystem {
           // Westbound traffic grounded flush on asphalt along -nx/-nz
           this.trafficStreaks.push({
             originX: up.centerX,
-            originY: up.deckTopY + 0.03,
+            originY: up.deckTopY + 0.06,
             originZ: up.centerZ,
             dirX: -up.nx,
             dirZ: -up.nz,
