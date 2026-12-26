@@ -1041,6 +1041,252 @@ export function updatePoliceStrobe(
   return { redVal, blueVal };
 }
 
+export interface OpticalBeaconRig {
+  baseColor: THREE.Color;
+  lensMat: THREE.MeshStandardMaterial;
+  coreMat: THREE.SpriteMaterial;
+  haloMat: THREE.SpriteMaterial;
+  streakMat: THREE.SpriteMaterial;
+  coreSprite: THREE.Sprite;
+  haloSprite: THREE.Sprite;
+  streakSprite: THREE.Sprite;
+  baseCoreSize: number;
+  baseHaloSize: number;
+  baseStreakW: number;
+  baseStreakH: number;
+  phaseOffset: number;
+  cadence: 'aviation' | 'double';
+}
+
+let cachedBeaconCollarMat: THREE.MeshStandardMaterial | null = null;
+let cachedBeaconCapMat: THREE.MeshStandardMaterial | null = null;
+
+function getBeaconHardwareMats(): { collar: THREE.MeshStandardMaterial; cap: THREE.MeshStandardMaterial } {
+  if (!cachedBeaconCollarMat) {
+    cachedBeaconCollarMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.42,
+      metalness: 0.85,
+    });
+    cachedBeaconCollarMat.userData.sharedMaterial = true;
+  }
+  if (!cachedBeaconCapMat) {
+    cachedBeaconCapMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.35,
+      metalness: 0.9,
+    });
+    cachedBeaconCapMat.userData.sharedMaterial = true;
+  }
+  return { collar: cachedBeaconCollarMat, cap: cachedBeaconCapMat };
+}
+
+/**
+ * Builds a multi-layered AAA optical aviation/obstruction beacon:
+ * - Physical gunmetal mounting collar & protective weather cap (stays solid between flashes)
+ * - Glossy tinted Fresnel glass dome that heats up from dark ember to incandescent glow
+ * - White-hot optical core sprite + wide atmospheric radial scatter halo + thin anamorphic flare streak
+ * Returns the glass dome THREE.Mesh with `userData.opticalBeacon` attached for zero-GC animation.
+ */
+export function createOpticalBeaconRig(
+  colorHex: number,
+  radius = 0.4,
+  options?: {
+    phaseOffset?: number;
+    cadence?: 'aviation' | 'double';
+    withHardware?: boolean;
+  },
+): THREE.Mesh {
+  const baseColor = new THREE.Color(colorHex);
+  const { collar: collarMat, cap: capMat } = getBeaconHardwareMats();
+
+  const lensMat = new THREE.MeshStandardMaterial({
+    color: baseColor.clone().multiplyScalar(0.32),
+    emissive: baseColor.clone(),
+    emissiveIntensity: 0.25,
+    roughness: 0.16,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.94,
+  });
+
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(radius, 14, 10), lensMat);
+
+  if (options?.withHardware !== false) {
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 1.16, radius * 1.28, radius * 0.62, 12),
+      collarMat,
+    );
+    collar.position.y = -radius * 0.72;
+    collar.userData.sharedMaterial = true;
+    dome.add(collar);
+
+    const flange = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 1.06, radius * 0.09, 6, 14),
+      capMat,
+    );
+    flange.rotation.x = Math.PI / 2;
+    flange.position.y = -radius * 0.42;
+    flange.userData.sharedMaterial = true;
+    dome.add(flange);
+
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.36, radius * 0.62, radius * 0.18, 10),
+      capMat,
+    );
+    cap.position.y = radius * 0.96;
+    cap.userData.sharedMaterial = true;
+    dome.add(cap);
+  }
+
+  const coreTex = getOpticalFlareCoreTex();
+  const haloTex = getSoftGlowHaloTexture();
+  const streakTex = getAnamorphicStreakTex();
+
+  const coreMat = new THREE.SpriteMaterial({
+    color: new THREE.Color().copy(baseColor).lerp(new THREE.Color(0xffffff), 0.55),
+    map: coreTex,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+  });
+  const haloMat = new THREE.SpriteMaterial({
+    color: baseColor.clone(),
+    map: haloTex,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+  });
+  const streakMat = new THREE.SpriteMaterial({
+    color: new THREE.Color().copy(baseColor).lerp(new THREE.Color(0xffffff), 0.25),
+    map: streakTex,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+  });
+
+  const baseCoreSize = radius * 8.2;
+  const baseHaloSize = radius * 21.0;
+  const baseStreakW = radius * 22.0;
+  const baseStreakH = radius * 2.1;
+
+  const haloSprite = new THREE.Sprite(haloMat);
+  haloSprite.scale.set(baseHaloSize, baseHaloSize, 1);
+  haloSprite.renderOrder = 13;
+
+  const coreSprite = new THREE.Sprite(coreMat);
+  coreSprite.scale.set(baseCoreSize, baseCoreSize, 1);
+  coreSprite.renderOrder = 14;
+
+  const streakSprite = new THREE.Sprite(streakMat);
+  streakSprite.scale.set(baseStreakW, baseStreakH, 1);
+  streakSprite.renderOrder = 15;
+
+  dome.add(haloSprite, coreSprite, streakSprite);
+
+  const rig: OpticalBeaconRig = {
+    baseColor,
+    lensMat,
+    coreMat,
+    haloMat,
+    streakMat,
+    coreSprite,
+    haloSprite,
+    streakSprite,
+    baseCoreSize,
+    baseHaloSize,
+    baseStreakW,
+    baseStreakH,
+    phaseOffset: options?.phaseOffset ?? 0,
+    cadence: options?.cadence ?? 'aviation',
+  };
+  dome.userData.opticalBeacon = rig;
+  return dome;
+}
+
+const _beaconWhite = new THREE.Color(0xffffff);
+const _beaconMixTmp = new THREE.Color();
+
+/**
+ * Zero-GC realistic aviation obstruction strobe animation:
+ * - Physical lens & housing stay visible at all times (never binary visible = false)
+ * - Fast rise into incandescent white-hot pinpoint + wide atmospheric radial scatter
+ * - Subtle anamorphic streak at peak flash + smooth exponential thermal decay
+ */
+export function updateOpticalBeacon(beacon: THREE.Mesh, elapsed: number, index: number): void {
+  const rig = beacon.userData.opticalBeacon as OpticalBeaconRig | undefined;
+  if (!rig) {
+    // Graceful smooth pulse for any legacy non-rig beacon
+    const mat = beacon.material;
+    const wave = 0.5 + 0.5 * Math.sin(elapsed * 3.8 + index * 1.3);
+    const glow = Math.pow(wave, 3.0);
+    beacon.visible = true;
+    if (mat instanceof THREE.MeshStandardMaterial) {
+      mat.emissiveIntensity = 0.15 + glow * 2.4;
+    } else if (mat instanceof THREE.MeshBasicMaterial) {
+      mat.transparent = true;
+      mat.opacity = 0.2 + glow * 0.8;
+    }
+    return;
+  }
+
+  let flash = 0;
+  if (rig.cadence === 'double') {
+    const period = 1.85;
+    let t = (elapsed + rig.phaseOffset * period + index * 0.43) % period;
+    if (t < 0) t += period;
+    const f1 = t < 0.045 ? t / 0.045 : Math.exp(-(t - 0.045) / 0.14);
+    const dt2 = t - 0.22;
+    const f2 = dt2 < 0 ? 0 : dt2 < 0.045 ? dt2 / 0.045 : Math.exp(-(dt2 - 0.045) / 0.18);
+    flash = Math.min(1, Math.max(f1, f2 * 0.92));
+  } else {
+    // Classic slow rooftop aviation obstruction beacon (incandescent swell + lingering red afterglow)
+    const period = 2.15;
+    let t = (elapsed + rig.phaseOffset * period + index * 0.71) % period;
+    if (t < 0) t += period;
+    if (t < 0.22) {
+      const u = t / 0.22;
+      flash = u * u * (3 - 2 * u);
+    } else {
+      flash = Math.exp(-(t - 0.22) / 0.46);
+    }
+  }
+  if (flash < 0.005) flash = 0;
+
+  // Lens dome smoothly shifts from dark ruby/tinted glass to incandescent hot center
+  rig.lensMat.emissiveIntensity = 0.12 + flash * 3.2;
+  rig.lensMat.color.copy(rig.baseColor).multiplyScalar(0.28).lerp(_beaconWhite, flash * 0.52);
+
+  // Hot white-tinted optical pinpoint core
+  _beaconMixTmp.copy(rig.baseColor).lerp(_beaconWhite, 0.28 + flash * 0.58);
+  rig.coreMat.color.copy(_beaconMixTmp);
+  rig.coreMat.opacity = 0.07 + flash * 0.9;
+  const cScale = 0.52 + flash * 0.62;
+  rig.coreSprite.scale.set(rig.baseCoreSize * cScale, rig.baseCoreSize * cScale, 1);
+
+  // Soft wide atmospheric radial scatter halo (never a solid hard circle)
+  rig.haloMat.color.copy(rig.baseColor);
+  rig.haloMat.opacity = 0.03 + flash * 0.34;
+  const hScale = 0.65 + flash * 0.55;
+  rig.haloSprite.scale.set(rig.baseHaloSize * hScale, rig.baseHaloSize * hScale, 1);
+
+  // Subtle horizontal anamorphic lens flare streak appearing cleanly around peak flash
+  const streakPeak = Math.pow(flash, 1.85);
+  rig.streakMat.opacity = streakPeak * 0.42;
+  const sx = 0.35 + streakPeak * 0.85;
+  const sy = 0.65 + streakPeak * 0.42;
+  rig.streakSprite.scale.set(rig.baseStreakW * sx, rig.baseStreakH * sy, 1);
+}
+
 interface CarMaterialPalette {
   primaryMat: THREE.MeshPhysicalMaterial;
   accentMat: THREE.MeshStandardMaterial;
@@ -5222,7 +5468,10 @@ export function buildFloodlightTower(accentHex: number, textures?: ProceduralTex
     g.add(lamp);
   });
 
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), beaconMat);
+  const beacon = createOpticalBeaconRig(accentHex, 0.24, {
+    cadence: 'aviation',
+    phaseOffset: 0.35,
+  });
   beacon.position.set(0, 15.2, 0.9);
   g.add(beacon);
 
@@ -5455,9 +5704,11 @@ export function buildCommsTower(
     [0, hTop + 5.3, 0],
     [-1.0, 16.9, 1.0],
     [1.0, 16.9, -1.0],
-  ].forEach(([bx, by, bz]) => {
-    const bMat = new THREE.MeshBasicMaterial({ color: accentHex });
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), bMat);
+  ].forEach(([bx, by, bz], bi) => {
+    const beacon = createOpticalBeaconRig(bi === 0 ? 0xff2a4b : accentHex, bi === 0 ? 0.3 : 0.22, {
+      cadence: bi === 0 ? 'double' : 'aviation',
+      phaseOffset: bi * 0.27,
+    });
     beacon.position.set(bx, by, bz);
     group.add(beacon);
     beacons.push(beacon);
@@ -8360,10 +8611,11 @@ export function buildSkyscraperRig(
     spire = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.45, spireH, 6), concreteMat);
     spire.position.y = totalH + upperH + spireH * 0.5;
     group.add(spire);
-    beacon = new THREE.Mesh(
-      new THREE.SphereGeometry(0.62, 8, 6),
-      new THREE.MeshBasicMaterial({ color: seed % 4 === 0 ? accentHex : 0xff2a4b }),
-    );
+    const beaconColor = seed % 4 === 0 ? accentHex : 0xff2a4b;
+    beacon = createOpticalBeaconRig(beaconColor, 0.42, {
+      cadence: seed % 6 === 0 ? 'double' : 'aviation',
+      phaseOffset: (seed * 0.31) % 1,
+    });
     beacon.position.y = totalH + upperH + spireH + 0.3;
     group.add(beacon);
   }
@@ -9675,10 +9927,10 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
   sidePod.position.set(baseR * 1.72, 0.9 * scale, 0);
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * scale, 0.28 * scale, 14 * scale, 6), hullMat);
   mast.position.set(-baseR * 0.72, 7.2 * scale, -baseR * 0.42);
-  const beacon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.5 * scale, 8, 6),
-    new THREE.MeshBasicMaterial({ color: accentHex }),
-  );
+  const beacon = createOpticalBeaconRig(accentHex, 0.36 * scale, {
+    cadence: 'aviation',
+    phaseOffset: (seed * 0.23) % 1,
+  });
   beacon.position.set(-baseR * 0.72, 14.3 * scale, -baseR * 0.42);
   group.add(pipe, sidePod, mast, beacon);
 
@@ -9765,7 +10017,10 @@ export function buildLunarRadarDishRig(accentHex: number, scale = 1): { group: T
   dish.rotation.x = Math.PI;
   const emitter = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * scale, 0.25 * scale, 4.8 * scale, 6), metalMat);
   emitter.position.y = -2.2 * scale;
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.62 * scale, 8, 6), glowMat);
+  const beacon = createOpticalBeaconRig(accentHex, 0.46 * scale, {
+    cadence: 'double',
+    phaseOffset: 0.17,
+  });
   beacon.position.y = -4.6 * scale;
   dishPivot.add(dish, emitter, beacon);
 
@@ -10064,7 +10319,10 @@ export function buildMarsElevatorSpireRig(accentHex: number, scale = 1): { group
   wingL.position.set(-5.2 * scale, 22 * scale, 0);
   const wingR = wingL.clone();
   wingR.position.x = 5.2 * scale;
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.85 * scale, 8, 6), glowMat);
+  const beacon = createOpticalBeaconRig(accentHex, 0.62 * scale, {
+    cadence: 'aviation',
+    phaseOffset: 0.41,
+  });
   beacon.position.y = 47.4 * scale;
   group.add(pad, mast, ring, wingL, wingR, beacon);
   return { group, beacon };
@@ -10223,7 +10481,10 @@ export function buildKronosCitadelRig(
   spireCollar.position.y = 36 * scale + spireH * 0.42;
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.36 * scale, 12 * scale, 5), trimMat);
   mast.position.y = 36 * scale + spireH + 5.8 * scale;
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.15 * scale, 8, 6), accentMat);
+  const beacon = createOpticalBeaconRig(accentHex, 0.85 * scale, {
+    cadence: 'double',
+    phaseOffset: (seed * 0.29) % 1,
+  });
   beacon.position.y = 36 * scale + spireH + 12.1 * scale;
   group.add(mainSpire, spireCollar, mast, beacon);
 
@@ -10561,7 +10822,10 @@ export function buildKronosStormTurbineRig(
   }
   group.add(rotor);
 
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.0 * scale, 8, 6), glowMat);
+  const beacon = createOpticalBeaconRig(accentHex, 0.72 * scale, {
+    cadence: 'aviation',
+    phaseOffset: 0.53,
+  });
   beacon.position.y = 43.2 * scale;
   group.add(beacon);
   return { group, rotor, beacon };
@@ -10600,7 +10864,10 @@ export function buildKronosVoidGateRig(
   rotor.add(innerRing, core);
   group.add(rotor);
 
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.4 * scale, 8, 6), violetMat);
+  const beacon = createOpticalBeaconRig(0xc084fc, 0.95 * scale, {
+    cadence: 'double',
+    phaseOffset: 0.11,
+  });
   beacon.position.y = 48.2 * scale;
   group.add(beacon);
   return { group, rotor, beacon };

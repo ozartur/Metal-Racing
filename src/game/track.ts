@@ -61,6 +61,7 @@ import {
   loadSaguaroCactusTemplate,
   loadWhiteDayHouseTemplate,
   updateGrassWindUniforms,
+  updateOpticalBeacon,
 } from './models';
 import { CollapsingSegmentSpec } from './collapsingTrack';
 import { ProceduralTextures } from './textures';
@@ -4480,11 +4481,9 @@ export class RaceTrack {
       this.ventRotors[i].rotation.y += dt * 7.5;
     }
 
-    // 3. Pulse warning beacons on comms towers & arches
+    // 3. Smooth AAA optical aviation & hazard beacons (physical lens + radial scatter + anamorphic flare)
     for (let i = 0; i < this.blinkingBeacons.length; i++) {
-      const b = this.blinkingBeacons[i];
-      const pulse = Math.sin(elapsed * 4.5 + i * 1.3) > 0.15;
-      b.visible = pulse;
+      updateOpticalBeacon(this.blinkingBeacons[i], elapsed, i);
     }
 
     // 3b. Realistic caged industrial xenon warning strobes (double-flash cadence; housing stays solid!)
