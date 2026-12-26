@@ -50,8 +50,12 @@ import {
   buildStreetLampRig,
   buildThermalHazardMesh,
   buildVentilationShaft,
+  loadCappedCanyonSpireTemplate,
+  loadCliffMonolithTemplate,
   loadDiamondOreAresTemplate,
+  loadGlacialIceSpireTemplate,
   loadGrassTuftTemplates,
+  loadLunarCraterShardTemplate,
   loadMagmaCanyonAresTemplate,
   loadPineTreeTemplate,
   loadSaguaroCactusTemplate,
@@ -8656,6 +8660,46 @@ export class RaceTrack {
     }> = [];
     const pineFallbackHolder = new THREE.Group();
     this.group.add(pineFallbackHolder);
+    const cappedSpirePlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      height: number;
+      variant: number;
+    }> = [];
+    const cappedSpireFallbackHolder = new THREE.Group();
+    this.group.add(cappedSpireFallbackHolder);
+    const glacialIceSpirePlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      height: number;
+      variant: number;
+    }> = [];
+    const glacialIceSpireFallbackHolder = new THREE.Group();
+    this.group.add(glacialIceSpireFallbackHolder);
+    const cliffMonolithPlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      height: number;
+      variant: number;
+    }> = [];
+    const cliffMonolithFallbackHolder = new THREE.Group();
+    this.group.add(cliffMonolithFallbackHolder);
+    const lunarCraterShardPlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      height: number;
+      variant: number;
+    }> = [];
+    const lunarCraterShardFallbackHolder = new THREE.Group();
+    this.group.add(lunarCraterShardFallbackHolder);
     const magmaCanyonPlacements: Array<{
       x: number;
       y: number;
@@ -9127,6 +9171,21 @@ export class RaceTrack {
             shard.position.set(0.4, propHeight * 0.34, 0);
             shard.rotation.z = 0.18;
             prop.add(baseRock, shard);
+
+            const rotY = placed * 0.9;
+            lunarCraterShardPlacements.push({
+              x: px,
+              y: baseY - 0.5,
+              z: pz,
+              rotY,
+              height: propHeight * 1.05,
+              variant: placed,
+            });
+            prop.position.set(px, baseY, pz);
+            prop.rotation.y = rotY;
+            lunarCraterShardFallbackHolder.add(prop);
+            placed++;
+            continue;
           }
         }
       } else if (isVolcano) {
@@ -9272,7 +9331,22 @@ export class RaceTrack {
         if (sky.beacon) this.blinkingBeacons.push(sky.beacon);
       } else if (isForest) {
         if (placed % 5 === 0) {
-          prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, 0.65, placed);
+          const monoScale = 0.65;
+          const rotY = placed * 0.9;
+          prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, monoScale, placed);
+          cliffMonolithPlacements.push({
+            x: px,
+            y: baseY - 0.6,
+            z: pz,
+            rotY,
+            height: (14 + (placed % 4) * 5.2) * monoScale * 1.15,
+            variant: placed,
+          });
+          prop.position.set(px, baseY, pz);
+          prop.rotation.y = rotY;
+          cliffMonolithFallbackHolder.add(prop);
+          placed++;
+          continue;
         } else {
           const treeScale = 0.95 + (placed % 4) * 0.22;
           const rotY = placed * 0.9;
@@ -9286,7 +9360,9 @@ export class RaceTrack {
         }
       } else if (isDesert) {
         if (placed % 3 === 0) {
-          prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, 0.95, placed);
+          const monoScale = 0.95;
+          const rotY = placed * 0.9;
+          prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, monoScale, placed);
           if (canyonPropPbr) {
             prop.traverse((child) => {
               if ((child as THREE.Mesh).isMesh && !((child as THREE.Mesh).material instanceof THREE.MeshBasicMaterial)) {
@@ -9296,6 +9372,19 @@ export class RaceTrack {
               }
             });
           }
+          cliffMonolithPlacements.push({
+            x: px,
+            y: baseY - 0.6,
+            z: pz,
+            rotY,
+            height: (14 + (placed % 4) * 5.2) * monoScale * 1.15,
+            variant: placed,
+          });
+          prop.position.set(px, baseY, pz);
+          prop.rotation.y = rotY;
+          cliffMonolithFallbackHolder.add(prop);
+          placed++;
+          continue;
         } else {
           if (isSaguaroDunes) {
             if (tryAddSaguaroCactus(px, pz, baseY + 0.6, 12.2, placed + 1, proj.sample.halfWidth + 15.0 + propRadius, 7.5)) {
@@ -9306,7 +9395,9 @@ export class RaceTrack {
           prop = buildCactusRig(0.95 + (placed % 4) * 0.24, placed);
         }
       } else if (isCliffs && !isVolcano) {
-        prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, 1.15 + (placed % 3) * 0.28, placed);
+        const monoScale = 1.15 + (placed % 3) * 0.28;
+        const rotY = placed * 0.9;
+        prop = buildCliffMonolithRig(planet.cliffHex, planet.groundHex, planet.accentHex, isNight, monoScale, placed);
         if (canyonPropPbr) {
           prop.traverse((child) => {
             if ((child as THREE.Mesh).isMesh && !((child as THREE.Mesh).material instanceof THREE.MeshBasicMaterial)) {
@@ -9316,6 +9407,19 @@ export class RaceTrack {
             }
           });
         }
+        cliffMonolithPlacements.push({
+          x: px,
+          y: baseY - 0.6,
+          z: pz,
+          rotY,
+          height: (14 + (placed % 4) * 5.2) * monoScale * 1.18,
+          variant: placed,
+        });
+        prop.position.set(px, baseY, pz);
+        prop.rotation.y = rotY;
+        cliffMonolithFallbackHolder.add(prop);
+        placed++;
+        continue;
       } else if (isFrost) {
         if (placed % 3 === 0) {
           prop = new THREE.Group();
@@ -9333,6 +9437,20 @@ export class RaceTrack {
             spire.rotation.z = tilt;
             prop.add(spire);
           });
+          const rotY = placed * 0.9;
+          glacialIceSpirePlacements.push({
+            x: px,
+            y: baseY - 0.5,
+            z: pz,
+            rotY,
+            height: propHeight * 1.15,
+            variant: placed,
+          });
+          prop.position.set(px, baseY, pz);
+          prop.rotation.y = rotY;
+          glacialIceSpireFallbackHolder.add(prop);
+          placed++;
+          continue;
         } else {
           const treeScale = 1.0 + (placed % 4) * 0.2;
           const rotY = placed * 0.9;
@@ -9363,6 +9481,21 @@ export class RaceTrack {
         const sideBoulder = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.48, 0), rockMat);
         sideBoulder.position.set(propRadius * 0.72, propRadius * 0.35, 0.4);
         prop.add(lowerShelf, mainSpire, capCrown, sideBoulder);
+
+        const rotY = placed * 0.9;
+        cappedSpirePlacements.push({
+          x: px,
+          y: baseY - 0.6,
+          z: pz,
+          rotY,
+          height: propHeight * 1.12,
+          variant: placed,
+        });
+        prop.position.set(px, baseY, pz);
+        prop.rotation.y = rotY;
+        cappedSpireFallbackHolder.add(prop);
+        placed++;
+        continue;
       }
 
       prop.position.set(px, baseY, pz);
@@ -9928,6 +10061,226 @@ export class RaceTrack {
         }
 
         this.group.remove(saguaroCactusFallbackHolder);
+        this.group.add(instGroup);
+      });
+    }
+
+    if (cappedSpirePlacements.length > 0) {
+      void loadCappedCanyonSpireTemplate().then((parts) => {
+        if (!parts || this.disposed) return;
+        const count = cappedSpirePlacements.length;
+        const instGroup = new THREE.Group();
+        instGroup.name = 'instanced_capped_canyon_spires';
+        const spireMat4 = new THREE.Matrix4();
+        const partMat = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+        const tint = new THREE.Color();
+
+        for (const part of parts) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = true;
+          inst.matrixAutoUpdate = false;
+          inst.userData.sharedGeometry = true;
+          inst.userData.sharedMaterial = true;
+
+          for (let i = 0; i < count; i++) {
+            const p = cappedSpirePlacements[i];
+            pos.set(p.x, p.y, p.z);
+            euler.set(0, p.rotY, 0);
+            quat.setFromEuler(euler);
+            const widthJitter = 0.92 + ((p.variant * 13) % 7) * 0.03;
+            scl.set(p.height * widthJitter, p.height, p.height * widthJitter);
+            spireMat4.compose(pos, quat, scl);
+            partMat.multiplyMatrices(spireMat4, part.localMatrix);
+            inst.setMatrixAt(i, partMat);
+
+            const tone = ((p.variant * 29) % 11) / 10;
+            const shift = (tone - 0.5) * 0.22;
+            tint.setRGB(
+              Math.min(1.12, Math.max(0.8, 0.98 + shift)),
+              Math.min(1.1, Math.max(0.76, 0.96 + shift * 0.85)),
+              Math.min(1.1, Math.max(0.76, 0.96 + shift * 0.75)),
+            );
+            inst.setColorAt(i, tint);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.updateMatrix();
+          instGroup.add(inst);
+        }
+
+        this.group.remove(cappedSpireFallbackHolder);
+        this.group.add(instGroup);
+      });
+    }
+
+    if (glacialIceSpirePlacements.length > 0) {
+      void loadGlacialIceSpireTemplate().then((parts) => {
+        if (!parts || this.disposed) return;
+        const count = glacialIceSpirePlacements.length;
+        const instGroup = new THREE.Group();
+        instGroup.name = 'instanced_glacial_ice_spires';
+        const spireMat4 = new THREE.Matrix4();
+        const partMat = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+        const tint = new THREE.Color();
+
+        for (const part of parts) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = true;
+          inst.matrixAutoUpdate = false;
+          inst.userData.sharedGeometry = true;
+          inst.userData.sharedMaterial = true;
+
+          for (let i = 0; i < count; i++) {
+            const p = glacialIceSpirePlacements[i];
+            pos.set(p.x, p.y, p.z);
+            euler.set(0, p.rotY, 0);
+            quat.setFromEuler(euler);
+            const widthJitter = 0.92 + ((p.variant * 17) % 7) * 0.03;
+            scl.set(p.height * widthJitter, p.height, p.height * widthJitter);
+            spireMat4.compose(pos, quat, scl);
+            partMat.multiplyMatrices(spireMat4, part.localMatrix);
+            inst.setMatrixAt(i, partMat);
+
+            const tone = ((p.variant * 31) % 11) / 10;
+            const shift = (tone - 0.5) * 0.2;
+            tint.setRGB(
+              Math.min(1.12, Math.max(0.8, 0.94 + shift * 0.8)),
+              Math.min(1.16, Math.max(0.84, 1.0 + shift)),
+              Math.min(1.2, Math.max(0.88, 1.04 + shift * 1.1)),
+            );
+            inst.setColorAt(i, tint);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.updateMatrix();
+          instGroup.add(inst);
+        }
+
+        this.group.remove(glacialIceSpireFallbackHolder);
+        this.group.add(instGroup);
+      });
+    }
+
+    if (cliffMonolithPlacements.length > 0) {
+      void loadCliffMonolithTemplate().then((parts) => {
+        if (!parts || this.disposed) return;
+        const count = cliffMonolithPlacements.length;
+        const instGroup = new THREE.Group();
+        instGroup.name = 'instanced_cliff_monoliths';
+        const monoMat4 = new THREE.Matrix4();
+        const partMat = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+        const tint = new THREE.Color();
+
+        for (const part of parts) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = true;
+          inst.matrixAutoUpdate = false;
+          inst.userData.sharedGeometry = true;
+          inst.userData.sharedMaterial = true;
+
+          for (let i = 0; i < count; i++) {
+            const p = cliffMonolithPlacements[i];
+            pos.set(p.x, p.y, p.z);
+            euler.set(0, p.rotY, 0);
+            quat.setFromEuler(euler);
+            const widthJitter = 0.92 + ((p.variant * 19) % 7) * 0.03;
+            scl.set(p.height * widthJitter, p.height, p.height * widthJitter);
+            monoMat4.compose(pos, quat, scl);
+            partMat.multiplyMatrices(monoMat4, part.localMatrix);
+            inst.setMatrixAt(i, partMat);
+
+            const tone = ((p.variant * 37) % 11) / 10;
+            const shift = (tone - 0.5) * 0.22;
+            tint.setRGB(
+              Math.min(1.12, Math.max(0.78, 0.98 + shift)),
+              Math.min(1.1, Math.max(0.76, 0.96 + shift * 0.85)),
+              Math.min(1.1, Math.max(0.76, 0.96 + shift * 0.8)),
+            );
+            inst.setColorAt(i, tint);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.updateMatrix();
+          instGroup.add(inst);
+        }
+
+        this.group.remove(cliffMonolithFallbackHolder);
+        this.group.add(instGroup);
+      });
+    }
+
+    if (lunarCraterShardPlacements.length > 0) {
+      void loadLunarCraterShardTemplate().then((parts) => {
+        if (!parts || this.disposed) return;
+        const count = lunarCraterShardPlacements.length;
+        const instGroup = new THREE.Group();
+        instGroup.name = 'instanced_lunar_crater_shards';
+        const shardMat4 = new THREE.Matrix4();
+        const partMat = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+        const tint = new THREE.Color();
+
+        for (const part of parts) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = true;
+          inst.matrixAutoUpdate = false;
+          inst.userData.sharedGeometry = true;
+          inst.userData.sharedMaterial = true;
+
+          for (let i = 0; i < count; i++) {
+            const p = lunarCraterShardPlacements[i];
+            pos.set(p.x, p.y, p.z);
+            euler.set(0, p.rotY, 0);
+            quat.setFromEuler(euler);
+            const widthJitter = 0.92 + ((p.variant * 23) % 7) * 0.03;
+            scl.set(p.height * widthJitter, p.height, p.height * widthJitter);
+            shardMat4.compose(pos, quat, scl);
+            partMat.multiplyMatrices(shardMat4, part.localMatrix);
+            inst.setMatrixAt(i, partMat);
+
+            const tone = ((p.variant * 29) % 11) / 10;
+            const shift = (tone - 0.5) * 0.2;
+            tint.setRGB(
+              Math.min(1.12, Math.max(0.8, 0.96 + shift * 0.85)),
+              Math.min(1.14, Math.max(0.82, 0.98 + shift * 0.9)),
+              Math.min(1.18, Math.max(0.84, 1.02 + shift)),
+            );
+            inst.setColorAt(i, tint);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.updateMatrix();
+          instGroup.add(inst);
+        }
+
+        this.group.remove(lunarCraterShardFallbackHolder);
         this.group.add(instGroup);
       });
     }

@@ -8793,6 +8793,257 @@ export function loadSaguaroCactusTemplate(): Promise<MagmaCanyonPartTemplate[] |
   return saguaroCactusTemplatePromise;
 }
 
+let cappedCanyonSpireTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+
+export function loadCappedCanyonSpireTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (cappedCanyonSpireTemplatePromise) return cappedCanyonSpireTemplatePromise;
+  const glbUrl = '/3d/CAPPED CANYON SPIRE/base_basic_shaded.glb';
+  cappedCanyonSpireTemplatePromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    // Uniformly normalize by height so every InstancedMesh instance sits strictly flat at y = 0
+    // with unit height = 1.0, preserving natural spire proportions.
+    const maxHeight = Math.max(size.y, 0.001);
+    const s = 1.0 / maxHeight;
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * s, -box.min.y * s, -center.z * s),
+      new THREE.Quaternion(),
+      new THREE.Vector3(s, s, s),
+    );
+
+    const parts: MagmaCanyonPartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.color.setHex(0xffffff);
+        mat.roughness = 0.84;
+        mat.metalness = 0.08;
+        mat.envMapIntensity = 0.45;
+        mat.fog = true;
+        mat.side = THREE.DoubleSide;
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+          mat.map.anisotropy = 4;
+          mat.map.needsUpdate = true;
+        }
+        if (mat.emissiveMap) {
+          mat.emissiveIntensity = Math.min(mat.emissiveIntensity || 0.35, 0.45);
+        }
+        mat.needsUpdate = true;
+      }
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  return cappedCanyonSpireTemplatePromise;
+}
+
+let glacialIceSpireTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+
+export function loadGlacialIceSpireTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (glacialIceSpireTemplatePromise) return glacialIceSpireTemplatePromise;
+  const glbUrl = '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_shaded.glb';
+  const emissiveUrl = '/3d/GLACIAL ICE SPIRE CLUSTER/texture_emissive.png';
+  glacialIceSpireTemplatePromise = Promise.all([
+    loadGlbSceneOnce(glbUrl),
+    loadFirstEmissiveTexture([emissiveUrl]),
+  ]).then(([sourceScene, emissiveTex]) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    // Uniformly normalize by height so every InstancedMesh cluster sits strictly flat at y = 0
+    // with unit height = 1.0, preserving natural glacial spire proportions.
+    const maxHeight = Math.max(size.y, 0.001);
+    const s = 1.0 / maxHeight;
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * s, -box.min.y * s, -center.z * s),
+      new THREE.Quaternion(),
+      new THREE.Vector3(s, s, s),
+    );
+
+    const parts: MagmaCanyonPartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.color.setHex(0xf0f8ff);
+        mat.roughness = 0.42;
+        mat.metalness = 0.14;
+        mat.envMapIntensity = 0.58;
+        mat.fog = true;
+        mat.side = THREE.DoubleSide;
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+          mat.map.anisotropy = 4;
+          mat.map.needsUpdate = true;
+        }
+        if (emissiveTex) {
+          // Dedicated 2K mask: rock base stays dark & grounded, ONLY crystalline ice faces glow
+          mat.emissiveMap = emissiveTex;
+          mat.emissive = new THREE.Color(0x67e8f9);
+          mat.emissiveIntensity = 0.55;
+        }
+        mat.needsUpdate = true;
+      }
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  return glacialIceSpireTemplatePromise;
+}
+
+let cliffMonolithTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+
+export function loadCliffMonolithTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (cliffMonolithTemplatePromise) return cliffMonolithTemplatePromise;
+  const glbUrl = '/3d/CLIFF MONOLITH RIG/base_basic_shaded.glb';
+  cliffMonolithTemplatePromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    // Uniformly normalize by height so every InstancedMesh monolith sits strictly flat at y = 0
+    // with unit height = 1.0, preserving natural rock spire proportions.
+    const maxHeight = Math.max(size.y, 0.001);
+    const s = 1.0 / maxHeight;
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * s, -box.min.y * s, -center.z * s),
+      new THREE.Quaternion(),
+      new THREE.Vector3(s, s, s),
+    );
+
+    const parts: MagmaCanyonPartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.color.setHex(0xffffff);
+        mat.roughness = 0.88;
+        mat.metalness = 0.06;
+        mat.envMapIntensity = 0.42;
+        mat.fog = true;
+        mat.side = THREE.DoubleSide;
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+          mat.map.anisotropy = 4;
+          mat.map.needsUpdate = true;
+        }
+        mat.needsUpdate = true;
+      }
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  return cliffMonolithTemplatePromise;
+}
+
+let lunarCraterShardTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+
+export function loadLunarCraterShardTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (lunarCraterShardTemplatePromise) return lunarCraterShardTemplatePromise;
+  const glbUrl = '/3d/LUNAR CRATER SHARD/base_basic_shaded.glb';
+  const emissiveUrl = '/3d/LUNAR CRATER SHARD/texture_emissive.png';
+  lunarCraterShardTemplatePromise = Promise.all([
+    loadGlbSceneOnce(glbUrl),
+    loadFirstEmissiveTexture([emissiveUrl]),
+  ]).then(([sourceScene, emissiveTex]) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    // Uniformly normalize by height so every InstancedMesh shard sits strictly flat at y = 0
+    // with unit height = 1.0, preserving natural lunar basalt shard proportions.
+    const maxHeight = Math.max(size.y, 0.001);
+    const s = 1.0 / maxHeight;
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * s, -box.min.y * s, -center.z * s),
+      new THREE.Quaternion(),
+      new THREE.Vector3(s, s, s),
+    );
+
+    const parts: MagmaCanyonPartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.color.setHex(0xeaf2fb);
+        mat.roughness = 0.54;
+        mat.metalness = 0.16;
+        mat.envMapIntensity = 0.52;
+        mat.fog = true;
+        mat.side = THREE.DoubleSide;
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+          mat.map.anisotropy = 4;
+          mat.map.needsUpdate = true;
+        }
+        if (emissiveTex) {
+          // Dedicated mask: dark basalt slab stays matte, ONLY silver-cyan shard facets glow
+          mat.emissiveMap = emissiveTex;
+          mat.emissive = new THREE.Color(0x7dd3fc);
+          mat.emissiveIntensity = 0.55;
+        }
+        mat.needsUpdate = true;
+      }
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  return lunarCraterShardTemplatePromise;
+}
+
 export interface GrassTuftTemplate {
   name: string;
   geometry: THREE.BufferGeometry;
