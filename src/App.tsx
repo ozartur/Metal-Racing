@@ -1577,6 +1577,12 @@ export default function App() {
           onSelectMenuMusic={handleSelectMenuMusic}
           onSelectMenuBackdrop={handleSelectMenuBackdrop}
           onHoverTarget={(target) => engineRef.current?.setTitleMenuHover(target)}
+          onExitGame={() => {
+            setTransition({ visible: true, fadingOut: false, progress: 1 });
+            window.setTimeout(() => {
+              window.location.reload();
+            }, 220);
+          }}
         />
       )}
 

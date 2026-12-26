@@ -40,6 +40,7 @@ interface TitleScreenProps {
   onSelectMenuMusic: (trackIdx: number) => void;
   onSelectMenuBackdrop: (planetId: PlanetId) => void;
   onHoverTarget?: (target: TitleMenuHoverTarget) => void;
+  onExitGame?: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -60,6 +61,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onSelectMenuMusic,
   onSelectMenuBackdrop,
   onHoverTarget,
+  onExitGame,
 }) => {
   const lang = saveState.language;
   const isUk = lang === 'uk';
@@ -69,6 +71,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const rank = getLocalizedRank(saveState.wins, saveState.takedowns, lang);
 
   const [openDropdown, setOpenDropdown] = useState<'backdrop' | 'music' | null>(null);
+  const [exitModalOpen, setExitModalOpen] = useState(false);
   const topControlsRef = useRef<HTMLDivElement | null>(null);
 
   const allTracks = useMemo(() => soundEngine.getAllMusicTracks(), []);
@@ -110,6 +113,29 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       window.removeEventListener('keydown', handleKey, true);
     };
   }, [openDropdown]);
+
+  // Toggle Escape exit overlay (closing any open top-bar dropdown first)
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        if (openDropdown) return;
+        e.preventDefault();
+        e.stopPropagation();
+        soundEngine.unlock();
+        soundEngine.playUiClick();
+        setExitModalOpen((prev) => {
+          const next = !prev;
+          if (next) onHoverTargetRef.current?.('idle');
+          return next;
+        });
+      } else if (exitModalOpen && (e.code === 'Enter' || e.code === 'Space')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
+  }, [openDropdown, exitModalOpen]);
 
   const handleHover = (target: TitleMenuHoverTarget) => {
     onHoverTarget?.(target);
@@ -645,6 +671,76 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Escape Exit Confirmation Modal (styled after Loading screen + primary/secondary UX hierarchy) */}
+      {exitModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/72 backdrop-blur-md pointer-events-auto animate-layer-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isUk ? 'Вийти з гри' : 'Exit game'}
+          onClick={() => {
+            soundEngine.unlock();
+            soundEngine.playUiClick();
+            setExitModalOpen(false);
+          }}
+        >
+          <div
+            className="flex flex-col items-center gap-7 px-6 max-w-lg w-full text-center animate-submodal-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-col items-center gap-3.5">
+              <div className="flex items-center gap-3">
+                <span
+                  className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse"
+                  aria-hidden="true"
+                />
+                <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-[0.24em] text-white uppercase">
+                  {isUk ? 'ВИЙТИ З ГРИ?' : 'EXIT GAME?'}
+                </h2>
+              </div>
+              <div
+                className="w-44 h-[2px] bg-gradient-to-r from-transparent via-amber-400/80 to-transparent"
+                aria-hidden="true"
+              />
+            </div>
+
+            <div className="flex items-center justify-center gap-4">
+              {/* Primary CTA (100% base size: 52px high, 32px horizontal padding, bold 17px) */}
+              <button
+                type="button"
+                autoFocus
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  setExitModalOpen(false);
+                }}
+                className="menu-cta-chamfer h-[52px] px-8 flex items-center justify-center cursor-pointer"
+              >
+                <span className="relative z-10 font-display text-[17px] font-extrabold uppercase tracking-[0.09em] text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)] whitespace-nowrap">
+                  {isUk ? 'ПОВЕРНУТИСЬ' : 'RESUME'}
+                </span>
+              </button>
+
+              {/* Secondary CTA (~20% smaller: 42px high, 22px horizontal padding, semibold 14px) */}
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  setExitModalOpen(false);
+                  onExitGame?.();
+                }}
+                className="menu-cta-chamfer-secondary h-[42px] px-[22px] flex items-center justify-center cursor-pointer group"
+              >
+                <span className="relative z-10 font-display text-[14px] font-semibold uppercase tracking-[0.08em] text-slate-200 group-hover:text-white transition-colors whitespace-nowrap">
+                  {isUk ? 'ВИЙТИ' : 'EXIT'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
