@@ -11,12 +11,15 @@ import { PilotSettingsModal } from './components/PilotSettingsModal';
 import { GraphicsSettings, loadGraphicsSettings } from './game/graphicsSettings';
 import { PostRaceCascade } from './components/PostRaceCascade';
 import { RaceBriefingScreen } from './components/RaceBriefingScreen';
-import { LOADING_SPLASH_IMAGES, RaceLoadingScreen } from './components/RaceLoadingScreen';
+import { GAMEPLAY_TIPS } from './components/RaceLoadingScreen';
 import type { RaceLoadProgress } from './game/engine';
+import { BlackTransitionScreen } from './components/BlackTransitionScreen';
+import { StudioSplashScreen } from './components/StudioSplashScreen';
 import { TitleIntroOverlay } from './components/TitleIntroOverlay';
 import { TitleScreen } from './components/TitleScreen';
 import { soundEngine } from './game/audio';
 import { RockRacingEngine } from './game/engine';
+import { yieldFrame } from './game/sceneLifecycle';
 import {
   getCarInfo,
   getContractInfo,
@@ -309,8 +312,11 @@ export default function App() {
   const returnPhaseRef = useRef<GamePhase>('title');
   const toastIdRef = useRef(1);
   const normalSaveBackupRef = useRef<SaveState | null>(null);
-  const lastLoadImgRef = useRef(-1);
   const lastLoadTipRef = useRef(-1);
+  const transitioningRef = useRef(false);
+  const transitionFadeTimerRef = useRef<number>(0);
+  const garageReadyResolveRef = useRef<(() => void) | null>(null);
+  const screenStackRef = useRef<ScreenId[]>(['title']);
 
   const [saveState, setSaveState] = useState<SaveState>(() => loadSaveState());
   const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() =>
@@ -324,11 +330,17 @@ export default function App() {
     from: CareerWorldId;
     to: CareerWorldId;
   } | null>(null);
-  const [loadingRace, setLoadingRace] = useState<{
-    planetId: PlanetId;
-    imageIdx: number;
-    tipStartIdx: number;
-  } | null>(null);
+  const [bootStage, setBootStage] = useState<'splash' | 'loading' | 'ready'>('splash');
+  const bootStartedRef = useRef(false);
+  const bootStageRef = useRef<'splash' | 'loading' | 'ready'>('splash');
+  bootStageRef.current = bootStage;
+  const [transition, setTransition] = useState<{
+    visible: boolean;
+    fadingOut: boolean;
+    progress?: number;
+    statusText?: string;
+    hintText?: string;
+  }>({ visible: false, fadingOut: false });
   const [muted, setMuted] = useState(false);
   const [musicTrackIdx, setMusicTrackIdx] = useState(-1);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -341,6 +353,7 @@ export default function App() {
   }>({ contract: 'none', passed: false, bonus: 0 });
 
   const activeScreen = screenStack[screenStack.length - 1] ?? 'title';
+  screenStackRef.current = screenStack;
 
   const navigateTo = useCallback((screen: ScreenId) => {
     setScreenStack((prev) => {
@@ -455,18 +468,15 @@ export default function App() {
       (requestedPhase) => {
         if (requestedPhase === 'shop') {
           returnPhaseRef.current = 'playing';
-          setScreenStack((prev) =>
-            prev[prev.length - 1] === 'garage' ? prev : [...prev, 'garage'],
-          );
+          const liveCash = engine.getCash();
+          setSaveState((prev) => ({ ...prev, cash: liveCash }));
+          void runSceneTransitionRef.current?.({ target: 'garage' });
+          return;
         }
         if (requestedPhase === 'raceFinish') {
           setScreenStack(['title', 'galaxy_map', 'career_map', 'briefing', 'post_race']);
         }
-        if (
-          requestedPhase === 'raceFinish' ||
-          requestedPhase === 'paused' ||
-          requestedPhase === 'shop'
-        ) {
+        if (requestedPhase === 'raceFinish' || requestedPhase === 'paused') {
           const liveCash = engine.getCash();
           const liveTakedowns = engine.getTakedowns();
           setSaveState((prev) => ({
@@ -476,7 +486,12 @@ export default function App() {
           }));
         }
       },
+      { deferBoot: true },
     );
+
+    engine.setOnIntroComplete(() => {
+      void runSceneTransitionRef.current?.({ target: 'title' });
+    });
 
     soundEngine.setTrackChangeListener((idx) => {
       setMusicTrackIdx(idx);
@@ -484,11 +499,57 @@ export default function App() {
     });
     engineRef.current = engine;
     return () => {
+      window.clearTimeout(transitionFadeTimerRef.current);
+      engine.setOnIntroComplete(undefined);
       soundEngine.setTrackChangeListener(null);
+      garageReadyResolveRef.current?.();
+      garageReadyResolveRef.current = null;
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
+
+  // Stage 1 -> Stage 2 -> Stage 3 Cold-Boot Startup Sequence
+  const handleStudioSplashComplete = useCallback(async () => {
+    if (bootStartedRef.current) return;
+    bootStartedRef.current = true;
+    setBootStage('loading');
+
+    const engine = engineRef.current;
+    const uk = saveState.language === 'uk';
+    setTransition({
+      visible: true,
+      fadingOut: false,
+      progress: 0,
+      statusText: uk ? 'ІНІЦІАЛІЗАЦІЯ...' : 'INITIALIZING...',
+    });
+
+    // Paint the black LOADING... screen cleanly before starting heavy preloading & shader compile
+    await yieldFrame();
+    await yieldFrame();
+
+    if (engine) {
+      await engine.prepareColdBootIntroAsync((info) => {
+        setTransition({
+          visible: true,
+          fadingOut: false,
+          progress: info.progress,
+          statusText: info.statusText,
+        });
+      });
+      await yieldFrame();
+      // Stage 3: start intro cutscene from exact frame 0 right as the black loading screen fades out
+      engine.launchColdBoot();
+      setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+    }
+
+    setBootStage('ready');
+    setTransition((prev) => ({ ...prev, progress: 1, fadingOut: true }));
+    window.clearTimeout(transitionFadeTimerRef.current);
+    transitionFadeTimerRef.current = window.setTimeout(() => {
+      setTransition({ visible: false, fadingOut: false });
+    }, 320);
+  }, [saveState.language]);
 
   // Evaluate Sponsor Contract & Sector Medals on Race Finish
   const prevPhaseRef = useRef<GamePhase>('title');
@@ -621,63 +682,252 @@ export default function App() {
     prevPhaseRef.current = hud.phase;
   }, [hud.phase, hud.place, hud.takedowns, hud.playerWrecks, hud.planetId, hud.raceElapsedSec, saveState.selectedContract, saveState.language, saveState.unlockedPlanets, pushToast]);
 
+  const runSceneTransitionRef = useRef<
+    ((req: {
+      target: 'title' | 'garage' | 'race' | 'close_garage' | 'briefing' | 'career_map';
+      planetId?: PlanetId;
+      clearCutscene?: boolean;
+      overrideStack?: ScreenId[];
+    }) => Promise<void>) | null
+  >(null);
+
+  const handleGarageShowcaseReady = useCallback(() => {
+    if (garageReadyResolveRef.current) {
+      const resolve = garageReadyResolveRef.current;
+      garageReadyResolveRef.current = null;
+      resolve();
+    }
+  }, []);
+
+  const runSceneTransition = useCallback(
+    async (req: {
+      target: 'title' | 'garage' | 'race' | 'close_garage' | 'briefing' | 'career_map';
+      planetId?: PlanetId;
+      clearCutscene?: boolean;
+      overrideStack?: ScreenId[];
+    }) => {
+      if (transitioningRef.current) return;
+      transitioningRef.current = true;
+      window.clearTimeout(transitionFadeTimerRef.current);
+
+      const engine = engineRef.current;
+      const uk = saveState.language === 'uk';
+
+      let raceHint: string | undefined;
+      if (req.target === 'race' && GAMEPLAY_TIPS.length > 0) {
+        const nextTip = (lastLoadTipRef.current + 1 + Math.floor(Math.random() * 2)) % GAMEPLAY_TIPS.length;
+        lastLoadTipRef.current = nextTip;
+        const tip = GAMEPLAY_TIPS[nextTip];
+        raceHint = uk ? tip.uk : tip.en;
+      }
+
+      // STEP 1: Instant solid pitch-black LOADING... screen (wait 1+ frame so browser paints it cleanly)
+      setTransition({
+        visible: true,
+        fadingOut: false,
+        progress: req.target === 'race' ? 0.02 : undefined,
+        statusText: uk ? 'ОЧИЩЕННЯ ПАМ\'ЯТІ...' : 'CLEARING MEMORY...',
+        hintText: raceHint,
+      });
+      await yieldFrame();
+      await yieldFrame();
+
+      try {
+        // STEP 2: Completely unmount outgoing React 3D views & destroy outgoing WebGL scene buffers
+        if (req.clearCutscene) {
+          setActiveCutscene(null);
+        }
+
+        const curStack = screenStackRef.current;
+        if (req.target === 'close_garage') {
+          const prevStack = curStack.slice(0, -1);
+          setScreenStack(prevStack.length > 0 ? prevStack : ['title']);
+        } else if (req.target === 'race' && curStack[curStack.length - 1] === 'garage') {
+          setScreenStack(curStack.slice(0, -1).length > 0 ? curStack.slice(0, -1) : ['title']);
+        }
+
+        if (engine) {
+          engine.wipeActiveScene();
+        }
+        setHud((prev) => ({
+          ...prev,
+          titleIntro: {
+            active: false,
+            sceneIndex: 4,
+            progress: 1,
+            blackAlpha: 0,
+            titleText: '',
+            subtitleText: '',
+          },
+        }));
+
+        // Allow React unmount (e.g. Garage CarShowcase3D dispose) & GC to settle before allocating new scene
+        await yieldFrame();
+        await yieldFrame();
+
+        // STEP 3: Isolated async load + shader pre-compilation of the new scene behind the black barrier
+        if (req.target === 'garage') {
+          setTransition({
+            visible: true,
+            fadingOut: false,
+            statusText: uk ? 'ЗАВАНТАЖЕННЯ ГАРАЖУ...' : 'LOADING GARAGE...',
+          });
+          engine?.enterGaragePhase();
+          setHud((prev) => ({ ...prev, phase: 'shop' }));
+
+          const readyPromise = new Promise<void>((resolve) => {
+            garageReadyResolveRef.current = resolve;
+            window.setTimeout(() => {
+              if (garageReadyResolveRef.current === resolve) {
+                garageReadyResolveRef.current = null;
+                resolve();
+              }
+            }, 15000);
+          });
+
+          setScreenStack((prev) => (prev[prev.length - 1] === 'garage' ? prev : [...prev, 'garage']));
+          await readyPromise;
+          await yieldFrame();
+        } else if (req.target === 'race') {
+          const targetPlanetId = req.planetId ?? saveState.selectedPlanet;
+          if (engine) {
+            await engine.prepareRaceAssets(
+              targetPlanetId,
+              (info: RaceLoadProgress) => {
+                const statusLabel =
+                  info.phase === 'clearing'
+                    ? uk
+                      ? 'ОЧИЩЕННЯ ПАМ\'ЯТІ...'
+                      : 'CLEARING MEMORY...'
+                    : info.phase === 'shaders'
+                    ? uk
+                      ? 'КОМПІЛЯЦІЯ ШЕЙДЕРІВ...'
+                      : 'COMPILING SHADERS...'
+                    : info.phase === 'ready'
+                    ? uk
+                      ? 'ГОТОВО'
+                      : 'READY'
+                    : uk
+                    ? 'ЗАВАНТАЖЕННЯ ТРАСИ...'
+                    : 'LOADING TRACK...';
+                setTransition({
+                  visible: true,
+                  fadingOut: false,
+                  progress: info.progress,
+                  statusText: statusLabel,
+                  hintText: raceHint,
+                });
+              },
+              [],
+            );
+            await yieldFrame();
+            engine.startRace();
+            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+          }
+          setScreenStack(['playing']);
+        } else if (req.target === 'close_garage') {
+          const prevStack = curStack.slice(0, -1);
+          const parentScreen = prevStack[prevStack.length - 1] ?? 'title';
+          if (parentScreen === 'playing' || parentScreen === 'post_race') {
+            setTransition({
+              visible: true,
+              fadingOut: false,
+              progress: 0.05,
+              statusText: uk ? 'ВІДНОВЛЕННЯ ТРАСИ...' : 'RELOADING TRACK...',
+            });
+            if (engine) {
+              await engine.prepareRaceAssets(
+                saveState.selectedPlanet,
+                (info: RaceLoadProgress) => {
+                  setTransition({
+                    visible: true,
+                    fadingOut: false,
+                    progress: info.progress,
+                    statusText:
+                      info.phase === 'shaders'
+                        ? uk
+                          ? 'КОМПІЛЯЦІЯ ШЕЙДЕРІВ...'
+                          : 'COMPILING SHADERS...'
+                        : uk
+                        ? 'ЗАВАНТАЖЕННЯ ТРАСИ...'
+                        : 'LOADING TRACK...',
+                  });
+                },
+                [],
+              );
+              await yieldFrame();
+              engine.startRace();
+              setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+            }
+            setScreenStack(['playing']);
+          } else {
+            setTransition({
+              visible: true,
+              fadingOut: false,
+              statusText: uk ? 'ЗАВАНТАЖЕННЯ МЕНЮ...' : 'LOADING MENU...',
+            });
+            if (engine) {
+              await engine.prepareTitleSceneAsync();
+            }
+            setHud((prev) => ({ ...prev, phase: 'title' }));
+            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+          }
+        } else {
+          // 'title', 'briefing', or 'career_map'
+          setTransition({
+            visible: true,
+            fadingOut: false,
+            statusText: uk ? 'ЗАВАНТАЖЕННЯ МЕНЮ...' : 'LOADING MENU...',
+          });
+          if (engine) {
+            await engine.prepareTitleSceneAsync();
+          }
+          setHud((prev) => ({ ...prev, phase: 'title' }));
+          setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+          if (req.overrideStack) {
+            setScreenStack(req.overrideStack);
+          } else if (req.target === 'briefing') {
+            setScreenStack(['title', 'galaxy_map', 'career_map', 'briefing']);
+          } else if (req.target === 'career_map') {
+            setScreenStack(['title', 'galaxy_map', 'career_map']);
+          } else {
+            setScreenStack(['title']);
+          }
+        }
+
+        await yieldFrame();
+      } finally {
+        // STEP 4: Fade out solid black barrier to reveal the fully loaded, lag-free scene
+        setTransition((prev) => ({ ...prev, fadingOut: true }));
+        transitionFadeTimerRef.current = window.setTimeout(() => {
+          setTransition({ visible: false, fadingOut: false });
+          transitioningRef.current = false;
+        }, 320);
+      }
+    },
+    [saveState.language, saveState.selectedPlanet],
+  );
+  runSceneTransitionRef.current = runSceneTransition;
+
   const handleStartRace = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playUiClick();
-    let nextImg = Math.floor(Math.random() * LOADING_SPLASH_IMAGES.length);
-    if (nextImg === lastLoadImgRef.current) {
-      nextImg = (nextImg + 1) % LOADING_SPLASH_IMAGES.length;
-    }
-    lastLoadImgRef.current = nextImg;
-    const nextTip = (lastLoadTipRef.current + 1 + Math.floor(Math.random() * 2)) % 10;
-    lastLoadTipRef.current = nextTip;
-    setLoadingRace({
-      planetId: saveState.selectedPlanet,
-      imageIdx: nextImg,
-      tipStartIdx: nextTip,
-    });
-  }, [saveState.selectedPlanet]);
-
-  const handlePrepareRaceAssets = useCallback(
-    async (planetId: PlanetId, onProgress: (info: RaceLoadProgress) => void) => {
-      if (!engineRef.current) return;
-      await engineRef.current.prepareRaceAssets(planetId, onProgress, []);
-    },
-    [],
-  );
-
-  const handleFinishLoadingRace = useCallback(() => {
-    setLoadingRace(null);
-    engineRef.current?.startRace();
-    setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
-    setScreenStack(['playing']);
-  }, []);
+    void runSceneTransition({ target: 'race', planetId: saveState.selectedPlanet });
+  }, [runSceneTransition, saveState.selectedPlanet]);
 
   const handleOpenGarage = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playUiClick();
     syncCashFromEngine();
     returnPhaseRef.current = hud.phase === 'shop' ? returnPhaseRef.current : hud.phase;
-    engineRef.current?.setPhase('shop');
-    navigateTo('garage');
-  }, [hud.phase, navigateTo, syncCashFromEngine]);
+    void runSceneTransition({ target: 'garage' });
+  }, [hud.phase, runSceneTransition, syncCashFromEngine]);
 
   const handleCloseGarage = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playUiClick();
-    const prevStack = screenStack.slice(0, -1);
-    const parentScreen = prevStack[prevStack.length - 1] ?? 'title';
-    setScreenStack(prevStack.length > 0 ? prevStack : ['title']);
-
-    if (parentScreen === 'playing') {
-      const prevPhase = returnPhaseRef.current;
-      engineRef.current?.setPhase(prevPhase === 'paused' ? 'paused' : 'playing');
-    } else if (parentScreen === 'post_race') {
-      engineRef.current?.setPhase('raceFinish');
-    } else {
-      engineRef.current?.setPhase('title');
-    }
-  }, [screenStack]);
+    void runSceneTransition({ target: 'close_garage' });
+  }, [runSceneTransition]);
 
   const handleGoBack = useCallback(() => {
     soundEngine.unlock();
@@ -691,29 +941,18 @@ export default function App() {
 
   const handleSkipIntro = useCallback(() => {
     soundEngine.unlock();
-    engineRef.current?.skipTitleIntro();
-    setHud((prev) =>
-      prev.titleIntro?.active
-        ? {
-            ...prev,
-            titleIntro: {
-              active: false,
-              sceneIndex: 4,
-              progress: 1,
-              blackAlpha: 0,
-              titleText: '',
-              subtitleText: '',
-            },
-          }
-        : prev,
-    );
-  }, []);
+    void runSceneTransition({ target: 'title' });
+  }, [runSceneTransition]);
 
   // Screen-aware Enter / Escape navigation outside active racing
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (devMode) return;
-      if (loadingRace) {
+      if (
+        bootStageRef.current !== 'ready' ||
+        transitioningRef.current ||
+        (transition.visible && !transition.fadingOut)
+      ) {
         if (e.code === 'Enter' || e.code === 'Escape' || e.code === 'Space') {
           e.preventDefault();
         }
@@ -755,7 +994,17 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeScreen, devMode, handleGoBack, handleSkipIntro, handleStartRace, hud.titleIntro?.active, loadingRace, navigateTo]);
+  }, [
+    activeScreen,
+    devMode,
+    handleGoBack,
+    handleSkipIntro,
+    handleStartRace,
+    hud.titleIntro?.active,
+    navigateTo,
+    transition.fadingOut,
+    transition.visible,
+  ]);
 
   const handleOpenDevMode = useCallback(() => {
     setDevMode(true);
@@ -778,16 +1027,12 @@ export default function App() {
 
   const handleReturnToBriefing = () => {
     syncCashFromEngine();
-    engineRef.current?.setPhase('title');
-    setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
-    replaceStack(['title', 'galaxy_map', 'career_map', 'briefing']);
+    void runSceneTransition({ target: 'briefing' });
   };
 
   const handleQuitToTitle = () => {
     syncCashFromEngine();
-    engineRef.current?.setPhase('title');
-    setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
-    replaceStack(['title']);
+    void runSceneTransition({ target: 'title' });
   };
 
   const handleToggleMute = () => {
@@ -1158,18 +1403,14 @@ export default function App() {
       return updated;
     });
     setActiveCareerWorld(targetWorld);
-    setActiveCutscene(null);
-    engineRef.current?.setPhase('title');
-    soundEngine.startMenuMusic();
-    setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
-    replaceStack(['title', 'galaxy_map', 'career_map']);
-  }, [activeCutscene, replaceStack]);
+    void runSceneTransition({ target: 'career_map', clearCutscene: true });
+  }, [activeCutscene, runSceneTransition]);
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-slate-950">
       <div ref={canvasHostRef} className="absolute inset-0 w-full h-full" />
 
-      {/* OPENING NFS-STYLE 3D INTRO TEASER */}
+      {/* OPENING HIGH-OCTANE 3D INTRO TEASER */}
       {activeScreen === 'title' && hud.phase === 'title' && hud.titleIntro?.active && (
         <TitleIntroOverlay
           intro={hud.titleIntro}
@@ -1314,7 +1555,7 @@ export default function App() {
       )}
 
       {/* LEVEL 4: FULL-SCREEN 3-TIER GARAGE / DEALERSHIP & ARMORY */}
-      {(activeScreen === 'garage' || hud.phase === 'shop') && (
+      {activeScreen === 'garage' && (
         <GarageModal
           saveState={saveState}
           onBuyUpgrade={handleBuyUpgrade}
@@ -1325,6 +1566,7 @@ export default function App() {
           onSelectHullFinish={handleSelectHullFinish}
           onSelectOrBuyPlanet={handleSelectOrBuyPlanet}
           onClose={handleCloseGarage}
+          onShowcaseReady={handleGarageShowcaseReady}
         />
       )}
 
@@ -1390,9 +1632,7 @@ export default function App() {
           onOpenGarage={handleOpenGarage}
           onOpenCareerMap={() => {
             syncCashFromEngine();
-            engineRef.current?.setPhase('title');
-            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
-            replaceStack(['title', 'galaxy_map', 'career_map']);
+            void runSceneTransition({ target: 'career_map' });
           }}
           onQuitToTitle={handleQuitToTitle}
           onLaunchTransfer={handleLaunchTransfer}
@@ -1411,16 +1651,18 @@ export default function App() {
         />
       )}
 
-      {/* CINEMATIC PRE-RACE LOADING SCREEN */}
-      {loadingRace && (
-        <RaceLoadingScreen
-          planetId={loadingRace.planetId}
-          imageIdx={loadingRace.imageIdx}
-          tipStartIdx={loadingRace.tipStartIdx}
-          language={saveState.language}
-          onPrepare={handlePrepareRaceAssets}
-          onComplete={handleFinishLoadingRace}
-        />
+      {/* STRICT PITCH-BLACK 4-STEP SCENE TRANSITION LOADING SCREEN */}
+      <BlackTransitionScreen
+        visible={bootStage === 'loading' || transition.visible}
+        fadingOut={bootStage === 'loading' ? false : transition.fadingOut}
+        progress={transition.progress}
+        statusText={transition.statusText}
+        hintText={transition.hintText}
+      />
+
+      {/* STAGE 1: COLD-BOOT STUDIO LOGO SPLASH SCREEN (z-10000, ~2.8s) */}
+      {bootStage === 'splash' && (
+        <StudioSplashScreen onComplete={() => void handleStudioSplashComplete()} />
       )}
 
       {/* Top-Right Tactical Toast Notifications */}

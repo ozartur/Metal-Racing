@@ -43,6 +43,11 @@ import {
 } from './graphicsSettings';
 import { getLocale } from './i18n';
 import {
+  disposeSceneResources,
+  prewarmSceneAsync,
+  yieldFrame,
+} from './sceneLifecycle';
+import {
   attachCustomGlbCarModel,
   buildCombatCar,
   buildHeavySiegeMissileMesh,
@@ -147,17 +152,7 @@ const REAR_LINEAR_TO_SRGB_LUT = (() => {
 })();
 
 function disposeObject3D(obj: THREE.Object3D): void {
-  obj.traverse((child) => {
-    if ((child as THREE.Mesh).isMesh) {
-      const m = child as THREE.Mesh;
-      m.geometry?.dispose();
-      if (Array.isArray(m.material)) {
-        m.material.forEach((mat) => mat.dispose());
-      } else {
-        m.material?.dispose();
-      }
-    }
-  });
+  disposeSceneResources(obj);
 }
 
 interface RacerState {
@@ -656,7 +651,7 @@ const RadialBlurShader = {
 };
 
 export interface RaceLoadProgress {
-  phase: 'textures' | 'models' | 'environment' | 'shaders' | 'ready';
+  phase: 'clearing' | 'textures' | 'models' | 'environment' | 'shaders' | 'ready';
   progress: number;
   loaded: number;
   total: number;
@@ -673,6 +668,8 @@ export class RockRacingEngine {
   private hdrPromises = new Map<string, Promise<void>>();
   private preparedPlanetId: PlanetId | null = null;
   private preparedCarId: string | null = null;
+  private sceneSuspended = false;
+  private onIntroComplete?: () => void;
   private camera: THREE.PerspectiveCamera;
   private speedBlurComposer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
@@ -976,6 +973,7 @@ export class RockRacingEngine {
     initialSave: SaveState,
     onHudUpdate: (snapshot: HudSnapshot) => void,
     onPhaseRequest: (phase: GamePhase) => void,
+    options?: { deferBoot?: boolean },
   ) {
     this.container = container;
     this.saveState = initialSave;
@@ -1180,7 +1178,7 @@ export class RockRacingEngine {
     this.policeAirLight.castShadow = false;
     this.scene.add(this.policeAirLight);
 
-    // Photorealistic NFS-grade atmospheric airflow wisps (single InstancedMesh, 1 draw call, zero cartoon blue arrows)
+    // Photorealistic cinematic-grade atmospheric airflow wisps (single InstancedMesh, 1 draw call, zero cartoon blue arrows)
     const streakCanvas = document.createElement('canvas');
     streakCanvas.width = 8;
     streakCanvas.height = 128;
@@ -1497,7 +1495,140 @@ export class RockRacingEngine {
       spawnRoadblock: () => this.triggerThreatRoadblock(),
     });
 
-    this.loadPlanetScene(this.planet);
+    if (options?.deferBoot) {
+      this.sceneSuspended = true;
+      this.titleIntro = null;
+      this.titleIntroSnap = {
+        active: false,
+        sceneIndex: 0,
+        progress: 0,
+        blackAlpha: 1,
+        titleText: '',
+        subtitleText: '',
+      };
+      this.renderer.setClearColor(0x000000, 1);
+      this.renderer.clear(true, true, true);
+    } else {
+      this.loadPlanetScene(this.planet);
+
+      const startupGfx = getActiveGraphicsSettings();
+      if (startupGfx.introEnabled) {
+        try {
+          this.titleIntro = new TitleIntroTeaser(
+            this.scene.environment,
+            this.textures,
+            this.isSoftwareGl,
+            w / h,
+          );
+          this.titleIntroSnap = {
+            active: true,
+            sceneIndex: 0,
+            progress: 0,
+            blackAlpha: 0.45,
+            titleText: 'TERRA PRIME · 02:40',
+            subtitleText: this.saveState.language === 'uk' ? 'Сектор Apex Citadel' : 'Apex Citadel Sector',
+          };
+        } catch (err) {
+          console.error('[Metal Racing] Failed to initialize TitleIntroTeaser:', err);
+          this.titleIntro = null;
+          this.titleIntroSnap = {
+            active: false,
+            sceneIndex: 4,
+            progress: 1,
+            blackAlpha: 0,
+            titleText: '',
+            subtitleText: '',
+          };
+        }
+      } else {
+        this.titleIntro = null;
+        this.titleIntroSnap = {
+          active: false,
+          sceneIndex: 4,
+          progress: 1,
+          blackAlpha: 0,
+          titleText: '',
+          subtitleText: '',
+        };
+      }
+
+      this.ensureTitleShowcase();
+      soundEngine.startMenuMusic();
+    }
+
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+
+    this.emitHud();
+    this.startLoop();
+  }
+
+  private contextLost = false;
+
+  private handleWebGlContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    console.warn('[Metal Racing] WebGL context lost — waiting for recovery.');
+  };
+
+  private handleWebGlContextRestored = (): void => {
+    this.contextLost = false;
+    console.info('[Metal Racing] WebGL context restored.');
+    this.handleResize();
+  };
+
+  public setOnIntroComplete(cb?: () => void): void {
+    this.onIntroComplete = cb;
+  }
+
+  /**
+   * Stage 2 of the Cold-Boot Startup Sequence:
+   * Preloads fonts, UI images, planet HDRI/textures, and ALL opening intro GLB scenes,
+   * then runs renderer.compile + 2 hidden warmup frames behind the black LOADING... screen
+   * so the opening intro cutscene launches at 100% readiness from exact frame 0.
+   */
+  public async prepareColdBootIntroAsync(
+    onProgress?: (info: { progress: number; statusText: string }) => void,
+    uiImageUrls: readonly string[] = [],
+  ): Promise<boolean> {
+    if (this.disposed) return false;
+    this.sceneSuspended = true;
+    this.phase = 'title';
+    resetAssetLoadCounters();
+
+    const uk = this.saveState.language === 'uk';
+    onProgress?.({
+      progress: 0.04,
+      statusText: uk ? 'ЗАВАНТАЖЕННЯ ШРИФТІВ ТА ІКОНОК...' : 'LOADING FONTS & UI ASSETS...',
+    });
+    await yieldFrame();
+    if (this.disposed) return false;
+
+    const fontReady =
+      typeof document !== 'undefined' && 'fonts' in document
+        ? Promise.race([
+            document.fonts.ready.catch(() => undefined),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 3500)),
+          ])
+        : Promise.resolve();
+    const uiReady = uiImageUrls.length > 0 ? preloadUiImages(uiImageUrls) : Promise.resolve();
+    await Promise.allSettled([fontReady, uiReady]);
+    if (this.disposed) return false;
+
+    onProgress?.({
+      progress: 0.12,
+      statusText: uk ? 'ЗАВАНТАЖЕННЯ 3D-МОДЕЛЕЙ ТА ТЕКСТУР...' : 'LOADING 3D MODELS & TEXTURES...',
+    });
+    await yieldFrame();
+    if (this.disposed) return false;
+
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    if (!this.track) {
+      this.loadPlanetScene(this.planet);
+    }
 
     const startupGfx = getActiveGraphicsSettings();
     if (startupGfx.introEnabled) {
@@ -1506,15 +1637,16 @@ export class RockRacingEngine {
           this.scene.environment,
           this.textures,
           this.isSoftwareGl,
-          w / h,
+          w / Math.max(1, h),
         );
+        this.titleIntro.buildAllScenesForPreload();
         this.titleIntroSnap = {
           active: true,
           sceneIndex: 0,
           progress: 0,
           blackAlpha: 0.45,
           titleText: 'TERRA PRIME · 02:40',
-          subtitleText: this.saveState.language === 'uk' ? 'Сектор Apex Citadel' : 'Apex Citadel Sector',
+          subtitleText: uk ? 'Сектор Apex Citadel' : 'Apex Citadel Sector',
         };
       } catch (err) {
         console.error('[Metal Racing] Failed to initialize TitleIntroTeaser:', err);
@@ -1538,33 +1670,231 @@ export class RockRacingEngine {
         titleText: '',
         subtitleText: '',
       };
+      this.ensureTitleShowcase();
     }
 
-    this.ensureTitleShowcase();
+    let polling = true;
+    const reportStats = () => {
+      if (!polling || this.disposed) return;
+      const stats = getAssetLoadStats();
+      const hdrPending = this.hdrPromises.size;
+      const total = Math.max(1, stats.total + hdrPending);
+      const loaded = Math.min(total, stats.loaded);
+      const ratio = total > 0 ? loaded / total : 0;
+      onProgress?.({
+        progress: Math.min(0.68, 0.12 + ratio * 0.56),
+        statusText:
+          hdrPending > 0 && stats.pendingGlbs === 0
+            ? uk
+              ? 'ПІДГОТОВКА ОСВІТЛЕННЯ ТА HDRI...'
+              : 'PREPARING LIGHTING & HDRI...'
+            : uk
+            ? 'ЗАВАНТАЖЕННЯ 3D-МОДЕЛЕЙ ТА ТЕКСТУР...'
+            : 'LOADING 3D MODELS & TEXTURES...',
+      });
+    };
 
-    window.addEventListener('resize', this.handleResize);
-    window.addEventListener('keydown', this.handleKeyDown);
-    window.addEventListener('keyup', this.handleKeyUp);
-    window.addEventListener('blur', this.handleBlur);
+    reportStats();
+    const pollTimer = window.setInterval(reportStats, 80);
+    try {
+      await whenAllPendingLoadsSettled(30000);
+      while (this.hdrPromises.size > 0 && !this.disposed) {
+        reportStats();
+        await Promise.allSettled(Array.from(this.hdrPromises.values()));
+      }
+      await whenAllPendingLoadsSettled(8000);
+    } finally {
+      polling = false;
+      window.clearInterval(pollTimer);
+    }
+    if (this.disposed) return false;
 
-    soundEngine.startMenuMusic();
-    this.emitHud();
-    this.startLoop();
+    onProgress?.({
+      progress: 0.72,
+      statusText: uk ? 'КОМПІЛЯЦІЯ ШЕЙДЕРІВ...' : 'COMPILING SHADERS...',
+    });
+    await yieldFrame();
+    if (this.disposed) return false;
+
+    const ang = this.elapsed * 0.085;
+    this.camera.position.set(Math.cos(ang) * 196, 92, Math.sin(ang) * 196);
+    this.camera.lookAt(0, 18, 0);
+    await prewarmSceneAsync(this.renderer, this.scene, this.camera, 2, this.isSoftwareGl);
+    if (this.disposed) return false;
+
+    if (this.titleIntro) {
+      await this.titleIntro.prewarmAllScenesAsync(
+        this.renderer,
+        this.isSoftwareGl,
+        (ratio) => {
+          onProgress?.({
+            progress: 0.78 + ratio * 0.2,
+            statusText: uk ? 'ПРОГРІВ КАДРІВ ІНТРО...' : 'WARMING UP INTRO SCENES...',
+          });
+        },
+      );
+      if (this.disposed) return false;
+      this.titleIntro.resetToFrameZero();
+      this.titleIntroSnap = {
+        active: true,
+        sceneIndex: 0,
+        progress: 0,
+        blackAlpha: 0.45,
+        titleText: 'TERRA PRIME · 02:40',
+        subtitleText: uk ? 'Сектор Apex Citadel' : 'Apex Citadel Sector',
+      };
+    } else if (this.titleShowcase) {
+      await prewarmSceneAsync(
+        this.renderer,
+        this.titleShowcase.scene,
+        this.titleShowcase.camera,
+        2,
+        this.isSoftwareGl,
+      );
+      if (this.disposed) return false;
+      this.titleShowcase.resetEntrance(true);
+    }
+
+    onProgress?.({
+      progress: 1,
+      statusText: uk ? 'ГОТОВО' : 'READY',
+    });
+    await yieldFrame();
+    return Boolean(this.titleIntro?.active);
   }
 
-  private contextLost = false;
+  /** Stage 3 of the Cold-Boot Startup Sequence: begins rendering at exact frame 0. */
+  public launchColdBoot(): void {
+    if (this.disposed) return;
+    this.lastTime = performance.now();
+    this.sceneSuspended = false;
+    soundEngine.startMenuMusic();
+    this.emitHud();
+  }
 
-  private handleWebGlContextLost = (e: Event): void => {
-    e.preventDefault();
-    this.contextLost = true;
-    console.warn('[Metal Racing] WebGL context lost — waiting for recovery.');
-  };
+  public isSceneSuspended(): boolean {
+    return this.sceneSuspended;
+  }
 
-  private handleWebGlContextRestored = (): void => {
-    this.contextLost = false;
-    console.info('[Metal Racing] WebGL context restored.');
-    this.handleResize();
-  };
+  public suspendSceneLoop(): void {
+    this.sceneSuspended = true;
+    this.keysHeld.clear();
+    this.virtualThrottle = 0;
+    this.virtualSteer = 0;
+    this.virtualDrift = false;
+    this.virtualNitro = false;
+    soundEngine.updateEngine(false, 0, false, false);
+    soundEngine.updateChopperAudio(false, 999);
+    soundEngine.stopCountdownBeeps();
+    soundEngine.stopPoliceVoice();
+    soundEngine.stopBombCountdowns();
+  }
+
+  /**
+   * Step 2 of the strict scene transition pipeline:
+   * Completely destroys the outgoing scene's per-scene meshes, entities, track,
+   * HDRI/PMREM caches, intro teaser, and hero showcase, and flushes renderer lists
+   * so 0% of the previous scene remains in GPU/RAM before loading the next scene.
+   */
+  public wipeActiveScene(): void {
+    this.suspendSceneLoop();
+    this.cinematic?.cancel();
+    this.disposeTitleIntro();
+    if (this.titleShowcase) {
+      this.titleShowcase.dispose();
+      this.titleShowcase = null;
+    }
+    this.clearTrackEntities();
+    this.clearSkidmarksAndDebris();
+    for (const entry of this.hdrCache.values()) {
+      entry.bgTex.dispose();
+      entry.envRT.dispose();
+    }
+    this.hdrCache.clear();
+    this.hdrLoading.clear();
+    this.hdrPromises.clear();
+    this.scene.background = new THREE.Color(0x000000);
+    this.scene.environment = null;
+    this.preparedPlanetId = null;
+    this.preparedCarId = null;
+    this.track = null as unknown as RaceTrack;
+    this.titleIntroSnap = {
+      active: false,
+      sceneIndex: 4,
+      progress: 1,
+      blackAlpha: 0,
+      titleText: '',
+      subtitleText: '',
+    };
+    this.renderer.renderLists?.dispose();
+    if (!this.contextLost) {
+      this.renderer.setClearColor(0x000000, 1);
+      this.renderer.clear(true, true, true);
+    }
+  }
+
+  public enterGaragePhase(): void {
+    this.phase = 'shop';
+    this.suspendSceneLoop();
+    soundEngine.startGarageMusic();
+    this.emitHud();
+  }
+
+  public async prepareTitleSceneAsync(): Promise<void> {
+    if (this.disposed) return;
+    this.suspendSceneLoop();
+    this.phase = 'title';
+    soundEngine.startMenuMusic();
+    this.cinematic?.cancel();
+    this.resetAllOccluders();
+    this.disposeTitleIntro();
+    this.titleIntroSnap = {
+      active: false,
+      sceneIndex: 4,
+      progress: 1,
+      blackAlpha: 0,
+      titleText: '',
+      subtitleText: '',
+    };
+    const titleBackdrop = PLANETS.find((p) => p.id === 'terra_apex_boss') ?? PLANETS[0];
+    if (!this.track || this.planet.id !== titleBackdrop.id) {
+      this.loadPlanetScene(titleBackdrop);
+    }
+    this.ensureTitleShowcase();
+    this.titleShowcase?.resetEntrance(true);
+
+    await whenAllPendingLoadsSettled(20000);
+    while (this.hdrPromises.size > 0 && !this.disposed) {
+      await Promise.allSettled(Array.from(this.hdrPromises.values()));
+    }
+    if (this.disposed) return;
+
+    const ang = this.elapsed * 0.085;
+    this.camera.position.set(Math.cos(ang) * 196, 92, Math.sin(ang) * 196);
+    this.camera.lookAt(0, 18, 0);
+    await prewarmSceneAsync(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.isSoftwareGl ? 1 : 2,
+      this.isSoftwareGl,
+    );
+    if (this.disposed) return;
+
+    if (this.titleShowcase) {
+      await prewarmSceneAsync(
+        this.renderer,
+        this.titleShowcase.scene,
+        this.titleShowcase.camera,
+        1,
+        this.isSoftwareGl,
+      );
+    }
+    if (this.disposed) return;
+
+    this.sceneSuspended = false;
+    this.emitHud();
+  }
 
   private disposeTitleIntro(): void {
     if (!this.titleIntro) return;
@@ -1575,6 +1905,7 @@ export class RockRacingEngine {
 
   private ensureTitleShowcase(): void {
     if (this.disposed) return;
+    if (this.phase !== 'title' || this.sceneSuspended) return;
     if (this.titleShowcase) return;
     if (this.titleIntro?.active) return;
     if (!isDesktopShowcaseViewport() || getActiveGraphicsSettings().menuBackdrop !== 'full') return;
@@ -1652,7 +1983,9 @@ export class RockRacingEngine {
     }
 
     if (prev.overpassMode !== settings.overpassMode || prev.maxGlbTextureSize !== settings.maxGlbTextureSize) {
-      this.loadPlanetScene(this.planet);
+      if (!this.sceneSuspended && this.track) {
+        this.loadPlanetScene(this.planet);
+      }
     }
     this.handleResize();
     this.emitHud();
@@ -1675,7 +2008,7 @@ export class RockRacingEngine {
     this.titleIntro?.resize(w / h);
     if (this.titleShowcase) {
       this.titleShowcase.resize(w / h);
-    } else {
+    } else if (this.phase === 'title' && !this.sceneSuspended) {
       this.ensureTitleShowcase();
     }
   };
@@ -2252,11 +2585,20 @@ export class RockRacingEngine {
   private clearTrackEntities(): void {
     this.clearActiveChopper();
     this.clearStage2Threats();
-    this.racers.forEach((r) => this.scene.remove(r.rig.root));
+    this.racers.forEach((r) => {
+      this.scene.remove(r.rig.root);
+      disposeSceneResources(r.rig.root);
+    });
     this.racers = [];
-    this.projectiles.forEach((p) => this.scene.remove(p.mesh));
+    this.projectiles.forEach((p) => {
+      this.scene.remove(p.mesh);
+      disposeSceneResources(p.mesh);
+    });
     this.projectiles = [];
-    this.traps.forEach((t) => this.scene.remove(t.mesh));
+    this.traps.forEach((t) => {
+      this.scene.remove(t.mesh);
+      disposeSceneResources(t.mesh);
+    });
     this.traps = [];
     this.clusterBombs?.clear();
     soundEngine.stopBombCountdowns();
@@ -2296,6 +2638,7 @@ export class RockRacingEngine {
     if (this.track) {
       this.scene.remove(this.track.group);
       this.track.dispose();
+      this.track = null as unknown as RaceTrack;
     }
   }
 
@@ -3168,12 +3511,21 @@ export class RockRacingEngine {
     soundEngine.setLanguage(save.language);
     this.cash = save.cash;
 
+    if (this.sceneSuspended || this.phase === 'shop') {
+      if (carChanged) {
+        soundEngine.unlock();
+        soundEngine.playCarSelectPreview(save.selectedCar);
+      }
+      this.emitHud();
+      return;
+    }
+
     if (planetChanged) {
       const nextPlanet = PLANETS.find((p) => p.id === save.selectedPlanet) ?? PLANETS[0];
       this.loadPlanetScene(nextPlanet);
     } else if (carChanged) {
       this.spawnRacers();
-      if (this.phase === 'title' || this.phase === 'shop') {
+      if (this.phase === 'title') {
         soundEngine.unlock();
         soundEngine.playCarSelectPreview(save.selectedCar);
       }
@@ -3211,8 +3563,24 @@ export class RockRacingEngine {
   ): Promise<void> {
     if (this.disposed) return;
 
+    this.suspendSceneLoop();
     const targetPlanet = PLANETS.find((p) => p.id === planetId) ?? PLANETS[0];
     resetAssetLoadCounters();
+
+    onProgress?.({
+      phase: 'clearing',
+      progress: 0.02,
+      loaded: 0,
+      total: 1,
+      currentItem: targetPlanet.name,
+    });
+    this.disposeTitleIntro();
+    if (this.titleShowcase) {
+      this.titleShowcase.dispose();
+      this.titleShowcase = null;
+    }
+    await yieldFrame();
+    if (this.disposed) return;
 
     onProgress?.({
       phase: 'models',
@@ -3223,7 +3591,7 @@ export class RockRacingEngine {
     });
 
     // Yield one frame so the blocking loading screen renders cleanly before scene setup
-    await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
+    await yieldFrame();
     if (this.disposed) return;
 
     if (this.planet.id !== targetPlanet.id || !this.track) {
@@ -3322,23 +3690,26 @@ export class RockRacingEngine {
     const finalStats = getAssetLoadStats();
     onProgress?.({
       phase: 'shaders',
-      progress: 0.94,
+      progress: 0.9,
       loaded: Math.max(1, finalStats.total),
       total: Math.max(1, finalStats.total),
       currentItem: targetPlanet.name,
     });
 
     // Yield one frame so React paints the "Compiling shaders..." state before GPU compile
-    await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
+    await yieldFrame();
     if (this.disposed) return;
 
-    // Pre-warm GPU shader programs so first appearance of cars, VFX, and props has zero stutter
-    try {
-      this.snapCameraToPlayer();
-      this.renderer.compile(this.scene, this.camera);
-    } catch (err) {
-      console.warn('[Metal Racing] Shader pre-compile warning:', err);
-    }
+    // Pre-compile GPU shader programs and render hidden warmup frames so first race frame has zero stutter
+    this.snapCameraToPlayer();
+    await prewarmSceneAsync(
+      this.renderer,
+      this.scene,
+      this.camera,
+      2,
+      this.isSoftwareGl,
+    );
+    if (this.disposed) return;
 
     onProgress?.({
       phase: 'ready',
@@ -3357,9 +3728,15 @@ export class RockRacingEngine {
     this.cinematic?.cancel();
     this.clearActiveChopper();
     this.clearStage2Threats();
-    this.projectiles.forEach((p) => this.scene.remove(p.mesh));
+    this.projectiles.forEach((p) => {
+      this.scene.remove(p.mesh);
+      disposeSceneResources(p.mesh);
+    });
     this.projectiles = [];
-    this.traps.forEach((t) => this.scene.remove(t.mesh));
+    this.traps.forEach((t) => {
+      this.scene.remove(t.mesh);
+      disposeSceneResources(t.mesh);
+    });
     this.traps = [];
     this.clusterBombs?.clear();
     soundEngine.stopBombCountdowns();
@@ -3370,17 +3747,19 @@ export class RockRacingEngine {
       this.preparedPlanetId === targetPlanet.id &&
       this.preparedCarId === this.saveState.selectedCar &&
       this.racers.length > 0;
-    if (this.planet.id !== targetPlanet.id) {
+    if (this.planet.id !== targetPlanet.id || !this.track) {
       this.loadPlanetScene(targetPlanet);
     }
-    this.track.pickups.forEach((pk) => {
-      pk.respawnTimer = 0;
-      pk.mesh.visible = true;
-    });
-    this.track.destructibles.forEach((d) => {
-      d.respawnTimer = 0;
-      d.mesh.visible = true;
-    });
+    if (this.track) {
+      this.track.pickups.forEach((pk) => {
+        pk.respawnTimer = 0;
+        pk.mesh.visible = true;
+      });
+      this.track.destructibles.forEach((d) => {
+        d.respawnTimer = 0;
+        d.mesh.visible = true;
+      });
+    }
     this.collapsingTrack?.resetAll();
     this.clearSkidmarksAndDebris();
     if (!alreadyPrepared) {
@@ -3415,6 +3794,7 @@ export class RockRacingEngine {
     this.victoryLightDamp = 0;
     this.lastCountdownInt = 4;
     this.phase = 'playing';
+    this.sceneSuspended = false;
     this.snapCameraToPlayer();
     const uk = this.saveState.language === 'uk';
     this.triggerCallout(
@@ -3472,8 +3852,18 @@ export class RockRacingEngine {
     }
     if (phase === 'shop' && prevPhase !== 'shop') {
       soundEngine.startGarageMusic();
+      this.suspendSceneLoop();
+      // Free Menu intro & hero-trio GPU buffers while Garage renders its own dedicated WebGL canvas
+      this.disposeTitleIntro();
+      if (this.titleShowcase) {
+        this.titleShowcase.dispose();
+        this.titleShowcase = null;
+      }
     } else if (prevPhase === 'shop' && phase !== 'shop' && phase !== 'title') {
       soundEngine.exitGarageMusic();
+      if (this.track) {
+        this.sceneSuspended = false;
+      }
     }
     if (phase === 'title') {
       soundEngine.startMenuMusic();
@@ -3482,12 +3872,13 @@ export class RockRacingEngine {
       this.clearStage2Threats();
       this.resetAllOccluders();
       const titleBackdrop = PLANETS.find((p) => p.id === 'terra_apex_boss');
-      if (titleBackdrop && this.planet.id !== titleBackdrop.id) {
+      if (titleBackdrop && (!this.track || this.planet.id !== titleBackdrop.id)) {
         this.loadPlanetScene(titleBackdrop);
       }
       if (prevPhase !== 'title') {
         this.disposeTitleIntro();
         this.titleIntroSnap = { ...this.titleIntroSnap, active: false, progress: 1, blackAlpha: 0 };
+        this.sceneSuspended = false;
         this.ensureTitleShowcase();
         this.titleShowcase?.resetEntrance(true);
       }
@@ -3739,11 +4130,14 @@ export class RockRacingEngine {
       const dt = Math.min(rawDt, 0.05);
 
       try {
-        this.pollAndHandleGamepadActions();
-        this.update(dt);
-        this.updateSpeedBlur(dt);
-        this.updateWorldHpBars(dt);
-        if (!this.contextLost) {
+        const suspended = this.sceneSuspended || (this.phase === 'shop' && !this.devModeActive);
+        if (!suspended) {
+          this.pollAndHandleGamepadActions();
+          this.update(dt);
+          this.updateSpeedBlur(dt);
+          this.updateWorldHpBars(dt);
+        }
+        if (!this.contextLost && !suspended) {
           if (this.devModeActive) {
             this.renderer.render(this.scene, this.camera);
           } else {
@@ -3825,6 +4219,9 @@ export class RockRacingEngine {
   }
 
   private update(dt: number): void {
+    if (this.sceneSuspended || (this.phase === 'shop' && !this.devModeActive)) return;
+    if (!this.track) return;
+
     if (this.devModeActive) {
       if (!this.devFrozen) {
         this.elapsed += dt;
@@ -3915,9 +4312,21 @@ export class RockRacingEngine {
         this.titleIntroSnap = snap;
         if (!snap.active) {
           this.disposeTitleIntro();
-          this.ensureTitleShowcase();
-          this.titleShowcase?.resetEntrance(true);
+          this.titleIntroSnap = {
+            active: false,
+            sceneIndex: 4,
+            progress: 1,
+            blackAlpha: 0,
+            titleText: '',
+            subtitleText: '',
+          };
+          this.suspendSceneLoop();
           this.emitHud();
+          if (this.onIntroComplete) {
+            this.onIntroComplete();
+          } else {
+            void this.prepareTitleSceneAsync();
+          }
           return;
         }
         this.hudEmitAccum += dt;
@@ -7992,9 +8401,16 @@ export class RockRacingEngine {
     }
 
     const desiredYawWorld = Math.atan2(art.aimPos.x - art.x, art.aimPos.z - art.z);
-    const desiredLocalYaw = desiredYawWorld - art.rig.root.rotation.y;
-    art.rig.turretYaw.rotation.y = THREE.MathUtils.lerp(art.rig.turretYaw.rotation.y, desiredLocalYaw, 1 - Math.exp(-6 * dt));
-    art.rig.podPitch.rotation.x = THREE.MathUtils.lerp(art.rig.podPitch.rotation.x, -0.52, 1 - Math.exp(-4.5 * dt));
+    if (art.rig.root.userData.glbReady) {
+      // Static GLB chassis: lock turret/pod cleanly and rotate the whole vehicle smoothly toward aim
+      art.rig.turretYaw.rotation.y = 0;
+      art.rig.podPitch.rotation.x = 0;
+      art.rig.root.rotation.y = THREE.MathUtils.lerp(art.rig.root.rotation.y, desiredYawWorld, 1 - Math.exp(-3.2 * dt));
+    } else {
+      const desiredLocalYaw = desiredYawWorld - art.rig.root.rotation.y;
+      art.rig.turretYaw.rotation.y = THREE.MathUtils.lerp(art.rig.turretYaw.rotation.y, desiredLocalYaw, 1 - Math.exp(-6 * dt));
+      art.rig.podPitch.rotation.x = THREE.MathUtils.lerp(art.rig.podPitch.rotation.x, -0.52, 1 - Math.exp(-4.5 * dt));
+    }
 
     art.timer -= dt;
     if (art.phase === 'deploy' && art.timer <= 0) {
@@ -8373,7 +8789,7 @@ export class RockRacingEngine {
           const dx = c.x - r.x;
           const dz = c.z - r.z;
           const dist = Math.hypot(dx, dz);
-          if (dist < 3.45 && Math.abs(r.y - c.y) < 2.6) {
+          if (dist < 4.15 && Math.abs(r.y - c.y) < 2.9) {
             c.knocked = true;
             const speed = Math.max(22, Math.hypot(r.vx, r.vz));
             const nx = dx / (dist || 1);
@@ -11818,16 +12234,7 @@ export class RockRacingEngine {
     this.sparkGeo.dispose();
     this.sparkMat.dispose();
 
-    this.scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const m = obj as THREE.Mesh;
-        if (!m.userData.sharedGeometry) m.geometry?.dispose();
-        if (!m.userData.sharedMaterial) {
-          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-          else m.material?.dispose();
-        }
-      }
-    });
+    disposeSceneResources(this.scene, { clearChildren: true });
 
     for (const entry of this.hdrCache.values()) {
       entry.bgTex.dispose();

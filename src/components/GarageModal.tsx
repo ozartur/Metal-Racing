@@ -60,6 +60,7 @@ interface GarageModalProps {
   onSelectHullFinish?: (finish: HullFinish) => void;
   onSelectOrBuyPlanet: (planetId: PlanetId) => void;
   onClose: () => void;
+  onShowcaseReady?: () => void;
 }
 
 type GarageTab = 'chassis' | 'upgrades' | 'arsenal' | 'circuits';
@@ -93,6 +94,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onSelectHullFinish,
   onSelectOrBuyPlanet,
   onClose,
+  onShowcaseReady,
 }) => {
   const [activeTab, setActiveTab] = useState<GarageTab>('chassis');
   const [chassisFilter, setChassisFilter] = useState<'all' | 'racer' | 'special'>('all');
@@ -215,6 +217,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           demoActive={demoActive}
           cameraZoom={activeTab === 'arsenal' ? 6.4 : inspectedCar.showcaseZoom ?? 7.0}
           highlightRoofGun={activeTab === 'arsenal'}
+          language={lang}
+          onReady={onShowcaseReady}
         />
         <div className="absolute inset-0 pointer-events-none tactical-scanlines" />
         <div

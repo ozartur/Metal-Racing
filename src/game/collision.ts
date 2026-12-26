@@ -21,8 +21,8 @@ const CAR_OBB_DIMS: Record<string, VehicleObbDims> = {
   battle_trak: { halfLen: 3.05, halfW: 1.42 },
   air_blade: { halfLen: 3.35, halfW: 1.62 },
   omega_archon: { halfLen: 3.15, halfW: 1.54 },
-  police_interceptor: { halfLen: 2.68, halfW: 1.18 },
-  spec_police_car: { halfLen: 2.68, halfW: 1.18 },
+  police_interceptor: { halfLen: 3.27, halfW: 1.44 },
+  spec_police_car: { halfLen: 3.27, halfW: 1.44 },
 };
 
 /** Tight visual-footprint half-extents for solid vehicle-to-vehicle OBB collisions. */

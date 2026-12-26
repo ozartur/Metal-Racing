@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildCombatCar, CombatCarRig } from './models';
 import { ProceduralTextures } from './textures';
 import { soundEngine } from './audio';
+import { disposeSceneResources } from './sceneLifecycle';
 import { PaintOption } from './types';
 
 const OMEGA_PAINT: PaintOption = {
@@ -279,15 +280,6 @@ export class TitleHeroShowcase {
     this.shadowTex.dispose();
     this.shadowMat.dispose();
     this.shadowMesh.geometry.dispose();
-    this.scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const m = obj as THREE.Mesh;
-        if (!m.userData.sharedGeometry) m.geometry?.dispose();
-        if (!m.userData.sharedMaterial) {
-          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-          else m.material?.dispose();
-        }
-      }
-    });
+    disposeSceneResources(this.scene, { clearChildren: true });
   }
 }

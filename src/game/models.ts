@@ -4,6 +4,11 @@ import {
   loadGlbSceneOnce,
   whenGlbAssetsReady,
 } from './glbLoader';
+import {
+  markSharedGeometry,
+  markSharedMaterial,
+  markSharedTexture,
+} from './sceneLifecycle';
 import { CameraMode, CarId, FrontWeaponId, HullFinish, PaintOption, PlanetBiomeTheme, PlanetId, RearWeaponId } from './types';
 import { ProceduralTextures } from './textures';
 import {
@@ -154,37 +159,37 @@ const GLB_WHEEL_SPECS: Array<{ match: string; axles: GlbWheelAxleSpec[] }> = [
   {
     match: 'dune_crusher',
     axles: [
-      { z: -1.54, y: 0.597, r: 0.545, xR: 1.454, xL: -1.459 },
-      { z: 1.163, y: 0.527, r: 0.492, xR: 1.456, xL: -1.457 },
+      { z: -1.562, y: 0.591, r: 0.545, xR: 1.433, xL: -1.438 },
+      { z: 1.148, y: 0.536, r: 0.515, xR: 1.432, xL: -1.435 },
     ],
   },
   {
     match: 'v8_interceptor',
     axles: [
-      { z: -1.466, y: 0.533, r: 0.487, xR: 1.299, xL: -1.286 },
-      { z: 1.228, y: 0.493, r: 0.46, xR: 1.11, xL: -1.121 },
+      { z: -1.458, y: 0.546, r: 0.500, xR: 1.285, xL: -1.281 },
+      { z: 1.229, y: 0.477, r: 0.455, xR: 1.104, xL: -1.098 },
     ],
   },
   {
     match: 'iron_rhino',
     axles: [
-      { z: -2.02, y: 0.627, r: 0.568, xR: 1.504, xL: -1.51 },
-      { z: -0.289, y: 0.623, r: 0.551, xR: 1.501, xL: -1.508 },
-      { z: 1.405, y: 0.585, r: 0.531, xR: 1.497, xL: -1.509 },
+      { z: -2.029, y: 0.662, r: 0.595, xR: 1.496, xL: -1.497 },
+      { z: -0.280, y: 0.691, r: 0.630, xR: 1.491, xL: -1.494 },
+      { z: 1.399, y: 0.601, r: 0.580, xR: 1.496, xL: -1.498 },
     ],
   },
   {
     match: 'havoc_titan',
     axles: [
-      { z: -1.544, y: 0.619, r: 0.602, xR: 1.646, xL: -1.68 },
-      { z: 1.601, y: 0.523, r: 0.501, xR: 1.468, xL: -1.481 },
+      { z: -1.541, y: 0.611, r: 0.590, xR: 1.603, xL: -1.622 },
+      { z: 1.587, y: 0.575, r: 0.540, xR: 1.434, xL: -1.427 },
     ],
   },
   {
     match: 'police_interceptor_spec',
     axles: [
-      { z: -1.39, y: 0.52, r: 0.49, xR: 0.99, xL: -1.002 },
-      { z: 1.42, y: 0.52, r: 0.49, xR: 0.988, xL: -1.002 },
+      { z: -1.410, y: 0.465, r: 0.445, xR: 0.966, xL: -0.959 },
+      { z: 1.445, y: 0.446, r: 0.425, xR: 0.966, xL: -0.958 },
     ],
   },
 ];
@@ -276,6 +281,7 @@ function getWheelSpinBlurTex(): THREE.CanvasTexture {
   ctx.restore();
   cachedWheelSpinBlurTex = new THREE.CanvasTexture(c);
   cachedWheelSpinBlurTex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(cachedWheelSpinBlurTex);
   return cachedWheelSpinBlurTex;
 }
 
@@ -299,15 +305,15 @@ function attachGlbWheelSpinOverlays(
     depthWrite: false,
     side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
 
   for (const ax of entry.axles) {
-    const discGeo = new THREE.CircleGeometry(ax.r * 0.94, 32);
+    const discGeo = new THREE.CircleGeometry(ax.r * 0.90, 32);
     for (const side of [-1, 1] as const) {
       const pivot = new THREE.Group();
-      const xPos = side > 0 ? ax.xR + 0.022 : ax.xL - 0.022;
+      const xPos = side > 0 ? ax.xR + 0.006 : ax.xL - 0.006;
       pivot.position.set(xPos, ax.y, ax.z);
       const mesh = new THREE.Mesh(discGeo, mat);
       mesh.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -341,6 +347,7 @@ function getOpticalFlareCoreTex(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 128, 128);
   cachedFlareCoreTex = new THREE.CanvasTexture(c);
   cachedFlareCoreTex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(cachedFlareCoreTex);
   return cachedFlareCoreTex;
 }
 
@@ -365,6 +372,7 @@ function getAnamorphicStreakTex(): THREE.CanvasTexture {
   ctx.restore();
   cachedFlareStreakTex = new THREE.CanvasTexture(c);
   cachedFlareStreakTex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(cachedFlareStreakTex);
   return cachedFlareStreakTex;
 }
 
@@ -419,6 +427,7 @@ function getRotorBlurTex(isMain: boolean): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(tex);
   if (isMain) cachedRotorBlurMainTex = tex;
   else cachedRotorBlurTailTex = tex;
   return tex;
@@ -668,6 +677,7 @@ function getHoverRotorTex(): THREE.CanvasTexture {
 
   cachedHoverRotorTex = new THREE.CanvasTexture(c);
   cachedHoverRotorTex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(cachedHoverRotorTex);
   return cachedHoverRotorTex;
 }
 
@@ -692,6 +702,7 @@ function getHoverRingTex(): THREE.CanvasTexture {
 
   cachedHoverRingTex = new THREE.CanvasTexture(c);
   cachedHoverRingTex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(cachedHoverRingTex);
   return cachedHoverRingTex;
 }
 
@@ -769,11 +780,24 @@ function attachOmegaHoverTurbineFx(modelRoot: THREE.Object3D): {
       new THREE.Vector2(0.36, 0.0),
     ];
     cachedPlumeLatheGeo = new THREE.LatheGeometry(profile, 18);
+    markSharedGeometry(cachedPlumeLatheGeo);
   }
-  if (!cachedPlumeOuterMat) cachedPlumeOuterMat = makeOmegaPlumeShaderMaterial(0.0);
-  if (!cachedPlumeInnerMat) cachedPlumeInnerMat = makeOmegaPlumeShaderMaterial(1.0);
-  if (!cachedRotorGeo) cachedRotorGeo = new THREE.CircleGeometry(0.37, 16);
-  if (!cachedShockGeo) cachedShockGeo = new THREE.PlaneGeometry(0.96, 0.96);
+  if (!cachedPlumeOuterMat) {
+    cachedPlumeOuterMat = makeOmegaPlumeShaderMaterial(0.0);
+    markSharedMaterial(cachedPlumeOuterMat);
+  }
+  if (!cachedPlumeInnerMat) {
+    cachedPlumeInnerMat = makeOmegaPlumeShaderMaterial(1.0);
+    markSharedMaterial(cachedPlumeInnerMat);
+  }
+  if (!cachedRotorGeo) {
+    cachedRotorGeo = new THREE.CircleGeometry(0.37, 16);
+    markSharedGeometry(cachedRotorGeo);
+  }
+  if (!cachedShockGeo) {
+    cachedShockGeo = new THREE.PlaneGeometry(0.96, 0.96);
+    markSharedGeometry(cachedShockGeo);
+  }
 
   const rotorMat = new THREE.MeshBasicMaterial({
     map: getHoverRotorTex(),
@@ -2493,6 +2517,7 @@ function getSoftGlowHaloTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(tex);
   cachedSoftHaloTex = tex;
   return tex;
 }
@@ -2516,6 +2541,7 @@ function getBeamConeFadeTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, w, h);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(tex);
   cachedBeamConeTex = tex;
   return tex;
 }
@@ -2636,6 +2662,7 @@ function getHeadlightCookieTexture(): THREE.CanvasTexture {
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
+  markSharedTexture(tex);
   cachedHeadlightCookieTex = tex;
   return tex;
 }
@@ -4795,6 +4822,11 @@ function buildSpecialVehicleHull(
     wrapper.position.set(0, 0, 0);
     wrapper.add(mlrs.root);
     onAnimate = (_dt, elapsed) => {
+      if (mlrs.root.userData.glbReady) {
+        mlrs.turretYaw.rotation.y = 0;
+        mlrs.podPitch.rotation.x = 0;
+        return;
+      }
       mlrs.turretYaw.rotation.y = Math.sin(elapsed * 0.65) * 0.38;
       mlrs.podPitch.rotation.x = -0.34 + Math.sin(elapsed * 1.1) * 0.12;
     };
@@ -4816,7 +4848,7 @@ function buildSpecialVehicleHull(
     cop.hpBarGroup.visible = false;
     wrapper.add(cop.root);
     wheelSpinners.push(...cop.wheels);
-    exhaustOffsets.push(new THREE.Vector3(-0.62, 0.44, -2.3), new THREE.Vector3(0.62, 0.44, -2.3));
+    exhaustOffsets.push(new THREE.Vector3(-0.76, 0.54, -2.81), new THREE.Vector3(0.76, 0.54, -2.81));
     onAnimate = (_dt, elapsed) => {
       const { redVal, blueVal } = updatePoliceStrobe(cop.strobeRig, elapsed, 1.0);
       cop.redMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
@@ -5743,6 +5775,13 @@ export function attachGlbToRig(
     });
 
     if (options.shareMaterials && !cachedMats && builtMats.length > 0) {
+      for (const entry of builtMats) {
+        if (Array.isArray(entry)) {
+          for (const mat of entry) markSharedMaterial(mat);
+        } else {
+          markSharedMaterial(entry);
+        }
+      }
       sharedBuildingMatCache.set(matCacheKey, builtMats);
     }
 
@@ -6162,6 +6201,9 @@ export function buildAttackChopper(
     root.userData.hideOnSpaceGlb = [...hideOnGlb, mainRotor, tailRotor];
   }
 
+  // True-to-life combat gunship proportions relative to racers (~15.5m attack / ~14.8m SWAT gunship)
+  root.scale.setScalar(isPolice ? 1.48 : 1.55);
+
   return {
     root,
     bodyGroup,
@@ -6405,6 +6447,9 @@ function buildLunarDropship(
         },
   });
 
+  // True-to-life orbital troop/cargo dropship proportions relative to racers (~15.2m long)
+  root.scale.setScalar(1.95);
+
   return {
     root,
     bodyGroup,
@@ -6506,6 +6551,8 @@ function buildMarsTiltJet(
           },
     },
   );
+  // Override base chopper scale with true heavy VTOL tilt-jet proportions (~15.9m long)
+  rig.root.scale.setScalar(1.85);
   return rig;
 }
 
@@ -6628,6 +6675,9 @@ export function buildTargetZoneMesh(
 
 export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRig {
   const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+  const hideOnGlb: THREE.Object3D[] = [];
 
   const hullColor = biome === 'kronos' ? 0x2e1f4d : biome === 'luna' ? 0xcbd5e1 : biome === 'mars' ? 0x7c2d12 : 0x364134;
   const armorMat = new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.48, metalness: 0.52 });
@@ -6646,13 +6696,15 @@ export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRi
     trackPod.castShadow = true;
     const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.28, 6.35), armorMat);
     skirt.position.set(sx, 0.92, 0);
-    root.add(trackPod, skirt);
+    bodyGroup.add(trackPod, skirt);
+    hideOnGlb.push(trackPod, skirt);
 
     for (let i = 0; i < 6; i++) {
       const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.72, 12), steelMat);
       wheel.rotation.z = Math.PI / 2;
       wheel.position.set(sx, 0.38, -2.35 + i * 0.94);
-      root.add(wheel);
+      bodyGroup.add(wheel);
+      hideOnGlb.push(wheel);
     }
   });
 
@@ -6660,7 +6712,8 @@ export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRi
   const hull = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.05, 6.0), armorMat);
   hull.position.set(0, 1.25, 0);
   hull.castShadow = true;
-  root.add(hull);
+  bodyGroup.add(hull);
+  hideOnGlb.push(hull);
 
   // Armored forward cab + viewport slit
   const cab = new THREE.Mesh(new THREE.BoxGeometry(2.25, 1.15, 2.0), armorMat);
@@ -6673,9 +6726,10 @@ export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRi
     new THREE.MeshBasicMaterial({ color: biome === 'luna' ? 0x38bdf8 : 0xf59e0b }),
   );
   cabBeacon.position.set(0, 2.74, 2.2);
-  root.add(cab, visor, cabBeacon);
+  bodyGroup.add(cab, visor, cabBeacon);
+  hideOnGlb.push(cab, visor, cabBeacon);
 
-  // Rotating turret + elevating 12-tube rocket pod
+  // Rotating turret + elevating 12-tube rocket pod (procedural fallback; hidden when static GLB loads)
   const turretYaw = new THREE.Group();
   turretYaw.position.set(0, 1.82, -1.15);
   root.add(turretYaw);
@@ -6683,6 +6737,7 @@ export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRi
   const ringBase = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.15, 0.36, 14), darkMat);
   ringBase.position.y = 0.18;
   turretYaw.add(ringBase);
+  hideOnGlb.push(ringBase);
 
   const podPitch = new THREE.Group();
   podPitch.position.set(0, 0.72, 0);
@@ -6691,6 +6746,7 @@ export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRi
   const podCage = new THREE.Mesh(new THREE.BoxGeometry(2.15, 1.35, 3.65), armorMat);
   podCage.castShadow = true;
   podPitch.add(podCage);
+  hideOnGlb.push(podCage);
 
   const tubeMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.3 });
   const warheadMat = new THREE.MeshStandardMaterial({
@@ -6709,6 +6765,7 @@ export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRi
       tip.rotation.x = Math.PI / 2;
       tip.position.set(tx, ty, 2.02);
       podPitch.add(tube, tip);
+      hideOnGlb.push(tube, tip);
     }
   }
 
@@ -6719,6 +6776,34 @@ export function buildMlrsArtilleryRig(biome: PlanetBiomeTheme = 'terra'): MlrsRi
   muzzleGlow.position.set(0, 0, 2.35);
   muzzleGlow.visible = false;
   podPitch.add(muzzleGlow);
+
+  root.userData.glbReady = false;
+  attachGlbToRig(
+    root,
+    bodyGroup,
+    '/3d/mlrs_rocket_launcher_spec/base_basic_pbr.glb',
+    ['/3d/mlrs_rocket_launcher_spec/texture_emissive.png', '/3d/MLRS ROCKET_LAUNCHER_SPEC/texture_emissive.png'],
+    {
+      targetLength: 6.35,
+      offsetY: 0.0,
+      yaw: 0,
+      emissiveIntensity: 1.45,
+      hideObjects: hideOnGlb,
+      onPlaced: () => {
+        // Static GLB includes its own elevated launcher pod — keep procedural turret hidden and locked at 0
+        root.userData.glbReady = true;
+        turretYaw.position.set(0, 0, 0);
+        turretYaw.rotation.set(0, 0, 0);
+        podPitch.position.set(0, 0, 0);
+        podPitch.rotation.set(0, 0, 0);
+        // Pin muzzle flash & projectile origin directly to the GLB rocket pod front face
+        muzzleGlow.position.set(0, 3.05, 0.45);
+      },
+    },
+  );
+
+  // True heavy armored MLRS artillery carrier proportions relative to racers (~9.8m long)
+  root.scale.setScalar(1.55);
 
   return { root, turretYaw, podPitch, muzzleGlow };
 }
@@ -6893,6 +6978,9 @@ export function buildPoliceCruiserPropRig(): RoadblockCarRig {
       hideObjects: hideOnGlb,
     },
   );
+  // Full-size heavy patrol interceptor proportions matching racer cars (6.53m × 2.50m × 2.10m)
+  root.scale.setScalar(1.22);
+
   return { root, redMat, blueMat, strobeRig };
 }
 
@@ -7419,6 +7507,9 @@ function buildLunarCargoRover(textures: ProceduralTextures): SemiTruckRig {
     });
   });
 
+  // Full-scale pressurized 8x8 lunar cargo transporter (~15.4m long)
+  root.scale.setScalar(1.28);
+
   return { root, hazardMats, reverseMats, beaconMat, wheels };
 }
 
@@ -7568,6 +7659,9 @@ function buildLunarMiningHarvester(textures: ProceduralTextures): ExcavatorRig {
   boomGroup.add(stickGroup);
   turretGroup.add(boomGroup);
   root.add(turretGroup);
+
+  // Heavy mining harvester proportions matching scaled excavator (~1.32x)
+  root.scale.setScalar(1.32);
 
   return { root, turretGroup, boomGroup, stickGroup, bucketGroup, beaconMat, drillBit };
 }
@@ -8119,6 +8213,9 @@ export function buildPursuitInterceptorRig(
     '/3d/police_interceptor_spec/base_basic_pbr.glb',
     wheels,
   );
+
+  // Full-size heavy pursuit interceptor proportions matching racer cars (6.53m × 2.50m × 2.10m)
+  root.scale.setScalar(1.22);
 
   return {
     root,
@@ -9051,34 +9148,35 @@ function getLampMistCurtainTexture(): THREE.CanvasTexture {
   }
   ctx.putImageData(img, 0, 0);
   sharedLampMistTex = new THREE.CanvasTexture(c);
+  markSharedTexture(sharedLampMistTex);
   return sharedLampMistTex;
 }
 
-const sharedLampPoleMat = new THREE.MeshStandardMaterial({
+const sharedLampPoleMat = markSharedMaterial(new THREE.MeshStandardMaterial({
   color: 0x161e2b,
   roughness: 0.38,
   metalness: 0.86,
-});
-const sharedLampPlinthMat = new THREE.MeshStandardMaterial({
+}))!;
+const sharedLampPlinthMat = markSharedMaterial(new THREE.MeshStandardMaterial({
   color: 0x262d38,
   roughness: 0.88,
   metalness: 0.1,
-});
-const sharedLampHousingMat = new THREE.MeshStandardMaterial({
+}))!;
+const sharedLampHousingMat = markSharedMaterial(new THREE.MeshStandardMaterial({
   color: 0x0f1520,
   roughness: 0.42,
   metalness: 0.84,
-});
-const sharedLampPoleGeo = new THREE.CylinderGeometry(0.10, 0.18, 9.2, 8);
-const sharedLampBaseGeo = new THREE.CylinderGeometry(0.30, 0.42, 0.9, 8);
-const sharedLampCollarGeo = new THREE.CylinderGeometry(0.19, 0.22, 0.35, 8);
-const sharedLampArmGeo = new THREE.BoxGeometry(0.15, 0.16, 4.35);
-const sharedLampHeadGeo = new THREE.BoxGeometry(0.84, 0.22, 1.48);
-const sharedLampRimGeo = new THREE.BoxGeometry(0.92, 0.08, 1.56);
-const sharedLampLensGeo = new THREE.BoxGeometry(0.64, 0.08, 1.18);
-const sharedLampCurtainGeo = new THREE.PlaneGeometry(11.0, 9.6);
-const sharedLampPoolGeo = new THREE.PlaneGeometry(16.5, 22.0);
-const sharedLampStreakGeo = new THREE.PlaneGeometry(4.8, 28.0);
+}))!;
+const sharedLampPoleGeo = markSharedGeometry(new THREE.CylinderGeometry(0.10, 0.18, 9.2, 8))!;
+const sharedLampBaseGeo = markSharedGeometry(new THREE.CylinderGeometry(0.30, 0.42, 0.9, 8))!;
+const sharedLampCollarGeo = markSharedGeometry(new THREE.CylinderGeometry(0.19, 0.22, 0.35, 8))!;
+const sharedLampArmGeo = markSharedGeometry(new THREE.BoxGeometry(0.15, 0.16, 4.35))!;
+const sharedLampHeadGeo = markSharedGeometry(new THREE.BoxGeometry(0.84, 0.22, 1.48))!;
+const sharedLampRimGeo = markSharedGeometry(new THREE.BoxGeometry(0.92, 0.08, 1.56))!;
+const sharedLampLensGeo = markSharedGeometry(new THREE.BoxGeometry(0.64, 0.08, 1.18))!;
+const sharedLampCurtainGeo = markSharedGeometry(new THREE.PlaneGeometry(11.0, 9.6))!;
+const sharedLampPoolGeo = markSharedGeometry(new THREE.PlaneGeometry(16.5, 22.0))!;
+const sharedLampStreakGeo = markSharedGeometry(new THREE.PlaneGeometry(4.8, 28.0))!;
 
 export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: boolean): THREE.Group {
   const group = new THREE.Group();

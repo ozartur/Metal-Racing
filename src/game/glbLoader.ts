@@ -4,6 +4,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { AVAILABLE_3D_ASSETS } from 'virtual:3d-assets';
 import { downscaleMaterialTextures, getActiveGraphicsSettings } from './graphicsSettings';
+import { markSharedTexture } from './sceneLifecycle';
 
 const availableAssetSet = new Set<string>(AVAILABLE_3D_ASSETS);
 const availableAssetsByDir = new Map<string, string[]>();
@@ -100,6 +101,12 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/POLICE INTERCEPTOR SPEC/base_basic_shaded.glb',
     '/3d/police_interceptor_spec/base_basic_shaded.glb',
   ],
+  '/3d/mlrs_rocket_launcher_spec/base_basic_pbr.glb': [
+    '/3d/mlrs_rocket_launcher_spec/base_basic_pbr.glb',
+    '/3d/MLRS ROCKET_LAUNCHER_SPEC/base_basic_pbr.glb',
+    '/3d/MLRS ROCKET_LAUNCHER_SPEC/base_basic_shaded.glb',
+    '/3d/mlrs_rocket_launcher_spec/base_basic_shaded.glb',
+  ],
   '/3d/home_13_night/base_basic_pbr.glb': [
     '/3d/home_13_night/base_basic_pbr.glb',
     '/3d/Home 13 Night/base_basic_pbr.glb',
@@ -159,6 +166,7 @@ const REMOTE_PBR_MAP: Record<string, string> = {
   '/3d/orbital_dropship_spec/base_basic_pbr.glb': '/3d/ORBITAL DROPSHIP SPEC/base_basic_pbr.glb',
   '/3d/mars_tiltjet_spec/base_basic_pbr.glb': '/3d/MARS TILT-JET SPEC/base_basic_pbr.glb',
   '/3d/police_interceptor_spec/base_basic_pbr.glb': '/3d/POLICE INTERCEPTOR SPEC/base_basic_pbr.glb',
+  '/3d/mlrs_rocket_launcher_spec/base_basic_pbr.glb': '/3d/MLRS ROCKET_LAUNCHER_SPEC/base_basic_pbr.glb',
   '/3d/home_7_night/base_basic_pbr.glb': '/3d/Home 7 Night/base_basic_pbr.glb',
   '/3d/home_15_office/base_basic_pbr.glb': '/3d/Home 15 office building/base_basic_pbr.glb',
   '/3d/home_white_5_day/base_basic_pbr.glb': '/3d/Home white 5 day/base_basic_pbr.glb',
@@ -497,29 +505,39 @@ export function normalizeGlbSceneMaterials(
         rawMat.map.colorSpace = THREE.SRGBColorSpace;
         rawMat.map.anisotropy = Math.max(rawMat.map.anisotropy || 1, maxAniso);
         rawMat.map.needsUpdate = true;
+        markSharedTexture(rawMat.map);
       }
       if (rawMat.emissiveMap) {
         rawMat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
         rawMat.emissiveMap.anisotropy = Math.max(rawMat.emissiveMap.anisotropy || 1, maxAniso);
         rawMat.emissiveMap.needsUpdate = true;
+        markSharedTexture(rawMat.emissiveMap);
       }
       if (rawMat.normalMap) {
         rawMat.normalMap.colorSpace = THREE.NoColorSpace;
         rawMat.normalMap.anisotropy = Math.max(rawMat.normalMap.anisotropy || 1, Math.min(4, maxAniso));
         rawMat.normalMap.needsUpdate = true;
+        markSharedTexture(rawMat.normalMap);
       }
       if (rawMat.roughnessMap) {
         rawMat.roughnessMap.colorSpace = THREE.NoColorSpace;
         rawMat.roughnessMap.needsUpdate = true;
+        markSharedTexture(rawMat.roughnessMap);
       }
       if (rawMat.metalnessMap) {
         rawMat.metalnessMap.colorSpace = THREE.NoColorSpace;
         rawMat.metalnessMap.needsUpdate = true;
+        markSharedTexture(rawMat.metalnessMap);
       }
       if (rawMat.aoMap) {
         rawMat.aoMap.colorSpace = THREE.NoColorSpace;
         rawMat.aoMap.needsUpdate = true;
+        markSharedTexture(rawMat.aoMap);
       }
+      if (rawMat.alphaMap) markSharedTexture(rawMat.alphaMap);
+      if (rawMat.bumpMap) markSharedTexture(rawMat.bumpMap);
+      if (rawMat.displacementMap) markSharedTexture(rawMat.displacementMap);
+      if (rawMat.lightMap) markSharedTexture(rawMat.lightMap);
 
       if (maxTexSize < 2048) {
         downscaleMaterialTextures(rawMat, maxTexSize);
@@ -581,6 +599,7 @@ export function loadCachedPbrTextureClone(
       url,
       (loaded) => {
         activeTextureLoads = Math.max(0, activeTextureLoads - 1);
+        markSharedTexture(loaded);
         loaded.needsUpdate = true;
         resolvePromise(loaded);
       },
@@ -590,6 +609,7 @@ export function loadCachedPbrTextureClone(
         resolvePromise(null);
       },
     );
+    markSharedTexture(baseTex);
     rawTextureCache.set(url, baseTex);
   }
 
@@ -642,7 +662,7 @@ export async function preloadUiImages(urls: readonly string[]): Promise<void> {
 }
 
 let activeGlbLoads = 0;
-const MAX_CONCURRENT_GLB_LOADS = 2;
+const MAX_CONCURRENT_GLB_LOADS = 1;
 const glbLoadQueue: Array<() => void> = [];
 let glbPumpScheduled = false;
 
@@ -703,7 +723,21 @@ function pumpGlbQueue(): void {
 function schedulePumpGlbQueue(): void {
   if (glbPumpScheduled || glbLoadQueue.length === 0) return;
   glbPumpScheduled = true;
-  window.setTimeout(pumpGlbQueue, 60);
+  if (typeof window === 'undefined') {
+    pumpGlbQueue();
+    return;
+  }
+  let fired = false;
+  const run = () => {
+    if (fired) return;
+    fired = true;
+    pumpGlbQueue();
+  };
+  const fallback = window.setTimeout(run, 60);
+  window.requestAnimationFrame(() => {
+    window.clearTimeout(fallback);
+    window.setTimeout(run, 0);
+  });
 }
 
 function loadSingleGlb(url: string, retried = false): Promise<THREE.Group | null> {
@@ -784,6 +818,7 @@ export function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture 
             loaded.flipY = false;
             loaded.colorSpace = THREE.SRGBColorSpace;
             loaded.anisotropy = 4;
+            markSharedTexture(loaded);
             loaded.needsUpdate = true;
             resolve(loaded);
           },

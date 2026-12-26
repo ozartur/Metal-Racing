@@ -995,6 +995,37 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   crackedDeckEmissive.colorSpace = THREE.SRGBColorSpace;
   crackedDeckEmissive.anisotropy = maxAnisotropy;
 
+  const allShared = [
+    trackRoad,
+    trackRoadDay,
+    trackRoadBump,
+    trackRoadRoughness,
+    curbStripe,
+    hazardStripe,
+    barrierSide,
+    metalPanel,
+    metalBump,
+    ventGrate,
+    rampDeck,
+    cornerSign,
+    terrainGrit,
+    terrainBump,
+    checkeredFinish,
+    boostChevron,
+    repulsorPad,
+    scoreboardBanner,
+    skyDome,
+    skyDomeDay,
+    skyDomeDusk,
+    contactShadow,
+    particleSoft,
+    crackedDeck,
+    crackedDeckEmissive,
+  ];
+  for (const tex of allShared) {
+    tex.userData.sharedTexture = true;
+  }
+
   return {
     trackRoad,
     trackRoadDay,

@@ -19,7 +19,7 @@ interface GameplayTip {
   en: string;
 }
 
-const GAMEPLAY_TIPS: GameplayTip[] = [
+export const GAMEPLAY_TIPS: GameplayTip[] = [
   {
     uk: 'Уникай ворожого та поліцейського вертольота — різко маневруй вліво/вправо або тисни нітро (SHIFT), коли він наводить лазер.',
     en: 'Evade hostile and police helicopters by weaving sharply left/right or hitting Nitro (SHIFT) when the laser locks on.',
@@ -155,6 +155,7 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
   const zoomScale = 1.0 + progress * 0.055;
   const phaseLabel = (() => {
     if (loadInfo.phase === 'ready') return uk ? 'ГОТОВО ДО СТАРТУ' : 'READY TO LAUNCH';
+    if (loadInfo.phase === 'clearing') return uk ? "ОЧИЩЕННЯ ПАМ'ЯТІ" : 'CLEARING MEMORY';
     if (loadInfo.phase === 'shaders') return uk ? 'КОМПІЛЯЦІЯ ШЕЙДЕРІВ GPU' : 'COMPILING GPU SHADERS';
     if (loadInfo.phase === 'environment') return uk ? 'ЗАВАНТАЖЕННЯ HDRI-СЕРЕДОВИЩА' : 'LOADING HDRI ENVIRONMENT';
     if (loadInfo.phase === 'textures') return uk ? 'ЗАВАНТАЖЕННЯ 2K-ТЕКСТУР' : 'LOADING 2K TEXTURES';

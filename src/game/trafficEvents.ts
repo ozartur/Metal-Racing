@@ -985,7 +985,7 @@ export class TrafficEventsDirector {
     roles.forEach((spec, idx) => {
       const spawnT = (proj.t - spec.backDist / totalLen + 1) % 1;
       const s = this.cb.track.getSampleAtT(spawnT);
-      const lat = THREE.MathUtils.clamp(spec.latOff, -s.halfWidth + 1.8, s.halfWidth - 1.8);
+      const lat = THREE.MathUtils.clamp(spec.latOff, -s.halfWidth + 2.1, s.halfWidth - 2.1);
       const cx = s.x + s.nx * lat;
       const cz = s.z + s.nz * lat;
       const cy = s.y + Math.sin(s.bankAngle) * lat;
@@ -1107,14 +1107,14 @@ export class TrafficEventsDirector {
         const localZ = dx * tr.awayX + dz * tr.awayZ;
         const localX = dx * rightX + dz * rightZ;
 
-        // Semi-truck scaled 1.26x (~14.8m long, ~3.38m wide -> extends ~-7.55 to +7.50)
-        if (localZ > -8.6 && localZ < 8.5 && Math.abs(localX) < 2.65) {
+        // Semi-truck scaled 1.40x (~16.4m long, ~3.76m wide)
+        if (localZ > -9.5 && localZ < 9.4 && Math.abs(localX) < 2.95) {
           tr.hitCooldowns.set(r.id, 0.55);
           const speed = Math.hypot(r.vx, r.vz);
           const pushSignX = localX >= 0 ? 1 : -1;
           // Determine shortest push normal (trailer flank vs rear/front bumper)
-          const penX = 2.28 - Math.abs(localX);
-          const penZ = Math.min(Math.abs(localZ - -6.95), Math.abs(6.85 - localZ));
+          const penX = 2.54 - Math.abs(localX);
+          const penZ = Math.min(Math.abs(localZ - -7.72), Math.abs(7.61 - localZ));
           let nx = 0;
           let nz = 0;
           if (penX < penZ) {
@@ -1265,7 +1265,7 @@ export class TrafficEventsDirector {
         const dx = r.x - rw.exX;
         const dz = r.z - rw.exZ;
         const dist = Math.hypot(dx, dz);
-        if (dist < 3.05) {
+        if (dist < 4.0) {
           rw.hitCooldowns.set(r.id, 0.55);
           const nx = dx / (dist || 1);
           const nz = dz / (dist || 1);
@@ -1273,8 +1273,8 @@ export class TrafficEventsDirector {
           const bounce = Math.max(12, speed * 0.44);
           const dmg = r.shieldTimer > 0 ? 0 : Math.min(34, Math.max(16, Math.round(speed * 0.5)));
           this.cb.nudgeRacer(r.id, 0.34, 0.34, nx * bounce, nz * bounce, 0, {
-            x: rw.exX + nx * 3.2,
-            z: rw.exZ + nz * 3.2,
+            x: rw.exX + nx * 4.2,
+            z: rw.exZ + nz * 4.2,
           });
           if (dmg > 0) {
             this.cb.damageRacer(r.id, dmg, 'traffic_excavator', nx * 8, nz * 8, speed > 50);
@@ -2212,7 +2212,7 @@ export class TrafficEventsDirector {
       zones.push({
         x: tr.sampleX + tr.sampleNx * (tr.blockSide * tr.halfWidth * 0.45),
         z: tr.sampleZ + tr.sampleNz * (tr.blockSide * tr.halfWidth * 0.45),
-        radius: 6.8,
+        radius: 7.6,
         blockSide: tr.blockSide,
         safeSideLat: tr.laneHint === 'left' ? -tr.halfWidth * 0.56 : tr.halfWidth * 0.56,
       });
@@ -2221,7 +2221,7 @@ export class TrafficEventsDirector {
       zones.push({
         x: rw.exX,
         z: rw.exZ,
-        radius: 6.5,
+        radius: 8.4,
         blockSide: rw.blockSide,
         safeSideLat: rw.laneHint === 'left' ? -rw.halfWidth * 0.56 : rw.halfWidth * 0.56,
       });

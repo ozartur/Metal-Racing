@@ -12,6 +12,7 @@ import {
 } from './models';
 import { ProceduralTextures } from './textures';
 import { soundEngine } from './audio';
+import { disposeSceneResources, prewarmSceneAsync } from './sceneLifecycle';
 import { Language, PaintOption } from './types';
 
 export interface TitleIntroSnapshot {
@@ -48,7 +49,7 @@ const INTRO_GLB_URLS = [
   '/3d/home_15_office/base_basic_pbr.glb',
 ];
 
-// Scene durations (seconds) — crisp NFS-style teaser short film
+// Scene durations (seconds) — crisp high-octane teaser short film
 const SCENE_DURATIONS = [
   3.2, // 0: Night City Rising (live Terra Prime real GLB skyscrapers)
   3.8, // 1: Street Pursuit (real GLB V8 Interceptor vs Police Interceptor)
@@ -468,7 +469,7 @@ function addCleanNightLighting(
 }
 
 /**
- * NFS-style real-time 3D intro teaser built on 3-plane cinematic triangle staging
+ * High-octane real-time 3D intro teaser built on 3-plane cinematic triangle staging
  * using 100% of the game's actual GitHub GLB skyscrapers, cars, and helicopters.
  * Holds smoothly on live Scene 0 until all real GLB assets are decoded, then
  * dips smoothly between shots and hands off directly to the main menu.
@@ -624,7 +625,7 @@ export class TitleIntroTeaser {
     this.aerialGunship = buildAttackChopper(false, false);
     this.aerialGunship.laserBeam.visible = false;
     this.aerialGunship.muzzleFlash.visible = false;
-    this.aerialGunship.root.scale.setScalar(0.85);
+    this.aerialGunship.root.scale.multiplyScalar(0.85);
     this.aerialScene.add(this.aerialGunship.root);
   }
 
@@ -711,7 +712,7 @@ export class TitleIntroTeaser {
     this.omegaBgChopper.muzzleFlash.visible = false;
     if (this.omegaBgChopper.searchCone) this.omegaBgChopper.searchCone.visible = false;
     if (this.omegaBgChopper.policeLight) this.omegaBgChopper.policeLight.visible = false;
-    this.omegaBgChopper.root.scale.setScalar(0.75);
+    this.omegaBgChopper.root.scale.multiplyScalar(0.75);
     this.omegaScene.add(this.omegaBgChopper.root);
   }
 
@@ -723,6 +724,55 @@ export class TitleIntroTeaser {
   public skip(): void {
     this.active = false;
     this.elapsed = TOTAL_DURATION;
+  }
+
+  /** Queues all intro sub-scenes (aerial + omega) so their GLBs/textures preload behind the boot screen. */
+  public buildAllScenesForPreload(): void {
+    if (this.disposed) return;
+    this.ensureAerialScene();
+    this.ensureOmegaScene();
+  }
+
+  /** Resets timeline cleanly so the intro cutscene begins from exact frame 0 once revealed. */
+  public resetToFrameZero(): void {
+    if (this.disposed) return;
+    this.elapsed = 0;
+    this.waitElapsed = 0;
+    this.lastSceneIdx = -1;
+    this.soundTriggers.clear();
+    this.chaseVoiceTriggered = false;
+    this.active = true;
+  }
+
+  /**
+   * Compiles GPU shaders and renders 2 hidden warmup frames for every intro sub-scene
+   * behind the cold-boot black loading screen so zero textures pop in during playback.
+   */
+  public async prewarmAllScenesAsync(
+    renderer: THREE.WebGLRenderer,
+    isSoftwareGl: boolean,
+    onProgress?: (ratio: number) => void,
+  ): Promise<void> {
+    if (this.disposed) return;
+    this.buildAllScenesForPreload();
+    await whenGlbAssetsReady(INTRO_GLB_URLS);
+    if (this.disposed) return;
+    this.assetsReady = true;
+
+    const scenesToWarm: THREE.Scene[] = [];
+    if (!this.chaseDisposed) scenesToWarm.push(this.chaseScene);
+    if (!this.aerialDisposed && this.aerialScene) scenesToWarm.push(this.aerialScene);
+    if (!this.omegaDisposed && this.omegaScene) scenesToWarm.push(this.omegaScene);
+
+    this.camera.position.set(0, 6, -18);
+    this.camera.lookAt(0, 2, 0);
+
+    for (let i = 0; i < scenesToWarm.length; i++) {
+      if (this.disposed) return;
+      await prewarmSceneAsync(renderer, scenesToWarm[i], this.camera, 2, isSoftwareGl);
+      onProgress?.((i + 1) / Math.max(1, scenesToWarm.length));
+    }
+    this.resetToFrameZero();
   }
 
   private getSceneTiming(t: number): { idx: number; localT: number; localDur: number; u: number } {
@@ -766,27 +816,7 @@ export class TitleIntroTeaser {
   }
 
   private disposeSubScene(sc: THREE.Scene): void {
-    sc.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh || (obj as THREE.Points).isPoints) {
-        const m = obj as THREE.Mesh;
-        if (!m.userData.sharedGeometry) m.geometry?.dispose();
-        if (!m.userData.sharedMaterial) {
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          for (const mat of mats) {
-            if (!mat) continue;
-            const std = mat as THREE.MeshStandardMaterial;
-            for (const slot of ['map', 'bumpMap', 'roughnessMap', 'emissiveMap'] as const) {
-              const t = std[slot];
-              if (t && t.userData?.introOwnedTex) {
-                t.dispose();
-              }
-            }
-            mat.dispose();
-          }
-        }
-      }
-    });
-    sc.clear();
+    disposeSceneResources(sc, { clearChildren: true });
   }
 
   public update(

@@ -1307,8 +1307,8 @@ export function buildSemiTruckAAA(aniso = 8): SemiTruckRig {
     });
   });
 
-  // True highway 18-wheeler proportions (~14.8m long)
-  root.scale.setScalar(1.26);
+  // True highway 18-wheeler proportions (~16.4m long, ~3.76m wide)
+  root.scale.setScalar(1.40);
   return { root, hazardMats, reverseMats, beaconMat, wheels };
 }
 
@@ -1466,6 +1466,8 @@ export function buildExcavatorAAA(aniso = 8): ExcavatorRig {
   turretGroup.add(boomGroup);
   root.add(turretGroup);
 
+  // True heavy industrial excavator proportions relative to racers (~1.32x)
+  root.scale.setScalar(1.32);
   return { root, turretGroup, boomGroup, stickGroup, bucketGroup, beaconMat };
 }
 

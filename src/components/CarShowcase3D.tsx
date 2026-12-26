@@ -1,9 +1,22 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { buildCombatCar, CombatCarRig, isCustomGlbCar } from '../game/models';
 import { createProceduralTextures } from '../game/textures';
-import { CAR_CATALOG, CarId, FrontWeaponId, HullFinish, PAINT_OPTIONS, PaintId } from '../game/types';
+import {
+  disposeSceneResources,
+  prewarmSceneAsync,
+  yieldFrame,
+} from '../game/sceneLifecycle';
+import {
+  CAR_CATALOG,
+  CarId,
+  FrontWeaponId,
+  HullFinish,
+  Language,
+  PAINT_OPTIONS,
+  PaintId,
+} from '../game/types';
 import {
   getActiveGraphicsSettings,
   getEffectivePixelRatio,
@@ -20,7 +33,17 @@ interface CarShowcase3DProps {
   demoActive?: boolean;
   cameraZoom?: number;
   highlightRoofGun?: boolean;
+  language?: Language;
   className?: string;
+  onReady?: () => void;
+}
+
+interface GarageLoadState {
+  visible: boolean;
+  fadingOut: boolean;
+  progress: number;
+  phase: 'clearing' | 'loading' | 'shaders' | 'ready';
+  carName: string;
 }
 
 const MAX_SHOWCASE_PARTICLES = 72;
@@ -324,9 +347,25 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   demoActive = true,
   cameraZoom = 7.4,
   highlightRoofGun = false,
+  language = 'en',
   className = '',
+  onReady,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+  const didNotifyReadyRef = useRef(false);
+  const suppressFirstOverlayRef = useRef(Boolean(onReady));
+  const [loadState, setLoadState] = useState<GarageLoadState>(() => {
+    const spec = CAR_CATALOG.find((c) => c.id === carId) ?? CAR_CATALOG[0];
+    return {
+      visible: !onReady,
+      fadingOut: false,
+      progress: 8,
+      phase: 'clearing',
+      carName: spec.name,
+    };
+  });
   const carIdRef = useRef<CarId>(carId);
   const paintIdRef = useRef<PaintId>(paintId);
   const weaponIdRef = useRef<FrontWeaponId | undefined>(frontWeaponId);
@@ -404,8 +443,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     scene.environment = envRT.texture;
     scene.environmentIntensity = 0.72;
 
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 120);
-    const startDist = THREE.MathUtils.clamp(targetDistRef.current + MAX_USER_DIST_OFFSET, 4.8, 22.0);
+    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 140);
+    const startDist = THREE.MathUtils.clamp(targetDistRef.current + MAX_USER_DIST_OFFSET, 4.8, 30.0);
     camera.position.set(
       Math.sin(0.65) * Math.cos(0.32) * startDist,
       Math.sin(0.32) * startDist + 0.8,
@@ -589,28 +628,55 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     const carAnchor = new THREE.Group();
     scene.add(carAnchor);
 
-    const disposeObject = (obj: THREE.Object3D) => {
-      obj.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          const m = child as THREE.Mesh;
-          if (!m.userData.sharedGeometry) m.geometry?.dispose();
-          if (!m.userData.sharedMaterial) {
-            if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-            else m.material?.dispose();
-          }
-        }
-      });
-    };
+    let disposed = false;
+    let loadToken = 0;
+    let fadeTimer = 0;
+    let isPrewarming = false;
 
-    const mountCar = () => {
+    const mountCarAsync = async () => {
+      const token = ++loadToken;
+      window.clearTimeout(fadeTimer);
+      isPrewarming = true;
+
+      const spec = CAR_CATALOG.find((c) => c.id === carIdRef.current) ?? CAR_CATALOG[0];
+      const paint = PAINT_OPTIONS.find((p) => p.id === paintIdRef.current) ?? PAINT_OPTIONS[0];
+
+      const showInnerOverlay = !suppressFirstOverlayRef.current;
+
+      if (showInnerOverlay) {
+        setLoadState({
+          visible: true,
+          fadingOut: false,
+          progress: 10,
+          phase: 'clearing',
+          carName: spec.name,
+        });
+      }
+
+      // Dispose previous vehicle's GPU buffers completely before allocating the next one
       if (activeRig) {
         carAnchor.remove(activeRig.root);
-        disposeObject(activeRig.root);
+        disposeSceneResources(activeRig.root, { clearChildren: true });
         activeRig = null;
         weaponMount = null;
       }
-      const paint = PAINT_OPTIONS.find((p) => p.id === paintIdRef.current) ?? PAINT_OPTIONS[0];
-      const spec = CAR_CATALOG.find((c) => c.id === carIdRef.current) ?? CAR_CATALOG[0];
+
+      await yieldFrame();
+      if (disposed || token !== loadToken) return;
+
+      if (showInnerOverlay) {
+        setLoadState({
+          visible: true,
+          fadingOut: false,
+          progress: 30,
+          phase: 'loading',
+          carName: spec.name,
+        });
+      }
+
+      await yieldFrame();
+      if (disposed || token !== loadToken) return;
+
       const rig = buildCombatCar(spec.id, paint, textures, isSoftwareGl, false, true);
 
       // Apply finish immediately (also propagates into async GLB materials once loaded)
@@ -625,7 +691,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
       rig.root.position.y = spec.hoverHeight;
       const tScale =
-        spec.showcaseZoom && spec.showcaseZoom >= 13.5
+        spec.showcaseZoom && spec.showcaseZoom >= 17.5
+          ? 2.45
+          : spec.showcaseZoom && spec.showcaseZoom >= 13.5
           ? 1.95
           : spec.showcaseZoom && spec.showcaseZoom >= 10.5
           ? 1.65
@@ -665,6 +733,86 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
       carAnchor.add(rig.root);
       activeRig = rig;
+
+      // Wait asynchronously across animation frames until heavy GLB/Draco finishes decoding
+      const waitStart = performance.now();
+      const maxWaitMs = 12000;
+      let lastReportedPct = 30;
+      while (rig.root.userData.glbReady === false && performance.now() - waitStart < maxWaitMs) {
+        await yieldFrame();
+        if (disposed || token !== loadToken) return;
+        const elapsedWait = performance.now() - waitStart;
+        const smoothPct = Math.min(84, Math.round(30 + (1 - Math.exp(-elapsedWait / 900)) * 54));
+        if (smoothPct > lastReportedPct) {
+          lastReportedPct = smoothPct;
+          if (showInnerOverlay) {
+            setLoadState({
+              visible: true,
+              fadingOut: false,
+              progress: smoothPct,
+              phase: 'loading',
+              carName: spec.name,
+            });
+          }
+        }
+      }
+
+      if (disposed || token !== loadToken) return;
+
+      // Reveal flush rear glow sprites once GLB bounds are ready
+      if (rig.root.userData.glbReady !== false && !rig.root.userData._rearSpritesRevealed) {
+        rig.root.userData._rearSpritesRevealed = true;
+        rig.root.traverse((obj) => {
+          if (obj instanceof THREE.Sprite && obj.userData?.isRearGlowSprite) {
+            obj.visible = true;
+          }
+        });
+      }
+
+      if (showInnerOverlay) {
+        setLoadState({
+          visible: true,
+          fadingOut: false,
+          progress: 90,
+          phase: 'shaders',
+          carName: spec.name,
+        });
+      }
+
+      await yieldFrame();
+      if (disposed || token !== loadToken) return;
+
+      // Pre-compile GPU shaders and render hidden warmup frames behind the loading overlay
+      await prewarmSceneAsync(renderer, scene, camera, 2, isSoftwareGl);
+      if (disposed || token !== loadToken) return;
+
+      isPrewarming = false;
+      if (suppressFirstOverlayRef.current) {
+        suppressFirstOverlayRef.current = false;
+        setLoadState((prev) => ({ ...prev, visible: false, fadingOut: false, progress: 100, phase: 'ready' }));
+        if (!didNotifyReadyRef.current) {
+          didNotifyReadyRef.current = true;
+          onReadyRef.current?.();
+        }
+        return;
+      }
+
+      setLoadState({
+        visible: true,
+        fadingOut: false,
+        progress: 100,
+        phase: 'ready',
+        carName: spec.name,
+      });
+
+      fadeTimer = window.setTimeout(() => {
+        if (disposed || token !== loadToken) return;
+        setLoadState((prev) => ({ ...prev, fadingOut: true }));
+        fadeTimer = window.setTimeout(() => {
+          if (disposed || token !== loadToken) return;
+          setLoadState((prev) => ({ ...prev, visible: false, fadingOut: false }));
+        }, 260);
+      }, 140);
     };
 
     const applyPaintInPlace = () => {
@@ -678,14 +826,12 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       activeRig.setFinish?.(finishRef.current);
     };
 
-    rebuildCarRef.current = mountCar;
+    rebuildCarRef.current = () => {
+      void mountCarAsync();
+    };
     updatePaintRef.current = applyPaintInPlace;
     updateFinishRef.current = applyFinishInPlace;
-    mountCar();
-
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
+    void mountCarAsync();
 
     // Orbit Drag Controls — default distance starts at MAX zoom-out allowed
     let dragging = false;
@@ -696,7 +842,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     let targetPitch = carIdRef.current === 'omega_archon' ? 0.21 : 0.3;
     let currentPitch = targetPitch;
     let userDistOffset = MAX_USER_DIST_OFFSET;
-    let currentDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 22.0);
+    let currentDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 30.0);
 
     const onPointerDown = (e: PointerEvent) => {
       dragging = true;
@@ -729,7 +875,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       e.preventDefault();
     };
     const onContextRestored = () => {
-      mountCar();
+      void mountCarAsync();
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -749,7 +895,6 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     });
     resizeObserver.observe(container);
 
-    let disposed = false;
     let frameId = 0;
     let lastTime = performance.now();
     let elapsed = 0;
@@ -782,7 +927,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       if (!dragging) {
         targetYaw += dt * 0.34;
       }
-      const desiredDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 22.0);
+      const desiredDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 30.0);
       currentYaw = THREE.MathUtils.damp(currentYaw, targetYaw, 8, dt);
       currentPitch = THREE.MathUtils.damp(currentPitch, targetPitch, 8, dt);
       currentDist = THREE.MathUtils.damp(currentDist, desiredDist, 6, dt);
@@ -921,7 +1066,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         pGeo.attributes.color.needsUpdate = true;
       }
 
-      renderer.render(scene, camera);
+      if (!isPrewarming) {
+        renderer.render(scene, camera);
+      }
 
       if (isSoftwareGl) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
@@ -932,6 +1079,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
     return () => {
       disposed = true;
+      loadToken += 1;
+      window.clearTimeout(fadeTimer);
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObserver.disconnect();
@@ -942,14 +1091,16 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
-      envRT.dispose();
       turntableTex.map.dispose();
       turntableTex.roughnessMap.dispose();
       omegaFloorGlowTex.dispose();
       textures.dispose();
       pGeo.dispose();
       pMat.dispose();
-      disposeObject(scene);
+      disposeSceneResources(scene, {
+        clearChildren: true,
+        renderTargets: [envRT],
+      });
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -957,5 +1108,52 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     };
   }, []);
 
-  return <div ref={hostRef} className={`w-full h-full cursor-grab active:cursor-grabbing ${className}`} />;
+  const uk = language === 'uk';
+  const phaseLabel = (() => {
+    if (loadState.phase === 'ready') return uk ? 'ГОТОВО' : 'READY';
+    if (loadState.phase === 'shaders') return uk ? 'КОМПІЛЯЦІЯ ШЕЙДЕРІВ...' : 'COMPILING SHADERS...';
+    if (loadState.phase === 'loading') return uk ? 'ЗАВАНТАЖЕННЯ ШАСІ...' : 'LOADING CHASSIS ASSETS...';
+    return uk ? "ОЧИЩЕННЯ ПАМ'ЯТІ..." : 'CLEARING MEMORY...';
+  })();
+
+  return (
+    <div className={`relative w-full h-full ${className}`}>
+      <div ref={hostRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+      {loadState.visible && (
+        <div
+          className={`absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/95 backdrop-blur-sm px-6 select-none transition-opacity duration-300 ${
+            loadState.fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="w-full max-w-md border border-amber-500/40 bg-black/85 px-6 py-5 shadow-[0_0_40px_rgba(245,158,11,0.12)]">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="h-7 w-1 bg-amber-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] font-mono-tabular uppercase tracking-[0.22em] text-cyan-300 font-bold">
+                  {uk ? 'АНГАР ПІДГОТОВКИ' : 'GARAGE BAY SYNC'}
+                </div>
+                <div className="font-display text-xl font-bold uppercase tracking-wide text-white truncate leading-tight">
+                  {loadState.carName}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 text-[11px] font-mono-tabular font-bold uppercase tracking-[0.2em] mb-2">
+              <span className="text-amber-300 truncate">{phaseLabel}</span>
+              <span className="text-cyan-300 shrink-0">{loadState.progress}%</span>
+            </div>
+
+            <div className="w-full h-3 bg-slate-900 border border-amber-500/45 overflow-hidden relative">
+              <div
+                className="h-full hazard-stripes transition-[width] duration-150 ease-out"
+                style={{ width: `${loadState.progress}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 };
