@@ -1132,6 +1132,7 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
       steamGeo.dispose();
       steamMat.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
     };
   }, [fromWorld, toWorld, carId, paintId, profile]);
 

@@ -1102,6 +1102,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         renderTargets: [envRT],
       });
       renderer.dispose();
+      renderer.forceContextLoss();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }

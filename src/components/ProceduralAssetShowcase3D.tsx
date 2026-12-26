@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { loadGlbSceneOnce } from '../game/glbLoader';
-import { createProceduralTextures } from '../game/textures';
+import { createProceduralTextures, ProceduralTextures } from '../game/textures';
 import { disposeSceneResources } from '../game/sceneLifecycle';
 import { ProceduralAssetEntry } from '../game/proceduralCatalog';
 
@@ -49,6 +49,16 @@ function measureObjectMetrics(root: THREE.Object3D): {
   return { box, triangles, meshes };
 }
 
+interface ShowcaseRuntime {
+  pivot: THREE.Group;
+  textures: ProceduralTextures;
+  activeObj: THREE.Object3D | null;
+  activeIsClonedGlb: boolean;
+  lookTargetY: number;
+  setLookTargetY: (y: number) => void;
+  clearActiveObj: () => void;
+}
+
 export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps> = ({
   asset,
   resolvedGlbUrl,
@@ -57,17 +67,18 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
   onMetrics,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const runtimeRef = useRef<ShowcaseRuntime | null>(null);
   const autoRotateRef = useRef(autoRotate);
   autoRotateRef.current = autoRotate;
   const onMetricsRef = useRef(onMetrics);
   onMetricsRef.current = onMetrics;
   const [loadingGlb, setLoadingGlb] = useState(false);
 
+  // Persistent single WebGLRenderer for the lifetime of the modal (prevents Chrome WebGL context exhaustion!)
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
 
-    let cancelled = false;
     const w = host.clientWidth || window.innerWidth;
     const h = host.clientHeight || window.innerHeight;
 
@@ -78,9 +89,14 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h);
+    renderer.setClearColor(0x070b14, 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.backgroundColor = '#070b14';
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -126,102 +142,27 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
     const pivot = new THREE.Group();
     scene.add(pivot);
 
-    let activeObj: THREE.Object3D | null = null;
-    let activeIsClonedGlb = false;
-    let lookTargetY = 2.6;
-
-    const mountNormalized = (obj: THREE.Object3D, isGlb: boolean, glbLoadFailed = false) => {
-      if (activeObj) {
-        pivot.remove(activeObj);
-        if (!activeIsClonedGlb) {
-          disposeSceneResources(activeObj, { clearChildren: true, disposeTextures: false });
+    let contextLost = false;
+    const runtime: ShowcaseRuntime = {
+      pivot,
+      textures,
+      activeObj: null,
+      activeIsClonedGlb: false,
+      lookTargetY: 2.6,
+      setLookTargetY: (y: number) => {
+        runtime.lookTargetY = y;
+      },
+      clearActiveObj: () => {
+        if (!runtime.activeObj) return;
+        pivot.remove(runtime.activeObj);
+        if (!runtime.activeIsClonedGlb) {
+          disposeSceneResources(runtime.activeObj, { clearChildren: true, disposeTextures: false });
         }
-      }
-      activeObj = obj;
-      activeIsClonedGlb = isGlb;
-      pivot.add(obj);
-
-      const { box, triangles, meshes } = measureObjectMetrics(obj);
-      const size = new THREE.Vector3();
-      const center = new THREE.Vector3();
-      if (box.isEmpty()) {
-        size.set(2, 2, 2);
-        center.set(0, 1, 0);
-      } else {
-        box.getSize(size);
-        box.getCenter(center);
-      }
-
-      onMetricsRef.current?.({
-        width: Number(size.x.toFixed(2)),
-        height: Number(size.y.toFixed(2)),
-        depth: Number(size.z.toFixed(2)),
-        triangles,
-        meshes,
-        showingGlb: isGlb,
-        glbLoadFailed,
-      });
-
-      const maxDim = Math.max(size.x, size.y, size.z, 0.5);
-      const targetVisual = 6.2;
-      const scale = targetVisual / maxDim;
-      obj.scale.multiplyScalar(scale);
-      obj.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-      lookTargetY = size.y * scale * 0.45;
+        runtime.activeObj = null;
+        runtime.activeIsClonedGlb = false;
+      },
     };
-
-    const mountProcedural = (glbLoadFailed = false) => {
-      let builtObj: THREE.Object3D;
-      try {
-        builtObj = asset.buildPreview(textures);
-      } catch {
-        builtObj = new THREE.Mesh(
-          new THREE.BoxGeometry(2, 2, 2),
-          new THREE.MeshStandardMaterial({ color: 0xf43f5e, wireframe: true }),
-        );
-      }
-      mountNormalized(builtObj, false, glbLoadFailed);
-    };
-
-    const shouldLoadGlb = Boolean(resolvedGlbUrl && viewMode === 'glb');
-    if (shouldLoadGlb && resolvedGlbUrl) {
-      setLoadingGlb(true);
-      loadGlbSceneOnce(resolvedGlbUrl)
-        .then((sourceScene) => {
-          if (cancelled) return;
-          setLoadingGlb(false);
-          if (sourceScene) {
-            const clone = sourceScene.clone(true);
-            // Make sure transparent foliage leaves render cleanly in turntable preview
-            clone.traverse((child) => {
-              if ((child as THREE.Mesh).isMesh) {
-                const m = child as THREE.Mesh;
-                const mats = Array.isArray(m.material) ? m.material : [m.material];
-                mats.forEach((mat) => {
-                  if (mat instanceof THREE.MeshStandardMaterial) {
-                    const mn = (mat.name || '').toLowerCase();
-                    if (mn.includes('leaves') || mat.alphaTest > 0) {
-                      mat.alphaTest = Math.max(mat.alphaTest, 0.18);
-                      mat.side = THREE.DoubleSide;
-                    }
-                  }
-                });
-              }
-            });
-            mountNormalized(clone, true, false);
-          } else {
-            mountProcedural(true);
-          }
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setLoadingGlb(false);
-          mountProcedural(true);
-        });
-    } else {
-      setLoadingGlb(false);
-      mountProcedural(false);
-    }
+    runtimeRef.current = runtime;
 
     // Orbit controls
     let yaw = 0.62;
@@ -252,11 +193,20 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
       e.preventDefault();
       distance = THREE.MathUtils.clamp(distance + e.deltaY * 0.012, 5.2, 26.0);
     };
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+    };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const onResize = () => {
       const nw = host.clientWidth || window.innerWidth;
@@ -279,33 +229,136 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
         yaw += dt * 0.35;
       }
 
-      const cosP = Math.cos(pitch);
-      camera.position.set(
-        Math.sin(yaw) * cosP * distance,
-        Math.sin(pitch) * distance + lookTargetY,
-        Math.cos(yaw) * cosP * distance,
-      );
-      camera.lookAt(0, lookTargetY, 0);
-      renderer.render(scene, camera);
+      if (!contextLost) {
+        const cosP = Math.cos(pitch);
+        camera.position.set(
+          Math.sin(yaw) * cosP * distance,
+          Math.sin(pitch) * distance + runtime.lookTargetY,
+          Math.cos(yaw) * cosP * distance,
+        );
+        camera.lookAt(0, runtime.lookTargetY, 0);
+        renderer.render(scene, camera);
+      }
     };
     rafId = requestAnimationFrame(animate);
 
     return () => {
-      cancelled = true;
       cancelAnimationFrame(rafId);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('wheel', onWheel);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('resize', onResize);
-      if (activeIsClonedGlb && activeObj) {
-        pivot.remove(activeObj);
-      }
+      runtime.clearActiveObj();
+      runtimeRef.current = null;
+      textures.dispose();
       disposeSceneResources(scene, { clearChildren: true, disposeTextures: false });
       renderer.dispose();
+      renderer.forceContextLoss();
       if (renderer.domElement.parentNode === host) {
         host.removeChild(renderer.domElement);
       }
+    };
+  }, []);
+
+  // Swap only the active model inside the persistent renderer when asset / viewMode changes
+  useEffect(() => {
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+
+    let cancelled = false;
+
+    const mountNormalized = (obj: THREE.Object3D, isGlb: boolean, glbLoadFailed = false) => {
+      runtime.clearActiveObj();
+      runtime.activeObj = obj;
+      runtime.activeIsClonedGlb = isGlb;
+      runtime.pivot.add(obj);
+
+      const { box, triangles, meshes } = measureObjectMetrics(obj);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      if (box.isEmpty()) {
+        size.set(2, 2, 2);
+        center.set(0, 1, 0);
+      } else {
+        box.getSize(size);
+        box.getCenter(center);
+      }
+
+      onMetricsRef.current?.({
+        width: Number(size.x.toFixed(2)),
+        height: Number(size.y.toFixed(2)),
+        depth: Number(size.z.toFixed(2)),
+        triangles,
+        meshes,
+        showingGlb: isGlb,
+        glbLoadFailed,
+      });
+
+      const maxDim = Math.max(size.x, size.y, size.z, 0.5);
+      const targetVisual = 6.2;
+      const scale = targetVisual / maxDim;
+      obj.scale.multiplyScalar(scale);
+      obj.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+      runtime.setLookTargetY(size.y * scale * 0.45);
+    };
+
+    const mountProcedural = (glbLoadFailed = false) => {
+      let builtObj: THREE.Object3D;
+      try {
+        builtObj = asset.buildPreview(runtime.textures);
+      } catch {
+        builtObj = new THREE.Mesh(
+          new THREE.BoxGeometry(2, 2, 2),
+          new THREE.MeshStandardMaterial({ color: 0xf43f5e, wireframe: true }),
+        );
+      }
+      mountNormalized(builtObj, false, glbLoadFailed);
+    };
+
+    const shouldLoadGlb = Boolean(resolvedGlbUrl && viewMode === 'glb');
+    if (shouldLoadGlb && resolvedGlbUrl) {
+      setLoadingGlb(true);
+      loadGlbSceneOnce(resolvedGlbUrl)
+        .then((sourceScene) => {
+          if (cancelled || runtimeRef.current !== runtime) return;
+          setLoadingGlb(false);
+          if (sourceScene) {
+            const clone = sourceScene.clone(true);
+            clone.traverse((child) => {
+              if ((child as THREE.Mesh).isMesh) {
+                const m = child as THREE.Mesh;
+                const mats = Array.isArray(m.material) ? m.material : [m.material];
+                mats.forEach((mat) => {
+                  if (mat instanceof THREE.MeshStandardMaterial) {
+                    const mn = (mat.name || '').toLowerCase();
+                    if (mn.includes('leaves') || mat.alphaTest > 0) {
+                      mat.alphaTest = Math.max(mat.alphaTest, 0.18);
+                      mat.side = THREE.DoubleSide;
+                    }
+                  }
+                });
+              }
+            });
+            mountNormalized(clone, true, false);
+          } else {
+            mountProcedural(true);
+          }
+        })
+        .catch(() => {
+          if (cancelled || runtimeRef.current !== runtime) return;
+          setLoadingGlb(false);
+          mountProcedural(true);
+        });
+    } else {
+      setLoadingGlb(false);
+      mountProcedural(false);
+    }
+
+    return () => {
+      cancelled = true;
     };
   }, [asset, resolvedGlbUrl, viewMode]);
 

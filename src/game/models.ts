@@ -27,7 +27,7 @@ import {
   buildSemiTruckAAA,
   buildTacticalCraneOrTowerAAA,
 } from './realisticRoadAssets';
-import { getActiveGraphicsSettings } from './graphicsSettings';
+import { downscaleMaterialTextures, getActiveGraphicsSettings } from './graphicsSettings';
 
 export interface CombatCarRig {
   root: THREE.Group;
@@ -5409,8 +5409,15 @@ export function buildOverheadTrussArch(
   return buildOverheadGantryAAA(width, accentHex, planetId, isStartFinish, aniso);
 }
 
-export function buildFloodlightTower(accentHex: number, textures?: ProceduralTextures): THREE.Group {
+export function buildFloodlightTower(
+  accentHex: number,
+  textures?: ProceduralTextures,
+  lit = true,
+  variant: 'standard' | 'cp' = 'standard',
+): THREE.Group {
   const g = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  const isCp = variant === 'cp';
   const poleMat = new THREE.MeshStandardMaterial({
     color: 0x263143,
     map: textures?.metalPanel ?? null,
@@ -5423,8 +5430,7 @@ export function buildFloodlightTower(accentHex: number, textures?: ProceduralTex
     map: textures?.hazardStripe ?? null,
     roughness: 0.45,
   });
-  const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
-  const beaconMat = new THREE.MeshBasicMaterial({ color: accentHex });
+  const bulbMat = new THREE.MeshBasicMaterial({ color: lit ? 0xfef9c3 : 0x64748b });
 
   // Stepped octagonal footing + junction cabinet
   const footing = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.38, 0.9, 8), darkMat);
@@ -5433,7 +5439,7 @@ export function buildFloodlightTower(accentHex: number, textures?: ProceduralTex
   collar.position.y = 1.28;
   const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.15, 0.65), poleMat);
   cabinet.position.set(0.72, 1.45, 0);
-  g.add(footing, collar, cabinet);
+  fallbackGroup.add(footing, collar, cabinet);
 
   // Tapered lattice mast (4 angled legs + cross collars)
   [
@@ -5442,14 +5448,14 @@ export function buildFloodlightTower(accentHex: number, textures?: ProceduralTex
     [-0.32, 0.32],
     [0.32, 0.32],
   ].forEach(([ox, oz]) => {
-    addTubeSegment(g, ox * 1.4, 1.4, oz * 1.4, ox * 0.7, 13.8, oz * 0.7, 0.1, poleMat, 6);
+    addTubeSegment(fallbackGroup, ox * 1.4, 1.4, oz * 1.4, ox * 0.7, 13.8, oz * 0.7, 0.1, poleMat, 6);
   });
   [3.6, 6.2, 8.8, 11.4, 13.6].forEach((cy) => {
     const t = 1 - (cy - 1.4) / 14.5;
     const w = 0.78 * t + 0.35;
     const ring = new THREE.Mesh(new THREE.BoxGeometry(w, 0.18, w), darkMat);
     ring.position.y = cy;
-    g.add(ring);
+    fallbackGroup.add(ring);
   });
 
   // Armored floodlight hood + 4 individual reflector lamps + top warning beacon
@@ -5459,26 +5465,163 @@ export function buildFloodlightTower(accentHex: number, textures?: ProceduralTex
   head.position.set(0, 14.3, 1.0);
   head.rotation.x = 0.25;
   head.castShadow = true;
-  g.add(arm, head);
+  fallbackGroup.add(arm, head);
 
   [-1.35, -0.45, 0.45, 1.35].forEach((lx) => {
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.85, 0.18), bulbMat);
     lamp.position.set(lx, 14.22, 1.42);
     lamp.rotation.x = 0.25;
-    g.add(lamp);
+    fallbackGroup.add(lamp);
   });
+  g.add(fallbackGroup);
+
+  let coreHalo: THREE.Sprite | null = null;
+  let beamPivot: THREE.Group | null = null;
+  let curtainA: THREE.Mesh | null = null;
+  let curtainB: THREE.Mesh | null = null;
+  let pool: THREE.Mesh | null = null;
+
+  if (lit) {
+    const mistTex = getLampMistCurtainTexture();
+    const haloTex = getSoftGlowHaloTexture();
+    const beamColor = new THREE.Color(0xfef3c7).lerp(new THREE.Color(accentHex), 0.18);
+
+    // Compact local lens bloom right on the front glass face (no vertical billboard hanging behind the mast)
+    coreHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        color: 0xfef9c3,
+        transparent: true,
+        opacity: isCp ? 0.68 : 0.62,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    coreHalo.position.set(0, isCp ? 15.2 : 14.22, isCp ? 1.55 : 1.56);
+    coreHalo.scale.set(isCp ? 7.4 : 5.4, isCp ? 3.8 : 3.0, 1);
+    g.add(coreHalo);
+
+    // True forward-angled volumetric floodlight shaft aimed from the glass face toward the road (+Z)
+    beamPivot = new THREE.Group();
+    beamPivot.position.set(0, isCp ? 15.1 : 14.18, isCp ? 1.45 : 1.5);
+    beamPivot.rotation.x = isCp ? -0.42 : -0.44;
+    const beamMat = new THREE.MeshBasicMaterial({
+      map: mistTex,
+      color: beamColor,
+      transparent: true,
+      opacity: isCp ? 0.2 : 0.18,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const beamScaleX = isCp ? 1.65 : 1.38;
+    const beamScaleY = isCp ? 1.72 : 1.58;
+    const beamHalfH = 4.8 * beamScaleY;
+    curtainA = new THREE.Mesh(sharedLampCurtainGeo, beamMat);
+    curtainA.scale.set(beamScaleX, beamScaleY, 1);
+    curtainA.position.set(0, -beamHalfH, 0);
+    curtainB = new THREE.Mesh(sharedLampCurtainGeo, beamMat);
+    curtainB.scale.set(beamScaleX, beamScaleY, 1);
+    curtainB.position.set(0, -beamHalfH, 0);
+    curtainB.rotation.y = Math.PI * 0.5;
+    curtainA.userData.sharedGeometry = true;
+    curtainB.userData.sharedGeometry = true;
+    beamPivot.add(curtainA, curtainB);
+    g.add(beamPivot);
+
+    // Soft asphalt spill pool right where the angled beam lands on the road shoulder
+    pool = new THREE.Mesh(
+      sharedLampPoolGeo,
+      new THREE.MeshBasicMaterial({
+        map: haloTex,
+        color: beamColor,
+        transparent: true,
+        opacity: isCp ? 0.34 : 0.3,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+    );
+    pool.userData.sharedGeometry = true;
+    pool.scale.set(isCp ? 1.6 : 1.35, isCp ? 1.3 : 1.15, 1);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(0, 0.09, isCp ? 8.6 : 7.9);
+    g.add(pool);
+  }
 
   const beacon = createOpticalBeaconRig(accentHex, 0.24, {
     cadence: 'aviation',
-    phaseOffset: 0.35,
+    phaseOffset: isCp ? 0.72 : 0.35,
   });
-  beacon.position.set(0, 15.2, 0.9);
+  beacon.position.set(0, isCp ? 16.65 : 15.2, isCp ? 0 : 0.9);
   g.add(beacon);
+
+  // Bind real FLOODLIGHT TOWER / FLOODLIGHT TOWER CP GLB
+  const gfx = getActiveGraphicsSettings();
+  const glbUrl = isCp
+    ? gfx.overpassMode === 'pbr_glb'
+      ? '/3d/floodlight_tower_cp/base_basic_pbr.glb'
+      : '/3d/FLOODLIGHT TOWER CP/base_basic_shaded.glb'
+    : gfx.overpassMode === 'pbr_glb'
+      ? '/3d/floodlight_tower/base_basic_pbr.glb'
+      : '/3d/FLOODLIGHT TOWER/base_basic_shaded.glb';
+  const emissiveUrl = isCp
+    ? '/3d/FLOODLIGHT TOWER CP/texture_emissive.png'
+    : '/3d/FLOODLIGHT TOWER/texture_emissive.png';
+  attachGlbToRig(g, g, glbUrl, [emissiveUrl], {
+    targetHeight: isCp ? 16.5 : 15.0,
+    maxHorizWidth: isCp ? 7.0 : 5.0,
+    yaw: 0,
+    emissiveIntensity: gfx.overpassMode === 'pbr_glb' ? 1.65 : 0.96,
+    disableReceiveShadow: true,
+    hideObjects: [fallbackGroup],
+    shareMaterials: true,
+    onPlaced: ({ modelRoot }) => {
+      if (isCp) {
+        // Shift CP stadium mast base (raw 0.0097, -0.0039) onto (0, 0, 0) at 16.5m uniform scale
+        modelRoot.position.x -= 0.094;
+        modelRoot.position.z += 0.03;
+        if (coreHalo) coreHalo.position.set(0, 15.2, 1.55);
+        if (beamPivot) beamPivot.position.set(0, 15.1, 1.45);
+        if (pool) pool.position.set(0, 0.09, 8.6);
+        beacon.position.set(0, 16.65, 0);
+      } else {
+        // Shift standard mast base (raw 0.0212, -0.0678) onto (0, 0, 0); floodlight bank faces +Z toward road
+        modelRoot.position.x -= 0.018;
+        modelRoot.position.z += 0.549;
+        // Snap optical lens glow, angled beam pivot & top beacon to measured GLB lamp head
+        if (coreHalo) coreHalo.position.set(0, 13.9, 1.78);
+        if (beamPivot) beamPivot.position.set(0, 13.85, 1.65);
+        if (pool) pool.position.set(0, 0.09, 8.1);
+        beacon.position.set(0, 15.1, 1.25);
+      }
+      modelRoot.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        if (gfx.maxGlbTextureSize < 2048) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) {
+            if (mat instanceof THREE.MeshStandardMaterial) {
+              downscaleMaterialTextures(mat, gfx.maxGlbTextureSize);
+            }
+          }
+        }
+      });
+    },
+  });
 
   return g;
 }
 
-export function buildSpectatorGrandstand(accentHex: number, textures?: ProceduralTextures): THREE.Group {
+export function buildSpectatorGrandstand(
+  accentHex: number,
+  textures?: ProceduralTextures,
+  isNight = false,
+): THREE.Group {
   const g = new THREE.Group();
   const fallbackGroup = new THREE.Group();
   // Flip procedural fallback so open seating, press box glass & banner face +Z (matching lookAt & GLB forward)
@@ -5563,27 +5706,58 @@ export function buildSpectatorGrandstand(accentHex: number, textures?: Procedura
   frontBanner.rotation.y = Math.PI;
   fallbackGroup.add(roof, trim, frontBanner);
 
-  // Bind real SPECTATOR GRANDSTAND GLB (PBR via GitHub Raw, local shaded fallback + emissive LED/light map)
+  // Bind real SPECTATOR GRANDSTAND GLB matching highwayOverpass / building 60 FPS optimizations:
+  // - Preset-aware asset: local 5.09MB shaded GLB on low/medium/high (1 texture), GitHub Raw PBR GLB on ultra
+  // - Shared geometry & shared material across both grandstands, castShadow/receiveShadow disabled
+  // - Day/night emissiveIntensity parity with buildings (0.85 day / 1.55 night)
+  // - Downscale external 2048px texture_emissive.png to maxGlbTextureSize (512 low / 1024 med-high / 2048 ultra)
   // Verified GLB vertex profile: rear wall at -Z, open tiered seating & front rail at +Z (yaw: 0 faces road on lookAt).
+  const gfx = getActiveGraphicsSettings();
+  const glbUrl =
+    gfx.overpassMode === 'pbr_glb'
+      ? '/3d/spectator_grandstand/base_basic_pbr.glb'
+      : '/3d/SPECTATOR GRANDSTAND/base_basic_shaded.glb';
   attachGlbToRig(
     g,
     g,
-    '/3d/spectator_grandstand/base_basic_pbr.glb',
+    glbUrl,
     ['/3d/SPECTATOR GRANDSTAND/texture_emissive.png', '/3d/spectator_grandstand/texture_emissive.png'],
     {
       targetLength: 21.5,
       yaw: 0,
-      emissiveIntensity: 1.25,
+      emissiveIntensity: isNight ? 1.55 : 0.85,
+      disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
       shareMaterials: true,
+      onPlaced: ({ modelRoot }) => {
+        if (gfx.maxGlbTextureSize < 2048) {
+          modelRoot.traverse((obj) => {
+            if (!(obj as THREE.Mesh).isMesh) return;
+            const mesh = obj as THREE.Mesh;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const mat of mats) {
+              if (mat instanceof THREE.MeshStandardMaterial) {
+                downscaleMaterialTextures(mat, gfx.maxGlbTextureSize);
+              }
+            }
+          });
+        }
+      },
     },
   );
 
   return g;
 }
 
-export function buildFuelTankComplex(accentHex: number, textures: ProceduralTextures): THREE.Group {
+export function buildFuelTankComplex(
+  accentHex: number,
+  textures: ProceduralTextures,
+  isNight = false,
+): THREE.Group {
   const g = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  g.add(fallbackGroup);
+
   const metalMat = new THREE.MeshStandardMaterial({
     color: 0x64748b,
     map: textures.metalPanel,
@@ -5603,7 +5777,7 @@ export function buildFuelTankComplex(accentHex: number, textures: ProceduralText
   slab.receiveShadow = true;
   const bundTrim = new THREE.Mesh(new THREE.BoxGeometry(14.9, 0.35, 9.9), hazMat);
   bundTrim.position.set(0, 1.12, 0);
-  g.add(slab, bundTrim);
+  fallbackGroup.add(slab, bundTrim);
 
   // Twin vertical pressurized storage silos with domed caps, rib rings & level gauges
   [-3.8, 3.8].forEach((tx, idx) => {
@@ -5621,23 +5795,64 @@ export function buildFuelTankComplex(accentHex: number, textures: ProceduralText
     rib.position.set(tx, 1.2 + h * 0.38, 0);
     const gauge = new THREE.Mesh(new THREE.BoxGeometry(0.28, h * 0.6, 0.25), glowMat);
     gauge.position.set(tx, 1.2 + h * 0.48, r + 0.04);
-    g.add(body, dome, band, rib, gauge);
+    fallbackGroup.add(body, dome, band, rib, gauge);
   });
 
   // Overhead connecting manifold bridge + dual steel pipelines + vertical riser pipes
   const bridge = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.35, 1.6), darkMat);
   bridge.position.set(0, 10.8, 0);
-  g.add(bridge);
+  fallbackGroup.add(bridge);
   [-0.45, 0.45].forEach((pz) => {
-    addTubeSegment(g, -3.8, 11.4, pz, 3.8, 11.4, pz, 0.32, pipeMat, 10);
-    addTubeSegment(g, 0, 1.2, pz * 3.5, 0, 11.4, pz, 0.24, pipeMat, 8);
+    addTubeSegment(fallbackGroup, -3.8, 11.4, pz, 3.8, 11.4, pz, 0.32, pipeMat, 10);
+    addTubeSegment(fallbackGroup, 0, 1.2, pz * 3.5, 0, 11.4, pz, 0.24, pipeMat, 8);
   });
   // Exhaust chimney stack on tank 1
   const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 4.2, 10), darkMat);
   stack.position.set(-4.6, 15.8, -1.2);
   const stackBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), glowMat);
   stackBeacon.position.set(-4.6, 18.0, -1.2);
-  g.add(stack, stackBeacon);
+  fallbackGroup.add(stack, stackBeacon);
+
+  // Bind real textured FUEL TANK COMPLEX GLB matching spectator grandstand / highwayOverpass 60 FPS optimizations:
+  // - Preset-aware: local 4.79MB shaded GLB on low/medium/high (1 texture), GitHub Raw 10.49MB PBR GLB on ultra
+  // - Shared geometry & material across all 4 industrial slots, castShadow/receiveShadow disabled
+  // - Day/night emissiveIntensity parity with buildings (0.85 day / 1.55 night)
+  // - Downscale external 2048px texture_emissive.png to maxGlbTextureSize (512 low / 1024 med-high / 2048 ultra)
+  // Two silos side-by-side along X (1.66 W x 1.84 H x 1.18 D) -> scaled to ~14.9 x 16.5 x 10.6 m, yaw: 0 faces road.
+  const gfx = getActiveGraphicsSettings();
+  const glbUrl =
+    gfx.overpassMode === 'pbr_glb'
+      ? '/3d/fuel_tank_complex/base_basic_pbr.glb'
+      : '/3d/FUEL TANK COMPLEX/base_basic_shaded.glb';
+  attachGlbToRig(
+    g,
+    g,
+    glbUrl,
+    ['/3d/FUEL TANK COMPLEX/texture_emissive.png', '/3d/fuel_tank_complex/texture_emissive.png'],
+    {
+      targetHeight: 16.5,
+      maxHorizWidth: 15.5,
+      yaw: 0,
+      emissiveIntensity: isNight ? 1.55 : 0.85,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ modelRoot }) => {
+        if (gfx.maxGlbTextureSize < 2048) {
+          modelRoot.traverse((obj) => {
+            if (!(obj as THREE.Mesh).isMesh) return;
+            const mesh = obj as THREE.Mesh;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const mat of mats) {
+              if (mat instanceof THREE.MeshStandardMaterial) {
+                downscaleMaterialTextures(mat, gfx.maxGlbTextureSize);
+              }
+            }
+          });
+        }
+      },
+    },
+  );
 
   return g;
 }
@@ -5647,6 +5862,8 @@ export function buildCommsTower(
   textures: ProceduralTextures,
 ): { group: THREE.Group; beacons: THREE.Mesh[] } {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
   const beacons: THREE.Mesh[] = [];
   const steelMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
@@ -5664,9 +5881,9 @@ export function buildCommsTower(
   bunker.castShadow = true;
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.4, 7.2), hazMat);
   plinth.position.set(0, 2.45, 0);
-  group.add(bunker, plinth);
+  fallbackGroup.add(bunker, plinth);
 
-  // Tapered 4-leg lattice spire (22m tall)
+  // Tapered 4-leg lattice spire (22m fallback)
   const baseHalf = 2.4;
   const topHalf = 0.65;
   const hTop = 21.0;
@@ -5677,7 +5894,7 @@ export function buildCommsTower(
     [1, 1],
   ].forEach(([sx, sz]) => {
     addTubeSegment(
-      group,
+      fallbackGroup,
       sx * baseHalf,
       2.5,
       sz * baseHalf,
@@ -5696,16 +5913,16 @@ export function buildCommsTower(
     const hw = THREE.MathUtils.lerp(baseHalf, topHalf, t) + 0.35;
     const plat = new THREE.Mesh(new THREE.BoxGeometry(hw * 2, 0.28, hw * 2), darkMat);
     plat.position.y = y;
-    group.add(plat);
+    fallbackGroup.add(plat);
     if (tierIdx < 3) {
       const yNext = y + 4.8;
       const tNext = (yNext - 2.5) / (hTop - 2.5);
       const hwN = THREE.MathUtils.lerp(baseHalf, topHalf, tNext);
       const hwC = hw - 0.35;
-      addTubeSegment(group, -hwC, y, hwC, hwN, yNext, hwN, 0.08, steelMat, 5);
-      addTubeSegment(group, hwC, y, hwC, -hwN, yNext, hwN, 0.08, steelMat, 5);
-      addTubeSegment(group, -hwC, y, -hwC, hwN, yNext, -hwN, 0.08, steelMat, 5);
-      addTubeSegment(group, hwC, y, -hwC, -hwN, yNext, -hwN, 0.08, steelMat, 5);
+      addTubeSegment(fallbackGroup, -hwC, y, hwC, hwN, yNext, hwN, 0.08, steelMat, 5);
+      addTubeSegment(fallbackGroup, hwC, y, hwC, -hwN, yNext, hwN, 0.08, steelMat, 5);
+      addTubeSegment(fallbackGroup, -hwC, y, -hwC, hwN, yNext, -hwN, 0.08, steelMat, 5);
+      addTubeSegment(fallbackGroup, hwC, y, -hwC, -hwN, yNext, -hwN, 0.08, steelMat, 5);
     }
   });
 
@@ -5714,13 +5931,13 @@ export function buildCommsTower(
     const dish = new THREE.Mesh(new THREE.ConeGeometry(1.45, 0.65, 14, 1, true), dishMat);
     dish.position.set(dx, 17.8, i === 0 ? 1.15 : -1.15);
     dish.rotation.x = i === 0 ? -Math.PI * 0.42 : Math.PI * 0.42;
-    group.add(dish);
+    fallbackGroup.add(dish);
   });
 
-  // Whip antenna spire + blinking warning beacons
+  // Whip antenna spire + fallback blinking beacons
   const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.16, 5.2, 6), steelMat);
   spire.position.set(0, hTop + 2.6, 0);
-  group.add(spire);
+  fallbackGroup.add(spire);
 
   [
     [0, hTop + 5.3, 0],
@@ -5732,8 +5949,83 @@ export function buildCommsTower(
       phaseOffset: bi * 0.27,
     });
     beacon.position.set(bx, by, bz);
-    group.add(beacon);
+    fallbackGroup.add(beacon);
     beacons.push(beacon);
+  });
+
+  // Uniform real-world GLB scale (~1.9x previous size: 84.0m tall, 18.4m x 18.4m base — proportional W x H x D)
+  // Zero dynamic PointLights: aviation beacons & cyan leg LED bars use lightweight emissive meshes.
+  const towerHeight = 84.0;
+  const rawTowerHeight = 1.712;
+  const s = towerHeight / rawTowerHeight;
+  const lightScale = towerHeight / 44.0;
+
+  const glbLightsGroup = new THREE.Group();
+  glbLightsGroup.visible = false;
+  group.add(glbLightsGroup);
+
+  const redPositions: Array<[number, number, number, number, 'double' | 'aviation']> = [
+    // Top mast tip
+    [0, towerHeight + 0.25, 0, 0.42 * lightScale, 'double'],
+    // Upper antenna ring
+    [-0.052 * s, 1.54 * s, -0.052 * s, 0.22 * lightScale, 'aviation'],
+    [0.052 * s, 1.54 * s, -0.052 * s, 0.22 * lightScale, 'aviation'],
+    [-0.052 * s, 1.54 * s, 0.052 * s, 0.22 * lightScale, 'aviation'],
+    [0.052 * s, 1.54 * s, 0.052 * s, 0.22 * lightScale, 'aviation'],
+    // Platform 2 corners (upper balcony)
+    [-0.125 * s, 1.07 * s, -0.125 * s, 0.28 * lightScale, 'aviation'],
+    [0.125 * s, 1.07 * s, -0.125 * s, 0.28 * lightScale, 'aviation'],
+    [-0.125 * s, 1.07 * s, 0.125 * s, 0.28 * lightScale, 'aviation'],
+    [0.125 * s, 1.07 * s, 0.125 * s, 0.28 * lightScale, 'aviation'],
+    // Platform 1 corners (lower balcony)
+    [-0.115 * s, 0.67 * s, -0.115 * s, 0.26 * lightScale, 'aviation'],
+    [0.115 * s, 0.67 * s, -0.115 * s, 0.26 * lightScale, 'aviation'],
+    [-0.115 * s, 0.67 * s, 0.115 * s, 0.26 * lightScale, 'aviation'],
+    [0.115 * s, 0.67 * s, 0.115 * s, 0.26 * lightScale, 'aviation'],
+  ];
+  redPositions.forEach(([bx, by, bz, r, cadence], bi) => {
+    const b = createOpticalBeaconRig(0xff2a4b, r, {
+      cadence,
+      phaseOffset: (bi * 0.19) % 1,
+    });
+    b.position.set(bx, by, bz);
+    glbLightsGroup.add(b);
+    beacons.push(b);
+  });
+
+  // Cyan vertical LED accent strips mounted on the 4 corner truss legs (matching photo)
+  const cyanLedMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+  const lowerLedGeo = new THREE.CylinderGeometry(0.14 * lightScale, 0.14 * lightScale, 0.21 * s, 6);
+  const midLedGeo = new THREE.CylinderGeometry(0.12 * lightScale, 0.12 * lightScale, 0.16 * s, 6);
+  [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ].forEach(([cx, cz]) => {
+    const lowLed = new THREE.Mesh(lowerLedGeo, cyanLedMat);
+    lowLed.position.set(cx * 0.082 * s, 0.34 * s, cz * 0.082 * s);
+    const midLed = new THREE.Mesh(midLedGeo, cyanLedMat);
+    midLed.position.set(cx * 0.068 * s, 0.84 * s, cz * 0.068 * s);
+    glbLightsGroup.add(lowLed, midLed);
+  });
+
+  const gfx = getActiveGraphicsSettings();
+  const glbUrl =
+    gfx.overpassMode === 'pbr_glb'
+      ? '/3d/comms_tower/base_basic_pbr.glb'
+      : '/3d/COMMS TOWER/base_basic_shaded.glb';
+  attachGlbToRig(group, group, glbUrl, [], {
+    targetHeight: towerHeight,
+    maxHorizWidth: 22.0,
+    yaw: 0,
+    emissiveIntensity: 0,
+    disableReceiveShadow: true,
+    hideObjects: [fallbackGroup],
+    shareMaterials: true,
+    onPlaced: () => {
+      glbLightsGroup.visible = true;
+    },
   });
 
   return { group, beacons };
@@ -5744,6 +6036,9 @@ export function buildVentilationShaft(
   textures: ProceduralTextures,
 ): { group: THREE.Group; rotor: THREE.Group } {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const housingMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
     map: textures.metalPanel,
@@ -5764,7 +6059,7 @@ export function buildVentilationShaft(
   collar.position.set(0, 4.25, 0);
   const shroud = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.1, 1.6, 12), darkMat);
   shroud.position.set(0, 5.0, 0);
-  group.add(base, collar, shroud);
+  fallbackGroup.add(base, collar, shroud);
 
   // Side buttress ribs + glowing vent exhaust strips
   [-3.6, 3.6].forEach((sx) => {
@@ -5772,7 +6067,7 @@ export function buildVentilationShaft(
     rib.position.set(sx, 1.8, 0);
     const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.2, 0.35), glowMat);
     glowStrip.position.set(sx + Math.sign(sx) * 0.25, 2.0, 0);
-    group.add(rib, glowStrip);
+    fallbackGroup.add(rib, glowStrip);
   });
 
   // Spinning 6-blade heavy industrial turbine fan inside top shroud
@@ -5788,23 +6083,230 @@ export function buildVentilationShaft(
     blade.rotation.x = 0.32;
     rotor.add(blade);
   }
-  group.add(rotor);
+  fallbackGroup.add(rotor);
 
   // Protective top grille bars across the shroud
   [-1.2, 0, 1.2].forEach((gz) => {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.14, 0.16), darkMat);
     bar.position.set(0, 5.82, gz);
-    group.add(bar);
+    fallbackGroup.add(bar);
+  });
+
+  // Bind real VENTILATION SHAFT GLB (20k tris, 1 mesh, 6.22MB shaded local / 13.12MB PBR GitHub Raw):
+  // Verified orientation: both front round fan and angled top intake fan face +Z (yaw: 0 points vents toward road on lookAt).
+  const ventHeight = 9.8;
+  const rawVentHeight = 1.821;
+  const vs = ventHeight / rawVentHeight;
+
+  const glbLightsGroup = new THREE.Group();
+  glbLightsGroup.visible = false;
+  group.add(glbLightsGroup);
+
+  const amberLampMat = new THREE.MeshBasicMaterial({ color: 0xffa73b });
+  const cyanStatusMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+  const lampGeo = new THREE.BoxGeometry(0.24, 0.34, 0.24);
+  const statusGeo = new THREE.BoxGeometry(0.14, 0.16, 0.72);
+  // Side caged amber lamps & front hood corner amber indicators (matching photo)
+  [
+    [-0.61 * vs, 1.14 * vs, 0.42 * vs],
+    [0.61 * vs, 1.14 * vs, 0.42 * vs],
+    [-0.61 * vs, 1.14 * vs, -0.42 * vs],
+    [0.61 * vs, 1.14 * vs, -0.42 * vs],
+    [-0.56 * vs, 1.33 * vs, 0.44 * vs],
+    [0.56 * vs, 1.33 * vs, 0.44 * vs],
+  ].forEach(([lx, ly, lz]) => {
+    const lamp = new THREE.Mesh(lampGeo, amberLampMat);
+    lamp.position.set(lx, ly, lz);
+    glbLightsGroup.add(lamp);
+  });
+  // Side cyan status bars
+  [-0.61 * vs, 0.61 * vs].forEach((lx) => {
+    const bar = new THREE.Mesh(statusGeo, cyanStatusMat);
+    bar.position.set(lx, 0.72 * vs, 0.05 * vs);
+    glbLightsGroup.add(bar);
+  });
+
+  const gfx = getActiveGraphicsSettings();
+  const glbUrl =
+    gfx.overpassMode === 'pbr_glb'
+      ? '/3d/vent_shaft/base_basic_pbr.glb'
+      : '/3d/VENTILATION SHAFT/base_basic_shaded.glb';
+  attachGlbToRig(group, group, glbUrl, [], {
+    targetHeight: ventHeight,
+    maxHorizWidth: 9.2,
+    yaw: 0,
+    emissiveIntensity: 0,
+    disableReceiveShadow: true,
+    hideObjects: [fallbackGroup],
+    shareMaterials: true,
+    onPlaced: () => {
+      glbLightsGroup.visible = true;
+    },
   });
 
   return { group, rotor };
 }
 
+let cachedGeneratorPlasmaTex: {
+  arcTex: THREE.CanvasTexture;
+  glowTex: THREE.CanvasTexture;
+  bandTex: THREE.CanvasTexture;
+} | null = null;
+
+function getGeneratorPlasmaTextures(): {
+  arcTex: THREE.CanvasTexture;
+  glowTex: THREE.CanvasTexture;
+  bandTex: THREE.CanvasTexture;
+} {
+  if (cachedGeneratorPlasmaTex) return cachedGeneratorPlasmaTex;
+
+  // 1. Tileable branching electric lightning arc sheet (for counter-rotating cylinder shells)
+  const arcCanvas = document.createElement('canvas');
+  arcCanvas.width = 512;
+  arcCanvas.height = 256;
+  const actx = arcCanvas.getContext('2d')!;
+  actx.clearRect(0, 0, 512, 256);
+
+  const drawBolt = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    disp: number,
+    depth: number,
+    width: number,
+    alpha: number,
+    seed: number,
+  ) => {
+    const pseudo = (n: number) => {
+      const s = Math.sin(n * 12.9898 + seed * 78.233) * 43758.5453;
+      return s - Math.floor(s);
+    };
+    const pts: Array<[number, number]> = [[x1, y1], [x2, y2]];
+    let d = disp;
+    for (let iter = 0; iter < depth; iter++) {
+      const next: Array<[number, number]> = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, ay] = pts[i];
+        const [bx, by] = pts[i + 1];
+        const mx = (ax + bx) * 0.5 + (pseudo(i * 7 + iter * 31) - 0.5) * d;
+        const my = (ay + by) * 0.5 + (pseudo(i * 13 + iter * 19 + 5) - 0.5) * d * 0.6;
+        next.push([mx, my], [bx, by]);
+      }
+      pts.length = 0;
+      pts.push(...next);
+      d *= 0.52;
+    }
+
+    const strokePass = (lw: number, col: string) => {
+      actx.beginPath();
+      actx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) actx.lineTo(pts[i][0], pts[i][1]);
+      actx.lineWidth = lw;
+      actx.strokeStyle = col;
+      actx.lineCap = 'round';
+      actx.lineJoin = 'round';
+      actx.stroke();
+    };
+    // Soft electric blue halo -> vivid cyan body -> white-hot filament core
+    strokePass(width * 5.2, `rgba(14, 165, 233, ${(alpha * 0.24).toFixed(3)})`);
+    strokePass(width * 2.5, `rgba(56, 189, 248, ${(alpha * 0.58).toFixed(3)})`);
+    strokePass(width, `rgba(224, 248, 255, ${alpha.toFixed(3)})`);
+
+    // Subtle secondary forks from mid segments
+    if (width >= 1.2) {
+      for (let b = 0; b < 2; b++) {
+        const idx = Math.floor(pts.length * (0.28 + b * 0.36));
+        const [sx, sy] = pts[idx];
+        const tx = sx + (pseudo(idx + b * 17) - 0.5) * 68;
+        const ty = sy + (pseudo(idx + b * 29 + 3) - 0.5) * 64;
+        drawBolt(sx, sy, tx, ty, 16, 3, width * 0.48, alpha * 0.72, seed + b * 11 + 3);
+      }
+    }
+  };
+
+  // Vertical core discharges + horizontal ring-to-ring arcs around full 360° circumference
+  const columns = [36, 118, 198, 276, 362, 444];
+  columns.forEach((cx, ci) => {
+    drawBolt(cx, 12, cx + ((ci % 2 === 0 ? 1 : -1) * 10), 244, 34, 4, 1.55, 0.96, ci * 3.1 + 1);
+    if (ci % 2 === 0) {
+      drawBolt(cx - 22, 68 + (ci % 3) * 18, cx + 66, 148 - (ci % 2) * 26, 26, 4, 1.15, 0.85, ci * 5.7 + 2);
+    }
+  });
+  // Horizontal containment arcs spanning mid-chamber
+  for (let h = 0; h < 4; h++) {
+    const startX = h * 128 + 10;
+    const yBase = 104 + (h % 2) * 44;
+    drawBolt(startX, yBase, startX + 110, yBase + (h % 2 === 0 ? 22 : -22), 24, 3, 1.05, 0.78, h * 9.3 + 4);
+  }
+
+  // Wrap-safe soft horizontal fade removed by drawing seamless arcs; fade top/bottom cleanly into glass caps
+  actx.globalCompositeOperation = 'destination-in';
+  const vMask = actx.createLinearGradient(0, 0, 0, 256);
+  vMask.addColorStop(0.0, 'rgba(255,255,255,0.0)');
+  vMask.addColorStop(0.12, 'rgba(255,255,255,0.9)');
+  vMask.addColorStop(0.5, 'rgba(255,255,255,1.0)');
+  vMask.addColorStop(0.88, 'rgba(255,255,255,0.9)');
+  vMask.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  actx.fillStyle = vMask;
+  actx.fillRect(0, 0, 512, 256);
+  actx.globalCompositeOperation = 'source-over';
+
+  const arcTex = new THREE.CanvasTexture(arcCanvas);
+  arcTex.colorSpace = THREE.SRGBColorSpace;
+  arcTex.wrapS = THREE.RepeatWrapping;
+  arcTex.wrapT = THREE.ClampToEdgeWrapping;
+  markSharedTexture(arcTex);
+
+  // 2. Blazing radial white-cyan plasma core flare sprite
+  const glowCanvas = document.createElement('canvas');
+  glowCanvas.width = 256;
+  glowCanvas.height = 256;
+  const gctx = glowCanvas.getContext('2d')!;
+  const rg = gctx.createRadialGradient(128, 128, 2, 128, 128, 126);
+  rg.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  rg.addColorStop(0.16, 'rgba(210, 248, 255, 0.92)');
+  rg.addColorStop(0.36, 'rgba(56, 198, 255, 0.56)');
+  rg.addColorStop(0.68, 'rgba(14, 116, 214, 0.16)');
+  rg.addColorStop(1.0, 'rgba(0, 40, 120, 0.0)');
+  gctx.fillStyle = rg;
+  gctx.fillRect(0, 0, 256, 256);
+  const glowTex = new THREE.CanvasTexture(glowCanvas);
+  glowTex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(glowTex);
+
+  // 3. Soft vertical chamber aura band texture (glass tube atmospheric glow)
+  const bandCanvas = document.createElement('canvas');
+  bandCanvas.width = 128;
+  bandCanvas.height = 256;
+  const bctx = bandCanvas.getContext('2d')!;
+  const bg = bctx.createLinearGradient(0, 0, 0, 256);
+  bg.addColorStop(0.0, 'rgba(14, 116, 214, 0.0)');
+  bg.addColorStop(0.18, 'rgba(56, 189, 248, 0.42)');
+  bg.addColorStop(0.45, 'rgba(186, 240, 255, 0.72)');
+  bg.addColorStop(0.5, 'rgba(255, 255, 255, 0.88)');
+  bg.addColorStop(0.55, 'rgba(186, 240, 255, 0.72)');
+  bg.addColorStop(0.82, 'rgba(56, 189, 248, 0.42)');
+  bg.addColorStop(1.0, 'rgba(14, 116, 214, 0.0)');
+  bctx.fillStyle = bg;
+  bctx.fillRect(0, 0, 128, 256);
+  const bandTex = new THREE.CanvasTexture(bandCanvas);
+  bandTex.colorSpace = THREE.SRGBColorSpace;
+  markSharedTexture(bandTex);
+
+  cachedGeneratorPlasmaTex = { arcTex, glowTex, bandTex };
+  return cachedGeneratorPlasmaTex;
+}
+
 export function buildPowerGenerator(
   accentHex: number,
   textures: ProceduralTextures,
+  isNight = false,
 ): { group: THREE.Group; core: THREE.Mesh } {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const frameMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
     map: textures.metalPanel,
@@ -5823,7 +6325,7 @@ export function buildPowerGenerator(
     metalness: 0.2,
   });
 
-  // Heavy stepped base plinth
+  // Heavy stepped base plinth (procedural fallback)
   const base = new THREE.Mesh(new THREE.BoxGeometry(7.8, 1.2, 7.8), frameMat);
   base.position.set(0, 0.6, 0);
   const trim = new THREE.Mesh(new THREE.BoxGeometry(8.1, 0.3, 8.1), hazMat);
@@ -5831,18 +6333,18 @@ export function buildPowerGenerator(
   const cap = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.9, 6.2), frameMat);
   cap.position.set(0, 8.2, 0);
   cap.castShadow = true;
-  group.add(base, trim, cap);
+  fallbackGroup.add(base, trim, cap);
 
   // Glowing central plasma reactor cylinder + containment rings
   const core = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 6.4, 16), coreMat);
   core.position.set(0, 4.6, 0);
-  group.add(core);
+  fallbackGroup.add(core);
 
   [2.5, 4.6, 6.7].forEach((ry) => {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.18, 8, 20), coilMat);
     ring.rotation.x = Math.PI / 2;
     ring.position.set(0, ry, 0);
-    group.add(ring);
+    fallbackGroup.add(ring);
   });
 
   // 4 armored corner capacitor pylons + copper cooling fins
@@ -5855,8 +6357,151 @@ export function buildPowerGenerator(
     const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.05, 6.6, 1.05), frameMat);
     pylon.position.set(px, 4.6, pz);
     pylon.castShadow = true;
-    group.add(pylon);
-    addTubeSegment(group, px * 0.72, 2.0, pz * 0.72, px * 0.72, 7.5, pz * 0.72, 0.14, coilMat, 6);
+    fallbackGroup.add(pylon);
+    addTubeSegment(fallbackGroup, px * 0.72, 2.0, pz * 0.72, px * 0.72, 7.5, pz * 0.72, 0.14, coilMat, 6);
+  });
+
+  // Realistic animated electric plasma core overlay for the real GLB (0 dynamic PointLights -> 60 FPS safe)
+  const { arcTex, glowTex, bandTex } = getGeneratorPlasmaTextures();
+  const glbPlasmaGroup = new THREE.Group();
+  glbPlasmaGroup.visible = false;
+  group.add(glbPlasmaGroup);
+
+  const chamberY = 4.55;
+  const innerAuraMat = new THREE.MeshBasicMaterial({
+    map: bandTex,
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: isNight ? 0.56 : 0.36,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const innerAura = new THREE.Mesh(new THREE.CylinderGeometry(1.08, 1.08, 4.65, 16, 1, true), innerAuraMat);
+  innerAura.position.y = chamberY;
+  glbPlasmaGroup.add(innerAura);
+
+  const arcInnerMat = new THREE.MeshBasicMaterial({
+    map: arcTex,
+    color: 0xccf4ff,
+    transparent: true,
+    opacity: isNight ? 0.95 : 0.76,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const arcInnerMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.18, 4.45, 18, 1, true), arcInnerMat);
+  arcInnerMesh.position.y = chamberY;
+  glbPlasmaGroup.add(arcInnerMesh);
+
+  const arcOuterMat = new THREE.MeshBasicMaterial({
+    map: arcTex,
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: isNight ? 0.78 : 0.58,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const arcOuterMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.42, 4.25, 18, 1, true), arcOuterMat);
+  arcOuterMesh.position.y = chamberY;
+  arcOuterMesh.rotation.y = Math.PI * 0.43;
+  glbPlasmaGroup.add(arcOuterMesh);
+
+  // Central blazing white-cyan electric plasma hotspot (matches concept art core flare)
+  const coreSpriteMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0xe0f8ff,
+    transparent: true,
+    opacity: isNight ? 0.94 : 0.76,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+  });
+  const coreSprite = new THREE.Sprite(coreSpriteMat);
+  coreSprite.position.set(0, chamberY, 0);
+  coreSprite.scale.set(4.1, 4.4, 1);
+  glbPlasmaGroup.add(coreSprite);
+
+  // Upper & lower glowing plasma discharge rings aligned to the containment rings
+  const ringMats: THREE.MeshBasicMaterial[] = [];
+  [3.25, 5.85].forEach((ry) => {
+    const rMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: isNight ? 0.85 : 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    ringMats.push(rMat);
+    const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.09, 6, 20), rMat);
+    ringMesh.rotation.x = Math.PI / 2;
+    ringMesh.position.y = ry;
+    glbPlasmaGroup.add(ringMesh);
+  });
+
+  // 4 subtle vertical plasma beam filaments leaping between the rings inside the open chamber faces
+  const filamentMat = new THREE.MeshBasicMaterial({
+    color: 0xe0faff,
+    transparent: true,
+    opacity: isNight ? 0.88 : 0.68,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  [
+    [0, 1.24],
+    [0, -1.24],
+    [1.24, 0],
+    [-1.24, 0],
+  ].forEach(([fx, fz]) => {
+    const fil = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 3.8, 5), filamentMat);
+    fil.position.set(fx, chamberY, fz);
+    glbPlasmaGroup.add(fil);
+  });
+
+  // Expose plasma animation hooks cleanly on returned core mesh (zero breaking API changes)
+  core.userData.plasmaFx = {
+    isNight,
+    innerAuraMat,
+    arcInnerMesh,
+    arcInnerMat,
+    arcOuterMesh,
+    arcOuterMat,
+    coreSprite,
+    coreSpriteMat,
+    ringMats,
+    filamentMat,
+  };
+
+  // Bind real POWER GENERATOR GLB (20k tris, 1 mesh, 6.48MB shaded + 4.81MB emissive local / 13.94MB PBR GitHub Raw)
+  const gfx = getActiveGraphicsSettings();
+  const glbUrl =
+    gfx.overpassMode === 'pbr_glb'
+      ? '/3d/power_generator/base_basic_pbr.glb'
+      : '/3d/POWER GENERATOR/base_basic_shaded.glb';
+  attachGlbToRig(group, group, glbUrl, ['/3d/POWER GENERATOR/texture_emissive.png'], {
+    targetHeight: 9.0,
+    maxHorizWidth: 9.2,
+    yaw: 0,
+    emissiveIntensity: isNight ? 1.55 : 0.85,
+    disableReceiveShadow: true,
+    hideObjects: [fallbackGroup],
+    shareMaterials: true,
+    onPlaced: ({ modelRoot }) => {
+      glbPlasmaGroup.visible = true;
+      if (gfx.maxGlbTextureSize < 2048) {
+        modelRoot.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) {
+            if (mat instanceof THREE.MeshStandardMaterial) {
+              downscaleMaterialTextures(mat, gfx.maxGlbTextureSize);
+            }
+          }
+        });
+      }
+    },
   });
 
   return { group, core };
@@ -9893,6 +10538,44 @@ function getLampMistCurtainTexture(): THREE.CanvasTexture {
   return sharedLampMistTex;
 }
 
+let sharedDownwardLampGlowTex: THREE.CanvasTexture | null = null;
+function getDownwardLampGlowTexture(): THREE.CanvasTexture {
+  if (sharedDownwardLampGlowTex) return sharedDownwardLampGlowTex;
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    const v = y / (size - 1); // 0 = top edge pinned at luminaire hood underside, 1 = bottom
+    // Strict flat cutoff above the housing underside so zero light bleeds upward
+    const topGate = v <= 0.015 ? 0 : Math.min(1, (v - 0.015) / 0.04);
+    // Smooth cosine downward falloff reaching zero before bottom edge
+    const vertFalloff = Math.pow(Math.max(0, 1 - v), 1.85);
+    for (let x = 0; x < size; x++) {
+      const dx = (x / (size - 1) - 0.5) * 2.0; // -1..1
+      // Realistic wide downward streetlamp fan (narrow near lens, wider downward)
+      const spread = 0.28 + Math.pow(v, 0.7) * 0.72;
+      const nx = dx / spread;
+      const horiz = nx * nx >= 1 ? 0 : Math.pow(1 - nx * nx, 1.9);
+      // Focused hotspot right below the center of the lens
+      const distCore = Math.hypot(dx / 0.36, (v - 0.05) / 0.24);
+      const coreBoost = distCore >= 1 ? 0 : Math.pow(1 - distCore, 2.2) * 0.65;
+      const alpha = Math.max(0, Math.min(1, topGate * (horiz * vertFalloff * 0.85 + coreBoost * (1 - v))));
+      const idx = (y * size + x) * 4;
+      img.data[idx] = 255;
+      img.data[idx + 1] = 255;
+      img.data[idx + 2] = 255;
+      img.data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  sharedDownwardLampGlowTex = new THREE.CanvasTexture(c);
+  markSharedTexture(sharedDownwardLampGlowTex);
+  return sharedDownwardLampGlowTex;
+}
+
 const sharedLampPoleMat = markSharedMaterial(new THREE.MeshStandardMaterial({
   color: 0x161e2b,
   roughness: 0.38,
@@ -9921,6 +10604,9 @@ const sharedLampStreakGeo = markSharedGeometry(new THREE.PlaneGeometry(4.8, 28.0
 
 export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: boolean): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  const headFxGroup = new THREE.Group();
+  const groundFxGroup = new THREE.Group();
 
   // Architectural highway luminaire facing +Z (oriented toward track center using lookAt)
   const base = new THREE.Mesh(sharedLampBaseGeo, sharedLampPlinthMat);
@@ -9948,41 +10634,52 @@ export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: 
     m.userData.sharedMaterial = true;
   });
   bulb.userData.sharedGeometry = true;
-  group.add(base, collar, mast, arm, head, rim, bulb);
+  fallbackGroup.add(base, collar, mast, arm, head, rim);
+  headFxGroup.add(bulb);
+  group.add(fallbackGroup, headFxGroup, groundFxGroup);
+
+  const haloTex = getSoftGlowHaloTexture();
+  const downwardGlowTex = getDownwardLampGlowTexture();
+  const mistTex = getLampMistCurtainTexture();
+  let coreHalo: THREE.Sprite | null = null;
+  let outerHalo: THREE.Sprite | null = null;
+  let curtainA: THREE.Mesh | null = null;
+  let curtainB: THREE.Mesh | null = null;
+  let pool: THREE.Mesh | null = null;
+  let streak: THREE.Mesh | null = null;
 
   if (isNight || isFoggy) {
-    const haloTex = getSoftGlowHaloTexture();
-    const mistTex = getLampMistCurtainTexture();
-
-    // Inner bright optical core halo + wide soft colored atmospheric bloom
-    const coreHalo = new THREE.Sprite(
+    // Inner bright downward optical core + wide soft downward atmospheric bloom (zero bleed through hood top)
+    coreHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: haloTex,
+        map: downwardGlowTex,
         color: lensColor,
         transparent: true,
-        opacity: isFoggy ? 0.85 : 0.72,
+        opacity: isFoggy ? 0.9 : 0.78,
         depthTest: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
     );
-    coreHalo.position.set(0, 9.35, 4.05);
-    coreHalo.scale.set(isFoggy ? 5.2 : 3.8, isFoggy ? 3.8 : 2.9, 1);
+    coreHalo.center.set(0.5, 1.0);
+    coreHalo.position.set(0, 9.54, 4.05);
+    coreHalo.scale.set(isFoggy ? 5.6 : 4.2, isFoggy ? 3.8 : 2.9, 1);
 
-    const outerHalo = new THREE.Sprite(
+    outerHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: haloTex,
+        map: downwardGlowTex,
         color: colorHex,
         transparent: true,
-        opacity: isFoggy ? 0.58 : 0.42,
+        opacity: isFoggy ? 0.6 : 0.45,
         depthTest: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
     );
-    outerHalo.position.set(0, 9.2, 4.05);
-    outerHalo.scale.set(isFoggy ? 12.5 : 9.4, isFoggy ? 9.2 : 6.8, 1);
-    group.add(coreHalo, outerHalo);
+    outerHalo.center.set(0.5, 1.0);
+    outerHalo.position.set(0, 9.53, 4.05);
+    outerHalo.scale.set(isFoggy ? 13.5 : 10.6, isFoggy ? 8.2 : 6.4, 1);
+    headFxGroup.add(coreHalo, outerHalo);
 
     // Crossed soft feathered volumetric mist curtains (zero harsh hard-edged cone!)
     const mistMat = new THREE.MeshBasicMaterial({
@@ -9994,17 +10691,15 @@ export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: 
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
-    const curtainA = new THREE.Mesh(sharedLampCurtainGeo, mistMat);
-    curtainA.position.set(0, 4.85, 4.55);
-    curtainA.rotation.x = 0.09;
-    const curtainB = new THREE.Mesh(sharedLampCurtainGeo, mistMat);
-    curtainB.position.set(0, 4.85, 4.55);
+    curtainA = new THREE.Mesh(sharedLampCurtainGeo, mistMat);
+    curtainA.position.set(0, 4.72, 4.05);
+    curtainB = new THREE.Mesh(sharedLampCurtainGeo, mistMat);
+    curtainB.position.set(0, 4.72, 4.05);
     curtainB.rotation.y = Math.PI * 0.5;
-    curtainB.rotation.z = -0.09;
-    group.add(curtainA, curtainB);
+    groundFxGroup.add(curtainA, curtainB);
 
     // Wide soft asphalt spill pool + elongated wet-road specular streak along the lane
-    const pool = new THREE.Mesh(
+    pool = new THREE.Mesh(
       sharedLampPoolGeo,
       new THREE.MeshBasicMaterial({
         map: haloTex,
@@ -10020,7 +10715,7 @@ export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: 
     pool.rotation.x = -Math.PI / 2;
     pool.position.set(0, 0.07, 5.2);
 
-    const streak = new THREE.Mesh(
+    streak = new THREE.Mesh(
       sharedLampStreakGeo,
       new THREE.MeshBasicMaterial({
         map: haloTex,
@@ -10036,15 +10731,66 @@ export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: 
     streak.rotation.x = -Math.PI / 2;
     streak.rotation.z = Math.PI / 2;
     streak.position.set(0, 0.08, 6.0);
-    group.add(pool, streak);
+    groundFxGroup.add(pool, streak);
   }
+
+  // Bind local STREET LAMP POST GLB (20k tris, 1 mesh, 3.39MB shaded / 7.41MB PBR — both local)
+  const gfx = getActiveGraphicsSettings();
+  const glbUrl =
+    gfx.overpassMode === 'pbr_glb'
+      ? '/3d/street_lamp/base_basic_pbr.glb'
+      : '/3d/STREET LAMP POST/base_basic_shaded.glb';
+  attachGlbToRig(group, group, glbUrl, [], {
+    targetHeight: 10.0,
+    maxHorizWidth: 8.0,
+    yaw: 0,
+    emissiveIntensity: isNight ? 0.92 : 1.0,
+    disableReceiveShadow: true,
+    hideObjects: [fallbackGroup],
+    shareMaterials: true,
+    onPlaced: ({ modelRoot }) => {
+      // Shift pole base (raw -0.0709, -0.5007) onto (0, 0, 0) curb center; arm/head faces +Z toward road
+      modelRoot.position.x += 0.29;
+      modelRoot.position.z += 2.751;
+      // Measured GLB luminaire housing underside: X 0.06..1.00 (center 0.53), Z 4.44..5.93 (center 5.18), flat bottom Y=9.70
+      bulb.scale.set(1.18, 0.72, 1.12);
+      bulb.position.set(0.53, 9.685, 5.18);
+      if (coreHalo) coreHalo.position.set(0.53, 9.67, 5.18);
+      if (outerHalo) outerHalo.position.set(0.53, 9.66, 5.18);
+      // Keep volumetric mist curtains strictly vertical & flush below Y=9.70 hood underside
+      if (curtainA) curtainA.position.set(0.53, 4.82, 5.18);
+      if (curtainB) curtainB.position.set(0.53, 4.82, 5.18);
+      if (pool) pool.position.set(0.53, 0.07, 5.5);
+      if (streak) streak.position.set(0.53, 0.08, 6.15);
+      headFxGroup.position.set(0, 0, 0);
+      groundFxGroup.position.set(0, 0, 0);
+      modelRoot.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        if (gfx.maxGlbTextureSize < 2048) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) {
+            if (mat instanceof THREE.MeshStandardMaterial) {
+              downscaleMaterialTextures(mat, gfx.maxGlbTextureSize);
+            }
+          }
+        }
+      });
+    },
+  });
 
   return group;
 }
 
+const sharedForestLanternPoolGeo = markSharedGeometry(new THREE.PlaneGeometry(11.0, 11.0))!;
+
 export function buildForestLanternRig(colorHex: number): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
   const haloTex = getSoftGlowHaloTexture();
+  const downwardGlowTex = getDownwardLampGlowTexture();
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.9 });
   const ironMat = new THREE.MeshStandardMaterial({ color: 0x1e242e, roughness: 0.5, metalness: 0.78 });
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 4.6, 6), woodMat);
@@ -10058,22 +10804,26 @@ export function buildForestLanternRig(colorHex: number): THREE.Group {
     new THREE.MeshBasicMaterial({ color: new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.4) }),
   );
   glass.position.set(0, 3.82, 1.25);
+  fallbackGroup.add(post, arm, cap, glass);
+
+  // Downward-only warm halo anchored beneath the iron lantern cap (zero bleed upward through hood)
   const halo = new THREE.Sprite(
     new THREE.SpriteMaterial({
-      map: haloTex,
+      map: downwardGlowTex,
       color: colorHex,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.72,
       depthTest: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
   );
-  halo.position.set(0, 3.82, 1.25);
-  halo.scale.set(5.4, 5.4, 1);
+  halo.center.set(0.5, 1.0);
+  halo.position.set(0, 7.56, 2.63);
+  halo.scale.set(8.0, 6.2, 1);
 
   const groundPool = new THREE.Mesh(
-    new THREE.PlaneGeometry(11.0, 11.0),
+    sharedForestLanternPoolGeo,
     new THREE.MeshBasicMaterial({
       map: haloTex,
       color: colorHex,
@@ -10085,10 +10835,50 @@ export function buildForestLanternRig(colorHex: number): THREE.Group {
       polygonOffsetFactor: -1,
     }),
   );
+  groundPool.userData.sharedGeometry = true;
   groundPool.rotation.x = -Math.PI / 2;
-  groundPool.position.set(0, 0.07, 2.2);
+  groundPool.position.set(0, 0.07, 3.3);
 
-  group.add(post, arm, cap, glass, halo, groundPool);
+  group.add(fallbackGroup, halo, groundPool);
+
+  // Bind local FOREST LANTERN POST GLB (20k tris, 1 mesh, 3.79MB shaded / 7.65MB PBR + 298KB emissive local)
+  const gfx = getActiveGraphicsSettings();
+  const glbUrl =
+    gfx.overpassMode === 'pbr_glb'
+      ? '/3d/forest_lantern/base_basic_pbr.glb'
+      : '/3d/FOREST LANTERN POST/base_basic_shaded.glb';
+  attachGlbToRig(group, group, glbUrl, ['/3d/FOREST LANTERN POST/texture_emissive.png'], {
+    targetHeight: 9.0,
+    maxHorizWidth: 6.5,
+    yaw: 0,
+    emissiveIntensity: gfx.overpassMode === 'pbr_glb' ? 1.55 : 0.96,
+    disableReceiveShadow: true,
+    hideObjects: [fallbackGroup],
+    shareMaterials: true,
+    onPlaced: ({ modelRoot }) => {
+      // Shift pole base (raw 0.0062, -0.2892) onto (0, 0, 0) curb center at 9.0m uniform scale (1.8x of 5.0m)
+      modelRoot.position.x -= 0.02;
+      modelRoot.position.z += 1.435;
+      // Align downward-only halo flush beneath GLB lantern cap rim (x=-0.036, y=7.56, z=2.63)
+      halo.position.set(-0.036, 7.56, 2.63);
+      groundPool.position.set(-0.036, 0.07, 3.3);
+      modelRoot.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        if (gfx.maxGlbTextureSize < 2048) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) {
+            if (mat instanceof THREE.MeshStandardMaterial) {
+              downscaleMaterialTextures(mat, gfx.maxGlbTextureSize);
+            }
+          }
+        }
+      });
+    },
+  });
+
   return group;
 }
 

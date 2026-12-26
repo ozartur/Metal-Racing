@@ -603,6 +603,7 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
       starGeo.dispose();
       starMat.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       if (domEl.parentElement === container) {
         container.removeChild(domEl);
       }

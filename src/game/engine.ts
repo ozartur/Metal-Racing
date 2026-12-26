@@ -1025,6 +1025,7 @@ export class RockRacingEngine {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.backgroundColor = '#060911';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -1581,8 +1582,38 @@ export class RockRacingEngine {
 
   private handleWebGlContextRestored = (): void => {
     this.contextLost = false;
-    console.info('[Metal Racing] WebGL context restored.');
-    this.handleResize();
+    console.info('[Metal Racing] WebGL context restored — rebuilding scene.');
+    try {
+      this.renderer.setRenderTarget(null);
+      this.renderer.autoClear = true;
+      this.renderer.setClearColor(0x000000, 1);
+      for (const entry of this.hdrCache.values()) {
+        entry.bgTex.dispose();
+        entry.envRT.dispose();
+      }
+      this.hdrCache.clear();
+      this.hdrLoading.clear();
+      this.hdrPromises.clear();
+      this.handleResize();
+      if (this.phase === 'title') {
+        const titleBackdrop = this.getTitleBackdropPlanet();
+        this.loadPlanetScene(titleBackdrop);
+        if (this.titleShowcase) {
+          this.titleShowcase.dispose();
+          this.titleShowcase = null;
+        }
+        this.ensureTitleShowcase(true);
+        const restoredShowcase = this.titleShowcase as TitleHeroShowcase | null;
+        restoredShowcase?.setEnvironment(this.scene.environment);
+        restoredShowcase?.resetEntrance(false);
+      } else if (this.track) {
+        this.loadPlanetScene(this.planet);
+        this.spawnRacers();
+      }
+      this.renderer.render(this.scene, this.camera);
+    } catch (err) {
+      console.error('[Metal Racing] Failed to rebuild after WebGL context restore:', err);
+    }
   };
 
   public setOnIntroComplete(cb?: () => void): void {
@@ -1791,6 +1822,9 @@ export class RockRacingEngine {
   public renderWarmupFrame(): void {
     if (this.disposed || this.contextLost || !this.renderer || !this.scene || !this.camera) return;
     try {
+      this.renderer.setRenderTarget(null);
+      this.renderer.autoClear = true;
+      this.renderer.setClearColor(0x000000, 1);
       this.renderer.render(this.scene, this.camera);
     } catch {
       // Ignore transient warmup render issues while scene finishes settling
@@ -1853,6 +1887,8 @@ export class RockRacingEngine {
     };
     this.renderer.renderLists?.dispose();
     if (!this.contextLost) {
+      this.renderer.setRenderTarget(null);
+      this.renderer.autoClear = true;
       this.renderer.setClearColor(0x000000, 1);
       this.renderer.clear(true, true, true);
     }
@@ -1889,7 +1925,7 @@ export class RockRacingEngine {
     if (!this.track || this.planet.id !== titleBackdrop.id) {
       this.loadPlanetScene(titleBackdrop);
     }
-    this.ensureTitleShowcase();
+    this.ensureTitleShowcase(true);
     this.syncTitleShowcaseCar();
     this.titleShowcase?.setEnvironment(this.scene.environment);
     this.titleShowcase?.resetEntrance(true);
@@ -1989,9 +2025,9 @@ export class RockRacingEngine {
     this.titleIntro = null;
   }
 
-  private ensureTitleShowcase(): void {
+  private ensureTitleShowcase(allowWhileSuspended = false): void {
     if (this.disposed) return;
-    if (this.phase !== 'title' || this.sceneSuspended) return;
+    if (this.phase !== 'title' || (!allowWhileSuspended && this.sceneSuspended)) return;
     if (this.titleShowcase) return;
     if (this.titleIntro?.active) return;
     if (!isDesktopShowcaseViewport() || getActiveGraphicsSettings().menuBackdrop !== 'full') return;

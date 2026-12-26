@@ -181,6 +181,42 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/SPECTATOR GRANDSTAND/base_basic_shaded.glb',
     '/3d/spectator_grandstand/base_basic_shaded.glb',
   ],
+  '/3d/fuel_tank_complex/base_basic_pbr.glb': [
+    '/3d/fuel_tank_complex/base_basic_pbr.glb',
+    '/3d/FUEL TANK COMPLEX/base_basic_pbr.glb',
+    '/3d/FUEL TANK COMPLEX/base_basic_shaded.glb',
+    '/3d/fuel_tank_complex/base_basic_shaded.glb',
+  ],
+  '/3d/comms_tower/base_basic_pbr.glb': [
+    '/3d/comms_tower/base_basic_pbr.glb',
+    '/3d/COMMS TOWER/base_basic_pbr.glb',
+    '/3d/COMMS TOWER/base_basic_shaded.glb',
+    '/3d/comms_tower/base_basic_shaded.glb',
+  ],
+  '/3d/vent_shaft/base_basic_pbr.glb': [
+    '/3d/vent_shaft/base_basic_pbr.glb',
+    '/3d/VENTILATION SHAFT/base_basic_pbr.glb',
+    '/3d/VENTILATION SHAFT/base_basic_shaded.glb',
+    '/3d/vent_shaft/base_basic_shaded.glb',
+  ],
+  '/3d/power_generator/base_basic_pbr.glb': [
+    '/3d/power_generator/base_basic_pbr.glb',
+    '/3d/POWER GENERATOR/base_basic_pbr.glb',
+    '/3d/POWER GENERATOR/base_basic_shaded.glb',
+    '/3d/power_generator/base_basic_shaded.glb',
+  ],
+  '/3d/street_lamp/base_basic_pbr.glb': [
+    '/3d/street_lamp/base_basic_pbr.glb',
+    '/3d/STREET LAMP POST/base_basic_pbr.glb',
+    '/3d/STREET LAMP POST/base_basic_shaded.glb',
+    '/3d/street_lamp/base_basic_shaded.glb',
+  ],
+  '/3d/forest_lantern/base_basic_pbr.glb': [
+    '/3d/forest_lantern/base_basic_pbr.glb',
+    '/3d/FOREST LANTERN POST/base_basic_pbr.glb',
+    '/3d/FOREST LANTERN POST/base_basic_shaded.glb',
+    '/3d/forest_lantern/base_basic_shaded.glb',
+  ],
   '/3d/base_basic_pbr.glb': [
     '/3d/base_basic_pbr.glb',
     '/3d/base_basic_shaded.glb',
@@ -213,6 +249,10 @@ const REMOTE_PBR_MAP: Record<string, string> = {
   '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_pbr.glb': '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_pbr.glb',
   '/3d/LUNAR CRATER SHARD/base_basic_pbr.glb': '/3d/LUNAR CRATER SHARD/base_basic_pbr.glb',
   '/3d/spectator_grandstand/base_basic_pbr.glb': '/3d/SPECTATOR GRANDSTAND/base_basic_pbr.glb',
+  '/3d/fuel_tank_complex/base_basic_pbr.glb': '/3d/FUEL TANK COMPLEX/base_basic_pbr.glb',
+  '/3d/comms_tower/base_basic_pbr.glb': '/3d/COMMS TOWER/base_basic_pbr.glb',
+  '/3d/vent_shaft/base_basic_pbr.glb': '/3d/VENTILATION SHAFT/base_basic_pbr.glb',
+  '/3d/power_generator/base_basic_pbr.glb': '/3d/POWER GENERATOR/base_basic_pbr.glb',
   '/3d/\u0421actus/base_basic_pbr.glb': '/3d/\u0421actus/base_basic_pbr.glb',
   '/3d/base_basic_pbr.glb': '/3d/base_basic_pbr.glb',
 };

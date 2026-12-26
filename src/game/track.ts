@@ -4503,10 +4503,47 @@ export class RaceTrack {
       }
     }
 
-    // 4. Throb power generator plasma cores
+    // 4. Throb power generator plasma cores & crackling electric discharge shells
     for (let i = 0; i < this.generatorCores.length; i++) {
-      const mat = this.generatorCores[i].material as THREE.MeshStandardMaterial;
-      mat.emissiveIntensity = 1.45 + Math.sin(elapsed * 5.2 + i) * 0.65;
+      const coreMesh = this.generatorCores[i];
+      const mat = coreMesh.material as THREE.MeshStandardMaterial;
+      const pulse = Math.sin(elapsed * 5.2 + i);
+      mat.emissiveIntensity = 1.45 + pulse * 0.65;
+      const fx = coreMesh.userData.plasmaFx as
+        | {
+            isNight: boolean;
+            innerAuraMat: THREE.MeshBasicMaterial;
+            arcInnerMesh: THREE.Mesh;
+            arcInnerMat: THREE.MeshBasicMaterial;
+            arcOuterMesh: THREE.Mesh;
+            arcOuterMat: THREE.MeshBasicMaterial;
+            coreSprite: THREE.Sprite;
+            coreSpriteMat: THREE.SpriteMaterial;
+            ringMats: THREE.MeshBasicMaterial[];
+            filamentMat: THREE.MeshBasicMaterial;
+          }
+        | undefined;
+      if (fx) {
+        const gain = fx.isNight ? 1.0 : 0.76;
+        const crackle =
+          0.72 +
+          0.18 * Math.sin(elapsed * 19.5 + i * 2.7) +
+          0.1 * Math.sin(elapsed * 43.0 + i * 5.1);
+        const surge = Math.sin(elapsed * 3.4 + i * 1.9) > 0.88 ? 1.32 : 1.0;
+        fx.arcInnerMesh.rotation.y += dt * (2.6 + (i % 3) * 0.45);
+        fx.arcOuterMesh.rotation.y -= dt * (1.85 + (i % 2) * 0.35);
+        fx.innerAuraMat.opacity = Math.min(0.92, (0.46 + pulse * 0.1) * gain * surge);
+        fx.arcInnerMat.opacity = Math.min(1.0, 0.88 * gain * crackle * surge);
+        fx.arcOuterMat.opacity = Math.min(0.95, 0.72 * gain * (1.1 - crackle * 0.28) * surge);
+        fx.coreSpriteMat.opacity = Math.min(1.0, (0.82 + pulse * 0.12) * gain * surge);
+        const flareScale = (3.85 + pulse * 0.45) * (surge > 1 ? 1.18 : 1.0);
+        fx.coreSprite.scale.set(flareScale, flareScale * 1.08, 1);
+        const ringOp = Math.min(0.95, (0.68 + crackle * 0.2) * gain * surge);
+        for (let r = 0; r < fx.ringMats.length; r++) {
+          fx.ringMats[r].opacity = ringOp;
+        }
+        fx.filamentMat.opacity = Math.min(1.0, 0.78 * gain * crackle * surge);
+      }
     }
 
     // 5. Gently drift high-altitude clouds & low fog mist banks
@@ -8064,10 +8101,11 @@ export class RaceTrack {
     this.registerOccluder(arch, s.x, s.y, s.y + 12.6, s.z, startHW + 3.2);
 
     // Spectator Grandstands flanking the Start/Finish straight
+    const isNightTrack = (planet.timeOfDay ?? 'day') === 'night';
     [0.97, 0.03].forEach((gt, idx) => {
       const gs = this.getSampleAtT(gt);
       const side = idx === 0 ? -1 : 1;
-      const stand = buildSpectatorGrandstand(planet.accentHex, textures);
+      const stand = buildSpectatorGrandstand(planet.accentHex, textures, isNightTrack);
       const dist = gs.halfWidth + 11.2;
       const sx = gs.x + gs.nx * dist * side;
       const sy = gs.y - 0.3;
@@ -8470,9 +8508,9 @@ export class RaceTrack {
         lamp.lookAt(s.x, s.y, s.z);
         this.group.add(lamp);
 
-        // Record actual luminaire head position (arm extends ~4.0m toward road center)
-        const armInset = envBiome === 'forest' ? 1.2 : 4.0;
-        const armHeight = envBiome === 'forest' ? 3.8 : 8.9;
+        // Record actual luminaire head position (forest lantern @9.0m: 2.63m inset/7.20m height; street lamp: 5.18m inset/9.55m height)
+        const armInset = envBiome === 'forest' ? 2.63 : 5.18;
+        const armHeight = envBiome === 'forest' ? 7.2 : 9.55;
         const hx = lx - s.nx * armInset * side;
         const hy = ly + armHeight;
         const hz = lz - s.nz * armInset * side;
@@ -8499,7 +8537,8 @@ export class RaceTrack {
       if (this.isTInAbyssZone(s.t)) continue;
       const side = ((i / 44) % 2 === 0 ? 1 : -1) as -1 | 1;
       if (this.hasAnyShortcutMouth(s.t, side)) continue;
-      const tower = buildFloodlightTower(planet.accentHex, textures);
+      const towerVariant = (i / 44) % 2 === 1 ? 'cp' : 'standard';
+      const tower = buildFloodlightTower(planet.accentHex, textures, useStreetLights, towerVariant);
       const dist = s.halfWidth + 7.2;
       const tx = s.x + s.nx * dist * side;
       const ty = s.y + Math.sin(s.bankAngle) * dist * side - 0.5;
@@ -8564,7 +8603,11 @@ export class RaceTrack {
       const baseY = this.getTerrainFloorAt(fx, fz, proj) - 0.4;
       const kind = idx % 4;
       if (kind === 0 && envBiome === 'industrial') {
-        const tank = buildFuelTankComplex(planet.accentHex, textures);
+        const tank = buildFuelTankComplex(
+          planet.accentHex,
+          textures,
+          (planet.timeOfDay ?? 'day') === 'night',
+        );
         tank.position.set(fx, baseY, fz);
         tank.lookAt(s.x, baseY, s.z);
         this.group.add(tank);
@@ -8575,16 +8618,16 @@ export class RaceTrack {
         group.rotation.y = idx * 0.8;
         this.group.add(group);
         this.blinkingBeacons.push(...beacons);
-        this.registerOccluder(group, fx, baseY, baseY + 26.5, fz, 5.2);
+        this.registerOccluder(group, fx, baseY, baseY + 86.0, fz, 11.5);
       } else if (kind === 2 && envBiome === 'industrial') {
         const { group, rotor } = buildVentilationShaft(planet.accentHex, textures);
         group.position.set(fx, baseY, fz);
         group.lookAt(s.x, baseY, s.z);
         this.group.add(group);
         this.ventRotors.push(rotor);
-        this.registerOccluder(group, fx, baseY, baseY + 6.5, fz, 5.5);
+        this.registerOccluder(group, fx, baseY, baseY + 10.2, fz, 6.0);
       } else if (envBiome === 'industrial' || envBiome === 'city') {
-        const { group, core } = buildPowerGenerator(planet.accentHex, textures);
+        const { group, core } = buildPowerGenerator(planet.accentHex, textures, isNight);
         group.position.set(fx, baseY, fz);
         group.rotation.y = idx * 0.6;
         this.group.add(group);
