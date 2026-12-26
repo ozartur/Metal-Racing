@@ -509,7 +509,46 @@ export default function App() {
     };
   }, []);
 
-  // Stage 1 -> Stage 2 -> Stage 3 Cold-Boot Startup Sequence
+  // IMMUTABLE GLOBAL 4-PHASE CINEMATIC LOADING & J-CUT AUDIO CONSTANTS
+  // (Applies permanently to Cold Boot -> Intro, Intro -> Menu, Menu <-> Garage, Menu/Garage -> Race, Race -> Menu)
+  const JCUT_AUDIO_FADE_OUT_SEC = 0.8;
+  const JCUT_SETTLE_BUFFER_MS = 3500;
+  const JCUT_AUDIO_FADE_IN_SEC = 1.5;
+  const JCUT_VISUAL_FADE_IN_MS = 800;
+
+  const runJCutSettlePhase = useCallback(
+    async (
+      audioMode: 'intro' | 'menu' | 'garage' | 'race',
+      engine: RockRacingEngine | null,
+      statusText?: string,
+      progress?: number,
+      hintText?: string,
+    ) => {
+      if (statusText !== undefined) {
+        setTransition({
+          visible: true,
+          fadingOut: false,
+          progress,
+          statusText,
+          hintText,
+        });
+      }
+      // Phase 3 J-Cut Pre-Lap: Incoming music fades IN over 1.5s RIGHT AT THE START of the 3.5s dark settle curtain
+      soundEngine.startSceneMusicJCut(audioMode, JCUT_AUDIO_FADE_IN_SEC);
+      setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+
+      const settleStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      while ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - settleStart < JCUT_SETTLE_BUFFER_MS) {
+        engine?.renderWarmupFrame();
+        await new Promise<void>((resolve) => {
+          window.requestAnimationFrame(() => resolve());
+        });
+      }
+    },
+    [],
+  );
+
+  // Stage 1 -> Stage 2 -> Stage 3 Cold-Boot Startup Sequence (Immutable 4-Phase J-Cut Pipeline)
   const handleStudioSplashComplete = useCallback(async () => {
     if (bootStartedRef.current) return;
     bootStartedRef.current = true;
@@ -524,12 +563,19 @@ export default function App() {
       statusText: uk ? 'ІНІЦІАЛІЗАЦІЯ...' : 'INITIALIZING...',
     });
 
-    // Paint the black LOADING... screen cleanly before starting heavy preloading & shader compile
-    await yieldFrame();
-    await yieldFrame();
+    // Phase 1: Instant solid black LOADING... curtain + smooth fade-out of any outgoing audio
+    await Promise.all([
+      soundEngine.fadeOutMusic(JCUT_AUDIO_FADE_OUT_SEC),
+      (async () => {
+        await yieldFrame();
+        await yieldFrame();
+      })(),
+    ]);
 
+    // Phase 2: Full preload & shader compilation behind black screen
+    let introActive = false;
     if (engine) {
-      await engine.prepareColdBootIntroAsync((info) => {
+      introActive = await engine.prepareColdBootIntroAsync((info) => {
         setTransition({
           visible: true,
           fadingOut: false,
@@ -538,18 +584,30 @@ export default function App() {
         });
       });
       await yieldFrame();
-      // Stage 3: start intro cutscene from exact frame 0 right as the black loading screen fades out
-      engine.launchColdBoot();
+    }
+
+    // Phase 3: Mandatory 3.5s GPU settle buffer + J-Cut audio pre-lap (1.5s fade-in in the dark)
+    await runJCutSettlePhase(
+      introActive ? 'intro' : 'menu',
+      engine,
+      uk ? 'СИНХРОНІЗАЦІЯ СЦЕНИ...' : 'SYNCHRONIZING SCENE...',
+      1,
+    );
+
+    if (engine) {
+      // Launch visual cutscene/menu from exact frame 0 right as the black curtain begins cross-dissolving
+      engine.launchColdBoot({ deferMusic: true });
       setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
     }
 
+    // Phase 4: Smooth 0.8s visual cross-dissolve
     setBootStage('ready');
     setTransition((prev) => ({ ...prev, progress: 1, fadingOut: true }));
     window.clearTimeout(transitionFadeTimerRef.current);
     transitionFadeTimerRef.current = window.setTimeout(() => {
       setTransition({ visible: false, fadingOut: false });
-    }, 320);
-  }, [saveState.language]);
+    }, JCUT_VISUAL_FADE_IN_MS);
+  }, [runJCutSettlePhase, saveState.language]);
 
   // Evaluate Sponsor Contract & Sector Medals on Race Finish
   const prevPhaseRef = useRef<GamePhase>('title');
@@ -721,13 +779,9 @@ export default function App() {
         raceHint = uk ? tip.uk : tip.en;
       }
 
-      let startMenuMusicOnReveal = false;
-      if (req.target === 'title') {
-        soundEngine.stopMusic();
-        startMenuMusicOnReveal = true;
-      }
+      let incomingAudioMode: 'menu' | 'garage' | 'race' = 'menu';
 
-      // STEP 1: Instant solid pitch-black LOADING... screen (wait 1+ frame so browser paints it cleanly)
+      // PHASE 1: Instant pitch-black LOADING... curtain + smooth 0.8s outgoing audio fade-out
       setTransition({
         visible: true,
         fadingOut: false,
@@ -735,11 +789,16 @@ export default function App() {
         statusText: uk ? 'ОЧИЩЕННЯ ПАМ\'ЯТІ...' : 'CLEARING MEMORY...',
         hintText: raceHint,
       });
-      await yieldFrame();
-      await yieldFrame();
+      await Promise.all([
+        soundEngine.fadeOutMusic(JCUT_AUDIO_FADE_OUT_SEC),
+        (async () => {
+          await yieldFrame();
+          await yieldFrame();
+        })(),
+      ]);
 
       try {
-        // STEP 2: Completely unmount outgoing React 3D views & destroy outgoing WebGL scene buffers
+        // Complete GPU disposal of outgoing React 3D views & WebGL scene buffers
         if (req.clearCutscene) {
           setActiveCutscene(null);
         }
@@ -771,14 +830,15 @@ export default function App() {
         await yieldFrame();
         await yieldFrame();
 
-        // STEP 3: Isolated async load + shader pre-compilation of the new scene behind the black barrier
+        // PHASE 2: Isolated full asset preload & shader pre-compilation behind the black screen
         if (req.target === 'garage') {
+          incomingAudioMode = 'garage';
           setTransition({
             visible: true,
             fadingOut: false,
             statusText: uk ? 'ЗАВАНТАЖЕННЯ ГАРАЖУ...' : 'LOADING GARAGE...',
           });
-          engine?.enterGaragePhase();
+          engine?.enterGaragePhase({ deferMusic: true });
           setHud((prev) => ({ ...prev, phase: 'shop' }));
 
           const readyPromise = new Promise<void>((resolve) => {
@@ -795,6 +855,7 @@ export default function App() {
           await readyPromise;
           await yieldFrame();
         } else if (req.target === 'race') {
+          incomingAudioMode = 'race';
           const targetPlanetId = req.planetId ?? saveState.selectedPlanet;
           if (engine) {
             await engine.prepareRaceAssets(
@@ -827,14 +888,13 @@ export default function App() {
               [],
             );
             await yieldFrame();
-            engine.startRace();
-            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
           }
           setScreenStack(['playing']);
         } else if (req.target === 'close_garage') {
           const prevStack = curStack.slice(0, -1);
           const parentScreen = prevStack[prevStack.length - 1] ?? 'title';
           if (parentScreen === 'playing' || parentScreen === 'post_race') {
+            incomingAudioMode = 'race';
             setTransition({
               visible: true,
               fadingOut: false,
@@ -862,38 +922,32 @@ export default function App() {
                 [],
               );
               await yieldFrame();
-              engine.startRace();
-              setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
             }
             setScreenStack(['playing']);
           } else {
+            incomingAudioMode = 'menu';
             setTransition({
               visible: true,
               fadingOut: false,
               statusText: uk ? 'ЗАВАНТАЖЕННЯ МЕНЮ...' : 'LOADING MENU...',
             });
             if (engine) {
-              await engine.prepareTitleSceneAsync();
+              await engine.prepareTitleSceneAsync({ deferMusic: true });
             }
             setHud((prev) => ({ ...prev, phase: 'title' }));
-            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
           }
         } else {
           // 'title', 'briefing', or 'career_map'
+          incomingAudioMode = 'menu';
           setTransition({
             visible: true,
             fadingOut: false,
             statusText: uk ? 'ЗАВАНТАЖЕННЯ МЕНЮ...' : 'LOADING MENU...',
           });
           if (engine) {
-            await engine.prepareTitleSceneAsync(
-              req.target === 'title' ? { deferMusic: true } : undefined,
-            );
+            await engine.prepareTitleSceneAsync({ deferMusic: true });
           }
           setHud((prev) => ({ ...prev, phase: 'title' }));
-          if (!startMenuMusicOnReveal) {
-            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
-          }
           if (req.overrideStack) {
             setScreenStack(req.overrideStack);
           } else if (req.target === 'briefing') {
@@ -905,21 +959,31 @@ export default function App() {
           }
         }
 
+        // PHASE 3: Mandatory 3.5s GPU Settle Buffer + J-Cut Incoming Audio Pre-Lap (1.5s fade-in in the dark)
+        await runJCutSettlePhase(
+          incomingAudioMode,
+          engine,
+          uk ? 'СИНХРОНІЗАЦІЯ СЦЕНИ...' : 'SYNCHRONIZING SCENE...',
+          incomingAudioMode === 'race' ? 1 : undefined,
+          raceHint,
+        );
+
+        // Begin live simulation/gameplay right as the black curtain dissolves
+        if (incomingAudioMode === 'race' && engine) {
+          engine.startRace({ deferMusic: true });
+          setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+        }
         await yieldFrame();
       } finally {
-        // STEP 4: Fade out solid black barrier to reveal the fully loaded, lag-free scene
+        // PHASE 4: Smooth 0.8s visual cross-dissolve revealing the fully warmed-up 3D scene
         setTransition((prev) => ({ ...prev, fadingOut: true }));
         transitionFadeTimerRef.current = window.setTimeout(() => {
           setTransition({ visible: false, fadingOut: false });
           transitioningRef.current = false;
-          if (startMenuMusicOnReveal) {
-            soundEngine.startMenuMusic();
-            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
-          }
-        }, 320);
+        }, JCUT_VISUAL_FADE_IN_MS);
       }
     },
-    [saveState.language, saveState.selectedPlanet],
+    [runJCutSettlePhase, saveState.language, saveState.selectedPlanet],
   );
   runSceneTransitionRef.current = runSceneTransition;
 
@@ -955,7 +1019,6 @@ export default function App() {
 
   const handleSkipIntro = useCallback(() => {
     soundEngine.unlock();
-    soundEngine.stopMusic();
     void runSceneTransition({ target: 'title' });
   }, [runSceneTransition]);
 
@@ -1388,7 +1451,7 @@ export default function App() {
   };
 
   const handleLaunchTransfer = useCallback((from: CareerWorldId, to: CareerWorldId) => {
-    soundEngine.stopMusic();
+    void soundEngine.fadeOutMusic(0.8);
     setActiveCutscene({ from, to });
   }, []);
 

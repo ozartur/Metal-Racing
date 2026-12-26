@@ -572,6 +572,12 @@ class RockAudioEngine {
   private chopperCutsceneDuck = 1.0;
   private policeVoiceDuck = 1.0;
   private introMusicFade = 1.0;
+  private jCutMusicFade = 1.0;
+  private jCutFadeTimer: number | null = null;
+  private revLimitActiveLast = false;
+  private revLimitPhase = 0;
+  private revLimitLastMs = 0;
+  private revLimitBurbleCooldown = 0;
   private aerialExplosionToggle = false;
   private lastAerialExplosionAt = -10;
   private musicActive = false;
@@ -812,7 +818,8 @@ class RockAudioEngine {
       this.musicVolumeScale *
       this.chopperCutsceneDuck *
       this.policeVoiceDuck *
-      this.introMusicFade
+      this.introMusicFade *
+      this.jCutMusicFade
     );
   }
 
@@ -2224,7 +2231,123 @@ class RockAudioEngine {
     this.onTrackChangeListener?.(this.currentTrack);
   }
 
+  public cancelJCutFade(): void {
+    if (this.jCutFadeTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.jCutFadeTimer);
+      this.jCutFadeTimer = null;
+    }
+  }
+
+  /** Smoothly fades out outgoing music over durationSec (default 0.8s) using linear envelope ramps. */
+  public fadeOutMusic(durationSec = 0.8): Promise<void> {
+    this.cancelJCutFade();
+    const safeDur = Math.max(0.1, durationSec);
+    if (!this.musicActive || this.jCutMusicFade <= 0.005) {
+      this.jCutMusicFade = 0;
+      this.syncMusicGain();
+      this.stopMusic();
+      this.jCutMusicFade = 1.0;
+      return Promise.resolve();
+    }
+
+    // Smooth Web Audio gain ramp if fallback node is active
+    if (this.musicFallbackGain && this.ctx && (this.ctx.state as string) !== 'closed') {
+      const now = this.ctx.currentTime;
+      try {
+        this.musicFallbackGain.gain.cancelScheduledValues(now);
+        this.musicFallbackGain.gain.setValueAtTime(this.musicFallbackGain.gain.value, now);
+        this.musicFallbackGain.gain.linearRampToValueAtTime(0, now + safeDur);
+      } catch {
+        // ignore
+      }
+    }
+
+    return new Promise((resolve) => {
+      const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const startFade = this.jCutMusicFade;
+      const tick = () => {
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const t = Math.min(1, (nowMs - startMs) / (safeDur * 1000));
+        this.jCutMusicFade = startFade * (1 - t);
+        if (this.musicEl) {
+          this.musicEl.volume = this.getEffectiveMusicVolume();
+        }
+        if (t >= 1) {
+          this.cancelJCutFade();
+          this.stopMusic();
+          this.jCutMusicFade = 1.0;
+          resolve();
+        }
+      };
+      this.jCutFadeTimer = window.setInterval(tick, 20);
+      tick();
+    });
+  }
+
+  /** Smoothly fades IN incoming scene music over durationSec (default 1.5s) for J-Cut audio pre-lap. */
+  public fadeInMusic(durationSec = 1.5): void {
+    this.cancelJCutFade();
+    const safeDur = Math.max(0.1, durationSec);
+    this.jCutMusicFade = 0;
+    this.syncMusicGain();
+
+    if (this.musicFallbackGain && this.ctx && (this.ctx.state as string) !== 'closed') {
+      const targetVol = this.musicMuted
+        ? 0
+        : MUSIC_VOLUME *
+          this.musicVolumeScale *
+          this.chopperCutsceneDuck *
+          this.policeVoiceDuck *
+          this.introMusicFade;
+      const now = this.ctx.currentTime;
+      try {
+        this.musicFallbackGain.gain.cancelScheduledValues(now);
+        this.musicFallbackGain.gain.setValueAtTime(0, now);
+        this.musicFallbackGain.gain.linearRampToValueAtTime(targetVol, now + safeDur);
+      } catch {
+        // ignore
+      }
+    }
+
+    const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.jCutFadeTimer = window.setInterval(() => {
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const t = Math.min(1, (nowMs - startMs) / (safeDur * 1000));
+      this.jCutMusicFade = t;
+      if (this.musicEl) {
+        this.musicEl.volume = this.getEffectiveMusicVolume();
+      }
+      if (t >= 1) {
+        this.jCutMusicFade = 1.0;
+        this.syncMusicGain();
+        this.cancelJCutFade();
+      }
+    }, 20);
+  }
+
+  /**
+   * Starts the incoming scene's music immediately behind the black LOADING... screen
+   * and smoothly fades it in over `fadeInSec` (default 1.5s) for the J-Cut pre-lap.
+   */
+  public startSceneMusicJCut(
+    mode: 'intro' | 'menu' | 'garage' | 'race',
+    fadeInSec = 1.5,
+  ): void {
+    this.jCutMusicFade = 0;
+    if (mode === 'intro') {
+      this.startIntroMusic();
+    } else if (mode === 'garage') {
+      this.startGarageMusic();
+    } else if (mode === 'race') {
+      this.startMusic();
+    } else {
+      this.startMenuMusic();
+    }
+    this.fadeInMusic(fadeInSec);
+  }
+
   public stopMusic(): void {
+    this.cancelJCutFade();
     this.musicPlayToken += 1;
     this.clearMusicRetryTimer();
     this.musicNeedsCanPlayRetry = false;
@@ -2235,6 +2358,7 @@ class RockAudioEngine {
     this.preGarageTrack = null;
     this.preGarageTime = 0;
     this.introMusicFade = 1.0;
+    this.jCutMusicFade = 1.0;
     this.stopFallbackMusic();
     if (this.musicEl) {
       this.musicEl.pause();
@@ -2501,9 +2625,8 @@ class RockAudioEngine {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const amp = Math.max(0.1, Math.min(1, this.safeFinite(intensity, 0.75)));
     const now = this.ctx.currentTime;
-    // Exhaust unburnt-fuel crackle pop (sharp lowpass crack + sub thump)
-    this.triggerNoiseBurst(this.brownNoiseBuffer, now, 0.075, 'lowpass', 780, 120, 1.5, 0.34 * amp, 0.22, true);
-    this.triggerNoiseBurst(this.pinkNoiseBuffer, now + 0.008, 0.045, 'bandpass', 1400, 480, 2.2, 0.14 * amp, 0.15);
+    // Soft, heavily low-pass filtered (< 220 Hz) muffled exhaust burble — ZERO sharp tapping/clicking noise!
+    this.triggerNoiseBurst(this.brownNoiseBuffer, now, 0.095, 'lowpass', 210, 82, 0.9, 0.22 * amp, 0.14, true);
   }
 
   public updateEngine(
@@ -2547,6 +2670,36 @@ class RockAudioEngine {
 
     const engClass = getVehicleHandlingProfile(this.activeCarId).engineClass;
 
+    // Compute true ~14 Hz automotive fuel-cut envelope directly inside the engine gain bus
+    // (smooth linearRampToValueAtTime attack/release — zero harsh clicks, zero synthetic tapping!)
+    let revCutGainEnv = 1.0;
+    let revCutPitchEnv = 1.0;
+    if (isRevLimiting) {
+      const dtSec =
+        this.revLimitLastMs > 0 ? Math.min(0.08, Math.max(0.001, (nowMs - this.revLimitLastMs) / 1000)) : 0.016;
+      this.revLimitLastMs = nowMs;
+      this.revLimitPhase = (this.revLimitPhase + dtSec * 14.0) % 1.0;
+      // Smooth trapezoid/raised-cosine flutter ("brrr-brrr-brrr") dipping to ~28% power on fuel cut
+      const wave = 0.5 + 0.5 * Math.cos(this.revLimitPhase * Math.PI * 2);
+      const shaped = wave * wave; // stays full longer, dips cleanly without clicks
+      revCutGainEnv = 0.28 + 0.72 * shaped;
+      revCutPitchEnv = 0.955 + 0.05 * shaped;
+      this.revLimitActiveLast = true;
+      // Rare soft (<220 Hz) muffled exhaust burble only while holding limiter continuously
+      this.revLimitBurbleCooldown = Math.max(0, this.revLimitBurbleCooldown - dtSec);
+      if (this.revLimitBurbleCooldown <= 0 && !airborne) {
+        this.revLimitBurbleCooldown = 0.95 + Math.random() * 0.45;
+        this.playBackfirePop(0.32);
+      }
+    } else {
+      if (this.revLimitActiveLast) {
+        this.revLimitActiveLast = false;
+        this.revLimitPhase = 0;
+        this.revLimitLastMs = 0;
+        this.revLimitBurbleCooldown = 0.35;
+      }
+    }
+
     // Primary: real normalized car engine MP3 sample loop (ZERO MIDI sawtooth/sine buzzing!)
     const spec = CAR_ENGINE_SPECS[this.activeCarId];
     const hasSampleLoop = this.ensureEngineSampleLoop(this.activeCarId);
@@ -2555,37 +2708,64 @@ class RockAudioEngine {
         this.engineSynthMuted = true;
         this.engineGain.gain.setTargetAtTime(0, now, 0.035);
       }
-      const revCutDrop = isRevLimiting ? 0.9 : 1.0;
       const rate =
         (spec.minRate +
           safeRpm * (spec.maxRate - spec.minRate) +
           (boosting ? 0.14 : 0) +
           (airborne ? 0.08 : 0)) *
-        revCutDrop;
-      this.engineSampleSrc.playbackRate.setTargetAtTime(Math.max(0.25, rate), now, 0.045);
+        revCutPitchEnv;
+      this.engineSampleSrc.playbackRate.setTargetAtTime(Math.max(0.25, rate), now, 0.025);
       const cutoff =
-        spec.filterBaseHz +
-        safeRpm * spec.filterSweepHz * (0.72 + safeLoad * 0.36) +
-        (boosting ? 750 : 0);
-      this.engineFilter?.frequency.setTargetAtTime(Math.max(220, Math.min(18000, cutoff)), now, 0.045);
-      const sampleBlend =
-        spec.baseGain * 0.96 * (0.62 + safeRpm * 0.4) * loadBoost * (isRevLimiting ? 0.84 : 1.0);
-      this.engineSampleGain.gain.setTargetAtTime(Math.max(0, sampleBlend), now, 0.05);
+        (spec.filterBaseHz +
+          safeRpm * spec.filterSweepHz * (0.72 + safeLoad * 0.36) +
+          (boosting ? 750 : 0)) *
+        (isRevLimiting ? 0.72 + 0.28 * revCutGainEnv : 1.0);
+      this.engineFilter?.frequency.setTargetAtTime(Math.max(200, Math.min(18000, cutoff)), now, 0.03);
+      const sampleBlend = Math.max(
+        0,
+        spec.baseGain * 0.96 * (0.62 + safeRpm * 0.4) * loadBoost * revCutGainEnv,
+      );
+      if (isRevLimiting) {
+        try {
+          this.engineSampleGain.gain.cancelScheduledValues(now);
+          this.engineSampleGain.gain.setValueAtTime(this.engineSampleGain.gain.value, now);
+          this.engineSampleGain.gain.linearRampToValueAtTime(sampleBlend, now + 0.02);
+        } catch {
+          this.engineSampleGain.gain.setTargetAtTime(sampleBlend, now, 0.015);
+        }
+      } else {
+        this.engineSampleGain.gain.setTargetAtTime(sampleBlend, now, 0.05);
+      }
     } else {
       // Soft muffled temporary rumble ONLY while the car's real MP3 is still downloading/decoding
       this.engineSynthMuted = false;
       this.engineSampleGain.gain.setTargetAtTime(0, now, 0.04);
       const idleHz = engClass === 'heavy_truck' ? 34 : engClass === 'hover_turbine' ? 68 : 48;
       const peakHz = engClass === 'heavy_truck' ? 92 : engClass === 'hover_turbine' ? 185 : 138;
-      const baseHz = idleHz + safeRpm * (peakHz - idleHz) + (boosting ? 14 : 0);
-      this.engineOsc1?.frequency.setTargetAtTime(baseHz, now, 0.04);
-      this.engineOsc2?.frequency.setTargetAtTime(baseHz * 1.008, now, 0.04);
-      this.engineSubOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.04);
-      this.engineSynthFilter?.frequency.setTargetAtTime(160 + safeRpm * 240, now, 0.05);
+      const baseHz = (idleHz + safeRpm * (peakHz - idleHz) + (boosting ? 14 : 0)) * revCutPitchEnv;
+      this.engineOsc1?.frequency.setTargetAtTime(baseHz, now, 0.03);
+      this.engineOsc2?.frequency.setTargetAtTime(baseHz * 1.008, now, 0.03);
+      this.engineSubOsc?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.03);
+      this.engineSynthFilter?.frequency.setTargetAtTime(
+        (160 + safeRpm * 240) * (isRevLimiting ? 0.65 + 0.35 * revCutGainEnv : 1.0),
+        now,
+        0.035,
+      );
       this.engineSynthFilter?.Q.setTargetAtTime(0.8, now, 0.05);
       this.engineNoiseFilter?.frequency.setTargetAtTime(180 + safeRpm * 420, now, 0.05);
       this.engineNoiseGain?.gain.setTargetAtTime(0.32 * (0.5 + safeRpm * 0.5), now, 0.05);
-      this.engineGain.gain.setTargetAtTime(0.085 * loadBoost, now, 0.05);
+      const synthBlend = Math.max(0, 0.085 * loadBoost * revCutGainEnv);
+      if (isRevLimiting) {
+        try {
+          this.engineGain.gain.cancelScheduledValues(now);
+          this.engineGain.gain.setValueAtTime(this.engineGain.gain.value, now);
+          this.engineGain.gain.linearRampToValueAtTime(synthBlend, now + 0.02);
+        } catch {
+          this.engineGain.gain.setTargetAtTime(synthBlend, now, 0.015);
+        }
+      } else {
+        this.engineGain.gain.setTargetAtTime(synthBlend, now, 0.05);
+      }
     }
 
     // Subtle zero-allocation supercharger / turbo / turbine whine tuned per engine class under throttle load
@@ -2612,10 +2792,10 @@ class RockAudioEngine {
       const classLevel =
         engClass === 'hover_turbine' ? 0.042 : engClass === 'v8_muscle' ? 0.032 : engClass === 'heavy_truck' ? 0.026 : 0.028;
       const turboLevel =
-        (spool * loadGate * classLevel + (boosting ? classLevel * 0.55 : 0)) * (isRevLimiting ? 0.55 : 1.0);
+        (spool * loadGate * classLevel + (boosting ? classLevel * 0.55 : 0)) * (isRevLimiting ? revCutGainEnv : 1.0);
       this.engineTurboOsc.frequency.setTargetAtTime(turboHz, now, 0.055);
       this.engineTurboFilter?.frequency.setTargetAtTime(turboHz, now, 0.055);
-      this.engineTurboGain.gain.setTargetAtTime(turboLevel, now, 0.065);
+      this.engineTurboGain.gain.setTargetAtTime(turboLevel, now, 0.03);
     }
 
     // Continuous tire screech / gravel skid layer (real MP3 squeal loop when loaded)

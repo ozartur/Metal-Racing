@@ -24,7 +24,7 @@ export const BlackTransitionScreen: React.FC<BlackTransitionScreenProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center select-none transition-opacity duration-300 ease-out ${
+      className={`fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center select-none transition-opacity duration-[800ms] ease-out ${
         fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
       aria-live="polite"

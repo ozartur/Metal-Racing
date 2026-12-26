@@ -12,10 +12,10 @@ export interface VehicleHandlingProfile {
   shiftDownRpm: number;
   /** Torque-cut duration during upshift (seconds). */
   shiftCutSec: number;
-  /** 6 forward gear ratios (1st..6th). */
-  gearRatios: readonly [number, number, number, number, number, number];
-  /** Relative wheel-speed fraction reached at redline in each gear (1st..6th). */
-  gearTopFractions: readonly [number, number, number, number, number, number];
+  /** Forward gear ratios (1st..Nth; 6-speed standard, 7-speed hyper/interceptor). */
+  gearRatios: readonly number[];
+  /** Relative wheel-speed fraction reached at redline in each gear (1st..Nth). */
+  gearTopFractions: readonly number[];
   reverseRatio: number;
   /** Low-RPM torque multiplier (< 3500 RPM). */
   lowEndTorque: number;
@@ -64,7 +64,7 @@ export interface VehicleHandlingProfile {
 }
 
 export interface TransmissionState {
-  /** -1 = Reverse, 1..6 = Forward gears */
+  /** -1 = Reverse, 1..N = Forward gears (6 or 7 depending on vehicle class) */
   gear: number;
   rpm: number;
   /** Normalized RPM in 0..1 (idle -> redline). */
@@ -115,10 +115,10 @@ const PROFILE_SPORTS: VehicleHandlingProfile = {
   mass: 1.0,
   idleRpm: 980,
   redlineRpm: 8200,
-  shiftUpRpm: 7650,
+  shiftUpRpm: 7544, // ~92% of 8200 redline — crisp upshift before limiter
   shiftDownRpm: 3450,
-  shiftCutSec: 0.115,
-  gearRatios: [3.55, 2.42, 1.74, 1.32, 1.05, 0.85],
+  shiftCutSec: 0.11,
+  gearRatios: [3.58, 2.46, 1.78, 1.35, 1.07, 0.86],
   gearTopFractions: [0.22, 0.37, 0.53, 0.69, 0.85, 1.0],
   reverseRatio: 3.1,
   lowEndTorque: 0.88,
@@ -151,11 +151,11 @@ const PROFILE_HAVOC_SPORTS: VehicleHandlingProfile = {
   mass: 1.18,
   idleRpm: 960,
   redlineRpm: 8400,
-  shiftUpRpm: 7950,
+  shiftUpRpm: 7728, // ~92% of 8400 redline — 7-speed close-ratio interceptor
   shiftDownRpm: 3650,
-  shiftCutSec: 0.095,
-  gearRatios: [3.4, 2.32, 1.68, 1.28, 1.02, 0.83],
-  gearTopFractions: [0.23, 0.38, 0.54, 0.70, 0.86, 1.0],
+  shiftCutSec: 0.088,
+  gearRatios: [3.62, 2.68, 2.04, 1.58, 1.26, 1.02, 0.84],
+  gearTopFractions: [0.19, 0.32, 0.45, 0.59, 0.73, 0.87, 1.0],
   reverseRatio: 3.0,
   lowEndTorque: 0.92,
   peakTorque: 1.28,
@@ -187,9 +187,9 @@ const PROFILE_V8_MUSCLE: VehicleHandlingProfile = {
   mass: 1.52,
   idleRpm: 920,
   redlineRpm: 7400,
-  shiftUpRpm: 6850,
+  shiftUpRpm: 6808, // ~92% of 7400 redline — 6-speed muscle
   shiftDownRpm: 2950,
-  shiftCutSec: 0.135,
+  shiftCutSec: 0.13,
   gearRatios: [3.42, 2.28, 1.62, 1.24, 0.98, 0.78],
   gearTopFractions: [0.22, 0.37, 0.53, 0.69, 0.85, 1.0],
   reverseRatio: 3.15,
@@ -223,9 +223,9 @@ const PROFILE_HEAVY_TRUCK: VehicleHandlingProfile = {
   mass: 2.65,
   idleRpm: 820,
   redlineRpm: 6200,
-  shiftUpRpm: 5650,
+  shiftUpRpm: 5704, // ~92% of 6200 redline — 6-speed heavy
   shiftDownRpm: 2450,
-  shiftCutSec: 0.175,
+  shiftCutSec: 0.165,
   gearRatios: [3.95, 2.65, 1.88, 1.38, 1.05, 0.82],
   gearTopFractions: [0.19, 0.33, 0.49, 0.66, 0.83, 1.0],
   reverseRatio: 3.6,
@@ -259,11 +259,11 @@ const PROFILE_HOVER_VIPER: VehicleHandlingProfile = {
   mass: 0.96,
   idleRpm: 1150,
   redlineRpm: 8900,
-  shiftUpRpm: 8300,
+  shiftUpRpm: 8188, // ~92% of 8900 redline — 7-speed hyper/hover
   shiftDownRpm: 3900,
-  shiftCutSec: 0.08,
-  gearRatios: [3.2, 2.25, 1.66, 1.28, 1.02, 0.84],
-  gearTopFractions: [0.24, 0.39, 0.55, 0.71, 0.86, 1.0],
+  shiftCutSec: 0.075,
+  gearRatios: [3.48, 2.58, 1.98, 1.55, 1.24, 1.01, 0.83],
+  gearTopFractions: [0.20, 0.33, 0.46, 0.60, 0.74, 0.87, 1.0],
   reverseRatio: 2.9,
   lowEndTorque: 1.08,
   peakTorque: 1.30,
@@ -295,11 +295,11 @@ const PROFILE_OMEGA_HOVER: VehicleHandlingProfile = {
   mass: 1.95,
   idleRpm: 1100,
   redlineRpm: 8800,
-  shiftUpRpm: 8200,
+  shiftUpRpm: 8096, // ~92% of 8800 redline — 7-speed apex hypercar
   shiftDownRpm: 3800,
-  shiftCutSec: 0.085,
-  gearRatios: [3.15, 2.20, 1.62, 1.25, 1.0, 0.82],
-  gearTopFractions: [0.24, 0.40, 0.56, 0.72, 0.87, 1.0],
+  shiftCutSec: 0.08,
+  gearRatios: [3.44, 2.54, 1.94, 1.52, 1.22, 0.99, 0.81],
+  gearTopFractions: [0.20, 0.33, 0.46, 0.60, 0.74, 0.87, 1.0],
   reverseRatio: 2.85,
   lowEndTorque: 1.16,
   peakTorque: 1.34,
@@ -418,7 +418,7 @@ export function evaluateTorqueCurve(rpmNorm: number, profile: VehicleHandlingPro
 }
 
 /**
- * Zero-allocation 6-speed + Reverse gearbox, torque curve, rev-limiter,
+ * Zero-allocation 6/7-speed + Reverse gearbox, torque curve, top-gear rev-limiter,
  * aerodynamic drag & engine braking simulation step.
  */
 export function stepVehicleTransmission(
@@ -463,6 +463,8 @@ export function stepVehicleTransmission(
   const safeMaxSpeed = Math.max(10, maxSpeed);
   const rpmSpan = Math.max(1000, profile.redlineRpm - profile.idleRpm);
 
+  const maxGear = profile.gearTopFractions.length;
+
   // Determine Reverse vs Forward gear engagement
   if (forwardVel < -0.6 && brakingNow && tx.gear !== -1) {
     tx.gear = -1;
@@ -470,6 +472,11 @@ export function stepVehicleTransmission(
   } else if (tx.gear === -1 && (forwardVel >= -0.25 || throttleNow > 0.1)) {
     tx.gear = 1;
     tx.shiftCutTimer = 0.08;
+  }
+
+  // Clamp gear index safely within profile bounds
+  if (tx.gear > maxGear) {
+    tx.gear = maxGear;
   }
 
   // Compute wheel-coupled RPM for the current gear
@@ -483,8 +490,8 @@ export function stepVehicleTransmission(
     const gearTopSpeed = safeMaxSpeed * profile.gearTopFractions[gearIdx];
     const ratio = absFwd / Math.max(1, gearTopSpeed);
     // Clutch slip near launch so 1st gear revs cleanly off the line
-    const launchSlip = tx.gear === 1 && absFwd < 6 && throttleNow > 0.2 ? 0.24 * throttleNow : 0;
-    const boostRpmPush = nitroActive || miniTurboActive ? 0.06 : 0;
+    const launchSlip = tx.gear === 1 && absFwd < 6 && throttleNow > 0.2 ? 0.22 * throttleNow : 0;
+    const boostRpmPush = nitroActive || miniTurboActive ? 0.045 : 0;
     targetRpm = profile.idleRpm + (ratio + launchSlip + boostRpmPush) * rpmSpan;
   }
 
@@ -501,35 +508,14 @@ export function stepVehicleTransmission(
   const rpmLerpRate = targetRpm > tx.rpm ? (airborne ? 8.5 : 15.0) : tx.shiftCutTimer > 0 ? 18.0 : 10.5;
   tx.rpm += (targetRpm - tx.rpm) * (1 - Math.exp(-rpmLerpRate * dt));
 
-  // Rev Limiter fuel-cut bounce at redline
-  if (tx.rpm >= profile.redlineRpm * 0.985 && (throttleNow > 0.25 || nitroActive || airborne)) {
-    tx.revLimitTimer += dt;
-    // Realistic ~16-18 Hz bounce cycle
-    const bouncePhase = (tx.revLimitTimer * 17.5) % 1.0;
-    tx.revCutActive = bouncePhase > 0.56;
-    if (tx.revCutActive) {
-      tx.rpm = profile.redlineRpm * 0.945;
-      out.isRevLimiting = true;
-      if (tx.backfireCooldown <= 0 && !airborne) {
-        tx.backfireCooldown = 0.16;
-        out.backfireIntensity = 0.85;
-      }
-    } else {
-      tx.rpm = Math.min(profile.redlineRpm * 1.01, tx.rpm);
-    }
-  } else {
-    tx.revLimitTimer = 0;
-    tx.revCutActive = false;
-  }
-
-  // Automatic 6-Speed Upshift & Downshift Logic
+  // Automatic 6/7-Speed Upshift & Downshift Logic (shifts at ~92% redline BEFORE hitting the rev limiter!)
   if (!airborne && tx.gear >= 1 && tx.shiftCooldown <= 0) {
     const gearIdx = tx.gear - 1;
     const gearTopSpeed = safeMaxSpeed * profile.gearTopFractions[gearIdx];
     const shouldShiftUp =
-      tx.gear < 6 &&
+      tx.gear < maxGear &&
       throttleNow > 0.15 &&
-      (tx.rpm >= profile.shiftUpRpm || forwardVel >= gearTopSpeed * 0.96);
+      (tx.rpm >= profile.shiftUpRpm || forwardVel >= gearTopSpeed * 0.92);
 
     const brakeDownshiftBoost = brakingNow ? 1.18 : 1.0;
     const prevTopSpeed = tx.gear > 1 ? safeMaxSpeed * profile.gearTopFractions[gearIdx - 1] : 0;
@@ -543,41 +529,63 @@ export function stepVehicleTransmission(
       const nextRatio = profile.gearRatios[gearIdx + 1];
       tx.gear += 1;
       tx.shiftCutTimer = profile.shiftCutSec;
-      tx.shiftCooldown = 0.28;
+      tx.shiftCooldown = 0.24;
       // Drop RPM realistically according to mechanical gear ratio step
       tx.rpm = Math.max(profile.idleRpm + 1100, tx.rpm * (nextRatio / prevRatio));
+      tx.revLimitTimer = 0;
+      tx.revCutActive = false;
       out.upshifted = true;
-      out.blowOffIntensity = Math.min(1, 0.52 + tx.throttleLoad * 0.48);
-      if (tx.backfireCooldown <= 0 && (nitroActive || tx.throttleLoad > 0.7)) {
-        tx.backfireCooldown = 0.18;
-        out.backfireIntensity = Math.max(out.backfireIntensity, nitroActive ? 0.95 : 0.62);
+      out.blowOffIntensity = Math.min(1, 0.45 + tx.throttleLoad * 0.45);
+      if (tx.backfireCooldown <= 0 && nitroActive) {
+        tx.backfireCooldown = 0.75;
+        out.backfireIntensity = 0.55;
       }
     } else if (shouldShiftDown) {
       const prevRatio = profile.gearRatios[gearIdx];
       const nextRatio = profile.gearRatios[gearIdx - 1];
       tx.gear -= 1;
-      tx.shiftCooldown = 0.24;
+      tx.shiftCooldown = 0.22;
       // Crisp rev-match blip on downshift so car exits corners right inside peak powerband
-      tx.rpm = Math.min(profile.redlineRpm * 0.92, Math.max(profile.idleRpm + 1400, tx.rpm * (nextRatio / prevRatio)));
+      tx.rpm = Math.min(profile.redlineRpm * 0.90, Math.max(profile.idleRpm + 1400, tx.rpm * (nextRatio / prevRatio)));
       out.downshifted = true;
-      if (brakingNow && tx.backfireCooldown <= 0 && tx.rpm > profile.redlineRpm * 0.58) {
-        tx.backfireCooldown = 0.24;
-        out.backfireIntensity = Math.max(out.backfireIntensity, 0.48);
+      if (brakingNow && tx.backfireCooldown <= 0 && tx.rpm > profile.redlineRpm * 0.65) {
+        tx.backfireCooldown = 0.85;
+        out.backfireIntensity = 0.35;
       }
     }
+  }
+
+  // Rev Limiter fuel-cut ONLY engages in final top gear at max speed (or when airborne at full throttle).
+  // Gears 1..N-1 upshift cleanly at ~92% redline so the player never bounces prematurely!
+  const inTopGear = tx.gear === maxGear;
+  const allowLimiter = inTopGear || airborne;
+  if (allowLimiter && tx.rpm >= profile.redlineRpm * 0.985 && (throttleNow > 0.35 || nitroActive || airborne)) {
+    tx.revLimitTimer += dt;
+    // Realistic ~14 Hz fuel-cut flutter cycle (handled smoothly in Web Audio engine gain — NO tapping/clicking SFX!)
+    const bouncePhase = (tx.revLimitTimer * 14.0) % 1.0;
+    tx.revCutActive = bouncePhase > 0.54;
+    out.isRevLimiting = true;
+    if (tx.revCutActive) {
+      tx.rpm = Math.min(tx.rpm, profile.redlineRpm * 0.955);
+    } else {
+      tx.rpm = Math.min(profile.redlineRpm * 1.005, tx.rpm);
+    }
+  } else {
+    tx.revLimitTimer = 0;
+    tx.revCutActive = false;
   }
 
   // Clamp normalized RPM
   const rpmNorm = Math.max(0, Math.min(1, (tx.rpm - profile.idleRpm) / rpmSpan));
   tx.rpmRatio = rpmNorm;
 
-  // Detect sharp throttle lift-off at high RPM for Turbo Blow-Off Hiss + Exhaust Burbles
+  // Detect sharp throttle lift-off at high RPM for Turbo Blow-Off Hiss + subtle low-end exhaust burble
   const liftOff = tx.prevThrottle > 0.55 && throttleNow < 0.12;
-  if (liftOff && rpmNorm > 0.52 && !airborne) {
-    out.blowOffIntensity = Math.max(out.blowOffIntensity, 0.42 + rpmNorm * 0.55);
-    if (tx.backfireCooldown <= 0 && rpmNorm > 0.60) {
-      tx.backfireCooldown = 0.22;
-      out.backfireIntensity = Math.max(out.backfireIntensity, 0.4 + rpmNorm * 0.4);
+  if (liftOff && rpmNorm > 0.58 && !airborne) {
+    out.blowOffIntensity = Math.max(out.blowOffIntensity, 0.38 + rpmNorm * 0.48);
+    if (tx.backfireCooldown <= 0 && rpmNorm > 0.72) {
+      tx.backfireCooldown = 0.9;
+      out.backfireIntensity = 0.32 + rpmNorm * 0.25;
     }
   }
   tx.prevThrottle = throttleNow;
@@ -586,21 +594,14 @@ export function stepVehicleTransmission(
   let newForward = forwardVel;
   if (!airborne && !repulseActive) {
     const torqueMult = evaluateTorqueCurve(rpmNorm, profile);
-    // Gentle gear-multiplication taper keeps 1st/2nd punchy while 6th pulls cleanly to top speed
-    const gearDriveMult =
-      tx.gear === -1
-        ? 0.72
-        : tx.gear === 1
-        ? 1.24
-        : tx.gear === 2
-        ? 1.09
-        : tx.gear === 3
-        ? 0.97
-        : tx.gear === 4
-        ? 0.87
-        : tx.gear === 5
-        ? 0.78
-        : 0.70;
+    // Smooth gear-multiplication taper across 6 or 7 gears
+    let gearDriveMult = 0.70;
+    if (tx.gear === -1) {
+      gearDriveMult = 0.72;
+    } else if (tx.gear >= 1) {
+      const gearFrac = maxGear > 1 ? (tx.gear - 1) / (maxGear - 1) : 0;
+      gearDriveMult = 1.24 - gearFrac * 0.54;
+    }
 
     // Aerodynamic drag scales quadratically with velocity
     const aeroDragAccel = profile.aeroDrag * forwardVel * Math.abs(forwardVel);

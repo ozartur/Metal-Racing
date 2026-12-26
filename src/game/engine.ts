@@ -1768,16 +1768,28 @@ export class RockRacingEngine {
   }
 
   /** Stage 3 of the Cold-Boot Startup Sequence: begins rendering at exact frame 0. */
-  public launchColdBoot(): void {
+  public launchColdBoot(options?: { deferMusic?: boolean }): void {
     if (this.disposed) return;
     this.lastTime = performance.now();
     this.sceneSuspended = false;
-    if (this.titleIntro?.active) {
-      soundEngine.startIntroMusic();
-    } else {
-      soundEngine.startMenuMusic();
+    if (!options?.deferMusic) {
+      if (this.titleIntro?.active) {
+        soundEngine.startIntroMusic();
+      } else {
+        soundEngine.startMenuMusic();
+      }
     }
     this.emitHud();
+  }
+
+  /** Renders a silent warmup frame behind the pitch-black LOADING... screen during the 3.5s GPU settle window. */
+  public renderWarmupFrame(): void {
+    if (this.disposed || this.contextLost || !this.renderer || !this.scene || !this.camera) return;
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch {
+      // Ignore transient warmup render issues while scene finishes settling
+    }
   }
 
   public isSceneSuspended(): boolean {
@@ -1841,10 +1853,12 @@ export class RockRacingEngine {
     }
   }
 
-  public enterGaragePhase(): void {
+  public enterGaragePhase(options?: { deferMusic?: boolean }): void {
     this.phase = 'shop';
     this.suspendSceneLoop();
-    soundEngine.startGarageMusic();
+    if (!options?.deferMusic) {
+      soundEngine.startGarageMusic();
+    }
     this.emitHud();
   }
 
@@ -3739,9 +3753,11 @@ export class RockRacingEngine {
     });
   }
 
-  public startRace(): void {
+  public startRace(options?: { deferMusic?: boolean }): void {
     soundEngine.unlock();
-    soundEngine.startMusic();
+    if (!options?.deferMusic) {
+      soundEngine.startMusic();
+    }
     soundEngine.playEngineIgnition(this.saveState.selectedCar);
 
     this.cinematic?.cancel();
