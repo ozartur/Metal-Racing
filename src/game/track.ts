@@ -8068,14 +8068,14 @@ export class RaceTrack {
       const gs = this.getSampleAtT(gt);
       const side = idx === 0 ? -1 : 1;
       const stand = buildSpectatorGrandstand(planet.accentHex, textures);
-      const dist = gs.halfWidth + 6.8;
+      const dist = gs.halfWidth + 11.2;
       const sx = gs.x + gs.nx * dist * side;
       const sy = gs.y - 0.3;
       const sz = gs.z + gs.nz * dist * side;
       stand.position.set(sx, sy, sz);
-      stand.lookAt(gs.x, gs.y + 1.5, gs.z);
+      stand.lookAt(gs.x, sy, gs.z);
       this.group.add(stand);
-      this.registerOccluder(stand, sx, sy, sy + 9.0, sz, 11.5);
+      this.registerOccluder(stand, sx, sy, sy + 13.5, sz, 11.5);
     });
   }
 

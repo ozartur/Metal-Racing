@@ -5480,6 +5480,12 @@ export function buildFloodlightTower(accentHex: number, textures?: ProceduralTex
 
 export function buildSpectatorGrandstand(accentHex: number, textures?: ProceduralTextures): THREE.Group {
   const g = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  // Flip procedural fallback so open seating, press box glass & banner face +Z (matching lookAt & GLB forward)
+  fallbackGroup.rotation.y = Math.PI;
+  fallbackGroup.position.z = 2.7;
+  g.add(fallbackGroup);
+
   const concreteMat = new THREE.MeshStandardMaterial({
     color: 0x475569,
     map: textures?.metalPanel ?? null,
@@ -5502,20 +5508,20 @@ export function buildSpectatorGrandstand(accentHex: number, textures?: Procedura
   // Concrete foundation wall + side end-walls + 4 tiered bleacher decks
   const baseWall = new THREE.Mesh(new THREE.BoxGeometry(20.6, 0.9, 7.6), steelMat);
   baseWall.position.set(0, 0.45, 2.7);
-  g.add(baseWall);
+  fallbackGroup.add(baseWall);
 
   for (let tier = 0; tier < 4; tier++) {
     const step = new THREE.Mesh(new THREE.BoxGeometry(20, 0.95, 1.9), concreteMat);
     step.position.set(0, 0.8 + tier * 0.95, tier * 1.65);
     step.castShadow = true;
     step.receiveShadow = true;
-    g.add(step);
+    fallbackGroup.add(step);
 
     // Glowing edge trim on every alternate tier
     if (tier % 2 === 1) {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(19.8, 0.14, 0.12), neonMat);
       strip.position.set(0, 1.2 + tier * 0.95, tier * 1.65 - 0.96);
-      g.add(strip);
+      fallbackGroup.add(strip);
     }
   }
 
@@ -5525,7 +5531,7 @@ export function buildSpectatorGrandstand(accentHex: number, textures?: Procedura
     wall.position.set(sx, 2.2, 2.7);
     const cap = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.25, 7.3), trimMat);
     cap.position.set(sx, 4.45, 2.7);
-    g.add(wall, cap);
+    fallbackGroup.add(wall, cap);
   });
 
   // Rear lattice pillars + angled press box + ribbed roof canopy
@@ -5533,8 +5539,8 @@ export function buildSpectatorGrandstand(accentHex: number, textures?: Procedura
     const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 8.4, 0.72), steelMat);
     pillar.position.set(x, 4.2, 5.9);
     pillar.castShadow = true;
-    g.add(pillar);
-    addTubeSegment(g, x, 4.4, 5.9, x, 8.2, 2.2, 0.14, steelMat, 6);
+    fallbackGroup.add(pillar);
+    addTubeSegment(fallbackGroup, x, 4.4, 5.9, x, 8.2, 2.2, 0.14, steelMat, 6);
   });
 
   const pressBox = new THREE.Mesh(new THREE.BoxGeometry(9.2, 1.85, 2.4), steelMat);
@@ -5544,7 +5550,7 @@ export function buildSpectatorGrandstand(accentHex: number, textures?: Procedura
     new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
   );
   pressGlass.position.set(0, 6.25, 3.96);
-  g.add(pressBox, pressGlass);
+  fallbackGroup.add(pressBox, pressGlass);
 
   const roof = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.45, 7.8), steelMat);
   roof.position.set(0, 8.4, 3.0);
@@ -5555,7 +5561,23 @@ export function buildSpectatorGrandstand(accentHex: number, textures?: Procedura
   const frontBanner = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 1.35), bannerMat);
   frontBanner.position.set(0, 8.65, -0.95);
   frontBanner.rotation.y = Math.PI;
-  g.add(roof, trim, frontBanner);
+  fallbackGroup.add(roof, trim, frontBanner);
+
+  // Bind real SPECTATOR GRANDSTAND GLB (PBR via GitHub Raw, local shaded fallback + emissive LED/light map)
+  // Verified GLB vertex profile: rear wall at -Z, open tiered seating & front rail at +Z (yaw: 0 faces road on lookAt).
+  attachGlbToRig(
+    g,
+    g,
+    '/3d/spectator_grandstand/base_basic_pbr.glb',
+    ['/3d/SPECTATOR GRANDSTAND/texture_emissive.png', '/3d/spectator_grandstand/texture_emissive.png'],
+    {
+      targetLength: 21.5,
+      yaw: 0,
+      emissiveIntensity: 1.25,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+    },
+  );
 
   return g;
 }

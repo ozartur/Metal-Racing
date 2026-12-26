@@ -373,19 +373,21 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
   },
   {
     id: 'spectator_grandstand',
-    nameUk: 'Трибуна для глядачів',
-    nameEn: 'Spectator Grandstand',
+    nameUk: 'Трибуна для глядачів (GLB)',
+    nameEn: 'Spectator Grandstand (GLB)',
     category: 'terra',
-    status: 'procedural_only',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/SPECTATOR GRANDSTAND/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
     builderName: 'buildSpectatorGrandstand',
-    suggestedGlbPath: 'public/3d/grandstand/base_basic_pbr.glb',
+    suggestedGlbPath: 'public/3d/SPECTATOR GRANDSTAND/base_basic_pbr.glb',
     whereUsedUk: 'Стартова пряма та головні арени Terra.',
     whereUsedEn: 'Start/finish straight and main Terra arenas.',
     descriptionUk:
-      'Ступінчаста трибуна з навісом уздовж лінії старту/фінішу. Можна замінити на деталізовану трибуну з прапорами й LED-екранами.',
-    descriptionEn: 'Tiered spectator grandstand with roof canopy beside the start straight.',
-    geometryHint: 'BoxGeometry steps + canopy truss',
+      'Прив’язана до реального GLB (GitHub Raw PBR + локальний shaded fallback + texture_emissive.png). Розвернута передом (+Z) до траси на обох боках стартової прямої.',
+    descriptionEn:
+      'Bound to real GLB (GitHub Raw PBR + local shaded fallback + texture_emissive.png). Oriented forward (+Z) toward the road on both sides of the start straight.',
+    geometryHint: 'GLB: public/3d/SPECTATOR GRANDSTAND/base_basic_pbr.glb',
     buildPreview: (tex) => gameModels.buildSpectatorGrandstand(0xf59e0b, tex),
   },
   {

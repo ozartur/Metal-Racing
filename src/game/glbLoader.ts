@@ -163,6 +163,24 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/LUNAR CRATER SHARD/base_basic_shaded.glb',
     '/3d/LUNAR CRATER SHARD/base_basic_pbr.glb',
   ],
+  '/3d/floodlight_tower/base_basic_pbr.glb': [
+    '/3d/floodlight_tower/base_basic_pbr.glb',
+    '/3d/FLOODLIGHT TOWER/base_basic_pbr.glb',
+    '/3d/FLOODLIGHT TOWER/base_basic_shaded.glb',
+    '/3d/floodlight_tower/base_basic_shaded.glb',
+  ],
+  '/3d/floodlight_tower_cp/base_basic_pbr.glb': [
+    '/3d/floodlight_tower_cp/base_basic_pbr.glb',
+    '/3d/FLOODLIGHT TOWER CP/base_basic_pbr.glb',
+    '/3d/FLOODLIGHT TOWER CP/base_basic_shaded.glb',
+    '/3d/floodlight_tower_cp/base_basic_shaded.glb',
+  ],
+  '/3d/spectator_grandstand/base_basic_pbr.glb': [
+    '/3d/spectator_grandstand/base_basic_pbr.glb',
+    '/3d/SPECTATOR GRANDSTAND/base_basic_pbr.glb',
+    '/3d/SPECTATOR GRANDSTAND/base_basic_shaded.glb',
+    '/3d/spectator_grandstand/base_basic_shaded.glb',
+  ],
   '/3d/base_basic_pbr.glb': [
     '/3d/base_basic_pbr.glb',
     '/3d/base_basic_shaded.glb',
@@ -189,9 +207,24 @@ const REMOTE_PBR_MAP: Record<string, string> = {
   '/3d/Highway_overpass/base_basic_pbr.glb': '/3d/Highway_overpass/base_basic_pbr.glb',
   '/3d/Magma_Canyon_Ares IV/base_basic_pbr.glb': '/3d/Magma_Canyon_Ares IV/base_basic_pbr.glb',
   '/3d/Diamond_for_Ares IV/base_basic_pbr.glb': '/3d/Diamond_for_Ares IV/base_basic_pbr.glb',
+  '/3d/CAPPED CANYON SPIRE/base_basic_pbr.glb': '/3d/CAPPED CANYON SPIRE/base_basic_pbr.glb',
+  '/3d/CLIFF MONOLITH RIG/base_basic_pbr.glb': '/3d/CLIFF MONOLITH RIG/base_basic_pbr.glb',
+  '/3d/FLOODLIGHT TOWER CP/base_basic_pbr.glb': '/3d/FLOODLIGHT TOWER CP/base_basic_pbr.glb',
+  '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_pbr.glb': '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_pbr.glb',
+  '/3d/LUNAR CRATER SHARD/base_basic_pbr.glb': '/3d/LUNAR CRATER SHARD/base_basic_pbr.glb',
+  '/3d/spectator_grandstand/base_basic_pbr.glb': '/3d/SPECTATOR GRANDSTAND/base_basic_pbr.glb',
   '/3d/\u0421actus/base_basic_pbr.glb': '/3d/\u0421actus/base_basic_pbr.glb',
   '/3d/base_basic_pbr.glb': '/3d/base_basic_pbr.glb',
 };
+
+const remotePbrByNormKey = new Map<string, string>();
+for (const [key, remotePath] of Object.entries(REMOTE_PBR_MAP)) {
+  const parts = key.split('/');
+  if (parts.length >= 4 && parts[1] === '3d') {
+    const fileName = parts[parts.length - 1].toLowerCase();
+    remotePbrByNormKey.set(`${normalizeFolderKey(parts[2])}/${fileName}`, remotePath);
+  }
+}
 
 function stripQuery(url: string): string {
   return url.split('?')[0];
@@ -256,7 +289,11 @@ export function resolveGlbCandidates(url: string): string[] {
   // 2. If no local PBR exists, pull the exact original PBR GLB from the GitHub repo
   const hasLocalPbr = Array.from(ordered).some((c) => c.toLowerCase().includes('pbr'));
   if (!wantsShaded && !hasLocalPbr) {
-    const remotePath = REMOTE_PBR_MAP[clean];
+    let remotePath: string | undefined = REMOTE_PBR_MAP[clean];
+    if (!remotePath && parts.length >= 4 && parts[1] === '3d') {
+      const key = `${normalizeFolderKey(parts[2])}/${requestedFile.toLowerCase()}`;
+      remotePath = remotePbrByNormKey.get(key);
+    }
     if (remotePath) {
       ordered.add(`${REMOTE_GITHUB_RAW_BASE}${remotePath}`);
     }
