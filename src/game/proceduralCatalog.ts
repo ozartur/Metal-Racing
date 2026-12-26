@@ -4,6 +4,7 @@ import * as roadProps from './realisticProps';
 import * as roadAssets from './realisticRoadAssets';
 import * as roadSigns from './realisticSigns';
 import * as gantryMod from './realisticGantry';
+import { getAvailable3dAssets, resolveGlbCandidates } from './glbLoader';
 import { ProceduralTextures } from './textures';
 
 export type ProceduralAssetCategory =
@@ -19,12 +20,24 @@ export type ProceduralAssetCategory =
 
 export type ProceduralGlbStatus = 'procedural_only' | 'fallback_no_glb' | 'auto_detected';
 
+export type ResolvedGlbState = 'bound_local' | 'bound_remote' | 'drop_detected' | 'missing';
+
+export interface ResolvedGlbInfo {
+  state: ResolvedGlbState;
+  hasGlb: boolean;
+  resolvedUrl: string | null;
+  candidates: string[];
+  isRemote: boolean;
+}
+
 export interface ProceduralAssetEntry {
   id: string;
   nameUk: string;
   nameEn: string;
   category: ProceduralAssetCategory;
   status: ProceduralGlbStatus;
+  /** Exact GLB URL already wired in game code (if any). */
+  boundGlbUrl?: string;
   sourceFile: string;
   builderName: string;
   suggestedGlbPath: string;
@@ -34,6 +47,89 @@ export interface ProceduralAssetEntry {
   descriptionEn: string;
   geometryHint: string;
   buildPreview: (textures: ProceduralTextures) => THREE.Object3D;
+}
+
+export function suggestedPathToUrl(suggestedGlbPath: string): string {
+  return suggestedGlbPath.replace(/^public/, '').replace(/^([^/])/, '/$1');
+}
+
+/**
+ * Checks the REAL project filesystem (`virtual:3d-assets`) + `REMOTE_PBR_MAP`
+ * via `glbLoader.resolveGlbCandidates` — zero guessing.
+ */
+export function resolveCatalogGlbInfo(entry: ProceduralAssetEntry): ResolvedGlbInfo {
+  const localAssets = new Set(getAvailable3dAssets());
+
+  if (entry.boundGlbUrl) {
+    const candidates = resolveGlbCandidates(entry.boundGlbUrl);
+    const localHit = candidates.find((c) => localAssets.has(c));
+    if (localHit) {
+      return {
+        state: 'bound_local',
+        hasGlb: true,
+        resolvedUrl: localHit,
+        candidates,
+        isRemote: false,
+      };
+    }
+    const remoteHit = candidates.find((c) => c.startsWith('http'));
+    if (remoteHit) {
+      return {
+        state: 'bound_remote',
+        hasGlb: true,
+        resolvedUrl: remoteHit,
+        candidates,
+        isRemote: true,
+      };
+    }
+    if (candidates.length > 0) {
+      return {
+        state: 'bound_local',
+        hasGlb: true,
+        resolvedUrl: candidates[0],
+        candidates,
+        isRemote: false,
+      };
+    }
+  }
+
+  // Check if user already dropped a GLB file at the suggested target path
+  const targetUrl = suggestedPathToUrl(entry.suggestedGlbPath);
+  const dropCandidates = resolveGlbCandidates(targetUrl);
+  const dropLocal = dropCandidates.find((c) => localAssets.has(c));
+  if (dropLocal) {
+    return {
+      state: 'drop_detected',
+      hasGlb: true,
+      resolvedUrl: dropLocal,
+      candidates: dropCandidates,
+      isRemote: false,
+    };
+  }
+
+  return {
+    state: 'missing',
+    hasGlb: false,
+    resolvedUrl: null,
+    candidates: [],
+    isRemote: false,
+  };
+}
+
+/**
+ * Live HTTP check for newly dropped files on disk while the dev server is already running.
+ * Rejects Vite's text/html SPA fallback so it never reports false positives.
+ */
+export async function probeGlbUrlExists(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+    if (!res.ok) return false;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html')) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface ProceduralCategoryMeta {
@@ -356,20 +452,21 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
   },
   {
     id: 'skyscraper_rig',
-    nameUk: 'Процедурний хмарочос',
-    nameEn: 'Procedural Skyscraper',
+    nameUk: 'Хмарочос міста (Home 13/7/15)',
+    nameEn: 'City Skyscraper (Home 13/7/15)',
     category: 'terra',
     status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/home_13_night/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
     builderName: 'buildSkyscraperRig',
-    suggestedGlbPath: 'public/3d/city_skyscraper/base_basic_pbr.glb',
-    whereUsedUk: 'Нічні міста Terra та фонова забудова.',
-    whereUsedEn: 'Terra night cities and skyline backdrops.',
+    suggestedGlbPath: 'public/3d/home_13_night/base_basic_pbr.glb',
+    whereUsedUk: 'Нічні та денні міста Terra (Home 13 Night, Home 7 Night, Home 15, Home white 5).',
+    whereUsedEn: 'Terra night & day cities (Home 13 Night, Home 7 Night, Home 15, Home white 5).',
     descriptionUk:
-      'Запасний процедурний хмарочос із намальованими вікнами. Використовується там, де не підставлено Home 7 / Home 13 / Home 15 GLB.',
+      'Вже підключений до реальних GLB-будівель (Home 13 Night, Home 7 Night, Home 15 office building, Home white 5 day). Процедурна коробка використовується лише як резерв до завантаження.',
     descriptionEn:
-      'Fallback procedural skyscraper with canvas window textures where Home 7/13/15 GLBs are not mounted.',
-    geometryHint: 'BoxGeometry tiers + canvas window map',
+      'Already wired to real GLB buildings (Home 13 Night, Home 7 Night, Home 15 office building, Home white 5 day). Procedural box is fallback only.',
+    geometryHint: 'GLB: Home 13/7/15/white 5 (fallback: BoxGeometry)',
     buildPreview: () => gameModels.buildSkyscraperRig(0x22d3ee, true, 3, true).group,
   },
   {
@@ -408,37 +505,113 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
   },
   {
     id: 'pine_tree_fallback',
-    nameUk: 'Сосна (резервна без GLB)',
-    nameEn: 'Pine Tree (GLB Fallback)',
+    nameUk: 'Сосна (Pine Tree GLB)',
+    nameEn: 'Pine Tree (GLB)',
     category: 'terra',
     status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/tree_small/pine_tree-v1.glb',
     sourceFile: 'src/game/models.ts',
-    builderName: 'buildPineTreeFallbackGroup',
-    suggestedGlbPath: 'public/3d/pine_tree/base_basic_pbr.glb',
-    whereUsedUk: 'Лісові та снігові траси Terra / Glacius (доки завантажується GLB).',
-    whereUsedEn: 'Forest and snowy Terra / Glacius tracks while GLB loads.',
+    builderName: 'loadPineTreeTemplate / buildPineTreeFallbackGroup',
+    suggestedGlbPath: 'public/3d/tree_small/pine_tree-v1.glb',
+    whereUsedUk: 'Лісові та снігові траси Terra / Glacius.',
+    whereUsedEn: 'Forest and snowy Terra / Glacius circuits.',
     descriptionUk:
-      'Проста ялинка з конусів, яка показується, якщо GLB-модель дерева ще не завантажилася або відсутня.',
-    descriptionEn: 'Low-poly cone pine fallback shown if the pine tree GLB is missing or still loading.',
-    geometryHint: 'Cylinder trunk + stacked ConeGeometry tiers',
+      'Вже має реальну локальну GLB-модель (public/3d/tree_small/pine_tree-v1.glb). Перемикач GLB / ПРОЦЕДУРНА нижче дозволяє порівняти її з резервною конусною ялинкою.',
+    descriptionEn:
+      'Already bound to local GLB (public/3d/tree_small/pine_tree-v1.glb). Use the GLB / Procedural toggle below to compare against the cone fallback.',
+    geometryHint: 'GLB: pine_tree-v1.glb (fallback: ConeGeometry)',
     buildPreview: () => gameModels.buildPineTreeFallbackGroup(true, 1.0, 1),
   },
   {
     id: 'cactus_rig',
-    nameUk: 'Кактус Сагуаро (резервний)',
-    nameEn: 'Saguaro Cactus Rig',
+    nameUk: 'Кактус Сагуаро (Cactus GLB)',
+    nameEn: 'Saguaro Cactus (GLB)',
     category: 'terra',
     status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/\u0421actus/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
-    builderName: 'buildCactusRig',
-    suggestedGlbPath: 'public/3d/saguaro_cactus/base_basic_pbr.glb',
+    builderName: 'loadSaguaroCactusTemplate / buildCactusRig',
+    suggestedGlbPath: 'public/3d/Сactus/base_basic_pbr.glb',
     whereUsedUk: 'Пустельні траси Terra / Ares IV.',
     whereUsedEn: 'Desert tracks on Terra / Ares IV.',
     descriptionUk:
-      'Процедурний кактус як запасний варіант, коли основний GLB-кактус ще не підвантажився.',
-    descriptionEn: 'Procedural cactus fallback used while the saguaro GLB asset loads.',
-    geometryHint: 'Cylinder segments + rounded caps',
+      'Прив’язаний до реального GLB (GitHub Raw: /3d/Сactus/base_basic_pbr.glb, кирилична «С»). Перемикач нижче дозволяє порівняти GLB-модель із процедурним запасним кактусом.',
+    descriptionEn:
+      'Bound to real GLB (GitHub Raw: /3d/Сactus/base_basic_pbr.glb, Cyrillic "С"). Toggle below to compare GLB vs procedural fallback.',
+    geometryHint: 'GLB: Сactus/base_basic_pbr.glb (fallback: Cylinder)',
     buildPreview: () => gameModels.buildCactusRig(1.0, 2),
+  },
+  {
+    id: 'grass_medium_glb',
+    nameUk: 'Трава узбіччя (Grass GLB)',
+    nameEn: 'Roadside Grass (GLB)',
+    category: 'terra',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/grass_medium.glb',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'loadGrassTuftTemplates',
+    suggestedGlbPath: 'public/3d/grass_medium.glb',
+    whereUsedUk: 'Узбіччя зелених та лісових трас Terra.',
+    whereUsedEn: 'Roadsides of green and forest Terra circuits.',
+    descriptionUk:
+      'Локальна GLB-модель трави для заповнення газонів та узбіч через InstancedMesh.',
+    descriptionEn: 'Local grass tuft GLB instanced along green Terra roadsides.',
+    geometryHint: 'GLB: public/3d/grass_medium.glb',
+    buildPreview: () => buildPlaceholderWireframe('grass_medium.glb'),
+  },
+  {
+    id: 'highway_overpass_glb',
+    nameUk: 'Естакада / шляхопровід (GLB)',
+    nameEn: 'Highway Overpass (GLB)',
+    category: 'road_prop',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/Highway_overpass/base_basic_shaded.glb',
+    sourceFile: 'src/game/highwayOverpass.ts',
+    builderName: 'HighwayOverpass',
+    suggestedGlbPath: 'public/3d/Highway_overpass/base_basic_shaded.glb',
+    whereUsedUk: 'Міські та магістральні траси з естакадами.',
+    whereUsedEn: 'City and highway circuits with elevated overpasses.',
+    descriptionUk:
+      'Реальна GLB-естакада, підключена замість процедурної коробки.',
+    descriptionEn: 'Real GLB highway overpass replacing the procedural box fallback.',
+    geometryHint: 'GLB: Highway_overpass/base_basic_shaded.glb',
+    buildPreview: () => buildPlaceholderWireframe('Highway_overpass'),
+  },
+  {
+    id: 'magma_canyon_ares_glb',
+    nameUk: 'Скелі Magma Canyon (Ares IV GLB)',
+    nameEn: 'Magma Canyon Rocks (Ares IV GLB)',
+    category: 'mars',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/Magma_Canyon_Ares IV/base_basic_shaded.glb',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'loadMagmaCanyonAresTemplate',
+    suggestedGlbPath: 'public/3d/Magma_Canyon_Ares IV/base_basic_shaded.glb',
+    whereUsedUk: 'Траси Ares IV (Olympus / Magma Canyon).',
+    whereUsedEn: 'Ares IV tracks (Olympus / Magma Canyon).',
+    descriptionUk:
+      'Реальна GLB-скеля, що обрамляє коридори Ares IV.',
+    descriptionEn: 'Real GLB canyon rock wall lining Ares IV corridors.',
+    geometryHint: 'GLB: Magma_Canyon_Ares IV/base_basic_shaded.glb',
+    buildPreview: () => buildPlaceholderWireframe('Magma_Canyon_Ares IV'),
+  },
+  {
+    id: 'diamond_ore_ares_glb',
+    nameUk: 'Кристали Diamond Ore (Ares IV GLB)',
+    nameEn: 'Diamond Ore Crystals (Ares IV GLB)',
+    category: 'mars',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/Diamond_for_Ares IV/base_basic_shaded.glb',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'loadDiamondOreAresTemplate',
+    suggestedGlbPath: 'public/3d/Diamond_for_Ares IV/base_basic_shaded.glb',
+    whereUsedUk: 'Кристалічні каньйони Ares IV.',
+    whereUsedEn: 'Crystal canyon sectors on Ares IV.',
+    descriptionUk:
+      'Реальна GLB-модель кристалічної руди Ares IV.',
+    descriptionEn: 'Real GLB crystal ore cluster for Ares IV.',
+    geometryHint: 'GLB: Diamond_for_Ares IV/base_basic_shaded.glb',
+    buildPreview: () => buildPlaceholderWireframe('Diamond_for_Ares IV'),
   },
 
   // ── LUNA-IX PROPS ─────────────────────────────────────────────────────────
