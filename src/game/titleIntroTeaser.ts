@@ -10,6 +10,7 @@ import {
   updatePoliceStrobe,
   whenGlbAssetsReady,
 } from './models';
+import { getSharedRgbeLoader } from './glbLoader';
 import { ProceduralTextures } from './textures';
 import { soundEngine } from './audio';
 import { disposeSceneResources, prewarmSceneAsync } from './sceneLifecycle';
@@ -371,6 +372,8 @@ function addSkylineSilhouetteRing(
   beacons.instanceMatrix.needsUpdate = true;
   towers.frustumCulled = false;
   beacons.frustumCulled = false;
+  towers.userData.isFallbackSkyBackdrop = true;
+  beacons.userData.isFallbackSkyBackdrop = true;
   scene.add(towers, beacons);
 }
 
@@ -425,6 +428,7 @@ function addCleanNightLighting(
         fog: false,
       }),
     );
+    skyDome.userData.isFallbackSkyBackdrop = true;
     scene.add(skyDome);
 
     const starVerts: number[] = [];
@@ -440,12 +444,12 @@ function addCleanNightLighting(
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
-    scene.add(
-      new THREE.Points(
-        starGeo,
-        new THREE.PointsMaterial({ color: 0xdbeafe, size: 1.5, fog: false }),
-      ),
+    const stars = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({ color: 0xdbeafe, size: 1.5, fog: false }),
     );
+    stars.userData.isFallbackSkyBackdrop = true;
+    scene.add(stars);
 
     addSkylineSilhouetteRing(scene, textures, skylineRadius, skylineBaseY, 34);
   }
@@ -515,6 +519,42 @@ export class TitleIntroTeaser {
   private omegaHero: CombatCarRig | null = null;
   private omegaBgChopper: ChopperRig | null = null;
   private omegaShadowTex: THREE.CanvasTexture | null = null;
+  private nightCityHdrTex: THREE.Texture | null = null;
+
+  private applyNightCityHdr(scene: THREE.Scene, intensity = 0.56, blurriness = 0.015): void {
+    const tex = this.nightCityHdrTex;
+    if (!tex) return;
+    scene.background = tex;
+    scene.backgroundIntensity = intensity;
+    scene.backgroundBlurriness = blurriness;
+    scene.fog = new THREE.FogExp2(0x070c18, 0.0036);
+    scene.traverse((obj) => {
+      if (obj.userData?.isFallbackSkyBackdrop) {
+        obj.visible = false;
+      }
+    });
+  }
+
+  private loadNightCityHdr(): void {
+    getSharedRgbeLoader().load(
+      '/3d/massive_dark_industrial_cyber-metropoli.hdr',
+      (hdrTex) => {
+        if (this.disposed) {
+          hdrTex.dispose();
+          return;
+        }
+        hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+        this.nightCityHdrTex = hdrTex;
+        if (!this.chaseDisposed) this.applyNightCityHdr(this.chaseScene, 0.56, 0.015);
+        if (!this.aerialDisposed && this.aerialScene) this.applyNightCityHdr(this.aerialScene, 0.54, 0.015);
+        if (!this.omegaDisposed && this.omegaScene) this.applyNightCityHdr(this.omegaScene, 0.5, 0.02);
+      },
+      undefined,
+      () => {
+        // Keep procedural night backdrop if HDRi is unavailable
+      },
+    );
+  }
 
   constructor(
     environmentTex: THREE.Texture | null,
@@ -598,6 +638,8 @@ export class TitleIntroTeaser {
     this.chaseCop.root.position.set(-2.5, 0.24, -4.8);
     this.chaseCop.root.rotation.y = 0.07;
     this.chaseScene.add(this.chaseCop.root);
+
+    this.loadNightCityHdr();
   }
 
   private ensureAerialScene(): void {
@@ -607,6 +649,7 @@ export class TitleIntroTeaser {
     this.aerialScene = new THREE.Scene();
     if (this.environmentTex) this.aerialScene.environment = this.environmentTex;
     addCleanNightLighting(this.aerialScene, this.textures, 152, -26, false);
+    this.applyNightCityHdr(this.aerialScene, 0.54, 0.015);
 
     // Foreground right framing tower (Plane 1)
     spawnCityBuilding(this.aerialScene, '13', 20, -24, 16, 68, 22, -0.25, 1.35);
@@ -638,6 +681,7 @@ export class TitleIntroTeaser {
     this.omegaScene = new THREE.Scene();
     if (this.environmentTex) this.omegaScene.environment = this.environmentTex;
     addCleanNightLighting(this.omegaScene, this.textures, 134, -4);
+    this.applyNightCityHdr(this.omegaScene, 0.5, 0.02);
 
     // Wide textured dark urban plaza + wet rain-slicked highway boulevard (replaces the flat blue plane!)
     const urbanGround = new THREE.Mesh(
@@ -916,7 +960,8 @@ export class TitleIntroTeaser {
         soundEngine.playPoliceVoice('car', language);
       }
       const speed = 38;
-      this.chaseRoad.position.z = ((this.elapsed * speed) % 17.0) - 8.5;
+      // Scroll roadway in -Z to match buildings, overhead gantries & forward-spinning wheels
+      this.chaseRoad.position.z = 8.5 - ((this.elapsed * speed) % 17.0);
       for (const b of this.chaseBuildings) {
         b.position.z -= speed * dt;
         if (b.position.z < -86) b.position.z += 144;
@@ -1087,6 +1132,8 @@ export class TitleIntroTeaser {
     soundEngine.stopPoliceVoice('car');
     this.omegaShadowTex?.dispose();
     this.omegaShadowTex = null;
+    this.nightCityHdrTex?.dispose();
+    this.nightCityHdrTex = null;
     if (!this.chaseDisposed) {
       this.chaseDisposed = true;
       this.disposeSubScene(this.chaseScene);
