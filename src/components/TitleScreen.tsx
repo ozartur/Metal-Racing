@@ -8,6 +8,7 @@ import {
   Crosshair,
   FlaskConical,
   Globe,
+  Lock,
   Music,
   ScanSearch,
   Settings,
@@ -188,62 +189,88 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 {isUk ? 'ФОН МЕНЮ' : 'ENV'} //
               </span>
               <span className="font-display font-bold text-[11px] sm:text-xs uppercase tracking-[0.06em] max-w-[96px] sm:max-w-[125px] truncate">
-                {isUk ? activeBackdrop.shortUk : activeBackdrop.shortEn}
+                {testMode ? (isUk ? activeBackdrop.shortUk : activeBackdrop.shortEn) : activePlanet.name}
               </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-cyan-300/90 shrink-0 transition-transform ${
-                  openDropdown === 'backdrop' ? 'rotate-180' : ''
-                }`}
-              />
+              {testMode ? (
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-cyan-300/90 shrink-0 transition-transform ${
+                    openDropdown === 'backdrop' ? 'rotate-180' : ''
+                  }`}
+                />
+              ) : (
+                <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+              )}
             </button>
 
             {openDropdown === 'backdrop' && (
               <div className="absolute right-0 top-full mt-2 w-[260px] sm:w-[285px] bg-[#0a101d]/92 backdrop-blur-md border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.82)] p-1.5 flex flex-col gap-1 animate-layer-in">
                 <div className="px-3 py-1 font-mono-tabular text-[9px] uppercase tracking-[0.22em] text-cyan-300/80 border-b border-white/10 mb-0.5">
-                  {isUk ? 'Фон меню · 3D сцена' : 'Menu Backdrop · 3D Scene'}
+                  {testMode
+                    ? isUk
+                      ? 'Фон меню · 3D сцена'
+                      : 'Menu Backdrop · 3D Scene'
+                    : isUk
+                      ? 'Активний сектор кар’єри'
+                      : 'Active Career Sector'}
                 </div>
-                {MENU_BACKDROP_OPTIONS.map((opt) => {
-                  const isActive = opt.id === menuBackdropId;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        soundEngine.unlock();
-                        soundEngine.playUiClick();
-                        setOpenDropdown(null);
-                        if (opt.id !== menuBackdropId) {
-                          onSelectMenuBackdrop(opt.id);
-                        }
-                      }}
-                      className={`menu-row-chamfer group w-full py-2 pl-3.5 pr-3 flex items-center justify-between gap-2 text-left cursor-pointer ${
-                        isActive
-                          ? 'bg-[#0e172a]/95 text-white'
-                          : 'bg-[#0a101d]/45 hover:bg-[#0e172a]/80 text-slate-200 hover:text-white'
-                      }`}
-                    >
-                      <span
-                        className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                {testMode ? (
+                  MENU_BACKDROP_OPTIONS.map((opt) => {
+                    const isActive = opt.id === menuBackdropId;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.unlock();
+                          soundEngine.playUiClick();
+                          setOpenDropdown(null);
+                          if (opt.id !== menuBackdropId) {
+                            onSelectMenuBackdrop(opt.id);
+                          }
+                        }}
+                        className={`menu-row-chamfer group w-full py-2 pl-3.5 pr-3 flex items-center justify-between gap-2 text-left cursor-pointer ${
                           isActive
-                            ? 'bg-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
-                            : 'bg-cyan-400/50 group-hover:bg-cyan-300 group-hover:shadow-[0_0_10px_rgba(34,211,238,0.8)]'
+                            ? 'bg-[#0e172a]/95 text-white'
+                            : 'bg-[#0a101d]/45 hover:bg-[#0e172a]/80 text-slate-200 hover:text-white'
                         }`}
-                        aria-hidden="true"
-                      />
-                      <span className="flex flex-col min-w-0">
-                        <span className="font-display text-xs font-bold uppercase tracking-[0.08em] truncate">
-                          {isUk ? opt.labelUk : opt.labelEn}
-                        </span>
-                        {opt.isDefault && (
-                          <span className="font-mono-tabular text-[9px] uppercase tracking-[0.14em] text-slate-400">
-                            {isUk ? 'За замовчуванням' : 'Default'}
+                      >
+                        <span
+                          className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                            isActive
+                              ? 'bg-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                              : 'bg-cyan-400/50 group-hover:bg-cyan-300 group-hover:shadow-[0_0_10px_rgba(34,211,238,0.8)]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="flex flex-col min-w-0">
+                          <span className="font-display text-xs font-bold uppercase tracking-[0.08em] truncate">
+                            {isUk ? opt.labelUk : opt.labelEn}
                           </span>
-                        )}
+                          {opt.isDefault && (
+                            <span className="font-mono-tabular text-[9px] uppercase tracking-[0.14em] text-slate-400">
+                              {isUk ? 'За замовчуванням' : 'Default'}
+                            </span>
+                          )}
+                        </span>
+                        {isActive && <Check className="w-3.5 h-3.5 text-cyan-300 shrink-0" />}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="px-3 py-2 flex flex-col gap-1.5">
+                    <div className="flex items-center gap-2 text-white">
+                      <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span className="font-display text-xs font-bold uppercase tracking-[0.08em] truncate">
+                        {activePlanet.name}
                       </span>
-                      {isActive && <Check className="w-3.5 h-3.5 text-cyan-300 shrink-0" />}
-                    </button>
-                  );
-                })}
+                    </div>
+                    <p className="font-mono-tabular text-[10px] leading-relaxed text-slate-400">
+                      {isUk
+                        ? 'У кар’єрі фон автоматично показує поточну планету. Увімкніть Тестовий режим для вільного вибору.'
+                        : 'Career mode automatically shows your active planet. Enable Test Mode to switch freely.'}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>

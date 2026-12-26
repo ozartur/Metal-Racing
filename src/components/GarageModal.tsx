@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Box,
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Crosshair,
   Flame,
   Globe,
   Lock,
   Palette,
+  RotateCw,
+  Search,
   Shield,
   Sparkles,
   Wrench,
@@ -49,10 +53,20 @@ import {
   UpgradeLevels,
 } from '../game/types';
 import { isCustomGlbCar } from '../game/models';
+import {
+  getDiscoveredProceduralCatalog,
+  PROCEDURAL_CATEGORIES,
+  ProceduralAssetCategory,
+} from '../game/proceduralCatalog';
 import { CarShowcase3D } from './CarShowcase3D';
+import {
+  ProceduralAssetMetrics,
+  ProceduralAssetShowcase3D,
+} from './ProceduralAssetShowcase3D';
 
 interface GarageModalProps {
   saveState: SaveState;
+  testMode?: boolean;
   onBuyUpgrade: (key: keyof UpgradeLevels) => void;
   onSelectOrBuyCar: (carId: CarId) => void;
   onSelectOrBuyFrontWeapon: (weaponId: FrontWeaponId) => void;
@@ -87,6 +101,7 @@ const UPGRADE_STAT_IMPACT: Record<
 
 export const GarageModal: React.FC<GarageModalProps> = ({
   saveState,
+  testMode = false,
   onBuyUpgrade,
   onSelectOrBuyCar,
   onSelectOrBuyFrontWeapon,
@@ -98,7 +113,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onShowcaseReady,
 }) => {
   const [activeTab, setActiveTab] = useState<GarageTab>('chassis');
-  const [chassisFilter, setChassisFilter] = useState<'all' | 'racer' | 'special'>('all');
+  const [chassisFilter, setChassisFilter] = useState<'all' | 'racer' | 'special' | 'procedural'>('all');
   const [inspectCarId, setInspectCarId] = useState<CarId>(saveState.selectedCar);
   const [previewPaintId, setPreviewPaintId] = useState<PaintId>(saveState.selectedPaint);
   const [previewFrontWeaponId, setPreviewFrontWeaponId] = useState<FrontWeaponId>(
@@ -109,7 +124,63 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   const [subModal, setSubModal] = useState<SubModalTarget | null>(null);
   const [mobilePanel, setMobilePanel] = useState<'controls' | 'telemetry' | 'hidden'>('controls');
 
+  // Developer Test Mode: automatic procedural 3D asset catalog state
+  const proceduralCatalog = useMemo(
+    () => (testMode ? getDiscoveredProceduralCatalog() : []),
+    [testMode],
+  );
+  const [procCategory, setProcCategory] = useState<'all' | ProceduralAssetCategory>('all');
+  const [procSearch, setProcSearch] = useState('');
+  const [selectedProcId, setSelectedProcId] = useState<string>('chem_vi_capped_spire');
+  const [procAutoRotate, setProcAutoRotate] = useState(true);
+  const [procMetrics, setProcMetrics] = useState<ProceduralAssetMetrics | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'path' | 'brief' | null>(null);
+
+  const showingProcedural =
+    testMode && activeTab === 'chassis' && chassisFilter === 'procedural';
+
+  const filteredProcedural = useMemo(() => {
+    const q = procSearch.trim().toLowerCase();
+    return proceduralCatalog.filter((item) => {
+      if (procCategory !== 'all' && item.category !== procCategory) return false;
+      if (!q) return true;
+      return (
+        item.nameUk.toLowerCase().includes(q) ||
+        item.nameEn.toLowerCase().includes(q) ||
+        item.builderName.toLowerCase().includes(q) ||
+        item.whereUsedUk.toLowerCase().includes(q) ||
+        item.whereUsedEn.toLowerCase().includes(q) ||
+        item.suggestedGlbPath.toLowerCase().includes(q)
+      );
+    });
+  }, [proceduralCatalog, procCategory, procSearch]);
+
+  const activeProcAsset = useMemo(
+    () =>
+      proceduralCatalog.find((e) => e.id === selectedProcId) ??
+      filteredProcedural[0] ??
+      proceduralCatalog[0] ??
+      null,
+    [proceduralCatalog, filteredProcedural, selectedProcId],
+  );
+
+  const autoDetectedCount = useMemo(
+    () => proceduralCatalog.filter((e) => e.status === 'auto_detected').length,
+    [proceduralCatalog],
+  );
+
+  const handleCopyText = (text: string, key: 'path' | 'brief') => {
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    navigator.clipboard?.writeText(text).catch(() => {
+      // ignore clipboard errors in restricted frames
+    });
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1600);
+  };
+
   const lang = saveState.language;
+  const isUk = lang === 'uk';
   const t = getLocale(lang).garage;
 
   const inspectedCar = getCarInfo(inspectCarId, lang);
@@ -210,17 +281,25 @@ export const GarageModal: React.FC<GarageModalProps> = ({
     <div className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden bg-slate-950 animate-layer-in">
       {/* === LAYER 0 / CENTER STAGE: FULL-VIEWPORT 3D SHOWROOM === */}
       <div className="absolute inset-0 z-0">
-        <CarShowcase3D
-          carId={inspectCarId}
-          paintId={previewPaintId}
-          frontWeaponId={previewFrontWeaponId}
-          finish={hullFinish}
-          demoActive={demoActive}
-          cameraZoom={activeTab === 'arsenal' ? 6.4 : inspectedCar.showcaseZoom ?? 7.0}
-          highlightRoofGun={activeTab === 'arsenal'}
-          language={lang}
-          onReady={onShowcaseReady}
-        />
+        {showingProcedural && activeProcAsset ? (
+          <ProceduralAssetShowcase3D
+            asset={activeProcAsset}
+            autoRotate={procAutoRotate}
+            onMetrics={setProcMetrics}
+          />
+        ) : (
+          <CarShowcase3D
+            carId={inspectCarId}
+            paintId={previewPaintId}
+            frontWeaponId={previewFrontWeaponId}
+            finish={hullFinish}
+            demoActive={demoActive}
+            cameraZoom={activeTab === 'arsenal' ? 6.4 : inspectedCar.showcaseZoom ?? 7.0}
+            highlightRoofGun={activeTab === 'arsenal'}
+            language={lang}
+            onReady={onShowcaseReady}
+          />
+        )}
         <div className="absolute inset-0 pointer-events-none menu-left-vignette" aria-hidden="true" />
         <div className="absolute inset-0 pointer-events-none menu-right-vignette" aria-hidden="true" />
         <div
@@ -233,6 +312,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
       </div>
 
       {/* === DIEGETIC CALLOUT LEADER PINS AROUND 3D VEHICLE (DESKTOP) === */}
+      {!showingProcedural && (
       <div className="hidden xl:block absolute inset-0 z-10 pointer-events-none">
         {!isCustomGlbCar(inspectCarId) && (
           <div className="absolute top-[24%] left-[44%] flex items-center gap-2">
@@ -275,6 +355,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           </svg>
         </div>
       </div>
+      )}
 
       {/* === TIER 1: TOP COMMAND HEADER BAR (exact match to TitleScreen header) === */}
       <header className="relative z-20 w-full flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 lg:px-8 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 bg-[#060a12]/65 backdrop-blur-sm border-b border-white/10">
@@ -391,10 +472,18 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 <div className="mb-3">
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90">
-                      {t.selectCombatRig}
+                      {showingProcedural
+                        ? isUk
+                          ? '3D ОБ’ЄКТИ БЕЗ GLB'
+                          : 'PROCEDURAL 3D ASSETS'
+                        : t.selectCombatRig}
                     </span>
                     <span className="font-mono-tabular text-[10px] text-slate-400">
-                      {saveState.unlockedCars.length}/{CAR_CATALOG.length} {t.ownedCount}
+                      {showingProcedural
+                        ? `${proceduralCatalog.length} ${isUk ? 'ОБ’ЄКТІВ' : 'ITEMS'}${
+                            autoDetectedCount > 0 ? ` · +${autoDetectedCount} AUTO` : ''
+                          }`
+                        : `${saveState.unlockedCars.length}/${CAR_CATALOG.length} ${t.ownedCount}`}
                     </span>
                   </div>
                   <div className="flex items-center gap-2" aria-hidden="true">
@@ -403,16 +492,25 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   </div>
                 </div>
 
-                {/* Category Filter Tabs (ALL / RACERS / SPECIAL) */}
-                <div className="grid grid-cols-3 gap-1.5 mb-3">
+                {/* Category Filter Tabs (ALL / RACERS / SPECIAL [+ 3D ASSETS in Test Mode]) */}
+                <div className={`grid ${testMode ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-1.5 mb-3`}>
                   {(
                     [
-                      { id: 'all', label: t.filterAll },
-                      { id: 'racer', label: t.filterRacers },
-                      { id: 'special', label: t.filterSpecial },
-                    ] as const
+                      { id: 'all' as const, label: t.filterAll },
+                      { id: 'racer' as const, label: t.filterRacers },
+                      { id: 'special' as const, label: t.filterSpecial },
+                      ...(testMode
+                        ? [
+                            {
+                              id: 'procedural' as const,
+                              label: isUk ? '3D DEV' : '3D DEV',
+                            },
+                          ]
+                        : []),
+                    ]
                   ).map((f) => {
                     const active = chassisFilter === f.id;
+                    const isDevTab = f.id === 'procedural';
                     return (
                       <button
                         key={f.id}
@@ -422,16 +520,24 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                           soundEngine.playUiClick();
                           setChassisFilter(f.id);
                         }}
-                        className={`menu-row-chamfer group py-1.5 pl-3 pr-2 font-display text-[10px] font-bold uppercase tracking-[0.12em] cursor-pointer ${
+                        className={`menu-row-chamfer group py-1.5 pl-2.5 pr-1.5 font-display text-[10px] font-bold uppercase tracking-[0.09em] cursor-pointer whitespace-nowrap truncate ${
                           active
-                            ? 'bg-[#0e172a]/85 text-white'
+                            ? isDevTab
+                              ? 'bg-emerald-950/80 text-emerald-200'
+                              : 'bg-[#0e172a]/85 text-white'
+                            : isDevTab
+                            ? 'bg-[#071514]/55 hover:bg-emerald-950/75 text-emerald-300/85 hover:text-emerald-200'
                             : 'bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-300 hover:text-white'
                         }`}
                       >
                         <span
                           className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
                             active
-                              ? 'bg-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                              ? isDevTab
+                                ? 'bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.95)]'
+                                : 'bg-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                              : isDevTab
+                              ? 'bg-emerald-500/60 group-hover:bg-emerald-300'
                               : 'bg-slate-300/45 group-hover:bg-cyan-400/85'
                           }`}
                           aria-hidden="true"
@@ -442,6 +548,121 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   })}
                 </div>
 
+                {showingProcedural ? (
+                  <div className="space-y-2.5">
+                    {/* Search Input */}
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={procSearch}
+                        onChange={(e) => setProcSearch(e.target.value)}
+                        placeholder={isUk ? 'Пошук об’єкта або функції...' : 'Search object or builder...'}
+                        className="w-full pl-8 pr-3 py-1.5 bg-[#0a101d]/75 border border-white/10 focus:border-emerald-400/60 outline-none text-xs text-white placeholder:text-slate-500 font-mono-tabular"
+                      />
+                    </div>
+
+                    {/* Category Chips */}
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setProcCategory('all')}
+                        className={`px-2 py-0.5 text-[9px] font-mono-tabular font-bold uppercase tracking-wider border cursor-pointer ${
+                          procCategory === 'all'
+                            ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                            : 'bg-[#0a101d]/55 border-white/10 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {isUk ? 'ВСІ' : 'ALL'}
+                      </button>
+                      {PROCEDURAL_CATEGORIES.map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setProcCategory(cat.id)}
+                          className={`px-2 py-0.5 text-[9px] font-mono-tabular font-bold uppercase tracking-wider border cursor-pointer ${
+                            procCategory === cat.id
+                              ? 'bg-[#0e172a] border-cyan-400/70 text-white'
+                              : 'bg-[#0a101d]/55 border-white/10 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {isUk ? cat.labelUk : cat.labelEn}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Discovered Procedural Objects List */}
+                    <div className="space-y-1.5">
+                      {filteredProcedural.map((item) => {
+                        const isSelected = activeProcAsset?.id === item.id;
+                        const statusColor =
+                          item.status === 'auto_detected'
+                            ? 'text-emerald-300'
+                            : item.status === 'fallback_no_glb'
+                            ? 'text-amber-300'
+                            : 'text-rose-300';
+                        const statusLabel =
+                          item.status === 'auto_detected'
+                            ? isUk
+                              ? 'АВТО'
+                              : 'AUTO'
+                            : item.status === 'fallback_no_glb'
+                            ? isUk
+                              ? 'РЕЗЕРВ'
+                              : 'FALLBACK'
+                            : isUk
+                            ? 'БЕЗ GLB'
+                            : 'NO GLB';
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              soundEngine.unlock();
+                              soundEngine.playUiClick();
+                              setSelectedProcId(item.id);
+                            }}
+                            className={`menu-row-chamfer group w-full p-2.5 pl-4 pr-3 text-left cursor-pointer ${
+                              isSelected
+                                ? 'bg-emerald-950/55 text-white'
+                                : 'bg-[#0a101d]/45 hover:bg-[#0e172a]/85 text-slate-200 hover:text-white'
+                            }`}
+                          >
+                            <span
+                              className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                                isSelected
+                                  ? 'bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.95)]'
+                                  : item.status === 'auto_detected'
+                                  ? 'bg-emerald-500/60 group-hover:bg-emerald-300'
+                                  : item.status === 'fallback_no_glb'
+                                  ? 'bg-amber-400/60 group-hover:bg-amber-300'
+                                  : 'bg-rose-400/55 group-hover:bg-rose-300'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-display text-xs font-bold uppercase tracking-[0.04em] truncate flex items-center gap-1.5">
+                                <Box className="w-3 h-3 text-cyan-400 shrink-0" />
+                                <span className="truncate">{isUk ? item.nameUk : item.nameEn}</span>
+                              </span>
+                              <span className={`font-mono-tabular text-[9px] font-bold uppercase shrink-0 ${statusColor}`}>
+                                {statusLabel}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[10px] font-mono-tabular text-slate-400 truncate">
+                              {item.builderName}
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {filteredProcedural.length === 0 && (
+                        <div className="px-3 py-4 text-center font-mono-tabular text-[11px] text-slate-400">
+                          {isUk ? 'Нічого не знайдено' : 'No matching objects'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
                 <div className="space-y-2">
                   {CAR_CATALOG.filter((c) =>
                     chassisFilter === 'all'
@@ -566,9 +787,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     );
                   })}
                 </div>
+                )}
               </div>
 
               {/* Hull Coating & Finish (locked for police units) */}
+              {!showingProcedural && (
               <div className="pt-2 border-t border-white/10">
                 <div className="flex items-center justify-between mb-2.5">
                   <span className="flex items-center gap-1.5 font-mono-tabular text-[11px] font-bold uppercase tracking-[0.16em] text-amber-400">
@@ -673,6 +896,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   </div>
                 )}
               </div>
+              )}
             </div>
           )}
 
@@ -991,29 +1215,188 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => setDemoActive((v) => !v)}
+              onClick={() =>
+                showingProcedural ? setProcAutoRotate((v) => !v) : setDemoActive((v) => !v)
+              }
               className={`menu-row-chamfer group flex items-center gap-1.5 pl-3 pr-2.5 py-1 text-[10px] font-mono-tabular font-bold uppercase tracking-wider cursor-pointer ${
-                demoActive
+                (showingProcedural ? procAutoRotate : demoActive)
                   ? 'bg-[#0e172a]/85 text-cyan-200'
                   : 'bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-400 hover:text-white'
               }`}
             >
               <span
                 className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
-                  demoActive
+                  (showingProcedural ? procAutoRotate : demoActive)
                     ? 'bg-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.95)]'
                     : 'bg-slate-300/40 group-hover:bg-cyan-400'
                 }`}
                 aria-hidden="true"
               />
-              <Zap className="w-3 h-3" />
-              <span>{demoActive ? t.nitroLive : t.idle}</span>
+              {showingProcedural ? (
+                <>
+                  <RotateCw className="w-3 h-3" />
+                  <span>{procAutoRotate ? (isUk ? 'АВТООБЕРТ' : 'AUTO-SPIN') : (isUk ? 'ПАУЗА' : 'PAUSED')}</span>
+                </>
+              ) : (
+                <>
+                  <Zap className="w-3 h-3" />
+                  <span>{demoActive ? t.nitroLive : t.idle}</span>
+                </>
+              )}
             </button>
           </div>
         </div>
 
-        {/* RIGHT LIVE TELEMETRY — floats directly over menu-right-vignette (no box) */}
+        {/* RIGHT LIVE TELEMETRY OR GLB SPEC CARD — floats directly over menu-right-vignette */}
         <aside className={`${mobilePanel === 'telemetry' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[330px] max-h-[42dvh] lg:max-h-full bg-[#060a12]/70 lg:bg-transparent backdrop-blur-sm lg:backdrop-blur-none p-2 sm:p-3 lg:p-0 flex-col justify-between overflow-y-auto tactical-scroll`}>
+          {showingProcedural && activeProcAsset ? (
+            <div className="flex flex-col h-full justify-between gap-4">
+              <div className="space-y-3.5">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-300">
+                      {isUk ? 'СПЕЦИФІКАЦІЯ GLB' : 'GLB ASSET SPEC'}
+                    </span>
+                    <span className="font-mono-tabular text-[10px] text-amber-300 tracking-wider uppercase">
+                      {activeProcAsset.status === 'auto_detected'
+                        ? isUk
+                          ? 'АВТО-ЗНАХІДКА'
+                          : 'AUTO-DETECTED'
+                        : activeProcAsset.status === 'fallback_no_glb'
+                        ? isUk
+                          ? 'РЕЗЕРВ БЕЗ GLB'
+                          : 'GLB FALLBACK'
+                        : isUk
+                        ? 'БЕЗ GLB МОДЕЛІ'
+                        : 'NO GLB MODEL'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2" aria-hidden="true">
+                    <div className="h-[2px] flex-1 bg-gradient-to-r from-emerald-400/85 via-cyan-400/35 to-transparent" />
+                    <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+                  </div>
+                </div>
+
+                <div>
+                  <h2 className="font-display text-xl font-extrabold text-white uppercase tracking-[0.04em] leading-tight">
+                    {isUk ? activeProcAsset.nameUk : activeProcAsset.nameEn}
+                  </h2>
+                  <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                    {isUk ? activeProcAsset.descriptionUk : activeProcAsset.descriptionEn}
+                  </p>
+                </div>
+
+                <div className="garage-chamfer-card bg-[#0a101d]/60 p-3 pl-4 space-y-2 text-[11px] font-mono-tabular relative">
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400/80" aria-hidden="true" />
+                  <div>
+                    <div className="text-[9px] uppercase tracking-[0.16em] text-slate-400">
+                      {isUk ? 'Де використовується' : 'Where used'}
+                    </div>
+                    <div className="text-slate-100 mt-0.5 leading-snug">
+                      {isUk ? activeProcAsset.whereUsedUk : activeProcAsset.whereUsedEn}
+                    </div>
+                  </div>
+                  <div className="pt-1.5 border-t border-white/10">
+                    <div className="text-[9px] uppercase tracking-[0.16em] text-slate-400">
+                      {isUk ? 'Код / функція' : 'Source / Builder'}
+                    </div>
+                    <div className="text-cyan-300 text-[10px] break-all mt-0.5">
+                      {activeProcAsset.sourceFile} · {activeProcAsset.builderName}
+                    </div>
+                  </div>
+                  <div className="pt-1.5 border-t border-white/10">
+                    <div className="text-[9px] uppercase tracking-[0.16em] text-slate-400">
+                      {isUk ? 'Геометрія зараз' : 'Current Geometry'}
+                    </div>
+                    <div className="text-slate-200 text-[10px] mt-0.5">
+                      {activeProcAsset.geometryHint}
+                    </div>
+                  </div>
+                </div>
+
+                {procMetrics && (
+                  <div className="grid grid-cols-2 gap-2 text-[11px] font-mono-tabular">
+                    <div className="bg-[#0a101d]/60 border border-white/10 p-2.5">
+                      <div className="text-[9px] uppercase text-slate-400">
+                        {isUk ? 'Розмір (Ш × В × Г)' : 'Size (W × H × D)'}
+                      </div>
+                      <div className="text-amber-300 font-bold mt-0.5">
+                        {procMetrics.width} × {procMetrics.height} × {procMetrics.depth} м
+                      </div>
+                    </div>
+                    <div className="bg-[#0a101d]/60 border border-white/10 p-2.5">
+                      <div className="text-[9px] uppercase text-slate-400">
+                        {isUk ? 'Полігони / Меші' : 'Tris / Meshes'}
+                      </div>
+                      <div className="text-cyan-300 font-bold mt-0.5">
+                        {procMetrics.triangles.toLocaleString()} / {procMetrics.meshes}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="bg-[#0a101d]/70 border border-emerald-400/30 p-3">
+                  <div className="text-[9px] font-mono-tabular uppercase tracking-[0.16em] text-emerald-300">
+                    {isUk ? 'Рекомендований шлях для GLB' : 'Suggested GLB Path'}
+                  </div>
+                  <div className="font-mono-tabular text-[10px] text-white break-all mt-1">
+                    {activeProcAsset.suggestedGlbPath}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => handleCopyText(activeProcAsset.suggestedGlbPath, 'path')}
+                  className="menu-row-chamfer w-full py-2.5 px-4 flex items-center justify-between bg-[#0e172a]/85 hover:bg-emerald-950/80 text-white text-xs font-display font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-emerald-400" aria-hidden="true" />
+                  <span>
+                    {copiedKey === 'path'
+                      ? isUk
+                        ? 'ШЛЯХ СКОПІЙОВАНО'
+                        : 'PATH COPIED'
+                      : isUk
+                      ? 'КОПІЮВАТИ ШЛЯХ GLB'
+                      : 'COPY GLB PATH'}
+                  </span>
+                  <Copy className="w-3.5 h-3.5 text-emerald-300" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const brief = [
+                      `OBJECT: ${activeProcAsset.nameUk} (${activeProcAsset.nameEn})`,
+                      `BUILDER: ${activeProcAsset.sourceFile} -> ${activeProcAsset.builderName}`,
+                      `TARGET GLB: ${activeProcAsset.suggestedGlbPath}`,
+                      procMetrics
+                        ? `SIZE (m): ${procMetrics.width} x ${procMetrics.height} x ${procMetrics.depth} (${procMetrics.triangles} tris)`
+                        : '',
+                      `WHERE USED: ${activeProcAsset.whereUsedUk}`,
+                      `DESCRIPTION: ${activeProcAsset.descriptionUk}`,
+                    ]
+                      .filter(Boolean)
+                      .join('\n');
+                    handleCopyText(brief, 'brief');
+                  }}
+                  className="menu-cta-chamfer w-full py-3 px-4 flex items-center justify-between text-white text-xs font-display font-extrabold uppercase tracking-wider cursor-pointer"
+                >
+                  <span className="relative z-10">
+                    {copiedKey === 'brief'
+                      ? isUk
+                        ? 'ТЗ СКОПІЙОВАНО!'
+                        : 'BRIEF COPIED!'
+                      : isUk
+                      ? 'КОПІЮВАТИ ТЗ ДЛЯ 3D'
+                      : 'COPY 3D SPEC BRIEF'}
+                  </span>
+                  <Copy className="relative z-10 w-3.5 h-3.5 text-amber-200" />
+                </button>
+              </div>
+            </div>
+          ) : (
+          <>
           <div>
             <div className="mb-3">
               <div className="flex items-center justify-between mb-1.5">
@@ -1116,6 +1499,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               </span>
             </button>
           </div>
+          </>
+          )}
         </aside>
       </div>
 

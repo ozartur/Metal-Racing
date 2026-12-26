@@ -1,0 +1,1445 @@
+import * as THREE from 'three';
+import * as gameModels from './models';
+import * as roadProps from './realisticProps';
+import * as roadAssets from './realisticRoadAssets';
+import * as roadSigns from './realisticSigns';
+import * as gantryMod from './realisticGantry';
+import { ProceduralTextures } from './textures';
+
+export type ProceduralAssetCategory =
+  | 'terrain_rock'
+  | 'terra'
+  | 'luna'
+  | 'mars'
+  | 'kronos'
+  | 'road_prop'
+  | 'sign_gantry'
+  | 'vehicle_threat'
+  | 'pickup_fx';
+
+export type ProceduralGlbStatus = 'procedural_only' | 'fallback_no_glb' | 'auto_detected';
+
+export interface ProceduralAssetEntry {
+  id: string;
+  nameUk: string;
+  nameEn: string;
+  category: ProceduralAssetCategory;
+  status: ProceduralGlbStatus;
+  sourceFile: string;
+  builderName: string;
+  suggestedGlbPath: string;
+  whereUsedUk: string;
+  whereUsedEn: string;
+  descriptionUk: string;
+  descriptionEn: string;
+  geometryHint: string;
+  buildPreview: (textures: ProceduralTextures) => THREE.Object3D;
+}
+
+export interface ProceduralCategoryMeta {
+  id: ProceduralAssetCategory;
+  labelUk: string;
+  labelEn: string;
+  accent: string;
+}
+
+export const PROCEDURAL_CATEGORIES: ProceduralCategoryMeta[] = [
+  { id: 'terrain_rock', labelUk: 'Скелі', labelEn: 'Rocks', accent: '#f97316' },
+  { id: 'terra', labelUk: 'Terra', labelEn: 'Terra', accent: '#22d3ee' },
+  { id: 'luna', labelUk: 'Luna', labelEn: 'Luna', accent: '#a855f7' },
+  { id: 'mars', labelUk: 'Ares IV', labelEn: 'Ares IV', accent: '#ef4444' },
+  { id: 'kronos', labelUk: 'Kronos', labelEn: 'Kronos', accent: '#fbbf24' },
+  { id: 'road_prop', labelUk: 'Декор', labelEn: 'Props', accent: '#10b981' },
+  { id: 'sign_gantry', labelUk: 'Знаки', labelEn: 'Signs', accent: '#38bdf8' },
+  { id: 'vehicle_threat', labelUk: 'Техніка', labelEn: 'Units', accent: '#f43f5e' },
+  { id: 'pickup_fx', labelUk: 'Пікапи', labelEn: 'FX/Items', accent: '#eab308' },
+];
+
+/** Extracts a THREE.Object3D cleanly whether a builder returns a Group or { group / root }. */
+function extractObject3D(result: unknown): THREE.Object3D | null {
+  if (!result) return null;
+  if (result instanceof THREE.Object3D) return result;
+  if (typeof result === 'object') {
+    const rec = result as Record<string, unknown>;
+    if (rec.root instanceof THREE.Object3D) return rec.root;
+    if (rec.group instanceof THREE.Object3D) return rec.group;
+    if (rec.mesh instanceof THREE.Object3D) return rec.mesh;
+  }
+  return null;
+}
+
+function buildPlaceholderWireframe(label: string): THREE.Group {
+  const g = new THREE.Group();
+  const mesh = new THREE.Mesh(
+    new THREE.OctahedronGeometry(2.2, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.35,
+      wireframe: true,
+    }),
+  );
+  mesh.position.y = 2.4;
+  mesh.name = label;
+  g.add(mesh);
+  return g;
+}
+
+/** Exact replica of the inline industrial pillar from src/game/track.ts (Chem VI screenshot). */
+function buildChemViCappedSpirePreview(): THREE.Group {
+  const prop = new THREE.Group();
+  const propRadius = 3.6;
+  const propHeight = 14.5;
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0x451c14,
+    roughness: 0.94,
+    flatShading: true,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0xd96b27,
+    roughness: 0.88,
+    flatShading: true,
+  });
+
+  const lowerShelf = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.85, 0), rockMat);
+  lowerShelf.scale.set(1.25, 0.65, 1.15);
+  lowerShelf.position.set(0, propHeight * 0.22, 0);
+
+  const mainSpire = new THREE.Mesh(
+    new THREE.CylinderGeometry(propRadius * 0.42, propRadius * 0.78, propHeight * 0.78, 7),
+    rockMat,
+  );
+  mainSpire.position.set(0, propHeight * 0.44, 0);
+
+  const capCrown = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.54, 0), trimMat);
+  capCrown.scale.set(1.1, 0.52, 1.1);
+  capCrown.position.set(0, propHeight * 0.86, 0);
+
+  const sideBoulder = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.48, 0), rockMat);
+  sideBoulder.position.set(propRadius * 0.72, propRadius * 0.35, 0.4);
+
+  prop.add(lowerShelf, mainSpire, capCrown, sideBoulder);
+  return prop;
+}
+
+/** Exact replica of the Glacius inline ice spire cluster from src/game/track.ts. */
+function buildGlaciusIceSpirePreview(): THREE.Group {
+  const prop = new THREE.Group();
+  const propRadius = 4.0;
+  const propHeight = 16.0;
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0x264466,
+    roughness: 0.62,
+    flatShading: true,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x7dd3fc,
+    roughness: 0.28,
+    metalness: 0.15,
+    flatShading: true,
+  });
+
+  const plinth = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.72, 0), rockMat);
+  plinth.scale.set(1.2, 0.5, 1.2);
+  plinth.position.y = 1.2;
+  prop.add(plinth);
+  (
+    [
+      [0, 0, 1.0, 0],
+      [1.6, 0.8, 0.65, 0.22],
+      [-1.4, -0.7, 0.55, -0.25],
+    ] as const
+  ).forEach(([cx, cz, sc, tilt]) => {
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(2.6 * sc, propHeight * sc, 5), trimMat);
+    spire.position.set(cx, propHeight * sc * 0.5, cz);
+    spire.rotation.z = tilt;
+    prop.add(spire);
+  });
+  return prop;
+}
+
+/** Exact replica of the Lunar mare rock shard from src/game/track.ts. */
+function buildLunarCraterShardPreview(): THREE.Group {
+  const prop = new THREE.Group();
+  const propRadius = 3.8;
+  const propHeight = 12.0;
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.96,
+    flatShading: true,
+  });
+  const baseRock = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.9, 0), rockMat);
+  baseRock.scale.set(1.4, 0.52, 1.3);
+  baseRock.position.y = 1.6;
+  const shard = new THREE.Mesh(new THREE.ConeGeometry(propRadius * 0.45, propHeight * 0.68, 5), rockMat);
+  shard.position.set(0.4, propHeight * 0.34, 0);
+  shard.rotation.z = 0.18;
+  prop.add(baseRock, shard);
+  return prop;
+}
+
+const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
+  // ── TERRAIN & ROCKS (including screenshot #2) ─────────────────────────────
+  {
+    id: 'chem_vi_capped_spire',
+    nameUk: 'Скельна колона з шапочкою',
+    nameEn: 'Capped Canyon Spire',
+    category: 'terrain_rock',
+    status: 'procedural_only',
+    sourceFile: 'src/game/track.ts (L9348)',
+    builderName: 'inline:industrialSpire',
+    suggestedGlbPath: 'public/3d/chem_vi_spire/base_basic_pbr.glb',
+    whereUsedUk: 'Chem VI та стандартні каньйонні/індустріальні траси Terra.',
+    whereUsedEn: 'Chem VI and default canyon/industrial Terra circuits.',
+    descriptionUk:
+      'Ті самі коричневі стовпи з помаранчевою пласкою "шапочкою" уздовж дороги на скріншоті. Створюються процедурно без GLB-моделі для швидкого заповнення ландшафту.',
+    descriptionEn:
+      'The brown tapered stone pillars with flat orange caps seen lining the road. Built purely procedurally with no GLB binding.',
+    geometryHint: 'CylinderGeometry(7) + 3× DodecahedronGeometry',
+    buildPreview: () => buildChemViCappedSpirePreview(),
+  },
+  {
+    id: 'glacius_ice_spire_cluster',
+    nameUk: 'Кластер крижаних шпилів',
+    nameEn: 'Glacial Ice Spire Cluster',
+    category: 'terrain_rock',
+    status: 'procedural_only',
+    sourceFile: 'src/game/track.ts (L9321)',
+    builderName: 'inline:iceSpireCluster',
+    suggestedGlbPath: 'public/3d/glacius_ice_spire/base_basic_pbr.glb',
+    whereUsedUk: 'Сектори Glacius-VII та зимові гірські траси.',
+    whereUsedEn: 'Glacius-VII sectors and alpine snow circuits.',
+    descriptionUk:
+      'Скельна основа з трьома нахиленими 5-гранними крижаними конусами. Можна замінити на деталізований крижаний кристал або льодовикову скелю в GLB.',
+    descriptionEn:
+      'Rock plinth topped with three tilted 5-sided ice cones. Prime candidate for a sculpted crystal/iceberg GLB.',
+    geometryHint: 'DodecahedronGeometry + 3× ConeGeometry(5)',
+    buildPreview: () => buildGlaciusIceSpirePreview(),
+  },
+  {
+    id: 'lunar_crater_shard',
+    nameUk: 'Місячний уламок кратера',
+    nameEn: 'Lunar Crater Shard',
+    category: 'terrain_rock',
+    status: 'procedural_only',
+    sourceFile: 'src/game/track.ts (L9122)',
+    builderName: 'inline:lunarCraterShard',
+    suggestedGlbPath: 'public/3d/lunar_crater_shard/base_basic_pbr.glb',
+    whereUsedUk: 'Luna-IX (рівнини mare_dunes).',
+    whereUsedEn: 'Luna-IX (mare_dunes tracks).',
+    descriptionUk:
+      'Нижня скельна плита та гострий базальтовий конус на узбіччях місячних трас.',
+    descriptionEn: 'Low basalt slab with an angled jagged shard placed beside lunar mare tracks.',
+    geometryHint: 'DodecahedronGeometry + ConeGeometry(5)',
+    buildPreview: () => buildLunarCraterShardPreview(),
+  },
+  {
+    id: 'cliff_monolith_rig',
+    nameUk: 'Скельний моноліт-уступ',
+    nameEn: 'Cliff Monolith Rig',
+    category: 'terrain_rock',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildCliffMonolithRig',
+    suggestedGlbPath: 'public/3d/cliff_monolith/base_basic_pbr.glb',
+    whereUsedUk: 'Усі біоми як фонові скелі вздовж каньйонів і трас.',
+    whereUsedEn: 'All biomes as background canyon monolith cliffs.',
+    descriptionUk:
+      'Процедурна висока скеля з плоскою вершиною для обрамлення траси на великій відстані.',
+    descriptionEn: 'Procedural flat-topped cliff monolith framing tracks at medium/far range.',
+    geometryHint: 'Multi-tier low-poly rock extrusions',
+    buildPreview: () => gameModels.buildCliffMonolithRig(0x451c14, 0x6b2f20, 0xf59e0b, false, 0.85, 2),
+  },
+
+  // ── TERRA PROPS & BUILDINGS ───────────────────────────────────────────────
+  {
+    id: 'floodlight_tower',
+    nameUk: 'Прожекторна щогла',
+    nameEn: 'Floodlight Tower',
+    category: 'terra',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildFloodlightTower',
+    suggestedGlbPath: 'public/3d/floodlight_tower/base_basic_pbr.glb',
+    whereUsedUk: 'Старти/фініші, повороти та індустріальні сектори Terra.',
+    whereUsedEn: 'Start/finish zones, corners, and industrial Terra circuits.',
+    descriptionUk:
+      'Металева вежа з блоком стадіонних прожекторів для освітлення нічних та вечірніх трас.',
+    descriptionEn: 'Tall stadium floodlight mast illuminating dusk and night circuits.',
+    geometryHint: 'Cylinders + Box housings + emissive lenses',
+    buildPreview: (tex) => gameModels.buildFloodlightTower(0xf59e0b, tex),
+  },
+  {
+    id: 'spectator_grandstand',
+    nameUk: 'Трибуна для глядачів',
+    nameEn: 'Spectator Grandstand',
+    category: 'terra',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildSpectatorGrandstand',
+    suggestedGlbPath: 'public/3d/grandstand/base_basic_pbr.glb',
+    whereUsedUk: 'Стартова пряма та головні арени Terra.',
+    whereUsedEn: 'Start/finish straight and main Terra arenas.',
+    descriptionUk:
+      'Ступінчаста трибуна з навісом уздовж лінії старту/фінішу. Можна замінити на деталізовану трибуну з прапорами й LED-екранами.',
+    descriptionEn: 'Tiered spectator grandstand with roof canopy beside the start straight.',
+    geometryHint: 'BoxGeometry steps + canopy truss',
+    buildPreview: (tex) => gameModels.buildSpectatorGrandstand(0xf59e0b, tex),
+  },
+  {
+    id: 'fuel_tank_complex',
+    nameUk: 'Паливний комплекс (цистерни)',
+    nameEn: 'Fuel Tank Complex',
+    category: 'terra',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildFuelTankComplex',
+    suggestedGlbPath: 'public/3d/fuel_tank_complex/base_basic_pbr.glb',
+    whereUsedUk: 'Chem VI та промислові траси Terra.',
+    whereUsedEn: 'Chem VI and Terra industrial tracks.',
+    descriptionUk:
+      'Промислові резервуари з трубопроводами та огорожею для наповнення узбіччя заводських секторів.',
+    descriptionEn: 'Industrial fuel storage silos and piping beside refinery sectors.',
+    geometryHint: 'CylinderGeometry silos + pipes',
+    buildPreview: (tex) => gameModels.buildFuelTankComplex(0xf59e0b, tex),
+  },
+  {
+    id: 'comms_tower',
+    nameUk: 'Вежа зв’язку / радіощогла',
+    nameEn: 'Comms Tower',
+    category: 'terra',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildCommsTower',
+    suggestedGlbPath: 'public/3d/comms_tower/base_basic_pbr.glb',
+    whereUsedUk: 'Пагорби й узбіччя більшості секторів.',
+    whereUsedEn: 'Ridges and roadsides across most sectors.',
+    descriptionUk:
+      'Решітчаста телекомунікаційна вежа з миготливими червоними маячками на вершині.',
+    descriptionEn: 'Lattice radio communications mast topped with blinking warning beacons.',
+    geometryHint: 'Steel trusses + beacon spheres',
+    buildPreview: (tex) => gameModels.buildCommsTower(0x22d3ee, tex).group,
+  },
+  {
+    id: 'ventilation_shaft',
+    nameUk: 'Вентиляційна шахта',
+    nameEn: 'Ventilation Shaft',
+    category: 'terra',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildVentilationShaft',
+    suggestedGlbPath: 'public/3d/vent_shaft/base_basic_pbr.glb',
+    whereUsedUk: 'Промзони, тунелі та підземні бази.',
+    whereUsedEn: 'Industrial zones, tunnels, and bunker tracks.',
+    descriptionUk:
+      'Корпус із обертовим вентилятором усередині — створює динамічний індустріальний акцент біля дороги.',
+    descriptionEn: 'Industrial housing with a spinning turbine rotor beside track corridors.',
+    geometryHint: 'Box housing + rotor blades',
+    buildPreview: (tex) => gameModels.buildVentilationShaft(0xf97316, tex).group,
+  },
+  {
+    id: 'power_generator',
+    nameUk: 'Енергогенератор',
+    nameEn: 'Power Generator',
+    category: 'terra',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildPowerGenerator',
+    suggestedGlbPath: 'public/3d/power_generator/base_basic_pbr.glb',
+    whereUsedUk: 'Промзони Terra та наукові сектори.',
+    whereUsedEn: 'Terra industrial zones and research sectors.',
+    descriptionUk:
+      'Стаціонарний силовий блок із сяючим енергоядром і охолоджувальними ребрами.',
+    descriptionEn: 'Stationary power unit with glowing energy core and cooling fins.',
+    geometryHint: 'Box frame + emissive cylinder core',
+    buildPreview: (tex) => gameModels.buildPowerGenerator(0x38bdf8, tex).group,
+  },
+  {
+    id: 'skyscraper_rig',
+    nameUk: 'Процедурний хмарочос',
+    nameEn: 'Procedural Skyscraper',
+    category: 'terra',
+    status: 'fallback_no_glb',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildSkyscraperRig',
+    suggestedGlbPath: 'public/3d/city_skyscraper/base_basic_pbr.glb',
+    whereUsedUk: 'Нічні міста Terra та фонова забудова.',
+    whereUsedEn: 'Terra night cities and skyline backdrops.',
+    descriptionUk:
+      'Запасний процедурний хмарочос із намальованими вікнами. Використовується там, де не підставлено Home 7 / Home 13 / Home 15 GLB.',
+    descriptionEn:
+      'Fallback procedural skyscraper with canvas window textures where Home 7/13/15 GLBs are not mounted.',
+    geometryHint: 'BoxGeometry tiers + canvas window map',
+    buildPreview: () => gameModels.buildSkyscraperRig(0x22d3ee, true, 3, true).group,
+  },
+  {
+    id: 'street_lamp_rig',
+    nameUk: 'Вуличний ліхтар',
+    nameEn: 'Street Lamp Post',
+    category: 'terra',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildStreetLampRig',
+    suggestedGlbPath: 'public/3d/street_lamp/base_basic_pbr.glb',
+    whereUsedUk: 'Уздовж трас Terra та міських магістралей.',
+    whereUsedEn: 'Along Terra circuits and urban highways.',
+    descriptionUk:
+      'Вигнутий металевий ліхтарний стовп із LED-світильником уздовж узбіччя.',
+    descriptionEn: 'Curved metallic roadside street lamp with emissive LED head.',
+    geometryHint: 'Cylinder pole + arm + emissive panel',
+    buildPreview: () => gameModels.buildStreetLampRig(0xfbbf24, true, false),
+  },
+  {
+    id: 'forest_lantern_rig',
+    nameUk: 'Лісовий ліхтар / маячок',
+    nameEn: 'Forest Lantern Post',
+    category: 'terra',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildForestLanternRig',
+    suggestedGlbPath: 'public/3d/forest_lantern/base_basic_pbr.glb',
+    whereUsedUk: 'Лісові та альпійські траси (Pine Hollow, Mist Timberline).',
+    whereUsedEn: 'Forest and alpine tracks (Pine Hollow, Mist Timberline).',
+    descriptionUk:
+      'Невисокий освітлювальний стовпчик із теплим ліхтарем для лісових серпантинів.',
+    descriptionEn: 'Short roadside lantern marker for forest and alpine winding roads.',
+    geometryHint: 'Post + lantern cage + glowing core',
+    buildPreview: () => gameModels.buildForestLanternRig(0xf59e0b),
+  },
+  {
+    id: 'pine_tree_fallback',
+    nameUk: 'Сосна (резервна без GLB)',
+    nameEn: 'Pine Tree (GLB Fallback)',
+    category: 'terra',
+    status: 'fallback_no_glb',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildPineTreeFallbackGroup',
+    suggestedGlbPath: 'public/3d/pine_tree/base_basic_pbr.glb',
+    whereUsedUk: 'Лісові та снігові траси Terra / Glacius (доки завантажується GLB).',
+    whereUsedEn: 'Forest and snowy Terra / Glacius tracks while GLB loads.',
+    descriptionUk:
+      'Проста ялинка з конусів, яка показується, якщо GLB-модель дерева ще не завантажилася або відсутня.',
+    descriptionEn: 'Low-poly cone pine fallback shown if the pine tree GLB is missing or still loading.',
+    geometryHint: 'Cylinder trunk + stacked ConeGeometry tiers',
+    buildPreview: () => gameModels.buildPineTreeFallbackGroup(true, 1.0, 1),
+  },
+  {
+    id: 'cactus_rig',
+    nameUk: 'Кактус Сагуаро (резервний)',
+    nameEn: 'Saguaro Cactus Rig',
+    category: 'terra',
+    status: 'fallback_no_glb',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildCactusRig',
+    suggestedGlbPath: 'public/3d/saguaro_cactus/base_basic_pbr.glb',
+    whereUsedUk: 'Пустельні траси Terra / Ares IV.',
+    whereUsedEn: 'Desert tracks on Terra / Ares IV.',
+    descriptionUk:
+      'Процедурний кактус як запасний варіант, коли основний GLB-кактус ще не підвантажився.',
+    descriptionEn: 'Procedural cactus fallback used while the saguaro GLB asset loads.',
+    geometryHint: 'Cylinder segments + rounded caps',
+    buildPreview: () => gameModels.buildCactusRig(1.0, 2),
+  },
+
+  // ── LUNA-IX PROPS ─────────────────────────────────────────────────────────
+  {
+    id: 'lunar_biodome',
+    nameUk: 'Місячний біокупол',
+    nameEn: 'Lunar Biodome',
+    category: 'luna',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildLunarBiodomeRig',
+    suggestedGlbPath: 'public/3d/lunar_biodome/base_basic_pbr.glb',
+    whereUsedUk: 'Luna-IX (crater_colony, orbital_ring, helium_mines, polar_ice, mare_dunes).',
+    whereUsedEn: 'Luna-IX (crater_colony, orbital_ring, helium_mines, polar_ice, mare_dunes).',
+    descriptionUk:
+      'Геодезичний купол бази на Місяці з підсвіченими кільцями та шлюзами.',
+    descriptionEn: 'Pressurized geodesic lunar colony dome with glowing rings and airlocks.',
+    geometryHint: 'Sphere/Icosahedron dome + ring ribs',
+    buildPreview: () => gameModels.buildLunarBiodomeRig(0xa855f7, 0.7, 1),
+  },
+  {
+    id: 'lunar_orbital_arch',
+    nameUk: 'Орбітальна арка Luna-IX',
+    nameEn: 'Lunar Orbital Arch',
+    category: 'luna',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildLunarOrbitalArchRig',
+    suggestedGlbPath: 'public/3d/lunar_orbital_arch/base_basic_pbr.glb',
+    whereUsedUk: 'Luna-IX (orbital_ring, radar_array, spaceport_dock).',
+    whereUsedEn: 'Luna-IX (orbital_ring, radar_array, spaceport_dock).',
+    descriptionUk:
+      'Футуристична напівкругла арка космопорту з неоновими напрямними смугами.',
+    descriptionEn: 'Monumental curved lunar orbital arch with emissive guide strips.',
+    geometryHint: 'TorusGeometry arc + support pylons',
+    buildPreview: () => gameModels.buildLunarOrbitalArchRig(0x38bdf8, 0.65),
+  },
+  {
+    id: 'lunar_he3_silo',
+    nameUk: 'Сховище Гелію-3',
+    nameEn: 'Helium-3 Silo',
+    category: 'luna',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildLunarHe3SiloRig',
+    suggestedGlbPath: 'public/3d/lunar_he3_silo/base_basic_pbr.glb',
+    whereUsedUk: 'Luna-IX (crater_colony, helium_mines, lava_tubes, spaceport_dock).',
+    whereUsedEn: 'Luna-IX (crater_colony, helium_mines, lava_tubes, spaceport_dock).',
+    descriptionUk:
+      'Місячні промислові баки видобутку Helium-3 з неоновими індикаторами рівня.',
+    descriptionEn: 'Lunar Helium-3 extraction storage silos with glowing level bands.',
+    geometryHint: 'Cylinders + dome caps + catwalk pipes',
+    buildPreview: () => gameModels.buildLunarHe3SiloRig(0x22d3ee, 0.85, 2),
+  },
+  {
+    id: 'lunar_radar_dish',
+    nameUk: 'Місячна радарна антена',
+    nameEn: 'Lunar Radar Dish',
+    category: 'luna',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildLunarRadarDishRig',
+    suggestedGlbPath: 'public/3d/lunar_radar_dish/base_basic_pbr.glb',
+    whereUsedUk: 'Luna-IX (crater_colony, radar_array, polar_ice, mare_dunes).',
+    whereUsedEn: 'Luna-IX (crater_colony, radar_array, polar_ice, mare_dunes).',
+    descriptionUk:
+      'Супутникова параболічна тарілка далекого зв’язку на опорі з миготливим маячком.',
+    descriptionEn: 'Deep-space parabolic radar dish on pedestal with blinking beacon.',
+    geometryHint: 'Lathe/Sphere dish + pedestal + beacon',
+    buildPreview: () => gameModels.buildLunarRadarDishRig(0x38bdf8, 0.8).group,
+  },
+  {
+    id: 'lunar_cryo_spire',
+    nameUk: 'Кріогенний шпиль',
+    nameEn: 'Lunar Cryo Spire',
+    category: 'luna',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildLunarCryoSpireRig',
+    suggestedGlbPath: 'public/3d/lunar_cryo_spire/base_basic_pbr.glb',
+    whereUsedUk: 'Luna-IX (polar_ice, lava_tubes).',
+    whereUsedEn: 'Luna-IX (polar_ice, lava_tubes).',
+    descriptionUk:
+      'Гострий кристалічний стовп льоду/базальту на полярних місячних трасах.',
+    descriptionEn: 'Tall crystalline cryo spire placed around polar lunar circuits.',
+    geometryHint: 'Multi-cone crystal stack',
+    buildPreview: () => gameModels.buildLunarCryoSpireRig(0x7dd3fc, 0.8, 1),
+  },
+  {
+    id: 'lunar_spaceport_gantry',
+    nameUk: 'Ферма космопорту Luna-IX',
+    nameEn: 'Lunar Spaceport Gantry',
+    category: 'luna',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildLunarSpaceportGantryRig',
+    suggestedGlbPath: 'public/3d/lunar_spaceport_gantry/base_basic_pbr.glb',
+    whereUsedUk: 'Luna-IX (helium_mines, spaceport_dock).',
+    whereUsedEn: 'Luna-IX (helium_mines, spaceport_dock).',
+    descriptionUk:
+      'Обслуговуюча вежа космодрому для вантажних шатлів біля узбіччя.',
+    descriptionEn: 'Spaceport launch gantry tower flanking lunar dock tracks.',
+    geometryHint: 'Lattice box towers + crossbar arm',
+    buildPreview: () => gameModels.buildLunarSpaceportGantryRig(0xa855f7, 0.7),
+  },
+  {
+    id: 'orbital_cargo_shuttle',
+    nameUk: 'Орбітальний вантажний шатл',
+    nameEn: 'Orbital Cargo Shuttle',
+    category: 'luna',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildOrbitalCargoShuttleRig',
+    suggestedGlbPath: 'public/3d/orbital_shuttle/base_basic_pbr.glb',
+    whereUsedUk: 'Пролітає в небі або стоїть біля космопортів.',
+    whereUsedEn: 'Overhead flyovers and docked beside spaceports.',
+    descriptionUk:
+      'Вантажний космічний корабель із соплами двигунів для фонової атмосфери космодрому.',
+    descriptionEn: 'Cargo shuttle spacecraft used for ambient sky traffic and dock staging.',
+    geometryHint: 'Box/Cone hull + thruster pods',
+    buildPreview: () => gameModels.buildOrbitalCargoShuttleRig(0x38bdf8, 0.8),
+  },
+  {
+    id: 'lunar_lava_arch',
+    nameUk: 'Місячна лавова арка',
+    nameEn: 'Lunar Lava Arch',
+    category: 'luna',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildLunarLavaArchRig',
+    suggestedGlbPath: 'public/3d/lunar_lava_arch/base_basic_pbr.glb',
+    whereUsedUk: 'Luna-IX (lava_tubes).',
+    whereUsedEn: 'Luna-IX (lava_tubes).',
+    descriptionUk:
+      'Базальтова вулканічна арка з розжареними тріщинами всередині.',
+    descriptionEn: 'Basalt volcanic arch with glowing magma veins inside.',
+    geometryHint: 'Torus arch + emissive inner trim',
+    buildPreview: () => gameModels.buildLunarLavaArchRig(0xf97316, 0.7),
+  },
+
+  // ── ARES IV / MARS PROPS ──────────────────────────────────────────────────
+  {
+    id: 'mars_volcano_cone',
+    nameUk: 'Вулканічний конус Ares IV',
+    nameEn: 'Mars Volcano Cone',
+    category: 'mars',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildMarsVolcanoConeRig',
+    suggestedGlbPath: 'public/3d/mars_volcano_cone/base_basic_pbr.glb',
+    whereUsedUk: 'Ares IV (mars_volcano, mars_rift).',
+    whereUsedEn: 'Ares IV (mars_volcano, mars_rift).',
+    descriptionUk:
+      'Марсіанський конус вулкана з розжареним кратером на вершині.',
+    descriptionEn: 'Martian volcanic cone crowned with a glowing lava crater.',
+    geometryHint: 'Truncated Cone/Cylinder + emissive rim',
+    buildPreview: () => gameModels.buildMarsVolcanoConeRig(0xf97316, 0.75, 1),
+  },
+  {
+    id: 'mars_green_biodome',
+    nameUk: 'Зелений біокупол тераформування',
+    nameEn: 'Mars Terraforming Biodome',
+    category: 'mars',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildMarsGreenBiodomeRig',
+    suggestedGlbPath: 'public/3d/mars_biodome/base_basic_pbr.glb',
+    whereUsedUk: 'Ares IV (mars_biodomes, mars_elevator, mars_polar).',
+    whereUsedEn: 'Ares IV (mars_biodomes, mars_elevator, mars_polar).',
+    descriptionUk:
+      'Оранжерейний купол на Марсі із зеленим сяйвом рослин усередині.',
+    descriptionEn: 'Martian greenhouse biodome housing glowing flora inside.',
+    geometryHint: 'Hemisphere glass + ribs + greenery base',
+    buildPreview: () => gameModels.buildMarsGreenBiodomeRig(0x84cc16, 0.75, 1),
+  },
+  {
+    id: 'mars_rift_pillar',
+    nameUk: 'Базальтовий стовп розлому',
+    nameEn: 'Mars Rift Pillar',
+    category: 'mars',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildMarsRiftPillarRig',
+    suggestedGlbPath: 'public/3d/mars_rift_pillar/base_basic_pbr.glb',
+    whereUsedUk: 'Ares IV (mars_volcano, mars_rift, mars_forge).',
+    whereUsedEn: 'Ares IV (mars_volcano, mars_rift, mars_forge).',
+    descriptionUk:
+      'Висока скельна колона червоного каменю з магмовими жилами.',
+    descriptionEn: 'Tall fractured Martian stone pillar with glowing rift veins.',
+    geometryHint: 'Stacked polygons + magma strips',
+    buildPreview: () => gameModels.buildMarsRiftPillarRig(0xef4444, 0.75, 2),
+  },
+  {
+    id: 'mars_smelter',
+    nameUk: 'Марсіанська плавильня',
+    nameEn: 'Mars Ore Smelter',
+    category: 'mars',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildMarsSmelterRig',
+    suggestedGlbPath: 'public/3d/mars_smelter/base_basic_pbr.glb',
+    whereUsedUk: 'Ares IV (mars_volcano, mars_forge).',
+    whereUsedEn: 'Ares IV (mars_volcano, mars_forge).',
+    descriptionUk:
+      'Промисловий плавильний комплекс із трубами та розплавленим ядром.',
+    descriptionEn: 'Heavy Martian foundry smelter with stacks and glowing furnace vents.',
+    geometryHint: 'Box factory + chimneys + lava vents',
+    buildPreview: () => gameModels.buildMarsSmelterRig(0xf97316, 0.75, 1),
+  },
+  {
+    id: 'mars_elevator_spire',
+    nameUk: 'Вежа космічного ліфта',
+    nameEn: 'Mars Space Elevator Spire',
+    category: 'mars',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildMarsElevatorSpireRig',
+    suggestedGlbPath: 'public/3d/mars_elevator_spire/base_basic_pbr.glb',
+    whereUsedUk: 'Ares IV (mars_forge, mars_elevator).',
+    whereUsedEn: 'Ares IV (mars_forge, mars_elevator).',
+    descriptionUk:
+      'Надвисока вертикальна щогла орбітального ліфта з маячком на вершині.',
+    descriptionEn: 'Ultra-tall orbital elevator tether spire topped with a warning beacon.',
+    geometryHint: 'Tapered mast + collars + beacon',
+    buildPreview: () => gameModels.buildMarsElevatorSpireRig(0xf59e0b, 0.6).group,
+  },
+  {
+    id: 'mars_mesa',
+    nameUk: 'Марсіанське плато (Меса)',
+    nameEn: 'Mars Flat-Top Mesa',
+    category: 'mars',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildMarsMesaRig',
+    suggestedGlbPath: 'public/3d/mars_mesa/base_basic_pbr.glb',
+    whereUsedUk: 'Ares IV (mars_biodomes, mars_rift, mars_polar).',
+    whereUsedEn: 'Ares IV (mars_biodomes, mars_rift, mars_polar).',
+    descriptionUk:
+      'Східчасте червоне плато з плоскою верхівкою для заповнення пустелі Марсу.',
+    descriptionEn: 'Layered red Martian flat-top mesa rock formation.',
+    geometryHint: 'Stacked Cylinder/Dodecahedron tiers',
+    buildPreview: () => gameModels.buildMarsMesaRig(0xf97316, 0.75, 1),
+  },
+  {
+    id: 'mars_dry_ice_spire',
+    nameUk: 'Шпиль сухого льоду',
+    nameEn: 'Mars Dry-Ice Spire',
+    category: 'mars',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildMarsDryIceSpireRig',
+    suggestedGlbPath: 'public/3d/mars_dry_ice_spire/base_basic_pbr.glb',
+    whereUsedUk: 'Ares IV (mars_polar).',
+    whereUsedEn: 'Ares IV (mars_polar).',
+    descriptionUk:
+      'Замерзлий CO₂ крижаний пік для полярних трас Марсу.',
+    descriptionEn: 'Frozen CO₂ dry-ice spire flanking Martian polar stages.',
+    geometryHint: 'Sharp angled ConeGeometry crystals',
+    buildPreview: () => gameModels.buildMarsDryIceSpireRig(0x38bdf8, 0.75, 1),
+  },
+  {
+    id: 'mars_satellite',
+    nameUk: 'Марсіанський супутник / антена',
+    nameEn: 'Mars Comm Satellite',
+    category: 'mars',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildMarsSatelliteRig',
+    suggestedGlbPath: 'public/3d/mars_satellite/base_basic_pbr.glb',
+    whereUsedUk: 'Ares IV (фоновий декор і орбітальні сцени).',
+    whereUsedEn: 'Ares IV ambient sky and orbital staging.',
+    descriptionUk:
+      'Космічний апарат із сонячними панелями та антеною.',
+    descriptionEn: 'Orbital satellite rig with solar arrays and relay dish.',
+    geometryHint: 'Cylinder core + flat solar wings',
+    buildPreview: () => gameModels.buildMarsSatelliteRig(0xf59e0b, 0.8),
+  },
+
+  // ── KRONOS-V PROPS ────────────────────────────────────────────────────────
+  {
+    id: 'kronos_citadel',
+    nameUk: 'Цитадель Kronos-V',
+    nameEn: 'Kronos Citadel Spire',
+    category: 'kronos',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildKronosCitadelRig',
+    suggestedGlbPath: 'public/3d/kronos_citadel/base_basic_pbr.glb',
+    whereUsedUk: 'Kronos-V (kronos_citadel, kronos_hyperrail).',
+    whereUsedEn: 'Kronos-V (kronos_citadel, kronos_hyperrail).',
+    descriptionUk:
+      'Монументальна готично-футуристична башта Цитаделі з фіолетово-золотим підсвічуванням.',
+    descriptionEn: 'Monumental dark gothic-sci-fi citadel spire with violet and gold accents.',
+    geometryHint: 'Stepped obsidian towers + beacon',
+    buildPreview: () => gameModels.buildKronosCitadelRig(0xfbbf24, 0.55, 1).group,
+  },
+  {
+    id: 'kronos_ring_crystal',
+    nameUk: 'Кристал кільця Kronos',
+    nameEn: 'Kronos Ring Crystal',
+    category: 'kronos',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildKronosRingCrystalRig',
+    suggestedGlbPath: 'public/3d/kronos_ring_crystal/base_basic_pbr.glb',
+    whereUsedUk: 'Kronos-V (kronos_rings).',
+    whereUsedEn: 'Kronos-V (kronos_rings).',
+    descriptionUk:
+      'Гігантський крижано-плазмовий кристал, що оточує траси кілець Kronos-V.',
+    descriptionEn: 'Giant crystalline shard flanking Kronos-V orbital ring tracks.',
+    geometryHint: 'Octahedron/Cone crystalline formation',
+    buildPreview: () => gameModels.buildKronosRingCrystalRig(0x38bdf8, 0.65, 1),
+  },
+  {
+    id: 'kronos_storm_coil',
+    nameUk: 'Штормова котушка Тесли',
+    nameEn: 'Kronos Storm Coil',
+    category: 'kronos',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildKronosStormCoilRig',
+    suggestedGlbPath: 'public/3d/kronos_storm_coil/base_basic_pbr.glb',
+    whereUsedUk: 'Kronos-V (kronos_storm).',
+    whereUsedEn: 'Kronos-V (kronos_storm).',
+    descriptionUk:
+      'Електрична башта-котушка з мідними кільцями та енергетичною короною.',
+    descriptionEn: 'High-voltage Tesla coil tower with copper rings and plasma crown.',
+    geometryHint: 'Cylinder core + Torus rings + beacon',
+    buildPreview: () => gameModels.buildKronosStormCoilRig(0x06b6d4, 0.65, 1).group,
+  },
+  {
+    id: 'kronos_hyper_rail',
+    nameUk: 'Гіперрейкова опора',
+    nameEn: 'Kronos Hyper-Rail Rig',
+    category: 'kronos',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildKronosHyperRailRig',
+    suggestedGlbPath: 'public/3d/kronos_hyper_rail/base_basic_pbr.glb',
+    whereUsedUk: 'Kronos-V (kronos_citadel, kronos_rings, kronos_hyperrail).',
+    whereUsedEn: 'Kronos-V (kronos_citadel, kronos_rings, kronos_hyperrail).',
+    descriptionUk:
+      'Арка прискорення над трасою Kronos-V із сяючими напрямними.',
+    descriptionEn: 'Elevated hyper-rail structural pylon arching over Kronos-V roads.',
+    geometryHint: 'Arched steel trusses + energy rails',
+    buildPreview: () => gameModels.buildKronosHyperRailRig(0xfacc15, 0.65),
+  },
+  {
+    id: 'kronos_cruiser',
+    nameUk: 'Флагманський крейсер Kronos',
+    nameEn: 'Kronos Sky Cruiser',
+    category: 'kronos',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildKronosCruiserRig',
+    suggestedGlbPath: 'public/3d/kronos_cruiser/base_basic_pbr.glb',
+    whereUsedUk: 'Kronos-V (парить над трасами Цитаделі та Кілець).',
+    whereUsedEn: 'Kronos-V (hovers above Citadel and Ring tracks).',
+    descriptionUk:
+      'Великий бойовий корабель, що висить у повітрі як орієнтир на горизонті.',
+    descriptionEn: 'Monumental hovering sky cruiser serving as a horizon landmark.',
+    geometryHint: 'Faceted hull + glowing engine bays',
+    buildPreview: () => gameModels.buildKronosCruiserRig(0xfde047, 0.6),
+  },
+  {
+    id: 'kronos_shipyard',
+    nameUk: 'Орбітальна верф Kronos',
+    nameEn: 'Kronos Orbital Shipyard',
+    category: 'kronos',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildKronosShipyardRig',
+    suggestedGlbPath: 'public/3d/kronos_shipyard/base_basic_pbr.glb',
+    whereUsedUk: 'Kronos-V (kronos_dock).',
+    whereUsedEn: 'Kronos-V (kronos_dock).',
+    descriptionUk:
+      'Доковий комплекс ремонту кораблів уздовж вантажних трас.',
+    descriptionEn: 'Industrial orbital shipyard drydock rig flanking freight tracks.',
+    geometryHint: 'Modular gantry frames + lights',
+    buildPreview: () => gameModels.buildKronosShipyardRig(0x60a5fa, 0.65, 1),
+  },
+  {
+    id: 'kronos_prism_monolith',
+    nameUk: 'Призматичний моноліт',
+    nameEn: 'Kronos Prism Monolith',
+    category: 'kronos',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildKronosPrismMonolithRig',
+    suggestedGlbPath: 'public/3d/kronos_prism_monolith/base_basic_pbr.glb',
+    whereUsedUk: 'Kronos-V (kronos_prism).',
+    whereUsedEn: 'Kronos-V (kronos_prism).',
+    descriptionUk:
+      'Огранована фіолетово-рожева призма з неоновими гранями.',
+    descriptionEn: 'Faceted prismatic monolith glowing along Kronos crystal canyons.',
+    geometryHint: 'Faceted prisms + emissive veins',
+    buildPreview: () => gameModels.buildKronosPrismMonolithRig(0xf472b6, 0.65, 1),
+  },
+  {
+    id: 'kronos_storm_turbine',
+    nameUk: 'Штормова турбіна',
+    nameEn: 'Kronos Storm Turbine',
+    category: 'kronos',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildKronosStormTurbineRig',
+    suggestedGlbPath: 'public/3d/kronos_storm_turbine/base_basic_pbr.glb',
+    whereUsedUk: 'Kronos-V (kronos_storm, kronos_turbine).',
+    whereUsedEn: 'Kronos-V (kronos_storm, kronos_turbine).',
+    descriptionUk:
+      'Величезний вітрогенератор із ротором, що обертається під час гонки.',
+    descriptionEn: 'Colossal atmospheric turbine with rotating blades.',
+    geometryHint: 'Pylon + gold hub + spinning blades',
+    buildPreview: () => gameModels.buildKronosStormTurbineRig(0xfb923c, 0.6).group,
+  },
+  {
+    id: 'kronos_void_gate',
+    nameUk: 'Портальна брама Void Gate',
+    nameEn: 'Kronos Void Gate',
+    category: 'kronos',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildKronosVoidGateRig',
+    suggestedGlbPath: 'public/3d/kronos_void_gate/base_basic_pbr.glb',
+    whereUsedUk: 'Kronos-V (kronos_voidgate, фінал боса).',
+    whereUsedEn: 'Kronos-V (kronos_voidgate, final boss).',
+    descriptionUk:
+      'Гігантське кільце порталу із золотим і фіолетовим енергетичним контуром.',
+    descriptionEn: 'Colossal obsidian portal torus ringed with violet/gold energy.',
+    geometryHint: 'TorusGeometry(20) + rotating core',
+    buildPreview: () => gameModels.buildKronosVoidGateRig(0xc084fc, 0.45).group,
+  },
+
+  // ── ROAD PROPS & BARRIERS ─────────────────────────────────────────────────
+  {
+    id: 'explosive_barrel_cluster',
+    nameUk: 'Кластер вибухових бочок',
+    nameEn: 'Explosive Barrel Cluster',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticProps.ts',
+    builderName: 'buildExplosiveBarrelClusterAAA',
+    suggestedGlbPath: 'public/3d/explosive_barrels/base_basic_pbr.glb',
+    whereUsedUk: 'На всіх трасах як руйнівна перешкода, що вибухає від пострілу/удару.',
+    whereUsedEn: 'Placed across tracks as destructible explosive hazards.',
+    descriptionUk:
+      'Три сталеві бочки з паливом на дерев’яній палеті з попереджувальною розміткою.',
+    descriptionEn: 'Steel hazard fuel drums mounted on a wooden pallet; explodes on hit.',
+    geometryHint: 'LatheGeometry drums + pallet boxes',
+    buildPreview: () => roadProps.buildExplosiveBarrelClusterAAA(),
+  },
+  {
+    id: 'shoulder_barrel_pallet',
+    nameUk: 'Палета бочок (узбіччя)',
+    nameEn: 'Shoulder Barrel Pallet',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticProps.ts',
+    builderName: 'buildShoulderBarrelPalletAAA',
+    suggestedGlbPath: 'public/3d/shoulder_barrels/base_basic_pbr.glb',
+    whereUsedUk: 'Декоративне узбіччя індустріальних трас.',
+    whereUsedEn: 'Roadside clutter along industrial circuits.',
+    descriptionUk:
+      'Складовані технічні бочки на палеті вздовж дороги.',
+    descriptionEn: 'Cluster of non-explosive roadside cargo drums on pallet.',
+    geometryHint: 'LatheGeometry drums + wooden slats',
+    buildPreview: () => roadProps.buildShoulderBarrelPalletAAA(),
+  },
+  {
+    id: 'tire_barrier_stack',
+    nameUk: 'Бар’єр із шин',
+    nameEn: 'Tire Barrier Stack',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticProps.ts',
+    builderName: 'buildTireBarrierStackAAA',
+    suggestedGlbPath: 'public/3d/tire_barrier/base_basic_pbr.glb',
+    whereUsedUk: 'Повороти та зони безпеки уздовж траси.',
+    whereUsedEn: 'Sharp corners and trackside runoff zones.',
+    descriptionUk:
+      'Стопки гоночних шин із кольоровим акцентом для позначення апексів.',
+    descriptionEn: 'Stacked rubber tire barrier marking tight apexes.',
+    geometryHint: 'LatheGeometry tires + painted bands',
+    buildPreview: () => roadProps.buildTireBarrierStackAAA(0xf59e0b),
+  },
+  {
+    id: 'concrete_barrier',
+    nameUk: 'Бетонний відбійник (Jersey)',
+    nameEn: 'Concrete Jersey Barrier',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticProps.ts',
+    builderName: 'buildConcreteBarrierAAA',
+    suggestedGlbPath: 'public/3d/concrete_barrier/base_basic_pbr.glb',
+    whereUsedUk: 'Дорожні блокпости, ремонти та огорожі.',
+    whereUsedEn: 'Roadblocks, construction detours, and track fences.',
+    descriptionUk:
+      'Дорожній бетонний блок зі світловідбивною пластиною та сигнальним маячком.',
+    descriptionEn: 'Beveled Jersey concrete barrier with hazard stripe plate and strobe.',
+    geometryHint: 'Extrude/Box profile + beacon lamp',
+    buildPreview: () => roadProps.buildConcreteBarrierAAA(true),
+  },
+  {
+    id: 'hazard_beacon_lamp',
+    nameUk: 'Сигнальний маячок',
+    nameEn: 'Hazard Beacon Lamp',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticProps.ts',
+    builderName: 'buildHazardBeaconLampAAA',
+    suggestedGlbPath: 'public/3d/hazard_beacon/base_basic_pbr.glb',
+    whereUsedUk: 'Небезпечні ділянки, обвали та блокпости.',
+    whereUsedEn: 'Hazards, collapsing decks, and roadblocks.',
+    descriptionUk:
+      'Світячийся стробоскопічний маяк у захисній клітці.',
+    descriptionEn: 'Caged flashing amber/red safety beacon marking track dangers.',
+    geometryHint: 'Lathe lens + metal cage',
+    buildPreview: () => roadProps.buildHazardBeaconLampAAA('red').group,
+  },
+  {
+    id: 'roadwork_cone',
+    nameUk: 'Дорожній конус',
+    nameEn: 'Roadwork Cone',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticRoadAssets.ts',
+    builderName: 'buildRoadworkConeAAA',
+    suggestedGlbPath: 'public/3d/roadwork_cone/base_basic_pbr.glb',
+    whereUsedUk: 'Зони ремонту дороги та об’їзди.',
+    whereUsedEn: 'Roadwork hazards and detour lanes.',
+    descriptionUk:
+      'Помаранчевий пластиковий конус зі світловідбивними смугами.',
+    descriptionEn: 'High-visibility orange traffic cone with reflective bands.',
+    geometryHint: 'ConeGeometry + square base',
+    buildPreview: () => roadAssets.buildRoadworkConeAAA(4),
+  },
+  {
+    id: 'spike_strip',
+    nameUk: 'Смуга шипів (поліція)',
+    nameEn: 'Spike Strip Trap',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildSpikeStripMesh',
+    suggestedGlbPath: 'public/3d/spike_strip/base_basic_pbr.glb',
+    whereUsedUk: 'Поліцейські блокпости на трасах.',
+    whereUsedEn: 'Police roadblock encounters.',
+    descriptionUk:
+      'Розгорнутий металевий бар’єр із шипами, що сповільнює та пошкоджує авто.',
+    descriptionEn: 'Deployable police spike strip across highway lanes.',
+    geometryHint: 'Box bar + ConeGeometry spikes',
+    buildPreview: () => gameModels.buildSpikeStripMesh(5.5),
+  },
+  {
+    id: 'plasma_fuel_station',
+    nameUk: 'Плазмова заправка (піт-стоп)',
+    nameEn: 'Plasma Fuel Station',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildPlasmaFuelStation',
+    suggestedGlbPath: 'public/3d/plasma_fuel_station/base_basic_pbr.glb',
+    whereUsedUk: 'Спеціальні секції заправки та ремонту вздовж треку.',
+    whereUsedEn: 'Refuel/repair service bays alongside tracks.',
+    descriptionUk:
+      'Футуристична станція з навісом та енергетичними колонками.',
+    descriptionEn: 'Sci-fi roadside service station with canopy and plasma pumps.',
+    geometryHint: 'Canopy roof + columns + pump kiosks',
+    buildPreview: (tex) => gameModels.buildPlasmaFuelStation(0x22d3ee, tex).root,
+  },
+  {
+    id: 'route_changer_hangar',
+    nameUk: 'Ангар зміни маршруту',
+    nameEn: 'Route Changer Hangar',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildRouteChangerHangar',
+    suggestedGlbPath: 'public/3d/route_changer_hangar/base_basic_pbr.glb',
+    whereUsedUk: 'Розгалуження та обвали на бос-трасах.',
+    whereUsedEn: 'Shortcut junctions and boss route-changer events.',
+    descriptionUk:
+      'Великий ангар-портал над дорогою для динамічної зміни маршруту під час гонки.',
+    descriptionEn: 'Overhead hangar framing dynamic route-change track splits.',
+    geometryHint: 'Box walls + angled truss roof',
+    buildPreview: (tex) => gameModels.buildRouteChangerHangar(7.5, 0xf97316, tex).root,
+  },
+  {
+    id: 'tactical_crane',
+    nameUk: 'Будівельний кран',
+    nameEn: 'Tactical Construction Crane',
+    category: 'road_prop',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticRoadAssets.ts',
+    builderName: 'buildTacticalCraneOrTowerAAA',
+    suggestedGlbPath: 'public/3d/tactical_crane/base_basic_pbr.glb',
+    whereUsedUk: 'Промислові та будівельні ділянки біля дороги.',
+    whereUsedEn: 'Roadside construction and industrial landmarks.',
+    descriptionUk:
+      'Висока стріла крана з кабіною та сигнальними вогнями.',
+    descriptionEn: 'Tall lattice construction crane rig with jib arm and beacons.',
+    geometryHint: 'Lattice steel segments + boom arm',
+    buildPreview: () => roadAssets.buildTacticalCraneOrTowerAAA('crane', 0xf59e0b, 4).root,
+  },
+
+  // ── SIGNS & GANTRIES ──────────────────────────────────────────────────────
+  {
+    id: 'overhead_gantry',
+    nameUk: 'Стартова/інформаційна арка (Gantry)',
+    nameEn: 'Overhead Truss Gantry',
+    category: 'sign_gantry',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticGantry.ts',
+    builderName: 'buildOverheadGantryAAA',
+    suggestedGlbPath: 'public/3d/overhead_gantry/base_basic_pbr.glb',
+    whereUsedUk: 'Лінія старту/фінішу та контрольні точки на всіх трасах.',
+    whereUsedEn: 'Start/finish lines and checkpoints on every circuit.',
+    descriptionUk:
+      'Металева портальна ферма через усю дорогу з LED-банером, світлофорами та прожекторами.',
+    descriptionEn: 'Spanning steel highway truss gantry with animated LED banner and lights.',
+    geometryHint: 'Truss steel beams + shader LED sign',
+    buildPreview: () => gantryMod.buildOverheadGantryAAA(16, 0xf59e0b, 'new_mojave', true, 4),
+  },
+  {
+    id: 'curve_chevron_sign',
+    nameUk: 'Знак повороту (шеврон)',
+    nameEn: 'Curve Chevron Sign',
+    category: 'sign_gantry',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticSigns.ts',
+    builderName: 'buildCurveChevronSignAAA',
+    suggestedGlbPath: 'public/3d/sign_chevron/base_basic_pbr.glb',
+    whereUsedUk: 'Зовнішній радіус різких поворотів на всіх трасах.',
+    whereUsedEn: 'Outer edges of tight curves on every track.',
+    descriptionUk:
+      'Металевий знак-стрілка, що попереджає про напрямок повороту.',
+    descriptionEn: 'Reflective arrow chevron panel warning drivers of sharp turns.',
+    geometryHint: 'Cylinder post + canvas chevron plate',
+    buildPreview: () => roadSigns.buildCurveChevronSignAAA(true),
+  },
+  {
+    id: 'braking_marker_sign',
+    nameUk: 'Табличка гальмування (100 м)',
+    nameEn: 'Braking Marker Sign (100)',
+    category: 'sign_gantry',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticSigns.ts',
+    builderName: 'buildBrakingMarkerSignAAA',
+    suggestedGlbPath: 'public/3d/sign_braking_100/base_basic_pbr.glb',
+    whereUsedUk: 'Перед складними шпильками (150 / 100 / 50 м).',
+    whereUsedEn: 'Before heavy braking zones (150 / 100 / 50 m).',
+    descriptionUk:
+      'Гоночний маркер відстані до повороту на стійці.',
+    descriptionEn: 'Trackside braking distance marker sign.',
+    geometryHint: 'Post + reflective numbered board',
+    buildPreview: () => roadSigns.buildBrakingMarkerSignAAA(100),
+  },
+  {
+    id: 'warning_diamond_sign',
+    nameUk: 'Попереджувальний ромб-знак',
+    nameEn: 'Roadside Warning Sign',
+    category: 'sign_gantry',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticSigns.ts',
+    builderName: 'buildRoadsideWarningSignAAA',
+    suggestedGlbPath: 'public/3d/sign_warning/base_basic_pbr.glb',
+    whereUsedUk: 'Перед трамплінами, обвалами та звуженнями дороги.',
+    whereUsedEn: 'Ahead of jumps, narrow sections, and hazards.',
+    descriptionUk:
+      'Жовтий дорожній знак-ромб із піктограмою небезпеки.',
+    descriptionEn: 'Diamond warning road sign indicating upcoming hazards.',
+    geometryHint: 'Metal post + rotated sign plate',
+    buildPreview: () => roadSigns.buildRoadsideWarningSignAAA('speed_90'),
+  },
+  {
+    id: 'detour_arrow_sign',
+    nameUk: 'Табло об’їзду зі стрілкою',
+    nameEn: 'Detour Arrow Sign',
+    category: 'sign_gantry',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticRoadAssets.ts',
+    builderName: 'buildDetourArrowSignAAA',
+    suggestedGlbPath: 'public/3d/detour_sign/base_basic_pbr.glb',
+    whereUsedUk: 'Місця ремонту, обвалів і зміни смуги.',
+    whereUsedEn: 'Roadwork, wrecks, and lane-closure events.',
+    descriptionUk:
+      'Світячийся причіпний вказівник об’їзду праворуч/ліворуч.',
+    descriptionEn: 'Illuminated arrow board trailer directing traffic around hazards.',
+    geometryHint: 'Stand frame + arrow LED board',
+    buildPreview: () => roadAssets.buildDetourArrowSignAAA(1, 4).root,
+  },
+
+  // ── VEHICLES & THREATS (NON-GLB) ──────────────────────────────────────────
+  {
+    id: 'roadside_wreck',
+    nameUk: 'Згорілий остов авто',
+    nameEn: 'Roadside Wrecked Car',
+    category: 'vehicle_threat',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticRoadAssets.ts',
+    builderName: 'buildRoadsideWreckAAA',
+    suggestedGlbPath: 'public/3d/roadside_wreck/base_basic_pbr.glb',
+    whereUsedUk: 'Узбіччя та аварійні події на шосе.',
+    whereUsedEn: 'Highway shoulders and wreck hazard events.',
+    descriptionUk:
+      'Іржавий пошкоджений корпус автомобіля, що створює перешкоду або декор узбіччя.',
+    descriptionEn: 'Charred rusted car wreck used for debris events and roadside ambiance.',
+    geometryHint: 'Deformed Box hulls + wheel arches',
+    buildPreview: () => roadAssets.buildRoadsideWreckAAA(4),
+  },
+  {
+    id: 'semi_truck_procedural',
+    nameUk: 'Вантажівка Semi-Truck',
+    nameEn: 'Highway Semi-Truck',
+    category: 'vehicle_threat',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticRoadAssets.ts',
+    builderName: 'buildSemiTruckAAA',
+    suggestedGlbPath: 'public/3d/semi_truck/base_basic_pbr.glb',
+    whereUsedUk: 'Зустрічний та попутний трафік на трасах.',
+    whereUsedEn: 'Ambient and hazard cargo traffic on highway stages.',
+    descriptionUk:
+      'Тягач із великим причепом/контейнером. Повністю зібраний із процедурної геометрії.',
+    descriptionEn: 'Articulated highway semi-truck and cargo trailer built procedurally.',
+    geometryHint: 'Box cab + trailer + Cylinder wheels',
+    buildPreview: () => roadAssets.buildSemiTruckAAA(4).root,
+  },
+  {
+    id: 'excavator_procedural',
+    nameUk: 'Екскаватор дорожній',
+    nameEn: 'Roadwork Excavator',
+    category: 'vehicle_threat',
+    status: 'procedural_only',
+    sourceFile: 'src/game/realisticRoadAssets.ts',
+    builderName: 'buildExcavatorAAA',
+    suggestedGlbPath: 'public/3d/excavator/base_basic_pbr.glb',
+    whereUsedUk: 'Будівельні перекриття та кар’єри.',
+    whereUsedEn: 'Construction zones and mine tracks.',
+    descriptionUk:
+      'Гусеничний екскаватор зі стрілою та ковшем без GLB-моделі.',
+    descriptionEn: 'Tracked construction excavator with articulated boom and bucket.',
+    geometryHint: 'Tracks + cab + multi-segment boom',
+    buildPreview: () => roadAssets.buildExcavatorAAA(4).root,
+  },
+  {
+    id: 'strike_drone',
+    nameUk: 'Ударний дрон',
+    nameEn: 'Combat Strike Drone',
+    category: 'vehicle_threat',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildStrikeDroneRig',
+    suggestedGlbPath: 'public/3d/strike_drone/base_basic_pbr.glb',
+    whereUsedUk: 'Атакує гравця з повітря під час бойових подій.',
+    whereUsedEn: 'Airborne combat threat harassing racers.',
+    descriptionUk:
+      'Невеликий літаючий дрон із роторами та лазерним сенсором.',
+    descriptionEn: 'Compact hovering combat drone with twin rotors and targeting eye.',
+    geometryHint: 'Chassis + twin rotor rings + sensor',
+    buildPreview: () => gameModels.buildStrikeDroneRig('terra').root,
+  },
+  {
+    id: 'police_cruiser_prop',
+    nameUk: 'Поліцейський автоблокпост',
+    nameEn: 'Police Roadblock Cruiser',
+    category: 'vehicle_threat',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildPoliceCruiserPropRig',
+    suggestedGlbPath: 'public/3d/police_roadblock_car/base_basic_pbr.glb',
+    whereUsedUk: 'Статичні перекриття траси поліцією.',
+    whereUsedEn: 'Static police roadblock barricades.',
+    descriptionUk:
+      'Процедурна машина поліції з мигалкою, яка перекриває частину смуги.',
+    descriptionEn: 'Procedural police cruiser with lightbar used in roadblocks.',
+    geometryHint: 'Box/Extrude body + flashing lightbar',
+    buildPreview: () => gameModels.buildPoliceCruiserPropRig().root,
+  },
+
+  // ── PICKUPS, TRAPS & FX ───────────────────────────────────────────────────
+  {
+    id: 'pickup_repair',
+    nameUk: 'Пікап ремонту (Repair)',
+    nameEn: 'Repair Pickup',
+    category: 'pickup_fx',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildPickupMesh',
+    suggestedGlbPath: 'public/3d/pickup_repair/base_basic_pbr.glb',
+    whereUsedUk: 'Підбір прямо на трасі під час гонки.',
+    whereUsedEn: 'Floating collectible on all race tracks.',
+    descriptionUk:
+      'Обертова іконка відновлення броні авто.',
+    descriptionEn: 'Rotating glowing armor repair pickup.',
+    geometryHint: 'Cross/Box meshes + halo ring',
+    buildPreview: () => gameModels.buildPickupMesh('repair'),
+  },
+  {
+    id: 'pickup_ammo',
+    nameUk: 'Пікап боєприпасів (Ammo)',
+    nameEn: 'Ammo Pickup',
+    category: 'pickup_fx',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildPickupMesh',
+    suggestedGlbPath: 'public/3d/pickup_ammo/base_basic_pbr.glb',
+    whereUsedUk: 'Підбір прямо на трасі під час гонки.',
+    whereUsedEn: 'Floating collectible on all race tracks.',
+    descriptionUk:
+      'Поповнює ракети/патрони та міни.',
+    descriptionEn: 'Refills rockets and rear trap ammo.',
+    geometryHint: 'Cylinders/Boxes + glowing ring',
+    buildPreview: () => gameModels.buildPickupMesh('ammo'),
+  },
+  {
+    id: 'pickup_cash',
+    nameUk: 'Пікап кредитів (Cash)',
+    nameEn: 'Cash Pickup',
+    category: 'pickup_fx',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildPickupMesh',
+    suggestedGlbPath: 'public/3d/pickup_cash/base_basic_pbr.glb',
+    whereUsedUk: 'Підбір прямо на трасі під час гонки.',
+    whereUsedEn: 'Floating collectible on all race tracks.',
+    descriptionUk:
+      'Золотий бонус грошей на покупку авто та покращень.',
+    descriptionEn: 'Spinning golden cash bonus token on the track.',
+    geometryHint: 'Beveled coin/diamond + halo',
+    buildPreview: () => gameModels.buildPickupMesh('cash'),
+  },
+  {
+    id: 'pickup_nitro',
+    nameUk: 'Пікап нітро (Nitro)',
+    nameEn: 'Nitro Pickup',
+    category: 'pickup_fx',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildPickupMesh',
+    suggestedGlbPath: 'public/3d/pickup_nitro/base_basic_pbr.glb',
+    whereUsedUk: 'Підбір прямо на трасі під час гонки.',
+    whereUsedEn: 'Floating collectible on all race tracks.',
+    descriptionUk:
+      'Поповнює заряд нітро-прискорювача.',
+    descriptionEn: 'Refills nitro boost gauge on pickup.',
+    geometryHint: 'Canister + emissive glow ring',
+    buildPreview: () => gameModels.buildPickupMesh('nitro'),
+  },
+  {
+    id: 'thermal_hazard',
+    nameUk: 'Термічна пастка / лава',
+    nameEn: 'Thermal Hazard Pool',
+    category: 'pickup_fx',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildThermalHazardMesh',
+    suggestedGlbPath: 'public/3d/thermal_hazard/base_basic_pbr.glb',
+    whereUsedUk: 'Лавові та промислові ділянки трас.',
+    whereUsedEn: 'Volcanic and industrial track hazards.',
+    descriptionUk:
+      'Гаряча зона на поверхні дороги, яка завдає шкоди при проїзді.',
+    descriptionEn: 'Glowing ground thermal hazard that damages vehicles driving over it.',
+    geometryHint: 'Flat disk/ring + emissive core',
+    buildPreview: () => gameModels.buildThermalHazardMesh(0xf97316).group,
+  },
+  {
+    id: 'trap_mine',
+    nameUk: 'Міна (задня зброя)',
+    nameEn: 'Rear Mine Trap',
+    category: 'pickup_fx',
+    status: 'procedural_only',
+    sourceFile: 'src/game/models.ts',
+    builderName: 'buildTrapMesh',
+    suggestedGlbPath: 'public/3d/trap_mine/base_basic_pbr.glb',
+    whereUsedUk: 'Скидається машинами на трасу під час бою.',
+    whereUsedEn: 'Dropped behind racers during combat.',
+    descriptionUk:
+      'Контактна протитранспортна міна з червоним світлодіодом.',
+    descriptionEn: 'Proximity road mine with pulsing warning light.',
+    geometryHint: 'Cylinder body + spikes + beacon',
+    buildPreview: () => gameModels.buildTrapMesh('mine'),
+  },
+];
+
+/** Builder names intentionally excluded from automatic discovery (cars, GLB loaders, wrappers). */
+const SKIP_AUTO_BUILDERS = new Set<string>([
+  'buildCombatCar',
+  'buildAttackChopper',
+  'buildPlanetAirUnit',
+  'buildPlanetCargoUnit',
+  'buildPlanetRoadworkRig',
+  'buildPursuitInterceptorRig',
+  'buildMlrsArtilleryRig',
+  'buildPineTreeRig',
+  'buildRoadblockBarrierMesh',
+  'buildExplosiveBarrelCluster',
+  'buildOverheadTrussArch',
+  'buildTacticalCraneOrTower',
+  'buildSemiTruckRig',
+  'buildExcavatorRig',
+  'buildRoadworkConeMesh',
+  'buildDetourArrowSignRig',
+  'buildShoulderProp',
+  'buildRouteChangerOverpass',
+  'buildProjectileMesh',
+  'buildLaserBeamMesh',
+  'buildHeavySiegeMissileMesh',
+  'buildTargetZoneMesh',
+]);
+
+function inferCategoryFromName(name: string): ProceduralAssetCategory {
+  const n = name.toLowerCase();
+  if (n.includes('lunar') || n.includes('orbital')) return 'luna';
+  if (n.includes('mars')) return 'mars';
+  if (n.includes('kronos')) return 'kronos';
+  if (n.includes('rock') || n.includes('cliff') || n.includes('spire') || n.includes('mesa')) return 'terrain_rock';
+  if (n.includes('sign') || n.includes('gantry') || n.includes('chevron') || n.includes('marker')) return 'sign_gantry';
+  if (n.includes('truck') || n.includes('car') || n.includes('drone') || n.includes('excavator') || n.includes('wreck')) return 'vehicle_threat';
+  if (n.includes('pickup') || n.includes('trap') || n.includes('hazard') || n.includes('missile')) return 'pickup_fx';
+  if (n.includes('barrel') || n.includes('barrier') || n.includes('cone') || n.includes('lamp') || n.includes('beacon')) return 'road_prop';
+  return 'terra';
+}
+
+function prettifyBuilderName(fnName: string): string {
+  return fnName
+    .replace(/^build/, '')
+    .replace(/(AAA|Rig|Mesh|Group)$/, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .trim();
+}
+
+function toSnakeSlug(fnName: string): string {
+  return fnName
+    .replace(/^build/, '')
+    .replace(/(AAA|Rig|Mesh|Group)$/, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase();
+}
+
+let cachedCatalog: ProceduralAssetEntry[] | null = null;
+
+/**
+ * Returns the full list of procedural (non-GLB) 3D assets in the game.
+ * Automatically scans exported `build*` functions across core asset modules so
+ * any newly created procedural object without a GLB binding appears automatically.
+ */
+export function getDiscoveredProceduralCatalog(): ProceduralAssetEntry[] {
+  if (cachedCatalog) return cachedCatalog;
+
+  const catalog: ProceduralAssetEntry[] = [...KNOWN_PROCEDURAL_CATALOG];
+  const registeredBuilders = new Set(KNOWN_PROCEDURAL_CATALOG.map((e) => e.builderName));
+
+  const scanSources: Array<{ file: string; mod: Record<string, unknown> }> = [
+    { file: 'src/game/models.ts', mod: gameModels as unknown as Record<string, unknown> },
+    { file: 'src/game/realisticProps.ts', mod: roadProps as unknown as Record<string, unknown> },
+    { file: 'src/game/realisticRoadAssets.ts', mod: roadAssets as unknown as Record<string, unknown> },
+    { file: 'src/game/realisticSigns.ts', mod: roadSigns as unknown as Record<string, unknown> },
+    { file: 'src/game/realisticGantry.ts', mod: gantryMod as unknown as Record<string, unknown> },
+  ];
+
+  for (const src of scanSources) {
+    for (const key of Object.keys(src.mod)) {
+      if (!/^build[A-Z]/.test(key)) continue;
+      if (registeredBuilders.has(key) || SKIP_AUTO_BUILDERS.has(key)) continue;
+      const fn = src.mod[key];
+      if (typeof fn !== 'function') continue;
+
+      const label = prettifyBuilderName(key);
+      const slug = toSnakeSlug(key);
+      const category = inferCategoryFromName(key);
+      registeredBuilders.add(key);
+
+      catalog.push({
+        id: `auto_${slug}`,
+        nameUk: `${label} (авто)`,
+        nameEn: `${label} (Auto)`,
+        category,
+        status: 'auto_detected',
+        sourceFile: src.file,
+        builderName: key,
+        suggestedGlbPath: `public/3d/${slug}/base_basic_pbr.glb`,
+        whereUsedUk: 'Автоматично знайдено в коді гри (без прив’язки до GLB).',
+        whereUsedEn: 'Automatically detected in game code (no GLB binding yet).',
+        descriptionUk: `Новий процедурний 3D-об’єкт (${key}), знайдений автоматично у ${src.file}. Створи відповідну GLB-модель і поклади за рекомендованим шляхом.`,
+        descriptionEn: `Newly detected procedural 3D builder (${key}) in ${src.file}. Create a matching GLB asset and drop it at the suggested path.`,
+        geometryHint: 'Auto-discovered Three.js builder',
+        buildPreview: (textures) => {
+          try {
+            const out =
+              fn.length >= 2
+                ? (fn as (a: number, b: ProceduralTextures) => unknown)(0xf59e0b, textures)
+                : (fn as () => unknown)();
+            return extractObject3D(out) ?? buildPlaceholderWireframe(key);
+          } catch {
+            return buildPlaceholderWireframe(key);
+          }
+        },
+      });
+    }
+  }
+
+  cachedCatalog = catalog;
+  return catalog;
+}

@@ -288,10 +288,11 @@ function buildTestModeSave(language: Language): SaveState {
     ...DEFAULT_SAVE,
     cash: 99_999_999,
     pilotName: language === 'uk' ? 'ТЕСТ ПІЛОТ' : 'TEST PILOT',
-    selectedCar: 'havoc_titan',
+    selectedCar: 'omega_archon',
     unlockedCars: CAR_CATALOG.map((c) => c.id),
-    selectedPlanet: 'kronos_omega_sovereign',
+    selectedPlanet: 'new_mojave',
     unlockedPlanets: PLANETS.map((p) => p.id),
+    selectedPaint: 'cobalt',
     unlockedPaints: PAINT_OPTIONS.map((p) => p.id),
     unlockedFrontWeapons: FRONT_WEAPONS.map((w) => w.id),
     unlockedRearWeapons: REAR_WEAPONS.map((w) => w.id),
@@ -1150,12 +1151,13 @@ export default function App() {
 
   const handleSelectMenuBackdrop = useCallback(
     (planetId: PlanetId) => {
+      if (!testMode) return;
       saveMenuBackdropPlanetId(planetId);
       setMenuBackdropId(planetId);
       engineRef.current?.setMenuBackdropPlanetId(planetId);
       void runSceneTransition({ target: 'title' });
     },
-    [runSceneTransition],
+    [runSceneTransition, testMode],
   );
 
   const handleUpdatePilotName = (name: string) => {
@@ -1535,7 +1537,12 @@ export default function App() {
               const testSave = buildTestModeSave(saveState.language);
               setTestMode(true);
               setSaveState(testSave);
+              setMenuBackdropId('new_mojave');
+              saveMenuBackdropPlanetId('new_mojave');
+              engineRef.current?.setTestModeActive(true);
+              engineRef.current?.setMenuBackdropPlanetId('new_mojave');
               engineRef.current?.syncSaveState(testSave);
+              void runSceneTransition({ target: 'title' });
               pushToast(
                 saveState.language === 'uk' ? 'ТЕСТОВИЙ РЕЖИМ' : 'TEST MODE',
                 saveState.language === 'uk'
@@ -1549,7 +1556,9 @@ export default function App() {
               normalSaveBackupRef.current = null;
               setTestMode(false);
               setSaveState(synced);
+              engineRef.current?.setTestModeActive(false);
               engineRef.current?.syncSaveState(synced);
+              void runSceneTransition({ target: 'title' });
               pushToast(
                 saveState.language === 'uk' ? 'ЗВИЧАЙНИЙ РЕЖИМ' : 'NORMAL MODE',
                 saveState.language === 'uk'
@@ -1663,6 +1672,7 @@ export default function App() {
       {activeScreen === 'garage' && (
         <GarageModal
           saveState={saveState}
+          testMode={testMode}
           onBuyUpgrade={handleBuyUpgrade}
           onSelectOrBuyCar={handleSelectOrBuyCar}
           onSelectOrBuyFrontWeapon={handleSelectOrBuyFrontWeapon}

@@ -3,7 +3,7 @@ import { buildCombatCar, CombatCarRig } from './models';
 import { ProceduralTextures } from './textures';
 import { soundEngine } from './audio';
 import { disposeSceneResources } from './sceneLifecycle';
-import { PaintOption } from './types';
+import { CarId, HullFinish, PaintOption } from './types';
 
 export type TitleMenuHoverTarget = 'idle' | 'career' | 'quick_race' | 'garage' | 'settings';
 
@@ -74,7 +74,12 @@ export class TitleHeroShowcase {
 
   private stageRoot = new THREE.Group();
   private omegaHolder = new THREE.Group();
-  private omegaRig: CombatCarRig;
+  private omegaRig!: CombatCarRig;
+  private textures: ProceduralTextures;
+  private isSoftwareGl: boolean;
+  private currentCarId: CarId;
+  private currentPaintId: string;
+  private currentFinish: HullFinish;
   private shadowTex: THREE.CanvasTexture;
   private shadowMat: THREE.MeshBasicMaterial;
   private shadowMesh: THREE.Mesh;
@@ -107,7 +112,16 @@ export class TitleHeroShowcase {
     textures: ProceduralTextures,
     isSoftwareGl: boolean,
     aspect: number,
+    initialCarId: CarId = 'omega_archon',
+    initialPaint: PaintOption = OMEGA_PAINT,
+    initialFinish: HullFinish = 'metallic',
   ) {
+    this.textures = textures;
+    this.isSoftwareGl = isSoftwareGl;
+    this.currentCarId = initialCarId;
+    this.currentPaintId = initialPaint.id;
+    this.currentFinish = initialFinish;
+
     this.scene = new THREE.Scene();
     if (environmentTex) {
       this.scene.environment = environmentTex;
@@ -139,7 +153,7 @@ export class TitleHeroShowcase {
 
     this.scene.add(this.stageRoot);
 
-    // Soft feathered oval black shadow directly beneath/behind Omega-Archon (max 0.5 opacity -> 0.0)
+    // Soft feathered oval black shadow directly beneath/behind hero car (max 0.5 opacity -> 0.0)
     this.shadowTex = createSoftOvalShadowTexture();
     this.shadowMat = new THREE.MeshBasicMaterial({
       map: this.shadowTex,
@@ -153,29 +167,65 @@ export class TitleHeroShowcase {
     this.shadowMesh.renderOrder = -1;
     this.stageRoot.add(this.shadowMesh);
 
-    // Hero Omega-Archon (clean — zero headlight cones, flames, smoke, or glare lights)
-    this.omegaRig = buildCombatCar('omega_archon', OMEGA_PAINT, textures, isSoftwareGl, false, false);
-    this.omegaRig.hpBarGroup.visible = false;
-    this.omegaRig.nitroFlames.forEach((fl) => {
-      fl.visible = false;
-    });
-    this.omegaRig.jumpJets.forEach((jj) => {
-      jj.visible = false;
-    });
-    this.omegaRig.headlightLights.forEach((l) => {
-      l.visible = false;
-    });
-    this.omegaRig.frontWheels.forEach((w) => {
-      w.rotation.y = 0.22;
-    });
-
-    this.omegaHolder.add(this.omegaRig.root);
+    // Hero car (clean — zero headlight cones, flames, smoke, or glare lights)
     this.omegaHolder.scale.setScalar(this.omegaScale);
     this.omegaHolder.renderOrder = 1;
     this.stageRoot.add(this.omegaHolder);
+    this.mountCar(initialCarId, initialPaint, initialFinish);
 
     this.resize(aspect);
     this.resetEntrance(true);
+  }
+
+  private mountCar(carId: CarId, paint: PaintOption, finish: HullFinish): void {
+    const rig = buildCombatCar(carId, paint, this.textures, this.isSoftwareGl, false, false);
+    rig.hpBarGroup.visible = false;
+    rig.nitroFlames.forEach((fl) => {
+      fl.visible = false;
+    });
+    rig.jumpJets.forEach((jj) => {
+      jj.visible = false;
+    });
+    rig.headlightLights.forEach((l) => {
+      l.visible = false;
+    });
+    rig.frontWheels.forEach((w) => {
+      w.rotation.y = 0.22;
+    });
+    rig.setFinish?.(finish);
+
+    this.omegaRig = rig;
+    this.currentCarId = carId;
+    this.currentPaintId = paint.id;
+    this.currentFinish = finish;
+    this.omegaHolder.add(rig.root);
+  }
+
+  public setCar(carId: CarId, paint: PaintOption, finish: HullFinish): void {
+    if (this.disposed) return;
+    if (carId === this.currentCarId) {
+      if (paint.id !== this.currentPaintId) {
+        this.omegaRig.updatePaint(paint);
+        this.currentPaintId = paint.id;
+      }
+      if (finish !== this.currentFinish) {
+        this.omegaRig.setFinish?.(finish);
+        this.currentFinish = finish;
+      }
+      return;
+    }
+
+    const prevRoot = this.omegaRig?.root;
+    if (prevRoot) {
+      this.omegaHolder.remove(prevRoot);
+      disposeSceneResources(prevRoot, { clearChildren: true, disposeTextures: false });
+    }
+    this.mountCar(carId, paint, finish);
+  }
+
+  public setEnvironment(environmentTex: THREE.Texture | null): void {
+    if (this.disposed) return;
+    this.scene.environment = environmentTex;
   }
 
   public resize(aspect: number): void {
@@ -226,7 +276,7 @@ export class TitleHeroShowcase {
       soundEngine.unlock();
       if (this.waitingGesture) {
         this.waitingGesture = false;
-        soundEngine.playCarPassBy('omega_archon', 60, 0.45);
+        soundEngine.playCarPassBy(this.currentCarId, 60, 0.45);
       }
     };
     window.addEventListener('pointerdown', triggerOnce, { once: true });
@@ -249,7 +299,7 @@ export class TitleHeroShowcase {
       this.audioFired = true;
       this.waitingGesture = false;
       this.clearGestureListener();
-      soundEngine.playCarPassBy('omega_archon', 62, 0.45);
+      soundEngine.playCarPassBy(this.currentCarId, 62, 0.45);
     }
 
     // Smooth interactive camera & hover-car reaction on menu item hover

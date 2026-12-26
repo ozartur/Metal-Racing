@@ -3841,6 +3841,14 @@ export const MENU_BACKDROP_OPTIONS: MenuBackdropOption[] = [
     introBackdropPlanetId: 'terra_apex_boss',
   },
   {
+    id: 'chem_vi',
+    shortUk: 'Chem VI',
+    shortEn: 'Chem VI',
+    labelUk: 'Terra · Chem VI',
+    labelEn: 'Terra · Chem VI',
+    accent: '#f97316',
+  },
+  {
     id: 'new_mojave',
     shortUk: 'Olympus',
     shortEn: 'Olympus',

@@ -672,6 +672,7 @@ export class RockRacingEngine {
   private preparedPlanetId: PlanetId | null = null;
   private preparedCarId: string | null = null;
   private menuBackdropPlanetId: PlanetId = loadMenuBackdropPlanetId();
+  private testModeActive = false;
   private sceneSuspended = false;
   private onIntroComplete?: () => void;
   private camera: THREE.PerspectiveCamera;
@@ -1889,6 +1890,8 @@ export class RockRacingEngine {
       this.loadPlanetScene(titleBackdrop);
     }
     this.ensureTitleShowcase();
+    this.syncTitleShowcaseCar();
+    this.titleShowcase?.setEnvironment(this.scene.environment);
     this.titleShowcase?.resetEntrance(true);
 
     await whenAllPendingLoadsSettled(20000);
@@ -1937,6 +1940,10 @@ export class RockRacingEngine {
     saveMenuBackdropPlanetId(planetId);
   }
 
+  public setTestModeActive(active: boolean): void {
+    this.testModeActive = active;
+  }
+
   private getIntroCutscenePlanet(fallbackId?: PlanetId): PlanetConfig {
     const introPlanetId = resolveIntroCutscenePlanetId(this.menuBackdropPlanetId);
     return (
@@ -1948,11 +1955,30 @@ export class RockRacingEngine {
   }
 
   private getTitleBackdropPlanet(fallbackId?: PlanetId): PlanetConfig {
+    if (this.testModeActive) {
+      return (
+        PLANETS.find((p) => p.id === this.menuBackdropPlanetId) ??
+        PLANETS.find((p) => p.id === 'new_mojave') ??
+        (fallbackId ? PLANETS.find((p) => p.id === fallbackId) : undefined) ??
+        PLANETS[0]
+      );
+    }
     return (
-      PLANETS.find((p) => p.id === this.menuBackdropPlanetId) ??
+      PLANETS.find((p) => p.id === this.saveState.selectedPlanet) ??
       PLANETS.find((p) => p.id === 'terra_apex_boss') ??
       (fallbackId ? PLANETS.find((p) => p.id === fallbackId) : undefined) ??
       PLANETS[0]
+    );
+  }
+
+  private syncTitleShowcaseCar(): void {
+    if (!this.titleShowcase) return;
+    const paint =
+      PAINT_OPTIONS.find((p) => p.id === this.saveState.selectedPaint) ?? PAINT_OPTIONS[0];
+    this.titleShowcase.setCar(
+      this.saveState.selectedCar,
+      paint,
+      this.saveState.hullFinish ?? 'metallic',
     );
   }
 
@@ -1972,11 +1998,16 @@ export class RockRacingEngine {
     try {
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
+      const paint =
+        PAINT_OPTIONS.find((p) => p.id === this.saveState.selectedPaint) ?? PAINT_OPTIONS[0];
       this.titleShowcase = new TitleHeroShowcase(
         this.scene.environment,
         this.textures,
         this.isSoftwareGl,
         w / h,
+        this.saveState.selectedCar,
+        paint,
+        this.saveState.hullFinish ?? 'metallic',
       );
     } catch (err) {
       console.error('[Metal Racing] Failed to initialize TitleHeroShowcase:', err);
@@ -3570,6 +3601,7 @@ export class RockRacingEngine {
     this.saveState = save;
     soundEngine.setLanguage(save.language);
     this.cash = save.cash;
+    this.syncTitleShowcaseCar();
 
     if (this.sceneSuspended || this.phase === 'shop') {
       if (carChanged) {
@@ -3949,6 +3981,8 @@ export class RockRacingEngine {
         this.titleIntroSnap = { ...this.titleIntroSnap, active: false, progress: 1, blackAlpha: 0 };
         this.sceneSuspended = false;
         this.ensureTitleShowcase();
+        this.syncTitleShowcaseCar();
+        this.titleShowcase?.setEnvironment(this.scene.environment);
         this.titleShowcase?.resetEntrance(true);
       }
     }
