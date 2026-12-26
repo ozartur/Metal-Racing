@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   ChevronLeft,
+  ChevronRight,
   Crosshair,
   Flame,
   Globe,
@@ -220,13 +221,14 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           language={lang}
           onReady={onShowcaseReady}
         />
-        <div className="absolute inset-0 pointer-events-none tactical-scanlines" />
+        <div className="absolute inset-0 pointer-events-none menu-left-vignette" aria-hidden="true" />
+        <div className="absolute inset-0 pointer-events-none menu-right-vignette" aria-hidden="true" />
         <div
-          className="absolute inset-0 pointer-events-none"
+          className="absolute inset-x-0 top-0 h-24 pointer-events-none"
           style={{
-            background:
-              'radial-gradient(circle at 50% 50%, transparent 32%, rgba(5, 8, 15, 0.78) 88%)',
+            background: 'linear-gradient(180deg, rgba(6, 10, 18, 0.78) 0%, rgba(6, 10, 18, 0) 100%)',
           }}
+          aria-hidden="true"
         />
       </div>
 
@@ -244,16 +246,18 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               />
               <circle cx="58" cy="26" r="3" fill="#00f0ff" />
             </svg>
-            <div className="cyber-chamfer-sm bg-slate-950/80 border border-cyan-400/40 px-2.5 py-1 text-[10px] font-mono-tabular">
-              <div className="text-cyan-300 font-bold uppercase tracking-wider">{t.roofMount}</div>
+            <div className="garage-chamfer-card bg-[#0a101d]/55 backdrop-blur-sm pl-3.5 pr-3 py-1.5 text-[10px] font-mono-tabular">
+              <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400/85 shadow-[0_0_10px_rgba(34,211,238,0.85)]" aria-hidden="true" />
+              <div className="text-cyan-300 font-bold uppercase tracking-[0.16em]">{t.roofMount}</div>
               <div className="text-white font-semibold">{previewFront.name}</div>
             </div>
           </div>
         )}
 
         <div className="absolute bottom-[25%] right-[31%] flex items-center gap-2">
-          <div className="cyber-chamfer-sm bg-slate-950/80 border border-amber-400/40 px-2.5 py-1 text-[10px] font-mono-tabular text-right">
-            <div className="text-amber-300 font-bold uppercase tracking-wider">{t.chassisIntegrity}</div>
+          <div className="garage-chamfer-card bg-[#0a101d]/55 backdrop-blur-sm pl-3.5 pr-3 py-1.5 text-[10px] font-mono-tabular text-right">
+            <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/85 shadow-[0_0_10px_rgba(245,158,11,0.85)]" aria-hidden="true" />
+            <div className="text-amber-300 font-bold uppercase tracking-[0.16em]">{t.chassisIntegrity}</div>
             <div className="text-white font-semibold">
               {inspectedCar.maxHp + (saveState.upgrades.armor - 1) * 24} HP ·{' '}
               {(hullFinish === 'gloss' ? t.gloss : hullFinish === 'metallic' ? t.metallic : t.matte).toUpperCase()}
@@ -263,18 +267,18 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             <polyline
               points="0,4 22,18 52,18"
               fill="none"
-              stroke="#ff9d00"
+              stroke="#f59e0b"
               strokeWidth="1.25"
-              strokeOpacity="0.7"
+              strokeOpacity="0.8"
             />
-            <circle cx="0" cy="4" r="3" fill="#ff9d00" />
+            <circle cx="0" cy="4" r="3" fill="#fef08a" />
           </svg>
         </div>
       </div>
 
-      {/* === TIER 1: TOP COMMAND HEADER BAR === */}
-      <header className="relative z-20 mx-2.5 sm:mx-3 md:mx-6 mt-[max(0.5rem,env(safe-area-inset-top))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-slate-950/92 border-b-2 border-amber-500 px-3 sm:px-4 md:px-6 py-2 sm:py-3 cyber-topbar backdrop-blur-md shadow-2xl">
-        <div className="flex items-center gap-2.5 sm:gap-3 md:gap-4">
+      {/* === TIER 1: TOP COMMAND HEADER BAR (exact match to TitleScreen header) === */}
+      <header className="relative z-20 w-full flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 lg:px-8 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 bg-[#060a12]/65 backdrop-blur-sm border-b border-white/10">
+        <div className="flex items-center gap-3 sm:gap-4">
           <button
             type="button"
             onClick={() => {
@@ -282,17 +286,21 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               soundEngine.playUiClick();
               onClose();
             }}
-            className="flex items-center gap-1.5 min-h-[38px] px-3 sm:px-3.5 py-1.5 sm:py-2 bg-slate-900 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/70 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer cyber-btn-slant whitespace-nowrap"
+            className="menu-row-chamfer group flex items-center gap-2 min-h-[38px] pl-4 pr-4 py-1.5 bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-100 hover:text-white font-display font-bold text-xs uppercase tracking-[0.14em] cursor-pointer whitespace-nowrap"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <span
+              className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/80 group-hover:bg-amber-300 group-hover:shadow-[0_0_12px_rgba(245,158,11,0.95)] transition-all"
+              aria-hidden="true"
+            />
+            <ChevronLeft className="w-4 h-4 text-amber-400 group-hover:-translate-x-0.5 transition-transform shrink-0" />
             <span>{t.exitToCircuit}</span>
           </button>
 
           <div className="hidden sm:block">
-            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.18em] text-amber-400/80">
+            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.22em] text-slate-300/75">
               {t.terminalSub}
             </div>
-            <div className="font-display text-sm md:text-base font-bold text-white uppercase tracking-wide">
+            <div className="font-display text-sm md:text-base font-extrabold text-white uppercase tracking-wide leading-tight">
               {inspectedCar.name}
             </div>
           </div>
@@ -314,13 +322,19 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => switchTab(tab.id)}
-                className={`px-3.5 md:px-4 py-2 font-display text-xs font-bold uppercase tracking-wider transition-all cursor-pointer cyber-btn-slant whitespace-nowrap shrink-0 border ${
+                className={`group px-4 md:px-5 py-2 font-display text-xs font-bold uppercase tracking-[0.1em] cursor-pointer whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-[0_0_20px_rgba(255,157,0,0.45)]'
-                    : 'bg-slate-900/85 text-slate-300 border-white/15 hover:border-cyan-400/60 hover:text-white'
+                    ? 'menu-cta-chamfer text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]'
+                    : 'menu-row-chamfer bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-200 hover:text-white'
                 }`}
               >
-                {tab.label}
+                {!active && (
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-slate-300/50 group-hover:bg-amber-400 group-hover:shadow-[0_0_12px_rgba(245,158,11,0.9)] transition-all"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
               </button>
             );
           })}
@@ -329,7 +343,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
         {/* Credits Readout */}
         <div className="order-2 lg:order-3 flex items-center gap-4 shrink-0">
           <div className="text-right">
-            <div className="text-[9px] sm:text-[10px] font-mono-tabular uppercase tracking-[0.16em] text-slate-400">
+            <div className="text-[9px] sm:text-[10px] font-mono-tabular uppercase tracking-[0.2em] text-slate-400">
               {t.availableCredits}
             </div>
             <div className="font-mono-tabular text-base sm:text-lg md:text-xl font-extrabold text-emerald-400 leading-tight">
@@ -339,10 +353,10 @@ export const GarageModal: React.FC<GarageModalProps> = ({
         </div>
       </header>
 
-      {/* === TIER 2: FLOATING LEFT & RIGHT WORKSPACE PANELS === */}
-      <div className="relative z-20 flex-1 flex flex-col lg:flex-row items-stretch justify-end lg:justify-between gap-2.5 lg:gap-4 px-2.5 sm:px-3 md:px-6 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] lg:py-4 pointer-events-none overflow-hidden">
+      {/* === TIER 2: FRAMELESS LEFT & RIGHT COLUMNS OVER SMOOTH VIGNETTES === */}
+      <div className="relative z-20 flex-1 flex flex-col lg:flex-row items-stretch justify-end lg:justify-between gap-2.5 lg:gap-4 px-4 sm:px-6 lg:px-8 pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:py-6 pointer-events-none overflow-hidden">
         {/* Mobile/Tablet compact panel switcher so 3D showcase stays visible above */}
-        <div className="lg:hidden pointer-events-auto self-center mt-auto flex items-center gap-1.5 bg-slate-950/90 border border-white/15 p-1 cyber-chamfer-sm backdrop-blur-md">
+        <div className="lg:hidden pointer-events-auto self-center mt-auto flex items-center gap-1.5 bg-[#060a12]/75 p-1 backdrop-blur-sm border border-white/10">
           {(
             [
               { id: 'controls', label: activeTab === 'chassis' ? t.tabs.chassis : activeTab === 'upgrades' ? t.tabs.upgrades : activeTab === 'arsenal' ? t.tabs.arsenal : t.tabs.circuits },
@@ -358,29 +372,35 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 soundEngine.playUiClick();
                 setMobilePanel(mode.id);
               }}
-              className={`px-3 py-1.5 font-display text-[10px] font-bold uppercase tracking-wider cyber-btn-slant border cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-1.5 font-display text-[10px] font-bold uppercase tracking-wider cursor-pointer whitespace-nowrap ${
                 mobilePanel === mode.id
-                  ? 'bg-cyan-400 text-slate-950 border-cyan-200'
-                  : 'bg-slate-900 text-slate-300 border-white/10'
+                  ? 'menu-cta-chamfer text-white'
+                  : 'menu-row-chamfer bg-[#0a101d]/40 text-slate-300'
               }`}
             >
-              {mode.label}
+              <span className="relative z-10">{mode.label}</span>
             </button>
           ))}
         </div>
 
-        {/* LEFT MODULE STACK */}
-        <aside className={`${mobilePanel === 'controls' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[360px] max-h-[42dvh] lg:max-h-full cyber-panel p-3.5 sm:p-4 md:p-5 flex-col overflow-hidden`}>
+        {/* LEFT MODULE STACK — floats directly over menu-left-vignette (no box) */}
+        <aside className={`${mobilePanel === 'controls' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[345px] max-h-[42dvh] lg:max-h-full bg-[#060a12]/70 lg:bg-transparent backdrop-blur-sm lg:backdrop-blur-none p-2 sm:p-3 lg:p-0 flex-col overflow-hidden`}>
           {activeTab === 'chassis' && (
-            <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-1 space-y-4">
+            <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-2 space-y-4">
               <div>
-                <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-2.5">
-                  <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400">
-                    {t.selectCombatRig}
-                  </span>
-                  <span className="font-mono-tabular text-[10px] text-slate-400">
-                    {saveState.unlockedCars.length}/{CAR_CATALOG.length} {t.ownedCount}
-                  </span>
+                <div className="mb-3">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90">
+                      {t.selectCombatRig}
+                    </span>
+                    <span className="font-mono-tabular text-[10px] text-slate-400">
+                      {saveState.unlockedCars.length}/{CAR_CATALOG.length} {t.ownedCount}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2" aria-hidden="true">
+                    <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+                    <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+                  </div>
                 </div>
 
                 {/* Category Filter Tabs (ALL / RACERS / SPECIAL) */}
@@ -402,12 +422,20 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                           soundEngine.playUiClick();
                           setChassisFilter(f.id);
                         }}
-                        className={`py-1.5 px-2 font-display text-[10px] font-bold uppercase tracking-wider border transition-colors cursor-pointer cyber-btn-slant ${
+                        className={`menu-row-chamfer group py-1.5 pl-3 pr-2 font-display text-[10px] font-bold uppercase tracking-[0.12em] cursor-pointer ${
                           active
-                            ? 'bg-cyan-500 text-slate-950 border-cyan-300'
-                            : 'bg-slate-900/80 text-slate-300 border-white/10 hover:border-cyan-400/50'
+                            ? 'bg-[#0e172a]/85 text-white'
+                            : 'bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-300 hover:text-white'
                         }`}
                       >
+                        <span
+                          className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                            active
+                              ? 'bg-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                              : 'bg-slate-300/45 group-hover:bg-cyan-400/85'
+                          }`}
+                          aria-hidden="true"
+                        />
                         {f.label}
                       </button>
                     );
@@ -443,40 +471,50 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                             onSelectOrBuyCar(car.id);
                           }
                         }}
-                        className={`p-3 cyber-chamfer-sm border transition-all cursor-pointer ${
+                        className={`menu-row-chamfer group p-3 pl-5 pr-4 cursor-pointer ${
                           equipped
-                            ? 'bg-amber-500/15 border-amber-400'
+                            ? 'bg-[#0e172a]/80 text-white'
                             : inspecting
-                            ? 'bg-cyan-500/12 border-cyan-400/70'
-                            : 'bg-slate-900/75 border-white/10 hover:border-cyan-400/50'
+                            ? 'bg-[#0e172a]/70 text-white'
+                            : 'bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-100 hover:text-white'
                         }`}
                       >
+                        <span
+                          className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                            equipped
+                              ? 'bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.95)]'
+                              : inspecting
+                              ? 'bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                              : 'bg-slate-300/45 group-hover:bg-cyan-400 group-hover:shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                          }`}
+                          aria-hidden="true"
+                        />
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="font-display font-bold text-sm text-white uppercase truncate">
+                            <span className="font-display font-bold text-sm text-white uppercase tracking-[0.06em] truncate">
                               {carInfo.name}
                             </span>
                             {car.isBossCar && (
-                              <span className="shrink-0 px-1.5 py-0.5 bg-rose-500/20 border border-rose-400/50 text-rose-300 font-mono-tabular text-[9px] font-bold uppercase tracking-wider">
+                              <span className="shrink-0 px-1.5 py-0.5 bg-white/8 text-fuchsia-300 font-mono-tabular text-[9px] font-bold uppercase tracking-wider">
                                 {lang === 'uk' ? 'БОС' : 'BOSS'}
                               </span>
                             )}
                             {isSpec && (
-                              <span className="shrink-0 px-1.5 py-0.5 bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-mono-tabular text-[9px] font-bold uppercase tracking-wider">
+                              <span className="shrink-0 px-1.5 py-0.5 bg-white/8 text-cyan-300 font-mono-tabular text-[9px] font-bold uppercase tracking-wider">
                                 {t.specialBadge}
                               </span>
                             )}
                           </div>
                           {equipped ? (
-                            <span className="font-mono-tabular text-[10px] font-extrabold text-emerald-400 shrink-0">
+                            <span className="font-mono-tabular text-[10px] font-extrabold text-emerald-400 tracking-wider shrink-0">
                               {t.active}
                             </span>
                           ) : owned ? (
-                            <span className="font-mono-tabular text-[10px] font-bold text-sky-300 shrink-0">
+                            <span className="font-mono-tabular text-[10px] font-bold text-cyan-300 tracking-wider shrink-0">
                               {t.owned}
                             </span>
                           ) : isBossLocked ? (
-                            <span className="font-mono-tabular text-[10px] font-bold text-rose-300 flex items-center gap-1 shrink-0">
+                            <span className="font-mono-tabular text-[10px] font-bold text-fuchsia-300 flex items-center gap-1 shrink-0">
                               <Lock className="w-3 h-3" />
                               {lang === 'uk' ? 'ТРОФЕЙ' : 'TROPHY'}
                             </span>
@@ -489,8 +527,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">{carInfo.tagline}</p>
 
                         {!owned && isBossLocked && (
-                          <div className="mt-2 w-full py-1.5 px-2.5 cyber-btn-slant bg-rose-500/15 border border-rose-400/35 text-rose-200 font-mono-tabular text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5">
-                            <Lock className="w-3 h-3 shrink-0 text-rose-300" />
+                          <div className="mt-2 w-full py-1.5 px-2.5 bg-[#060a12]/60 text-fuchsia-200 font-mono-tabular text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5">
+                            <Lock className="w-3 h-3 shrink-0 text-fuchsia-300" />
                             <span className="truncate">
                               {lang === 'uk'
                                 ? `ПЕРЕМОЖИ БОСА · ${bossPlanetInfo?.name ?? ''}`
@@ -514,9 +552,14 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                                 cost: car.price,
                               });
                             }}
-                            className="mt-2 w-full py-1.5 cyber-btn-slant bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 font-display text-[11px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                            className="menu-cta-chamfer mt-2.5 w-full py-2 px-4 flex items-center justify-between text-white font-display text-[11px] font-extrabold uppercase tracking-[0.1em] cursor-pointer"
                           >
-                            {t.inspectUnlock} · ${car.price.toLocaleString()}
+                            <span className="relative z-10 drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]">
+                              {t.inspectUnlock}
+                            </span>
+                            <span className="relative z-10 menu-cta-badge px-2 py-0.5 bg-[#0b0e14]/80 border border-amber-200/40 text-amber-200 font-mono-tabular text-[10px] font-extrabold">
+                              ${car.price.toLocaleString()}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -544,12 +587,20 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                             setHullFinish(mode);
                             onSelectHullFinish?.(mode);
                           }}
-                          className={`px-2 py-0.5 text-[10px] font-mono-tabular font-bold uppercase cyber-btn-slant cursor-pointer border transition-colors ${
+                          className={`menu-row-chamfer group pl-2.5 pr-2 py-0.5 text-[10px] font-mono-tabular font-bold uppercase cursor-pointer ${
                             hullFinish === mode
-                              ? 'bg-cyan-400 text-slate-950 border-cyan-300'
-                              : 'bg-slate-900 text-slate-400 border-white/15 hover:text-white'
+                              ? 'bg-[#0e172a]/85 text-white'
+                              : 'bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-400 hover:text-white'
                           }`}
                         >
+                          <span
+                            className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                              hullFinish === mode
+                                ? 'bg-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.9)]'
+                                : 'bg-slate-300/40 group-hover:bg-cyan-400/80'
+                            }`}
+                            aria-hidden="true"
+                          />
                           {mode === 'gloss' ? t.gloss : mode === 'metallic' ? t.metallic : t.matte}
                         </button>
                       ))}
@@ -558,8 +609,9 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 </div>
 
                 {inspectCarId === 'spec_police_chopper' || inspectCarId === 'spec_police_car' ? (
-                  <div className="px-3 py-2.5 cyber-chamfer-sm border border-blue-500/40 bg-slate-900/80 flex items-center gap-2 text-[11px] font-mono-tabular uppercase tracking-wider text-blue-300">
-                    <Lock className="w-3.5 h-3.5 shrink-0 text-blue-400" />
+                  <div className="garage-chamfer-card pl-4 pr-3 py-2.5 bg-[#0a101d]/45 flex items-center gap-2 text-[11px] font-mono-tabular uppercase tracking-wider text-slate-300">
+                    <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400/75" aria-hidden="true" />
+                    <Lock className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
                     <span>
                       {lang === 'uk'
                         ? 'Стандартна поліцейська ліврея — не перефарбовується'
@@ -593,12 +645,12 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                               });
                             }
                           }}
-                          className={`h-10 cyber-chamfer-sm border flex flex-col items-center justify-center cursor-pointer transition-transform ${
+                          className={`h-10 menu-cta-badge border flex flex-col items-center justify-center cursor-pointer transition-all ${
                             selected
-                              ? 'border-amber-400 scale-105 shadow-[0_0_12px_rgba(251,191,36,0.45)]'
+                              ? 'border-amber-300 scale-105 shadow-[0_0_16px_rgba(245,158,11,0.55)]'
                               : isPureBlack
-                              ? 'border-slate-500/80 hover:border-cyan-400'
-                              : 'border-white/25 hover:border-cyan-400'
+                              ? 'border-slate-500/70 hover:border-amber-400/70'
+                              : 'border-white/20 hover:border-amber-400/70'
                           }`}
                           style={{
                             background: isPureBlack
@@ -625,15 +677,21 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           )}
 
           {activeTab === 'upgrades' && (
-            <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-1">
-              <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-3">
-                <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400">
-                  {t.perfTuning}
-                </span>
-                <span className="font-mono-tabular text-[10px] text-cyan-300">{t.clickToInspect}</span>
+            <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-2">
+              <div className="mb-3">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90">
+                    {t.perfTuning}
+                  </span>
+                  <span className="font-mono-tabular text-[10px] text-cyan-300">{t.clickToInspect}</span>
+                </div>
+                <div className="flex items-center gap-2" aria-hidden="true">
+                  <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+                  <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+                </div>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {UPGRADE_CONFIGS.map((cfg) => {
                   const uInfo = getUpgradeInfo(cfg.key, lang);
                   const level = saveState.upgrades[cfg.key];
@@ -654,10 +712,18 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                           isMax,
                         });
                       }}
-                      className="w-full text-left p-3 cyber-chamfer-sm bg-slate-900/75 hover:bg-slate-800/90 border border-white/12 hover:border-cyan-400/70 transition-all cursor-pointer"
+                      className="menu-row-chamfer group w-full text-left p-3 pl-5 pr-4 bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-100 hover:text-white cursor-pointer"
                     >
+                      <span
+                        className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                          isMax
+                            ? 'bg-emerald-400/85 group-hover:bg-emerald-300 group-hover:shadow-[0_0_12px_rgba(52,211,153,0.95)]'
+                            : 'bg-amber-400/80 group-hover:bg-amber-300 group-hover:shadow-[0_0_12px_rgba(245,158,11,0.95)]'
+                        }`}
+                        aria-hidden="true"
+                      />
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-display font-bold text-sm text-white uppercase">
+                        <span className="font-display font-bold text-sm text-white uppercase tracking-[0.06em]">
                           {uInfo.name}
                         </span>
                         <span className="font-mono-tabular text-xs font-extrabold text-emerald-400">
@@ -671,14 +737,14 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         {Array.from({ length: cfg.maxLevel }).map((_, i) => (
                           <div
                             key={i}
-                            className={`h-2 flex-1 cyber-btn-slant ${
-                              i < level ? 'bg-amber-400' : 'bg-slate-800'
+                            className={`h-2 flex-1 ${
+                              i < level ? 'garage-stat-fill' : 'bg-[#0a101d]/80'
                             }`}
                           />
                         ))}
                       </div>
 
-                      <div className="text-[10px] font-mono-tabular text-cyan-300 mt-2">
+                      <div className="text-[10px] font-mono-tabular text-cyan-300 mt-2 tracking-wide">
                         {isMax ? t.peakOutput : `LVL ${level}/${cfg.maxLevel} · ${t.inspectDelta} ►`}
                       </div>
                     </button>
@@ -689,16 +755,22 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           )}
 
           {activeTab === 'arsenal' && (
-            <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-1 space-y-4">
+            <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-2 space-y-4">
               <div>
-                <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-2.5">
-                  <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400">
-                    {t.primaryOrdnance}
-                  </span>
-                  <span className="font-mono-tabular text-[10px] text-cyan-300">{t.turretLive}</span>
+                <div className="mb-3">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90">
+                      {t.primaryOrdnance}
+                    </span>
+                    <span className="font-mono-tabular text-[10px] text-cyan-300">{t.turretLive}</span>
+                  </div>
+                  <div className="flex items-center gap-2" aria-hidden="true">
+                    <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+                    <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+                  </div>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {FRONT_WEAPONS.map((fw) => {
                     const fwInfo = getFrontWeaponInfo(fw.id, lang);
                     const owned = saveState.unlockedFrontWeapons.includes(fw.id);
@@ -719,16 +791,24 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                             cost: owned ? 0 : fw.price,
                           });
                         }}
-                        className={`w-full text-left p-3 cyber-chamfer-sm border transition-all cursor-pointer ${
-                          equipped
-                            ? 'bg-amber-500/15 border-amber-400'
-                            : previewing
-                            ? 'bg-cyan-500/12 border-cyan-400'
-                            : 'bg-slate-900/75 border-white/12 hover:border-cyan-400/60'
+                        className={`menu-row-chamfer group w-full text-left p-3 pl-5 pr-4 cursor-pointer ${
+                          equipped || previewing
+                            ? 'bg-[#0e172a]/80 text-white'
+                            : 'bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-100 hover:text-white'
                         }`}
                       >
+                        <span
+                          className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                            equipped
+                              ? 'bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.95)]'
+                              : previewing
+                              ? 'bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                              : 'bg-slate-300/45 group-hover:bg-cyan-400 group-hover:shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                          }`}
+                          aria-hidden="true"
+                        />
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-display font-bold text-sm text-white uppercase">
+                          <span className="font-display font-bold text-sm text-white uppercase tracking-[0.06em]">
                             {fwInfo.name}
                           </span>
                           <span
@@ -752,13 +832,16 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               </div>
 
               <div className="pt-2 border-t border-white/10">
-                <div className="flex items-center justify-between border-b border-rose-500/30 pb-2 mb-2.5">
-                  <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-rose-400">
-                    {t.rearTraps}
-                  </span>
+                <div className="mb-3">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90">
+                      {t.rearTraps}
+                    </span>
+                  </div>
+                  <div className="h-[2px] bg-gradient-to-r from-fuchsia-500/80 via-fuchsia-500/25 to-transparent" aria-hidden="true" />
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {REAR_WEAPONS.map((rw) => {
                     const rwInfo = getRearWeaponInfo(rw.id, lang);
                     const owned = saveState.unlockedRearWeapons.includes(rw.id);
@@ -777,19 +860,27 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                             cost: owned ? 0 : rw.price,
                           });
                         }}
-                        className={`w-full text-left p-3 cyber-chamfer-sm border transition-all cursor-pointer ${
+                        className={`menu-row-chamfer group w-full text-left p-3 pl-5 pr-4 cursor-pointer ${
                           equipped
-                            ? 'bg-rose-500/15 border-rose-400'
-                            : 'bg-slate-900/75 border-white/12 hover:border-cyan-400/60'
+                            ? 'bg-[#1a1029]/80 text-white'
+                            : 'bg-[#0a101d]/40 hover:bg-[#1a1029]/80 text-slate-100 hover:text-white'
                         }`}
                       >
+                        <span
+                          className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                            equipped
+                              ? 'bg-fuchsia-400 shadow-[0_0_12px_rgba(217,70,239,0.95)]'
+                              : 'bg-slate-300/45 group-hover:bg-fuchsia-400 group-hover:shadow-[0_0_12px_rgba(217,70,239,0.95)]'
+                          }`}
+                          aria-hidden="true"
+                        />
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-display font-bold text-sm text-white uppercase">
+                          <span className="font-display font-bold text-sm text-white uppercase tracking-[0.06em]">
                             {rwInfo.name}
                           </span>
                           <span
                             className={`font-mono-tabular text-xs font-extrabold shrink-0 ${
-                              equipped ? 'text-rose-300' : owned ? 'text-emerald-400' : 'text-cyan-300'
+                              equipped ? 'text-fuchsia-300' : owned ? 'text-emerald-400' : 'text-cyan-300'
                             }`}
                           >
                             {equipped ? t.equipped : owned ? t.owned : `$${rw.price.toLocaleString()}`}
@@ -799,7 +890,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                           <span>
                             {t.dmg} {rw.damage} · {t.ammo} {rw.baseAmmo}
                           </span>
-                          <span className="text-cyan-300">{t.inspectPayload} ►</span>
+                          <span className="text-fuchsia-300">{t.inspectPayload} ►</span>
                         </div>
                       </button>
                     );
@@ -810,17 +901,23 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           )}
 
           {activeTab === 'circuits' && (
-            <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-1">
-              <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-3">
-                <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400">
-                  {t.planetaryCircuits}
-                </span>
-                <span className="font-mono-tabular text-[10px] text-slate-400">
-                  {saveState.unlockedPlanets.length}/{PLANETS.length} {t.activeCount}
-                </span>
+            <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-2">
+              <div className="mb-3">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90">
+                    {t.planetaryCircuits}
+                  </span>
+                  <span className="font-mono-tabular text-[10px] text-slate-400">
+                    {saveState.unlockedPlanets.length}/{PLANETS.length} {t.activeCount}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2" aria-hidden="true">
+                  <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+                  <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+                </div>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-1.5">
                 {PLANETS.map((pl) => {
                   const pInfo = getPlanetInfo(pl.id, lang);
                   const unlocked = saveState.unlockedPlanets.includes(pl.id);
@@ -845,19 +942,27 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                           });
                         }
                       }}
-                      className={`w-full text-left p-3 cyber-chamfer-sm border transition-all cursor-pointer ${
+                      className={`menu-row-chamfer group w-full text-left p-3 pl-5 pr-4 cursor-pointer ${
                         selected
-                          ? 'bg-amber-500/15 border-amber-400'
-                          : 'bg-slate-900/75 border-white/12 hover:border-cyan-400/60'
+                          ? 'bg-[#0e172a]/80 text-white'
+                          : 'bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-100 hover:text-white'
                       }`}
                     >
+                      <span
+                        className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                          selected
+                            ? 'bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.95)]'
+                            : 'bg-slate-300/45 group-hover:bg-cyan-400 group-hover:shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                        }`}
+                        aria-hidden="true"
+                      />
                       <div className="flex items-center gap-3">
-                        <div className="w-16 h-12 shrink-0 bg-slate-950/90 border border-white/10 p-1">
+                        <div className="w-16 h-12 shrink-0 bg-[#060a12]/80 border border-white/10 p-1">
                           <TrackPreviewSvg preview={preview} strokeHex={strokeHex} unlocked={unlocked} compact />
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-display font-bold text-sm text-white uppercase">
+                            <span className="font-display font-bold text-sm text-white uppercase tracking-[0.06em]">
                               {pInfo.name}
                             </span>
                             <span className="font-mono-tabular text-[11px] font-bold text-amber-300">
@@ -879,52 +984,68 @@ export const GarageModal: React.FC<GarageModalProps> = ({
         </aside>
 
         {/* CENTER VIEWPORT CONTROLS HINT */}
-        <div className="hidden lg:flex flex-col items-center justify-end pb-2 pointer-events-none">
-          <div className="flex items-center gap-3 px-4 py-1.5 cyber-chamfer-sm bg-slate-950/75 border border-white/15 pointer-events-auto">
-            <span className="font-mono-tabular text-[11px] text-slate-300">{t.orbitHint}</span>
+        <div className="hidden lg:flex flex-col items-center justify-end pb-1 pointer-events-none">
+          <div className="flex items-center gap-3 pl-4 pr-2 py-1.5 bg-[#060a12]/65 backdrop-blur-sm border border-white/10 pointer-events-auto">
+            <span className="font-mono-tabular text-[10px] tracking-[0.14em] uppercase text-slate-300/90">
+              {t.orbitHint}
+            </span>
             <button
               type="button"
               onClick={() => setDemoActive((v) => !v)}
-              className={`flex items-center gap-1 px-2.5 py-1 text-[10px] font-mono-tabular font-bold uppercase cursor-pointer cyber-btn-slant border ${
+              className={`menu-row-chamfer group flex items-center gap-1.5 pl-3 pr-2.5 py-1 text-[10px] font-mono-tabular font-bold uppercase tracking-wider cursor-pointer ${
                 demoActive
-                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50'
-                  : 'bg-slate-900 text-slate-400 border-white/15'
+                  ? 'bg-[#0e172a]/85 text-cyan-200'
+                  : 'bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-400 hover:text-white'
               }`}
             >
+              <span
+                className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                  demoActive
+                    ? 'bg-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.95)]'
+                    : 'bg-slate-300/40 group-hover:bg-cyan-400'
+                }`}
+                aria-hidden="true"
+              />
               <Zap className="w-3 h-3" />
               <span>{demoActive ? t.nitroLive : t.idle}</span>
             </button>
           </div>
         </div>
 
-        {/* RIGHT LIVE TELEMETRY PANEL */}
-        <aside className={`${mobilePanel === 'telemetry' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[340px] max-h-[42dvh] lg:max-h-full cyber-panel p-3.5 sm:p-4 md:p-5 flex-col justify-between overflow-y-auto tactical-scroll`}>
+        {/* RIGHT LIVE TELEMETRY — floats directly over menu-right-vignette (no box) */}
+        <aside className={`${mobilePanel === 'telemetry' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[330px] max-h-[42dvh] lg:max-h-full bg-[#060a12]/70 lg:bg-transparent backdrop-blur-sm lg:backdrop-blur-none p-2 sm:p-3 lg:p-0 flex-col justify-between overflow-y-auto tactical-scroll`}>
           <div>
-            <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-3">
-              <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400">
-                {t.chassisTelemetry}
-              </span>
-              <span className="font-mono-tabular text-[10px] text-slate-400">
-                {saveState.selectedCar === inspectCarId ? t.activeRigTag : t.previewTag}
-              </span>
+            <div className="mb-3">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90">
+                  {t.chassisTelemetry}
+                </span>
+                <span className="font-mono-tabular text-[10px] text-slate-400 tracking-wider">
+                  {saveState.selectedCar === inspectCarId ? t.activeRigTag : t.previewTag}
+                </span>
+              </div>
+              <div className="flex items-center gap-2" aria-hidden="true">
+                <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+                <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+              </div>
             </div>
 
-            <h2 className="font-display text-xl md:text-2xl font-bold text-white uppercase leading-tight">
+            <h2 className="font-display text-xl md:text-2xl font-extrabold text-white uppercase tracking-[0.04em] leading-tight">
               {inspectedCar.name}
             </h2>
-            <p className="text-xs text-slate-400 mt-1 mb-4">{inspectedCar.tagline}</p>
+            <p className="text-xs text-slate-400 mt-1 mb-5">{inspectedCar.tagline}</p>
 
             {/* Telemetry Bars */}
-            <div className="space-y-3.5">
+            <div className="space-y-4">
               {telemetryRows.map((row) => {
                 const basePct = Math.min(100, row.val * 10);
                 const deltaPct = Math.min(100 - basePct, Math.max(0, row.delta * 10));
                 return (
                   <div key={row.key}>
-                    <div className="flex items-center justify-between text-xs font-mono-tabular mb-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-mono-tabular mb-1.5 tracking-wider">
                       <span className="text-slate-300 font-semibold">{row.label}</span>
                       <span>
-                        <span className="text-amber-300 font-bold">{row.val}</span>
+                        <span className="text-amber-200 font-bold">{row.val}</span>
                         <span className="text-slate-500">/10</span>
                         {row.delta > 0 && (
                           <span className="ml-1.5 text-cyan-300 font-extrabold animate-delta-pulse">
@@ -933,9 +1054,9 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         )}
                       </span>
                     </div>
-                    <div className="relative h-2.5 bg-slate-900 border border-white/10 overflow-hidden">
+                    <div className="relative h-2.5 garage-stat-track overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-orange-500 to-amber-400 transition-all duration-300"
+                        className="h-full garage-stat-fill transition-all duration-300"
                         style={{ width: `${basePct}%` }}
                       />
                       {deltaPct > 0 && (
@@ -952,7 +1073,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           </div>
 
           {/* Active Loadout Summary */}
-          <div className="mt-4 pt-3 border-t border-white/10 space-y-2">
+          <div className="mt-4 pt-3.5 border-t border-white/10 space-y-2.5">
             <div className="flex items-center justify-between text-xs gap-2">
               <span className="flex items-center gap-1.5 text-slate-400 shrink-0">
                 <Crosshair className="w-3.5 h-3.5 text-cyan-400" />
@@ -962,7 +1083,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             </div>
             <div className="flex items-center justify-between text-xs gap-2">
               <span className="flex items-center gap-1.5 text-slate-400 shrink-0">
-                <Flame className="w-3.5 h-3.5 text-rose-400" />
+                <Flame className="w-3.5 h-3.5 text-fuchsia-400" />
                 {t.rearTrap}
               </span>
               <span className="font-display font-bold text-white truncate">{equippedRear.name}</span>
@@ -984,9 +1105,15 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 soundEngine.playUiClick();
                 onClose();
               }}
-              className="mt-3 w-full py-2.5 btn-launch text-sm flex items-center justify-center gap-2 cursor-pointer"
+              className="menu-cta-chamfer group mt-4 w-full py-3.5 sm:py-4 pl-6 pr-4 flex items-center justify-between text-left cursor-pointer"
             >
-              <span>{t.readyForCombat}</span>
+              <span className="relative z-10 font-display text-base sm:text-[17px] font-extrabold uppercase tracking-[0.09em] text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]">
+                {t.readyForCombat}
+              </span>
+              <span className="relative z-10 menu-cta-badge flex items-center gap-0.5 px-2.5 py-1 bg-[#0b0e14]/80 border border-amber-200/40 text-amber-200 font-mono-tabular text-[10px] font-extrabold tracking-widest group-hover:bg-[#0b0e14] transition-colors">
+                <span>ENTER</span>
+                <ChevronRight className="w-3 h-3 text-amber-300" />
+              </span>
             </button>
           </div>
         </aside>
@@ -999,10 +1126,10 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           onClick={() => setSubModal(null)}
         >
           <div
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto tactical-scroll cyber-panel-cyan p-4 sm:p-6 animate-submodal-in"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto tactical-scroll garage-modal-shell p-4 sm:p-6 animate-submodal-in"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between text-[11px] font-mono-tabular text-cyan-300 tracking-[0.16em] uppercase mb-3">
+            <div className="flex items-center justify-between text-[11px] font-mono-tabular text-amber-300 tracking-[0.2em] uppercase mb-2">
               <span className="flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
                 {t.moduleSpec}
@@ -1011,10 +1138,14 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 type="button"
                 onClick={() => setSubModal(null)}
                 aria-label={t.closeInspection}
-                className="p-1 text-slate-300 hover:text-white cursor-pointer"
+                className="p-1 text-slate-400 hover:text-white cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+            <div className="flex items-center gap-2 mb-3" aria-hidden="true">
+              <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+              <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
             </div>
 
             {subModal.kind === 'upgrade' && (
@@ -1026,7 +1157,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   {getUpgradeInfo(subModal.cfg.key, lang).statLabel}
                 </p>
 
-                <div className="bg-cyan-500/10 border border-cyan-400/35 p-3.5 cyber-chamfer-sm mb-4 space-y-2.5">
+                <div className="relative garage-chamfer-card bg-[#0a101d]/55 p-3.5 pl-4 mb-4 space-y-2.5">
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.5)]"
+                    aria-hidden="true"
+                  />
                   <div className="flex items-center justify-between text-xs font-mono-tabular">
                     <span className="text-slate-300">{t.currentLevel}</span>
                     <span className="text-amber-300 font-bold">
@@ -1045,12 +1180,12 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     {Array.from({ length: subModal.cfg.maxLevel }).map((_, i) => (
                       <div
                         key={i}
-                        className={`h-2.5 flex-1 cyber-btn-slant ${
+                        className={`h-2.5 flex-1 ${
                           i < subModal.level
-                            ? 'bg-amber-400'
+                            ? 'garage-stat-fill'
                             : !subModal.isMax && i === subModal.level
                             ? 'bg-cyan-400 animate-delta-pulse'
-                            : 'bg-slate-800'
+                            : 'bg-[#0a101d]/80'
                         }`}
                       />
                     ))}
@@ -1068,7 +1203,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   {getFrontWeaponInfo(subModal.weapon.id, lang).description}
                 </p>
 
-                <div className="bg-cyan-500/10 border border-cyan-400/35 p-3.5 cyber-chamfer-sm mb-4 space-y-2 text-xs font-mono-tabular">
+                <div className="relative garage-chamfer-card bg-[#0a101d]/55 p-3.5 pl-4 mb-4 space-y-2 text-xs font-mono-tabular">
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.5)]"
+                    aria-hidden="true"
+                  />
                   <div className="flex justify-between">
                     <span className="text-slate-300">{t.salvoDamage}</span>
                     <span className="text-cyan-300 font-bold">
@@ -1105,10 +1244,14 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   {getRearWeaponInfo(subModal.weapon.id, lang).description}
                 </p>
 
-                <div className="bg-cyan-500/10 border border-cyan-400/35 p-3.5 cyber-chamfer-sm mb-4 space-y-2 text-xs font-mono-tabular">
+                <div className="relative garage-chamfer-card bg-[#0a101d]/55 p-3.5 pl-4 mb-4 space-y-2 text-xs font-mono-tabular">
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-fuchsia-400 shadow-[0_0_10px_rgba(217,70,239,0.5)]"
+                    aria-hidden="true"
+                  />
                   <div className="flex justify-between">
                     <span className="text-slate-300">{t.blastDamage}</span>
-                    <span className="text-rose-300 font-bold">
+                    <span className="text-fuchsia-300 font-bold">
                       {subModal.weapon.damage} {t.dmg}
                     </span>
                   </div>
@@ -1137,7 +1280,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   {getCarInfo(subModal.car.id, lang).tagline}
                 </p>
 
-                <div className="bg-cyan-500/10 border border-cyan-400/35 p-3.5 cyber-chamfer-sm mb-4 grid grid-cols-2 gap-2 text-xs font-mono-tabular">
+                <div className="relative garage-chamfer-card bg-[#0a101d]/55 p-3.5 pl-4 mb-4 grid grid-cols-2 gap-2 text-xs font-mono-tabular">
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.5)]"
+                    aria-hidden="true"
+                  />
                   <div>
                     <span className="text-slate-400 block text-[10px]">{t.speedLabel}</span>
                     <span className="text-amber-300 font-bold">{subModal.car.baseSpeed}/10</span>
@@ -1163,7 +1310,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 </h3>
                 <p className="text-xs text-slate-300 mt-1 mb-4">{t.liveryDesc}</p>
                 <div
-                  className="h-12 w-full cyber-chamfer-sm border border-white/20 mb-4"
+                  className="h-12 w-full garage-chamfer-card border border-white/15 mb-4"
                   style={{
                     background: `linear-gradient(120deg, ${subModal.paint.primary} 65%, ${subModal.paint.accent} 100%)`,
                   }}
@@ -1180,7 +1327,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 <p className="text-xs text-slate-300 mt-1 mb-4">
                   {getPlanetInfo(subModal.planet.id, lang).subtitle}
                 </p>
-                <div className="bg-cyan-500/10 border border-cyan-400/35 p-3.5 cyber-chamfer-sm mb-4 text-xs font-mono-tabular flex justify-between">
+                <div className="relative garage-chamfer-card bg-[#0a101d]/55 p-3.5 pl-4 mb-4 text-xs font-mono-tabular flex justify-between">
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.5)]"
+                    aria-hidden="true"
+                  />
                   <span className="text-slate-300">{t.champFirstPrize}</span>
                   <span className="text-emerald-400 font-bold">
                     ${subModal.planet.prizeTable[0].toLocaleString()}
@@ -1194,13 +1345,21 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               <button
                 type="button"
                 onClick={() => setSubModal(null)}
-                className="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-white/20 font-display text-xs font-bold uppercase tracking-wider cursor-pointer cyber-btn-slant"
+                className="flex-1 py-2.5 pl-4 pr-4 menu-row-chamfer group bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-200 hover:text-white font-display text-xs font-bold uppercase tracking-[0.12em] cursor-pointer"
               >
+                <span
+                  className="absolute left-0 top-1 bottom-1 w-[3px] bg-slate-300/50 group-hover:bg-slate-200 transition-colors"
+                  aria-hidden="true"
+                />
                 {t.abort}
               </button>
 
               {subModal.kind === 'upgrade' && subModal.isMax ? (
-                <div className="flex-[2] py-2.5 text-center bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-display text-xs font-bold uppercase tracking-wider cyber-btn-slant">
+                <div className="relative flex-[2] py-2.5 pl-4 pr-4 text-center garage-chamfer-card bg-emerald-500/18 text-emerald-200 font-display text-xs font-bold uppercase tracking-[0.12em]">
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.5)]"
+                    aria-hidden="true"
+                  />
                   {t.maxLevelInstalled}
                 </div>
               ) : (
@@ -1208,14 +1367,14 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   type="button"
                   disabled={subModal.cost > 0 && saveState.cash < subModal.cost}
                   onClick={handleConfirmSubModal}
-                  className={`flex-[2] py-2.5 font-display text-xs font-extrabold uppercase tracking-wider cursor-pointer cyber-btn-slant transition-all flex items-center justify-center gap-1.5 ${
+                  className={`flex-[2] py-2.5 font-display text-xs font-extrabold uppercase tracking-[0.1em] transition-all flex items-center justify-center gap-1.5 ${
                     subModal.cost === 0 || saveState.cash >= subModal.cost
-                      ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
-                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      ? 'menu-cta-chamfer text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)] cursor-pointer'
+                      : 'garage-chamfer-card bg-slate-800/80 text-slate-500 cursor-not-allowed'
                   }`}
                 >
-                  <Wrench className="w-3.5 h-3.5" />
-                  <span>
+                  <Wrench className="relative z-10 w-3.5 h-3.5" />
+                  <span className="relative z-10">
                     {subModal.cost === 0
                       ? t.equipModule
                       : saveState.cash >= subModal.cost

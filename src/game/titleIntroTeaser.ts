@@ -58,6 +58,7 @@ const SCENE_DURATIONS = [
   2.4, // 4: Final Pullback into live Menu backdrop
 ];
 const TOTAL_DURATION = SCENE_DURATIONS.reduce((a, b) => a + b, 0);
+const INTRO_FADE_OUT_SEC = 3.0;
 const MAX_ASSET_WAIT_SEC = 2.0;
 
 const SCENE_CAPTIONS: Record<Language, { title: string; sub: string }[]> = {
@@ -742,6 +743,7 @@ export class TitleIntroTeaser {
     this.soundTriggers.clear();
     this.chaseVoiceTriggered = false;
     this.active = true;
+    soundEngine.setIntroMusicFade(1.0);
   }
 
   /**
@@ -849,6 +851,7 @@ export class TitleIntroTeaser {
 
     if (this.elapsed >= TOTAL_DURATION) {
       this.active = false;
+      soundEngine.stopMusic();
       return {
         active: false,
         sceneIndex: SCENE_DURATIONS.length - 1,
@@ -857,6 +860,16 @@ export class TitleIntroTeaser {
         titleText: '',
         subtitleText: '',
       };
+    }
+
+    // Smooth 3-second fade-out of intro track at the end of the teaser
+    const remainingSec = TOTAL_DURATION - this.elapsed;
+    if (remainingSec <= INTRO_FADE_OUT_SEC) {
+      const uFade = THREE.MathUtils.clamp(remainingSec / INTRO_FADE_OUT_SEC, 0, 1);
+      const smoothFade = uFade * uFade * (3 - 2 * uFade);
+      soundEngine.setIntroMusicFade(smoothFade);
+    } else {
+      soundEngine.setIntroMusicFade(1.0);
     }
 
     const { idx, localT, localDur, u } = this.getSceneTiming(this.elapsed);
@@ -1083,6 +1096,7 @@ export class TitleIntroTeaser {
     if (this.disposed) return;
     this.disposed = true;
     this.active = false;
+    soundEngine.setIntroMusicFade(1.0);
     soundEngine.stopPoliceVoice('car');
     this.omegaShadowTex?.dispose();
     this.omegaShadowTex = null;

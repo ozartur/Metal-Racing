@@ -1127,17 +1127,22 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
           role="status"
           aria-live="polite"
         >
-          <div className="w-full max-w-md border border-amber-500/40 bg-black/85 px-6 py-5 shadow-[0_0_40px_rgba(245,158,11,0.12)]">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="h-7 w-1 bg-amber-400 shrink-0" />
+          <div className="w-full max-w-md garage-modal-shell px-6 py-5">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="h-7 w-[3px] bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)] shrink-0" />
               <div className="min-w-0">
-                <div className="text-[10px] font-mono-tabular uppercase tracking-[0.22em] text-cyan-300 font-bold">
+                <div className="text-[10px] font-mono-tabular uppercase tracking-[0.22em] text-slate-400 font-bold">
                   {uk ? 'АНГАР ПІДГОТОВКИ' : 'GARAGE BAY SYNC'}
                 </div>
-                <div className="font-display text-xl font-bold uppercase tracking-wide text-white truncate leading-tight">
+                <div className="font-display text-xl font-bold uppercase tracking-[0.06em] text-white truncate leading-tight">
                   {loadState.carName}
                 </div>
               </div>
+            </div>
+
+            <div className="flex items-center gap-2 mb-3.5" aria-hidden="true">
+              <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+              <div className="w-12 h-[5px] menu-stripe-accent opacity-80" />
             </div>
 
             <div className="flex items-center justify-between gap-3 text-[11px] font-mono-tabular font-bold uppercase tracking-[0.2em] mb-2">
@@ -1145,9 +1150,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
               <span className="text-cyan-300 shrink-0">{loadState.progress}%</span>
             </div>
 
-            <div className="w-full h-3 bg-slate-900 border border-amber-500/45 overflow-hidden relative">
+            <div className="garage-stat-track h-2.5">
               <div
-                className="h-full hazard-stripes transition-[width] duration-150 ease-out"
+                className="garage-stat-fill bg-gradient-to-r from-amber-500 via-amber-400 to-cyan-400 transition-[width] duration-150 ease-out"
                 style={{ width: `${loadState.progress}%` }}
               />
             </div>

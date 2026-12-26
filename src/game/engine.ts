@@ -1553,7 +1553,11 @@ export class RockRacingEngine {
       }
 
       this.ensureTitleShowcase();
-      soundEngine.startMenuMusic();
+      if (this.titleIntro?.active) {
+        soundEngine.startIntroMusic();
+      } else {
+        soundEngine.startMenuMusic();
+      }
     }
 
     window.addEventListener('resize', this.handleResize);
@@ -1768,7 +1772,11 @@ export class RockRacingEngine {
     if (this.disposed) return;
     this.lastTime = performance.now();
     this.sceneSuspended = false;
-    soundEngine.startMenuMusic();
+    if (this.titleIntro?.active) {
+      soundEngine.startIntroMusic();
+    } else {
+      soundEngine.startMenuMusic();
+    }
     this.emitHud();
   }
 
@@ -1840,11 +1848,13 @@ export class RockRacingEngine {
     this.emitHud();
   }
 
-  public async prepareTitleSceneAsync(): Promise<void> {
+  public async prepareTitleSceneAsync(options?: { deferMusic?: boolean }): Promise<void> {
     if (this.disposed) return;
     this.suspendSceneLoop();
     this.phase = 'title';
-    soundEngine.startMenuMusic();
+    if (!options?.deferMusic) {
+      soundEngine.startMenuMusic();
+    }
     this.cinematic?.cancel();
     this.resetAllOccluders();
     this.disposeTitleIntro();
@@ -3891,6 +3901,7 @@ export class RockRacingEngine {
   }
 
   public skipTitleIntro(): void {
+    soundEngine.stopMusic();
     this.disposeTitleIntro();
     this.titleIntroSnap = {
       active: false,

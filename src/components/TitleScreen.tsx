@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Award,
   ChevronRight,
@@ -49,8 +49,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onCycleMusic,
   onHoverTarget,
 }) => {
-  const [devDrawerOpen, setDevDrawerOpen] = useState(false);
-
   const lang = saveState.language;
   const t = getLocale(lang).title;
   const activeCar = getCarInfo(saveState.selectedCar, lang);
@@ -65,22 +63,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     return () => {
       onHoverTargetRef.current?.('idle');
     };
-  }, []);
-
-  // Secret shortcut to reveal/hide Developer & Test Mode controls (F9 or Ctrl+Shift+D)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
-        return;
-      }
-      if (e.code === 'F9' || (e.ctrlKey && e.shiftKey && e.code === 'KeyD')) {
-        e.preventDefault();
-        setDevDrawerOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const handleHover = (target: TitleMenuHoverTarget) => {
@@ -340,76 +322,94 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
           </nav>
 
+          {/* Visible Test Mode & Dev Mode Controls (temporary dev build access) */}
+          {(onToggleTestMode || onOpenDevMode) && (
+            <div className="mt-3 pt-3 border-t border-white/10 flex flex-col gap-1.5">
+              {onToggleTestMode && (
+                <button
+                  type="button"
+                  onMouseEnter={() => handleHover('idle')}
+                  onFocus={() => handleHover('idle')}
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onToggleTestMode();
+                  }}
+                  className={`menu-row-chamfer group w-full py-2.5 pl-5 pr-4 flex items-center justify-between cursor-pointer transition-colors ${
+                    testMode
+                      ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100'
+                      : 'bg-[#0a101d]/40 hover:bg-emerald-950/60 text-emerald-300 hover:text-emerald-100'
+                  }`}
+                >
+                  <span
+                    className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                      testMode
+                        ? 'bg-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.95)]'
+                        : 'bg-emerald-500/80 group-hover:bg-emerald-300 group-hover:shadow-[0_0_12px_rgba(52,211,153,0.95)]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="flex items-center gap-3">
+                    <FlaskConical className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="font-display text-xs sm:text-[13px] font-bold uppercase tracking-[0.14em]">
+                      {testMode
+                        ? lang === 'uk'
+                          ? 'Вийти з тест-режиму'
+                          : 'Exit Test Mode'
+                        : lang === 'uk'
+                          ? 'Тест-режим · Все відкрито'
+                          : 'Test Mode · Unlock All'}
+                    </span>
+                  </span>
+                  {testMode && (
+                    <span className="px-1.5 py-0.5 bg-emerald-400/20 border border-emerald-400/50 text-emerald-200 font-mono-tabular text-[9px] font-bold tracking-wider uppercase">
+                      ON
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {onOpenDevMode && (
+                <button
+                  type="button"
+                  onMouseEnter={() => handleHover('idle')}
+                  onFocus={() => handleHover('idle')}
+                  onClick={() => {
+                    soundEngine.unlock();
+                    soundEngine.playUiClick();
+                    onOpenDevMode();
+                  }}
+                  className="menu-row-chamfer group w-full py-2.5 pl-5 pr-4 flex items-center justify-between bg-[#0a101d]/40 hover:bg-amber-950/55 text-amber-300 hover:text-amber-100 cursor-pointer"
+                >
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-500/80 group-hover:bg-amber-300 group-hover:shadow-[0_0_12px_rgba(251,191,36,0.95)] transition-all"
+                    aria-hidden="true"
+                  />
+                  <span className="flex items-center gap-3">
+                    <ScanSearch className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="font-display text-xs sm:text-[13px] font-bold uppercase tracking-[0.14em]">
+                      {lang === 'uk'
+                        ? 'Dev Mode · 3D огляд і маркер'
+                        : 'Dev Mode · 3D Fly & Marker'}
+                    </span>
+                  </span>
+                  <span
+                    className="w-4 h-[2px] bg-amber-400/0 group-hover:bg-amber-400/75 transition-all"
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Subtle angled bottom accent bar */}
-          <div className="mt-8 flex items-center gap-2 opacity-60" aria-hidden="true">
+          <div className="mt-7 flex items-center gap-2 opacity-60" aria-hidden="true">
             <div className="w-7 h-[2px] bg-amber-400/70" />
             <div className="w-2 h-[2px] bg-cyan-400/70" />
             <div className="w-20 h-[1px] bg-gradient-to-r from-white/30 to-transparent" />
           </div>
         </div>
       </div>
-
-      {/* Hidden Developer & Test Mode Drawer (Toggled ONLY via F9 or Ctrl+Shift+D) */}
-      {devDrawerOpen && (onToggleTestMode || onOpenDevMode) && (
-        <div className="fixed bottom-5 left-6 z-40 pointer-events-auto w-[280px] cyber-chamfer-sm bg-[#060a12]/92 border border-amber-500/45 backdrop-blur-md p-3 shadow-2xl animate-submodal-in">
-          <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-white/10">
-            <span className="font-mono-tabular text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300">
-              {lang === 'uk' ? 'ІНСТРУМЕНТИ РОЗРОБНИКА' : 'DEVELOPER TOOLS'}
-            </span>
-            <kbd className="px-1.5 py-0.5 bg-white/10 text-slate-300 font-mono-tabular text-[9px]">
-              F9
-            </kbd>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            {onToggleTestMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onToggleTestMode();
-                }}
-                className={`w-full py-2 px-3 cyber-btn-slant font-display font-bold text-[11px] uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer border ${
-                  testMode
-                    ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400'
-                    : 'bg-slate-900/90 hover:bg-emerald-950/50 text-emerald-300 border-emerald-500/40'
-                }`}
-              >
-                <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
-                <span>
-                  {testMode
-                    ? lang === 'uk'
-                      ? 'Вийти з тест-режиму'
-                      : 'Exit Test Mode'
-                    : lang === 'uk'
-                      ? 'Тест-режим · Все відкрито'
-                      : 'Test Mode · Unlock All'}
-                </span>
-              </button>
-            )}
-
-            {onOpenDevMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  setDevDrawerOpen(false);
-                  onOpenDevMode();
-                }}
-                className="w-full py-2 px-3 cyber-btn-slant font-display font-bold text-[11px] uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer border bg-slate-900/90 hover:bg-amber-950/45 text-amber-300 border-amber-500/45"
-              >
-                <ScanSearch className="w-3.5 h-3.5 text-amber-400" />
-                <span>
-                  {lang === 'uk'
-                    ? 'Огляд 3D і маркер'
-                    : 'Dev Mode · 3D Fly & Marker'}
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 };

@@ -57,17 +57,19 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
             e.stopPropagation();
             onSkip();
           }}
-          className="relative z-50 flex items-center gap-2 px-4 py-2 border border-amber-400/70 bg-slate-900/95 hover:bg-amber-500 hover:text-slate-950 text-white font-display text-xs font-bold uppercase tracking-widest transition-colors cursor-pointer shadow-lg"
+          className="menu-cta-chamfer group relative z-50 py-2 pl-5 pr-3 flex items-center gap-3 text-left cursor-pointer"
         >
-          <span>{isUk ? 'Пропустити' : 'Skip'}</span>
-          <span className="hidden sm:inline text-amber-300 font-mono-tabular text-[10px]">
-            [SPACE]
+          <span className="relative z-10 font-display text-xs sm:text-sm font-extrabold uppercase tracking-[0.1em] text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]">
+            {isUk ? 'Пропустити' : 'Skip'}
           </span>
-          <FastForward className="w-3.5 h-3.5 text-amber-400" />
+          <span className="relative z-10 menu-cta-badge flex items-center gap-1 px-2 py-0.5 bg-[#0b0e14]/80 border border-amber-200/40 text-amber-200 font-mono-tabular text-[10px] font-extrabold tracking-widest group-hover:bg-[#0b0e14] transition-colors">
+            <span className="hidden sm:inline">SPACE</span>
+            <FastForward className="w-3 h-3 text-amber-300" />
+          </span>
         </button>
       </div>
 
-      {/* Bottom cinema letterbox bar with scene caption + hairline progress */}
+      {/* Bottom cinema letterbox bar with scene caption */}
       <div className="absolute bottom-0 inset-x-0 z-50 h-[10vh] min-h-[52px] max-h-[92px] bg-black flex flex-col items-center justify-center px-6">
         {!isTitleCard && (
           <div
@@ -84,14 +86,6 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
             )}
           </div>
         )}
-      </div>
-
-      {/* Thin bottom teaser progress hairline */}
-      <div className="absolute bottom-0 inset-x-0 z-[60] h-[2px] bg-slate-900 pointer-events-none">
-        <div
-          className="h-full bg-amber-400"
-          style={{ width: `${Math.round(intro.progress * 1000) / 10}%` }}
-        />
       </div>
     </div>
   );

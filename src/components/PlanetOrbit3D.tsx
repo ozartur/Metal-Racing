@@ -1,11 +1,43 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { getSharedRgbeLoader, getSharedTextureLoader } from '../game/glbLoader';
 import { CareerWorldId } from '../game/types';
 
 interface PlanetOrbit3DProps {
   worldId: CareerWorldId;
   unlocked: boolean;
 }
+
+const WORLD_BOSS_HDRI: Record<
+  CareerWorldId,
+  { url: string; bgIntensity: number; envIntensity: number }
+> = {
+  terra_prime: {
+    url: '/3d/massive_dark_industrial_cyber-metropoli.hdr',
+    bgIntensity: 0.72,
+    envIntensity: 0.45,
+  },
+  glacius_vii: {
+    url: '/3d/Glacius-VII Glacial Rift Gorge (Aegir Ice Canyon) HDRI_1.jpg',
+    bgIntensity: 0.62,
+    envIntensity: 0.44,
+  },
+  luna_ix: {
+    url: '/3d/Luna-IX Solar Eclipse Nightside (Umbra Darkside Outpost).jpg',
+    bgIntensity: 0.78,
+    envIntensity: 0.42,
+  },
+  ares_iv: {
+    url: '/3d/ares_olympus_boss.jpg',
+    bgIntensity: 0.66,
+    envIntensity: 0.44,
+  },
+  kronos_v: {
+    url: '/3d/kronos_apex_boss.jpg',
+    bgIntensity: 0.68,
+    envIntensity: 0.46,
+  },
+};
 
 function createPlanetSurfaceTexture(worldId: CareerWorldId): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -276,6 +308,60 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
     let scanRing: THREE.Mesh | null = null;
     let targetScale = 1;
     let currentScale = 0.84;
+    let disposed = false;
+
+    const hdrCache = new Map<string, { bgTex: THREE.Texture; envRT: THREE.WebGLRenderTarget }>();
+    const hdrLoading = new Set<string>();
+    const pmremGen = new THREE.PMREMGenerator(renderer);
+    pmremGen.compileEquirectangularShader();
+
+    const applyWorldHdri = (wId: CareerWorldId) => {
+      const cfg = WORLD_BOSS_HDRI[wId];
+      if (!cfg) return;
+
+      const applyLoaded = (bgTex: THREE.Texture, envRT: THREE.WebGLRenderTarget) => {
+        if (disposed || worldRef.current.worldId !== wId) return;
+        scene.background = bgTex;
+        scene.backgroundIntensity = cfg.bgIntensity;
+        scene.backgroundBlurriness = 0.04;
+        scene.environment = envRT.texture;
+        scene.environmentIntensity = cfg.envIntensity;
+      };
+
+      const cached = hdrCache.get(cfg.url);
+      if (cached) {
+        applyLoaded(cached.bgTex, cached.envRT);
+        return;
+      }
+      if (hdrLoading.has(cfg.url)) return;
+      hdrLoading.add(cfg.url);
+
+      const onLoaded = (tex: THREE.Texture, isLdrColor: boolean) => {
+        hdrLoading.delete(cfg.url);
+        if (disposed) {
+          tex.dispose();
+          return;
+        }
+        if (isLdrColor) {
+          tex.colorSpace = THREE.SRGBColorSpace;
+        }
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        const envRT = pmremGen.fromEquirectangular(tex);
+        hdrCache.set(cfg.url, { bgTex: tex, envRT });
+        applyLoaded(tex, envRT);
+      };
+
+      const onError = (err: unknown) => {
+        hdrLoading.delete(cfg.url);
+        console.warn(`[PlanetOrbit3D] Failed to load HDRI ${cfg.url}:`, err);
+      };
+
+      if (/\.(jpe?g|png|webp)$/i.test(cfg.url)) {
+        getSharedTextureLoader().load(cfg.url, (tex) => onLoaded(tex, true), undefined, onError);
+      } else {
+        getSharedRgbeLoader().load(cfg.url, (hdrTex) => onLoaded(hdrTex, false), undefined, onError);
+      }
+    };
 
     const clearPlanet = () => {
       while (planetRoot.children.length > 0) {
@@ -292,6 +378,7 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
 
     const buildPlanet = (wId: CareerWorldId, isUnlocked: boolean) => {
       clearPlanet();
+      applyWorldHdri(wId);
       currentScale = 0.82;
       targetScale = 1.0;
 
@@ -487,12 +574,16 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
         scanRing.rotation.z += 0.18 * dt;
       }
       stars.rotation.y += 0.015 * dt;
+      if (scene.background) {
+        scene.backgroundRotation.y += 0.012 * dt;
+      }
 
       renderer.render(scene, camera);
     };
     rafId = requestAnimationFrame(animate);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       rebuildPlanetRef.current = null;
       domEl.removeEventListener('pointerdown', onPointerDown);
@@ -503,6 +594,12 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
       domEl.removeEventListener('webglcontextlost', onContextLost);
       domEl.removeEventListener('webglcontextrestored', onContextRestored);
       clearPlanet();
+      hdrCache.forEach(({ bgTex, envRT }) => {
+        bgTex.dispose();
+        envRT.dispose();
+      });
+      hdrCache.clear();
+      pmremGen.dispose();
       starGeo.dispose();
       starMat.dispose();
       renderer.dispose();

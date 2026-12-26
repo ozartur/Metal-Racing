@@ -180,26 +180,27 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
       <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/65 pointer-events-none" />
 
       {/* Top cinematic letterbox bar */}
-      <div className="relative z-10 w-full bg-black border-b border-amber-500/40 px-5 sm:px-8 py-3.5 sm:py-4 flex items-center justify-between gap-4 shrink-0">
+      <div className="relative z-10 w-full bg-[#060a12]/90 backdrop-blur-sm border-b border-white/10 px-5 sm:px-8 py-3.5 sm:py-4 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="h-6 w-1 bg-amber-400 shrink-0" />
+          <div className="h-6 w-[3px] bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)] shrink-0" />
           <div className="min-w-0">
-            <div className="text-[10px] sm:text-[11px] font-mono-tabular uppercase tracking-[0.22em] text-cyan-300 font-bold">
+            <div className="text-[10px] sm:text-[11px] font-mono-tabular uppercase tracking-[0.22em] text-slate-400 font-bold">
               {uk ? 'СЕКТОР ПІДГОТОВКИ' : 'DEPLOYMENT SECTOR'}
             </div>
-            <div className="font-display text-lg sm:text-2xl font-bold uppercase tracking-wide text-white truncate leading-tight">
+            <div className="font-display text-lg sm:text-2xl font-bold uppercase tracking-[0.06em] text-white truncate leading-tight">
               {planet.name}
             </div>
           </div>
         </div>
 
-        <div className="text-[10px] sm:text-[11px] font-mono-tabular font-bold uppercase tracking-[0.2em] text-amber-300 border border-amber-400/40 bg-slate-950/80 px-3 py-1.5 shrink-0">
+        <div className="relative garage-chamfer-card text-[10px] sm:text-[11px] font-mono-tabular font-bold uppercase tracking-[0.2em] text-amber-300 bg-[#0a101d]/70 border border-white/10 pl-3.5 pr-3 py-1.5 shrink-0">
+          <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400" aria-hidden="true" />
           {uk ? 'ЗАВАНТАЖЕННЯ В ПАМ\'ЯТЬ' : 'PRELOADING TO RAM'}
         </div>
       </div>
 
-      {/* Bottom cinematic letterbox bar with hazard-stripes progress bar & rotating gameplay tips */}
-      <div className="relative z-10 w-full bg-black border-t border-amber-500/40 px-5 sm:px-8 pt-4 pb-5 sm:pt-5 sm:pb-6 flex flex-col gap-3 shrink-0">
+      {/* Bottom cinematic letterbox bar with unified progress bar & rotating gameplay tips */}
+      <div className="relative z-10 w-full bg-[#060a12]/92 backdrop-blur-sm border-t border-white/10 px-5 sm:px-8 pt-4 pb-5 sm:pt-5 sm:pb-6 flex flex-col gap-3 shrink-0">
         <div className="max-w-5xl w-full mx-auto flex flex-col gap-3">
           {/* Tip row */}
           <div className="flex items-start gap-2.5 min-h-[2.75rem]">
@@ -214,8 +215,8 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
             </div>
           </div>
 
-          {/* Real loading stage + file counter + hazard-stripes diagonal progress bar */}
-          <div className="flex flex-col gap-1.5">
+          {/* Real loading stage + file counter + unified amber progress bar */}
+          <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-3 text-[11px] sm:text-xs font-mono-tabular font-bold uppercase tracking-[0.2em]">
               <span className="text-amber-300 truncate">
                 {phaseLabel}...
@@ -230,11 +231,14 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
               </span>
             </div>
 
-            <div className="w-full h-3.5 sm:h-4 bg-slate-900 border border-amber-500/45 overflow-hidden relative">
-              <div
-                className="h-full hazard-stripes transition-[width] duration-150 ease-out"
-                style={{ width: `${pctInt}%` }}
-              />
+            <div className="flex items-center gap-2">
+              <div className="garage-stat-track flex-1 h-2.5 sm:h-3">
+                <div
+                  className="garage-stat-fill bg-gradient-to-r from-amber-500 via-amber-400 to-cyan-400 shadow-[0_0_12px_rgba(251,191,36,0.55)] transition-[width] duration-150 ease-out"
+                  style={{ width: `${pctInt}%` }}
+                />
+              </div>
+              <div className="w-12 h-[5px] menu-stripe-accent opacity-80 shrink-0" aria-hidden="true" />
             </div>
           </div>
         </div>

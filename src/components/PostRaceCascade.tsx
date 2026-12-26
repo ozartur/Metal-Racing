@@ -122,24 +122,35 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center safe-inset-hud md:p-6 bg-slate-950/84 backdrop-blur-md tactical-scanlines animate-layer-in">
-      <div className="w-full max-w-xl max-h-[92dvh] overflow-y-auto tactical-scroll cyber-panel animate-submodal-in">
-        <div className="h-2 w-full hazard-stripes" />
+    <div className="fixed inset-0 z-40 flex items-center justify-center safe-inset-hud md:p-6 bg-[#060a12]/80 backdrop-blur-md animate-layer-in">
+      {/* Unified Main Menu edge vignettes */}
+      <div className="pointer-events-none absolute inset-0 menu-left-vignette opacity-80" aria-hidden="true" />
+      <div className="pointer-events-none absolute inset-0 menu-right-vignette opacity-70" aria-hidden="true" />
 
-        <div className="p-4 sm:p-6">
+      <div className="relative z-10 w-full max-w-xl max-h-[92dvh] overflow-y-auto tactical-scroll garage-modal-shell animate-submodal-in">
+        <div className="h-[3px] w-full bg-gradient-to-r from-amber-400 via-amber-400/50 to-transparent" aria-hidden="true" />
+
+        <div className="p-5 sm:p-6">
           {/* Step Progress Indicator */}
-          <div className="flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-[0.18em] text-cyan-300 mb-3">
+          <div className="flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-[0.2em] text-amber-300 mb-2">
             <span>{t.stepLabel(step)}</span>
             <div className="flex gap-1.5">
               {[1, 2, 3].map((n) => (
                 <span
                   key={n}
-                  className={`w-6 h-1.5 cyber-btn-slant ${
-                    n <= step ? 'bg-amber-400' : 'bg-slate-800'
+                  className={`w-7 h-1.5 transition-colors ${
+                    n <= step
+                      ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.65)]'
+                      : 'bg-white/15'
                   }`}
                 />
               ))}
             </div>
+          </div>
+
+          <div className="flex items-center gap-2 mb-4" aria-hidden="true">
+            <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+            <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
           </div>
 
           {/* === STEP 6.1: PODIUM & RACE STANDINGS === */}
@@ -147,10 +158,10 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
             <div className="space-y-4">
               <div className="flex items-center gap-3">
                 <Trophy
-                  className={`w-8 h-8 ${hud.place === 1 ? 'text-amber-400' : 'text-cyan-400'}`}
+                  className={`w-8 h-8 ${hud.place === 1 ? 'text-amber-400 drop-shadow-[0_0_10px_rgba(251,191,36,0.55)]' : 'text-cyan-400'}`}
                 />
                 <div>
-                  <h2 className="font-display text-2xl md:text-3xl font-bold uppercase text-white leading-tight">
+                  <h2 className="font-display text-2xl md:text-3xl font-bold uppercase tracking-[0.05em] text-white leading-tight">
                     {hud.place === 1 ? t.firstVictory : t.finishedPlace(hud.place)}
                   </h2>
                   <p className="text-xs font-mono-tabular text-slate-300">
@@ -163,12 +174,15 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                 <div className="grid grid-cols-3 gap-2.5 items-end pt-2">
                   {podiumSecond && (
                     <div
-                      className={`cyber-chamfer-sm border px-2.5 py-2.5 text-center ${
+                      className={`relative garage-chamfer-card border px-2.5 py-2.5 text-center ${
                         podiumSecond.isPlayer
-                          ? 'bg-amber-500/15 border-amber-400/60'
-                          : 'bg-slate-900/85 border-slate-700/70'
+                          ? 'bg-amber-500/18 border-amber-400/45'
+                          : 'bg-[#0a101d]/65 border-white/10'
                       }`}
                     >
+                      {podiumSecond.isPlayer && (
+                        <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400" aria-hidden="true" />
+                      )}
                       <div className="font-mono-tabular text-xs font-bold text-slate-300 mb-0.5">
                         {formatOrdinalPlace(2, lang)}
                       </div>
@@ -183,12 +197,13 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
 
                   {podiumFirst && (
                     <div
-                      className={`cyber-chamfer-sm border px-2.5 py-4 text-center shadow-lg ${
+                      className={`relative garage-chamfer-card border px-2.5 py-4 text-center shadow-lg ${
                         podiumFirst.isPlayer
-                          ? 'bg-amber-500/20 border-amber-400'
-                          : 'bg-amber-500/10 border-amber-500/50'
+                          ? 'bg-amber-500/22 border-amber-400/60'
+                          : 'bg-amber-500/12 border-amber-500/40'
                       }`}
                     >
+                      <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]" aria-hidden="true" />
                       <Award className="w-5 h-5 text-amber-400 mx-auto mb-0.5" />
                       <div className="font-mono-tabular text-xs font-extrabold text-amber-300 mb-0.5">
                         {formatOrdinalPlace(1, lang)}
@@ -204,12 +219,15 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
 
                   {podiumThird && (
                     <div
-                      className={`cyber-chamfer-sm border px-2.5 py-2 text-center ${
+                      className={`relative garage-chamfer-card border px-2.5 py-2 text-center ${
                         podiumThird.isPlayer
-                          ? 'bg-amber-500/15 border-amber-400/60'
-                          : 'bg-slate-900/85 border-orange-900/60'
+                          ? 'bg-amber-500/18 border-amber-400/45'
+                          : 'bg-[#0a101d]/65 border-orange-500/25'
                       }`}
                     >
+                      {podiumThird.isPlayer && (
+                        <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400" aria-hidden="true" />
+                      )}
                       <div className="font-mono-tabular text-xs font-bold text-orange-300 mb-0.5">
                         {formatOrdinalPlace(3, lang)}
                       </div>
@@ -228,21 +246,31 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                 {hud.standings.map((row) => (
                   <div
                     key={row.name}
-                    className={`flex items-center justify-between px-3.5 py-2 cyber-chamfer-sm text-sm ${
+                    className={`relative flex items-center justify-between pl-4 pr-3.5 py-2 garage-chamfer-card text-sm border ${
                       row.isPlayer
-                        ? 'bg-amber-500/15 border border-amber-400/55 text-white font-bold'
+                        ? 'bg-amber-500/18 border-amber-400/45 text-white font-bold'
                         : row.isNemesis
-                        ? 'bg-rose-950/50 border border-rose-500/45 text-rose-100'
-                        : 'bg-slate-900/80 border border-white/10 text-slate-300'
+                        ? 'bg-rose-950/45 border-rose-500/35 text-rose-100'
+                        : 'bg-[#0a101d]/60 border-white/10 text-slate-300'
                     }`}
                   >
+                    <span
+                      className={`absolute left-0 top-1 bottom-1 w-[3px] ${
+                        row.isPlayer
+                          ? 'bg-amber-400'
+                          : row.isNemesis
+                          ? 'bg-rose-400'
+                          : 'bg-slate-400/45'
+                      }`}
+                      aria-hidden="true"
+                    />
                     <div className="flex items-center gap-2.5">
                       <span className="font-mono-tabular text-xs w-5 text-amber-300">
                         #{row.place}
                       </span>
                       <span className="font-display uppercase">{row.name}</span>
                       {row.isNemesis && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-rose-600 text-[10px] font-extrabold text-white">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-rose-600/90 text-[10px] font-extrabold text-white">
                           <Skull className="w-3 h-3" />
                           {t.nemesis}
                         </span>
@@ -260,10 +288,12 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                   soundEngine.playUiClick();
                   setStep(2);
                 }}
-                className="btn-launch w-full py-3.5 text-base flex items-center justify-center gap-2 cursor-pointer"
+                className="menu-cta-chamfer w-full py-3.5 px-5 text-base flex items-center justify-between gap-2 cursor-pointer"
               >
                 <span>{t.continueSettlement}</span>
-                <ChevronRight className="w-4 h-4" />
+                <span className="menu-cta-badge">
+                  <ChevronRight className="w-4 h-4 inline" />
+                </span>
               </button>
             </div>
           )}
@@ -272,7 +302,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
           {step === 2 && (
             <div className="space-y-4 animate-submodal-in">
               <div>
-                <h2 className="font-display text-2xl md:text-3xl font-bold uppercase text-white">
+                <h2 className="font-display text-2xl md:text-3xl font-bold uppercase tracking-[0.05em] text-white">
                   {t.settlementTitle}
                 </h2>
                 <p className="text-xs font-mono-tabular text-slate-400 mt-0.5">
@@ -280,7 +310,8 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                 </p>
               </div>
 
-              <div className="space-y-2.5 p-4 cyber-chamfer-sm bg-slate-900/90 border border-cyan-400/35 text-sm font-mono-tabular">
+              <div className="relative space-y-2.5 pl-5 pr-4 py-4 garage-chamfer-card bg-[#0a101d]/65 border border-cyan-400/25 text-sm font-mono-tabular">
+                <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] bg-cyan-400/90" aria-hidden="true" />
                 <div className="flex items-center justify-between">
                   <span className="text-slate-300">{t.circuitPrize(hud.place)}</span>
                   <span className="text-amber-300 font-bold">+${hud.prizeCash.toLocaleString()}</span>
@@ -323,7 +354,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-amber-500/35 text-base">
+                <div className="flex items-center justify-between pt-3 border-t border-amber-400/30 text-base">
                   <span className="font-display font-bold text-white uppercase">{t.totalEarned}</span>
                   <span className="text-2xl font-extrabold text-emerald-400">
                     +${animatedTotal.toLocaleString()}
@@ -331,7 +362,8 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between px-4 py-3 cyber-chamfer-sm bg-slate-950 border border-white/12 font-mono-tabular">
+              <div className="relative flex items-center justify-between pl-5 pr-4 py-3 garage-chamfer-card bg-[#060a12]/80 border border-white/10 font-mono-tabular">
+                <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/90" aria-hidden="true" />
                 <span className="text-xs text-slate-400">{t.updatedBalance}</span>
                 <span className="text-xl font-extrabold text-amber-300">
                   ${saveState.cash.toLocaleString()}
@@ -345,10 +377,12 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                   soundEngine.playUiClick();
                   setStep(3);
                 }}
-                className="btn-launch w-full py-3.5 text-base flex items-center justify-center gap-2 cursor-pointer"
+                className="menu-cta-chamfer w-full py-3.5 px-5 text-base flex items-center justify-between gap-2 cursor-pointer"
               >
                 <span>{t.viewRankUnlocks}</span>
-                <ChevronRight className="w-4 h-4" />
+                <span className="menu-cta-badge">
+                  <ChevronRight className="w-4 h-4 inline" />
+                </span>
               </button>
             </div>
           )}
@@ -357,7 +391,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
           {step === 3 && (
             <div className="space-y-4 animate-submodal-in">
               <div>
-                <h2 className="font-display text-2xl md:text-3xl font-bold uppercase text-white">
+                <h2 className="font-display text-2xl md:text-3xl font-bold uppercase tracking-[0.05em] text-white">
                   {t.progressionTitle}
                 </h2>
                 <p className="text-xs font-mono-tabular text-slate-400 mt-0.5">
@@ -365,10 +399,11 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                 </p>
               </div>
 
-              <div className="p-4 cyber-chamfer-sm bg-slate-900/90 border border-amber-500/35 space-y-3">
+              <div className="relative pl-5 pr-4 py-4 garage-chamfer-card bg-[#0a101d]/65 border border-amber-400/25 space-y-3">
+                <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] bg-amber-400/90" aria-hidden="true" />
                 <div className="flex items-center justify-between">
                   <div>
-                    <div className="text-[10px] font-mono-tabular text-slate-400">{t.pilotRank}</div>
+                    <div className="text-[10px] font-mono-tabular uppercase tracking-[0.16em] text-slate-400">{t.pilotRank}</div>
                     <div className="font-display text-xl font-bold text-cyan-300 uppercase">
                       {rank.title}
                     </div>
@@ -383,9 +418,9 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                   </div>
                 </div>
 
-                <div className="h-2 bg-slate-950 border border-white/10 overflow-hidden">
+                <div className="garage-stat-track">
                   <div
-                    className="h-full bg-gradient-to-r from-amber-500 to-cyan-400"
+                    className="garage-stat-fill bg-gradient-to-r from-amber-500 to-cyan-400"
                     style={{
                       width: `${Math.min(100, Math.round((rank.score / rank.nextAt) * 100))}%`,
                     }}
@@ -394,7 +429,8 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
               </div>
 
               {bossRewardText && (
-                <div className="p-4 cyber-chamfer-sm bg-gradient-to-r from-amber-500/20 via-rose-500/15 to-amber-500/20 border border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.28)] space-y-1">
+                <div className="relative pl-5 pr-4 py-4 garage-chamfer-card bg-gradient-to-r from-amber-500/20 via-rose-500/15 to-amber-500/15 border border-amber-400/60 shadow-[0_0_24px_rgba(251,191,36,0.22)] space-y-1">
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.85)]" aria-hidden="true" />
                   <div className="flex items-center gap-2 text-xs font-mono-tabular font-extrabold uppercase tracking-wider text-amber-300">
                     <Crown className="w-4 h-4 text-amber-300 shrink-0" />
                     <span>{lang === 'uk' ? 'БОСА ПЕРЕМОЖЕНО — ТРОФЕЙ ОТРИМАНО' : 'BOSS DEFEATED — TROPHY CLAIMED'}</span>
@@ -406,8 +442,9 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
               )}
 
               {(nextLockedCar || nextLockedPlanet) && (
-                <div className="p-4 cyber-chamfer-sm bg-cyan-500/10 border border-cyan-400/45 space-y-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular font-bold uppercase text-cyan-300">
+                <div className="relative pl-5 pr-4 py-4 garage-chamfer-card bg-cyan-500/10 border border-cyan-400/35 space-y-2">
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] bg-cyan-400" aria-hidden="true" />
+                  <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular font-bold uppercase tracking-[0.14em] text-cyan-300">
                     <Sparkles className="w-4 h-4" />
                     {t.availableInDealership}
                   </div>
@@ -440,14 +477,17 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                       soundEngine.playUiClick();
                       onLaunchTransfer(curWorldId, nextWorldId);
                     }}
-                    className="w-full py-3.5 cyber-btn-slant bg-gradient-to-r from-amber-500 via-orange-500 to-cyan-400 hover:brightness-110 text-slate-950 font-display text-sm font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_24px_rgba(251,191,36,0.45)]"
+                    className="menu-cta-chamfer w-full py-3.5 px-5 text-sm flex items-center justify-between gap-2 cursor-pointer"
                   >
-                    <Rocket className="w-4 h-4" />
-                    <span>
-                      {lang === 'uk'
-                        ? `ПЕРЕЙТИ НА ${nextWorldInfo.name}`
-                        : `LAUNCH TO ${nextWorldInfo.name}`}
+                    <span className="flex items-center gap-2">
+                      <Rocket className="w-4 h-4" />
+                      <span>
+                        {lang === 'uk'
+                          ? `ПЕРЕЙТИ НА ${nextWorldInfo.name}`
+                          : `LAUNCH TO ${nextWorldInfo.name}`}
+                      </span>
                     </span>
+                    <span className="menu-cta-badge">&gt;</span>
                   </button>
                 )}
 
@@ -458,10 +498,13 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                     soundEngine.playUiClick();
                     onNextRace();
                   }}
-                  className="btn-launch w-full py-3.5 text-base flex items-center justify-center gap-2 cursor-pointer"
+                  className="menu-cta-chamfer w-full py-3.5 px-5 text-base flex items-center justify-between gap-2 cursor-pointer"
                 >
-                  <Play className="w-4 h-4 fill-slate-950" />
-                  <span>{t.raceAgain}</span>
+                  <span className="flex items-center gap-2">
+                    <Play className="w-4 h-4 fill-white text-white" />
+                    <span>{t.raceAgain}</span>
+                  </span>
+                  <span className="menu-cta-badge">&gt;</span>
                 </button>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -472,9 +515,10 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                       soundEngine.playUiClick();
                       onOpenGarage();
                     }}
-                    className="py-2.5 cyber-btn-slant bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-400/45 font-display font-bold text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="menu-row-chamfer group relative py-2.5 pl-4 pr-3 bg-[#0a101d]/65 hover:bg-[#0e172a]/90 border border-white/10 text-slate-100 hover:text-violet-200 font-display font-bold text-xs uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <Wrench className="w-3.5 h-3.5" />
+                    <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-violet-400" aria-hidden="true" />
+                    <Wrench className="w-3.5 h-3.5 text-violet-400" />
                     <span>{t.toGarage}</span>
                   </button>
 
@@ -485,9 +529,10 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                       soundEngine.playUiClick();
                       onOpenCareerMap();
                     }}
-                    className="py-2.5 cyber-btn-slant bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/45 font-display font-bold text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="menu-row-chamfer group relative py-2.5 pl-4 pr-3 bg-[#0a101d]/65 hover:bg-[#0e172a]/90 border border-white/10 text-slate-100 hover:text-cyan-200 font-display font-bold text-xs uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <Map className="w-3.5 h-3.5" />
+                    <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400" aria-hidden="true" />
+                    <Map className="w-3.5 h-3.5 text-cyan-400" />
                     <span>{t.careerMap}</span>
                   </button>
                 </div>
@@ -495,8 +540,9 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                 <button
                   type="button"
                   onClick={onQuitToTitle}
-                  className="w-full py-2 cyber-btn-slant bg-transparent hover:bg-white/5 text-slate-400 hover:text-white font-display text-xs font-semibold uppercase cursor-pointer"
+                  className="menu-row-chamfer group relative w-full py-2 pl-4 pr-3 bg-transparent hover:bg-white/5 text-slate-400 hover:text-white font-display text-xs font-semibold uppercase tracking-[0.14em] transition-colors cursor-pointer"
                 >
+                  <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-slate-500/40 group-hover:bg-slate-300" aria-hidden="true" />
                   {t.returnToTitle}
                 </button>
               </div>

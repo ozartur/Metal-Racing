@@ -1144,17 +1144,18 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
       <div ref={hostRef} className="absolute inset-0 w-full h-full" />
 
       {/* Top Cinematic Letterbox Bar */}
-      <div className="relative z-10 h-16 sm:h-20 bg-black/95 border-b border-white/10 px-4 sm:px-8 flex items-center justify-between">
+      <div className="relative z-10 h-16 sm:h-20 bg-[#060a12]/90 backdrop-blur-sm border-b border-white/10 px-4 sm:px-8 flex items-center justify-between">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="w-8 h-8 flex items-center justify-center cyber-btn-slant bg-amber-500/20 border border-amber-400/60 text-amber-300 shrink-0">
+          <span className="relative w-8 h-8 flex items-center justify-center garage-chamfer-card bg-amber-500/15 border border-amber-400/40 text-amber-300 shrink-0">
+            <span className="absolute left-0 top-1 bottom-1 w-[2px] bg-amber-400" aria-hidden="true" />
             <Rocket className="w-4 h-4" />
           </span>
           <div className="min-w-0">
-            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.22em] text-cyan-300 flex items-center gap-1.5">
-              <Volume2 className="w-3 h-3" />
+            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.22em] text-slate-400 flex items-center gap-1.5">
+              <Volume2 className="w-3 h-3 text-cyan-400" />
               <span>{language === 'uk' ? 'МІЖПЛАНЕТНИЙ ТРАНСФЕР' : 'INTERPLANETARY TRANSFER'}</span>
             </div>
-            <div className="font-display text-sm sm:text-lg font-bold uppercase text-white truncate">
+            <div className="font-display text-sm sm:text-lg font-bold uppercase tracking-[0.06em] text-white truncate">
               {fromInfo.name} <span className="text-amber-400 mx-1">→</span> {toInfo.name}
             </div>
           </div>
@@ -1163,18 +1164,19 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
         <button
           type="button"
           onClick={finishOnce}
-          className="flex items-center gap-1.5 px-3.5 py-2 cyber-btn-slant bg-slate-900 hover:bg-amber-400 text-amber-300 hover:text-slate-950 border border-amber-400/60 font-display text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+          className="menu-row-chamfer group relative flex items-center gap-1.5 pl-3.5 pr-4 py-2 bg-[#0a101d]/70 hover:bg-[#0e172a]/90 border border-white/10 text-slate-100 hover:text-amber-300 font-display text-xs font-bold uppercase tracking-[0.14em] transition-colors cursor-pointer whitespace-nowrap"
         >
+          <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400 group-hover:shadow-[0_0_10px_rgba(251,191,36,0.85)] transition-all" aria-hidden="true" />
           <span>{language === 'uk' ? 'ПРОПУСТИТИ' : 'SKIP'}</span>
-          <ChevronRight className="w-3.5 h-3.5" />
+          <ChevronRight className="w-3.5 h-3.5 text-amber-400" />
         </button>
       </div>
 
       {/* Bottom Cinematic Letterbox Bar */}
-      <div className="relative z-10 h-20 sm:h-24 bg-black/95 border-t border-white/10 px-4 sm:px-8 flex flex-col justify-center gap-2">
+      <div className="relative z-10 h-20 sm:h-24 bg-[#060a12]/90 backdrop-blur-sm border-t border-white/10 px-4 sm:px-8 flex flex-col justify-center gap-2">
         <div className="flex items-end justify-between gap-4">
           <div className="min-w-0">
-            <h2 className="font-display text-lg sm:text-2xl font-bold uppercase tracking-wide text-white leading-tight truncate">
+            <h2 className="font-display text-lg sm:text-2xl font-bold uppercase tracking-[0.06em] text-white leading-tight truncate">
               {caption.title}
             </h2>
             <p className="text-[11px] sm:text-xs font-mono-tabular text-slate-300 truncate">
@@ -1186,9 +1188,9 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
           </span>
         </div>
 
-        <div className="h-1 w-full bg-slate-800 overflow-hidden">
+        <div className="garage-stat-track">
           <div
-            className="h-full bg-gradient-to-r from-cyan-400 via-amber-400 to-rose-400 transition-[width] duration-100"
+            className="garage-stat-fill bg-gradient-to-r from-amber-500 via-amber-400 to-cyan-400 transition-[width] duration-100"
             style={{ width: `${progressPct}%` }}
           />
         </div>

@@ -9,8 +9,13 @@ export interface MusicTrackInfo {
 }
 
 export const MENU_MUSIC_TRACK: MusicTrackInfo = {
-  name: 'Country Rock & Roll',
-  src: '/assets/aistudio/audiocoffee-country-rock-and-roll-111784_7a6ae6ae.mp3',
+  name: 'Сталь палає v2',
+  src: '/assets/aistudio/_____________2_34241124.mp3',
+};
+
+export const INTRO_MUSIC_TRACK: MusicTrackInfo = {
+  name: 'Тисни, рви',
+  src: '/assets/aistudio/__________5bfb503c.mp3',
 };
 
 export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
@@ -203,6 +208,7 @@ export const VICTORY_MUSIC_TRACKS: MusicTrackInfo[] = [
 const MENU_TRACK_IDX = -1;
 const VICTORY_TRACK_IDX = -2;
 const GARAGE_TRACK_IDX = -3;
+const INTRO_TRACK_IDX = -4;
 const MUSIC_VOLUME = 0.42;
 const SFX_VOLUME = 0.34;
 
@@ -565,6 +571,7 @@ class RockAudioEngine {
   private voiceVolumeScale = 0.85;
   private chopperCutsceneDuck = 1.0;
   private policeVoiceDuck = 1.0;
+  private introMusicFade = 1.0;
   private aerialExplosionToggle = false;
   private lastAerialExplosionAt = -10;
   private musicActive = false;
@@ -800,7 +807,13 @@ class RockAudioEngine {
   }
 
   private getEffectiveMusicVolume(): number {
-    return MUSIC_VOLUME * this.musicVolumeScale * this.chopperCutsceneDuck * this.policeVoiceDuck;
+    return (
+      MUSIC_VOLUME *
+      this.musicVolumeScale *
+      this.chopperCutsceneDuck *
+      this.policeVoiceDuck *
+      this.introMusicFade
+    );
   }
 
   private syncMusicGain(): void {
@@ -1089,6 +1102,9 @@ class RockAudioEngine {
   }
 
   private getTrackSpecByIdx(idx: number): { normalizedIdx: number; src: string; loop: boolean } {
+    if (idx === INTRO_TRACK_IDX) {
+      return { normalizedIdx: INTRO_TRACK_IDX, src: INTRO_MUSIC_TRACK.src, loop: false };
+    }
     if (idx === GARAGE_TRACK_IDX) {
       return { normalizedIdx: GARAGE_TRACK_IDX, src: GARAGE_MUSIC_TRACK.src, loop: true };
     }
@@ -1110,6 +1126,7 @@ class RockAudioEngine {
   private playTrack(idx: number, resetTime: boolean, seekSec: number | null = null): void {
     this.preGarageTrack = null;
     this.preGarageTime = 0;
+    this.introMusicFade = 1.0;
 
     const spec = this.getTrackSpecByIdx(idx);
     this.currentTrack = spec.normalizedIdx;
@@ -2110,6 +2127,9 @@ class RockAudioEngine {
   }
 
   public getTrackName(idx = this.currentTrack): string {
+    if (idx === INTRO_TRACK_IDX) {
+      return INTRO_MUSIC_TRACK.name;
+    }
     if (idx === GARAGE_TRACK_IDX) {
       return GARAGE_MUSIC_TRACK.name;
     }
@@ -2125,8 +2145,22 @@ class RockAudioEngine {
     return this.currentTrack;
   }
 
+  public setIntroMusicFade(factor: number): void {
+    const next = Math.max(0, Math.min(1, Number.isFinite(factor) ? factor : 1));
+    if (Math.abs(next - this.introMusicFade) < 0.002) return;
+    this.introMusicFade = next;
+    this.syncMusicGain();
+  }
+
+  public startIntroMusic(): void {
+    this.introMusicFade = 1.0;
+    this.playTrack(INTRO_TRACK_IDX, true);
+    this.onTrackChangeListener?.(this.currentTrack);
+  }
+
   public startMenuMusic(): void {
-    const shouldReset = this.currentTrack !== MENU_TRACK_IDX;
+    this.introMusicFade = 1.0;
+    const shouldReset = this.currentTrack !== MENU_TRACK_IDX || !this.musicActive;
     this.playTrack(MENU_TRACK_IDX, shouldReset);
     this.onTrackChangeListener?.(this.currentTrack);
   }
@@ -2200,6 +2234,7 @@ class RockAudioEngine {
     this.pendingSeekSec = null;
     this.preGarageTrack = null;
     this.preGarageTime = 0;
+    this.introMusicFade = 1.0;
     this.stopFallbackMusic();
     if (this.musicEl) {
       this.musicEl.pause();

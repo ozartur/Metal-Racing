@@ -721,6 +721,12 @@ export default function App() {
         raceHint = uk ? tip.uk : tip.en;
       }
 
+      let startMenuMusicOnReveal = false;
+      if (req.target === 'title') {
+        soundEngine.stopMusic();
+        startMenuMusicOnReveal = true;
+      }
+
       // STEP 1: Instant solid pitch-black LOADING... screen (wait 1+ frame so browser paints it cleanly)
       setTransition({
         visible: true,
@@ -880,10 +886,14 @@ export default function App() {
             statusText: uk ? 'ЗАВАНТАЖЕННЯ МЕНЮ...' : 'LOADING MENU...',
           });
           if (engine) {
-            await engine.prepareTitleSceneAsync();
+            await engine.prepareTitleSceneAsync(
+              req.target === 'title' ? { deferMusic: true } : undefined,
+            );
           }
           setHud((prev) => ({ ...prev, phase: 'title' }));
-          setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+          if (!startMenuMusicOnReveal) {
+            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+          }
           if (req.overrideStack) {
             setScreenStack(req.overrideStack);
           } else if (req.target === 'briefing') {
@@ -902,6 +912,10 @@ export default function App() {
         transitionFadeTimerRef.current = window.setTimeout(() => {
           setTransition({ visible: false, fadingOut: false });
           transitioningRef.current = false;
+          if (startMenuMusicOnReveal) {
+            soundEngine.startMenuMusic();
+            setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
+          }
         }, 320);
       }
     },
@@ -941,6 +955,7 @@ export default function App() {
 
   const handleSkipIntro = useCallback(() => {
     soundEngine.unlock();
+    soundEngine.stopMusic();
     void runSceneTransition({ target: 'title' });
   }, [runSceneTransition]);
 
@@ -1672,15 +1687,22 @@ export default function App() {
           {toasts.map((toast) => {
             const borderCls =
               toast.tone === 'amber'
-                ? 'border-amber-400/75 text-amber-300'
+                ? 'border-amber-400/35 text-amber-300'
                 : toast.tone === 'emerald'
-                ? 'border-emerald-400/75 text-emerald-300'
-                : 'border-cyan-400/75 text-cyan-300';
+                ? 'border-emerald-400/35 text-emerald-300'
+                : 'border-cyan-400/35 text-cyan-300';
+            const barCls =
+              toast.tone === 'amber'
+                ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]'
+                : toast.tone === 'emerald'
+                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+                : 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.75)]';
             return (
               <div
                 key={toast.id}
-                className={`cyber-chamfer-sm bg-slate-950/95 border px-4 py-2.5 shadow-2xl animate-toast-in flex items-center gap-3 ${borderCls}`}
+                className={`relative garage-chamfer-card bg-[#0a101d]/90 backdrop-blur-md border pl-5 pr-4 py-2.5 shadow-2xl animate-toast-in flex items-center gap-3 ${borderCls}`}
               >
+                <span className={`absolute left-0 top-1 bottom-1 w-[3px] ${barCls}`} aria-hidden="true" />
                 {toast.tone === 'amber' ? (
                   <Sparkles className="w-4 h-4 shrink-0" />
                 ) : toast.tone === 'emerald' ? (
@@ -1689,7 +1711,7 @@ export default function App() {
                   <Wrench className="w-4 h-4 shrink-0" />
                 )}
                 <div className="min-w-0">
-                  <div className="font-display text-xs font-bold uppercase tracking-wider truncate">
+                  <div className="font-display text-xs font-bold uppercase tracking-[0.12em] truncate">
                     {toast.title}
                   </div>
                   <div className="text-[11px] font-mono-tabular text-slate-300 truncate">

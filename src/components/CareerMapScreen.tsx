@@ -283,10 +283,21 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
   const defeatedBosses = saveState.defeatedBosses ?? [];
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between safe-inset-hud md:p-6 bg-slate-950/78 backdrop-blur-sm tactical-scanlines animate-layer-in">
-      {/* Top Navigation Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-amber-500 px-3 sm:px-5 py-2.5 sm:py-3 shadow-2xl">
-        <div className="flex items-center gap-3 sm:gap-4">
+    <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-[#060a12]/82 backdrop-blur-md animate-layer-in">
+      {/* Smooth edge vignettes matching TitleScreen & Garage */}
+      <div className="fixed inset-0 menu-left-vignette pointer-events-none" aria-hidden="true" />
+      <div className="fixed inset-0 menu-right-vignette pointer-events-none" aria-hidden="true" />
+      <div
+        className="fixed inset-x-0 top-0 h-24 pointer-events-none"
+        style={{
+          background: 'linear-gradient(180deg, rgba(6, 10, 18, 0.78) 0%, rgba(6, 10, 18, 0) 100%)',
+        }}
+        aria-hidden="true"
+      />
+
+      {/* Full-width Header matching TitleScreen.tsx verbatim */}
+      <header className="relative z-20 w-full flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-4 sm:px-6 lg:px-8 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 bg-[#060a12]/65 backdrop-blur-sm border-b border-white/10 shrink-0">
+        <div className="flex items-center gap-3 sm:gap-4 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -294,24 +305,28 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
               soundEngine.playUiClick();
               onBack();
             }}
-            className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 bg-slate-900 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/70 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer cyber-btn-slant whitespace-nowrap"
+            className="menu-row-chamfer group flex items-center gap-1.5 pl-4 pr-4 py-2 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-amber-300 hover:text-white font-display font-bold text-xs uppercase tracking-[0.12em] cursor-pointer whitespace-nowrap shrink-0"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <span
+              className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/80 group-hover:bg-amber-300 group-hover:shadow-[0_0_12px_rgba(245,158,11,0.95)] transition-all"
+              aria-hidden="true"
+            />
+            <ChevronLeft className="w-4 h-4 shrink-0" />
             <span>{t.back}</span>
           </button>
 
-          <div>
-            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.2em] text-cyan-300">
+          <div className="min-w-0">
+            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.22em] text-cyan-300/90 truncate">
               {t.levelLabel}
             </div>
-            <h1 className="font-display text-base sm:text-lg md:text-2xl font-bold uppercase text-white leading-tight">
+            <h1 className="font-display text-base sm:text-lg md:text-2xl font-extrabold uppercase tracking-wide text-white leading-tight truncate">
               {t.heading}
             </h1>
           </div>
         </div>
 
         {/* World Switcher Tabs */}
-        <div className="flex items-center gap-1.5 order-3 w-full sm:order-2 sm:w-auto justify-center">
+        <div className="flex items-center gap-1.5 order-3 w-full sm:order-2 sm:w-auto justify-center overflow-x-auto no-scrollbar">
           {WORLD_TABS.map((tab) => {
             const active = activeWorld === tab.id;
             const launched = isWorldLaunched(tab.id);
@@ -332,23 +347,35 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                   }
                 }}
                 disabled={!launched && !readyToLaunch}
-                className={`px-3 py-1.5 cyber-btn-slant border text-[10px] sm:text-xs font-display font-bold uppercase tracking-wider transition-all whitespace-nowrap flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 text-[10px] sm:text-xs font-display font-extrabold uppercase tracking-[0.09em] whitespace-nowrap flex items-center gap-1.5 shrink-0 ${
                   active
-                    ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.35)] cursor-pointer'
+                    ? 'menu-cta-chamfer text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)] cursor-pointer'
                     : readyToLaunch
-                    ? 'bg-amber-500/20 text-amber-200 border-amber-400 hover:bg-amber-400 hover:text-slate-950 cursor-pointer animate-pulse'
+                    ? 'menu-row-chamfer group pl-3.5 bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 hover:text-white cursor-pointer animate-pulse'
                     : launched
-                    ? 'bg-slate-900/90 text-slate-300 border-white/15 hover:border-cyan-400/50 hover:text-white cursor-pointer'
-                    : 'bg-slate-950/70 text-slate-500 border-white/10 opacity-70 cursor-not-allowed'
+                    ? 'menu-row-chamfer group pl-3.5 bg-[#0a101d]/50 hover:bg-[#0e172a]/85 text-slate-300 hover:text-white cursor-pointer'
+                    : 'relative garage-chamfer-card pl-3.5 bg-[#0a101d]/35 text-slate-500 opacity-70 cursor-not-allowed'
                 }`}
               >
-                {!launched && (
-                  readyToLaunch ? <Rocket className="w-3 h-3 shrink-0" /> : <Lock className="w-3 h-3 shrink-0" />
+                {!active && (
+                  <span
+                    className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                      readyToLaunch
+                        ? 'bg-amber-400'
+                        : launched
+                        ? 'bg-white/15 group-hover:bg-amber-400/75'
+                        : 'bg-slate-600/40'
+                    }`}
+                    aria-hidden="true"
+                  />
                 )}
-                <span>{lang === 'uk' ? tab.labelUk : tab.labelEn}</span>
+                {!launched && (
+                  readyToLaunch ? <Rocket className="relative z-10 w-3 h-3 shrink-0" /> : <Lock className="relative z-10 w-3 h-3 shrink-0" />
+                )}
+                <span className="relative z-10">{lang === 'uk' ? tab.labelUk : tab.labelEn}</span>
                 <span
-                  className={`font-mono-tabular text-[9px] ${
-                    active ? 'text-slate-900/80' : launched ? 'text-cyan-300/80' : 'text-slate-500'
+                  className={`relative z-10 font-mono-tabular text-[9px] ${
+                    active ? 'text-amber-100' : launched ? 'text-cyan-300/80' : 'text-slate-500'
                   }`}
                 >
                   {won}/{count}
@@ -364,7 +391,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
               <Trophy className="w-3.5 h-3.5" />
               {totalGoldMedals}/{PLANETS.length} {t.sectorsWon}
             </span>
-            <span className="text-slate-600">/</span>
+            <span aria-hidden="true" className="h-3 w-px bg-white/15" />
             <span className="text-emerald-400 font-extrabold text-sm">
               ${saveState.cash.toLocaleString()}
             </span>
@@ -377,16 +404,20 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
               soundEngine.playUiClick();
               onOpenGarage();
             }}
-            className="flex items-center gap-1.5 px-3 sm:px-4 py-2 cyber-btn-slant bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-400/50 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+            className="menu-row-chamfer group flex items-center gap-1.5 pl-4 pr-4 py-2 bg-[#0a101d]/55 hover:bg-[#1a1029]/85 text-slate-100 hover:text-white font-display font-bold text-xs uppercase tracking-[0.12em] cursor-pointer whitespace-nowrap"
           >
-            <Wrench className="w-3.5 h-3.5" />
+            <span
+              className="absolute left-0 top-1 bottom-1 w-[3px] bg-fuchsia-500/80 group-hover:bg-fuchsia-400 group-hover:shadow-[0_0_12px_rgba(217,70,239,0.95)] transition-all"
+              aria-hidden="true"
+            />
+            <Wrench className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
             <span>{t.garage}</span>
           </button>
         </div>
       </header>
 
       {/* Center Sector Map Nodes */}
-      <div className="flex-1 min-h-0 py-4 overflow-y-auto tactical-scroll">
+      <div className="relative z-10 flex-1 min-h-0 px-4 sm:px-6 lg:px-8 py-4 overflow-y-auto tactical-scroll">
         {/* Interplanetary Shuttle Transfer Card */}
         {nextWorld && nextWorldInfo && (nextWorldLocked || activeProg.complete) && (
           <div className="max-w-6xl mx-auto mb-4">
@@ -398,18 +429,28 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                   soundEngine.playUiClick();
                   onLaunchTransfer(activeWorld, nextWorld);
                 }}
-                className={`w-full p-4 cyber-chamfer-sm transition-all flex flex-wrap items-center justify-between gap-3 cursor-pointer ${
+                className={`w-full p-4 pl-6 flex flex-wrap items-center justify-between gap-3 cursor-pointer ${
                   nextWorldLocked
-                    ? 'bg-gradient-to-r from-amber-500/25 via-orange-500/20 to-cyan-500/25 border-2 border-amber-400 hover:brightness-110 shadow-[0_0_28px_rgba(251,191,36,0.3)]'
-                    : 'bg-slate-900/90 border border-amber-400/60 hover:border-amber-300 hover:bg-slate-900'
+                    ? 'menu-cta-chamfer text-left'
+                    : 'menu-row-chamfer group bg-[#0a101d]/60 hover:bg-[#0e172a]/85 text-left'
                 }`}
               >
-                <div className="flex items-center gap-3 text-left">
-                  <span className="w-11 h-11 cyber-btn-slant bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+                {!nextWorldLocked && (
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/85 group-hover:bg-amber-300 transition-all"
+                    aria-hidden="true"
+                  />
+                )}
+                <div className="relative z-10 flex items-center gap-3 text-left">
+                  <span className="w-10 h-10 menu-cta-badge bg-[#0b0e14]/80 border border-amber-200/35 text-amber-300 flex items-center justify-center shrink-0">
                     <Rocket className="w-5 h-5" />
                   </span>
                   <div>
-                    <div className="text-[10px] font-mono-tabular font-extrabold uppercase tracking-[0.2em] text-amber-300">
+                    <div
+                      className={`text-[10px] font-mono-tabular font-extrabold uppercase tracking-[0.2em] ${
+                        nextWorldLocked ? 'text-amber-100' : 'text-amber-300'
+                      }`}
+                    >
                       {lang === 'uk'
                         ? nextWorldLocked
                           ? 'ТРАНСФЕР РОЗБЛОКОВАНО'
@@ -418,20 +459,24 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                         ? 'TRANSFER FLIGHT READY'
                         : 'WORLD COMPLETE · REPLAY FLIGHT'}
                     </div>
-                    <div className="font-display text-lg sm:text-xl font-bold uppercase text-white">
+                    <div className="font-display text-lg sm:text-xl font-extrabold uppercase text-white">
                       {lang === 'uk'
                         ? `ПЕРЕЛІТ ШАТЛОМ → ${nextWorldInfo.name}`
                         : `LAUNCH SHUTTLE → ${nextWorldInfo.name}`}
                     </div>
                   </div>
                 </div>
-                <span className="px-4 py-2 cyber-btn-slant bg-amber-400 text-slate-950 font-display text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                <span className="relative z-10 menu-cta-badge px-3.5 py-1.5 bg-[#0b0e14]/80 border border-amber-200/40 text-amber-200 font-display text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5">
                   <span>{lang === 'uk' ? 'ЗАПУСК ШАТЛА' : 'LAUNCH SHUTTLE'}</span>
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="w-4 h-4 text-amber-300" />
                 </span>
               </button>
             ) : (
-              <div className="w-full px-4 py-3 cyber-chamfer-sm bg-slate-900/80 border border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
+              <div className="relative garage-chamfer-card w-full pl-5 pr-4 py-3 bg-[#0a101d]/55 flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
+                <span
+                  className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/70"
+                  aria-hidden="true"
+                />
                 <span className="flex items-center gap-2 text-slate-300">
                   <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   {lang === 'uk'
@@ -446,7 +491,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
           </div>
         )}
 
-        <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch pb-2">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch pb-2">
           {worldPlanets.map((planet, idx) => {
             const pInfo = getPlanetInfo(planet.id, lang);
             const divInfo = getDivisionInfo(planet.id, lang);
@@ -480,29 +525,29 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                     setUnlockTarget(planet);
                   }
                 }}
-                className={`flex flex-col justify-between transition-all cursor-pointer group ${
+                className={`relative garage-modal-shell flex flex-col justify-between transition-all cursor-pointer group ${
                   isBoss
-                    ? 'cyber-panel ring-1 ring-rose-500/80 bg-gradient-to-b from-rose-950/55 via-slate-950/92 to-amber-950/35 shadow-[0_0_28px_rgba(244,63,94,0.22)] hover:-translate-y-1'
-                    : `cyber-panel ${
-                        selected
-                          ? 'ring-1 ring-amber-400/80'
-                          : unlocked
-                          ? 'hover:-translate-y-1'
-                          : 'opacity-90 hover:opacity-100'
-                      }`
+                    ? 'hover:-translate-y-0.5'
+                    : unlocked
+                    ? 'hover:-translate-y-0.5'
+                    : 'opacity-85 hover:opacity-100'
                 }`}
               >
-                <div
-                  className={`h-1.5 w-full ${
+                {/* Left gapped accent bar matching TitleScreen */}
+                <span
+                  className={`absolute left-0 top-3 bottom-3 w-[3px] transition-all ${
                     isBoss
-                      ? 'bg-gradient-to-r from-rose-500 via-amber-400 to-rose-500'
+                      ? 'bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.85)]'
+                      : selected
+                      ? 'bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
                       : unlocked
-                      ? 'hazard-stripes'
-                      : 'bg-slate-800'
+                      ? 'bg-cyan-400/75 group-hover:bg-cyan-300 group-hover:shadow-[0_0_10px_rgba(34,211,238,0.8)]'
+                      : 'bg-white/15 group-hover:bg-amber-400/60'
                   }`}
+                  aria-hidden="true"
                 />
 
-                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between space-y-4">
+                <div className="p-4 sm:p-5 pl-5 sm:pl-6 flex-1 flex flex-col justify-between space-y-4">
                   <div>
                     <div className="flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-[0.18em] mb-1.5">
                       <span className={`font-bold ${isBoss ? 'text-rose-300' : 'text-cyan-300'}`}>
@@ -511,12 +556,23 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                       <span className="text-slate-400">{numLabel}</span>
                     </div>
 
+                    <div className="flex items-center gap-2 mb-2" aria-hidden="true">
+                      <div
+                        className={`h-[2px] flex-1 bg-gradient-to-r ${
+                          isBoss
+                            ? 'from-rose-500/85 via-rose-400/35 to-transparent'
+                            : 'from-amber-400/85 via-amber-400/35 to-transparent'
+                        }`}
+                      />
+                      <div className="w-12 h-[4px] menu-stripe-accent opacity-80" />
+                    </div>
+
                     <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <h2 className="font-display text-xl sm:text-2xl font-bold text-white uppercase leading-tight">
+                      <h2 className="font-display text-xl sm:text-2xl font-extrabold uppercase tracking-wide text-white leading-tight">
                         {pInfo.name}
                       </h2>
                       {isBoss && bossDefeated ? (
-                        <span className="flex items-center gap-1 text-[10px] font-mono-tabular font-extrabold text-amber-300 shrink-0 bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5">
+                        <span className="flex items-center gap-1 text-[10px] font-mono-tabular font-extrabold text-amber-300 shrink-0">
                           <Crown className="w-3.5 h-3.5" />
                           {lang === 'uk' ? 'ПЕРЕМОЖЕНО' : 'DEFEATED'}
                         </span>
@@ -532,17 +588,17 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
 
                     <div className="flex flex-wrap items-center gap-1.5 mb-2 text-[9px] font-mono-tabular uppercase tracking-wider">
                       {isBoss && (
-                        <span className="px-1.5 py-0.5 border bg-rose-600/30 border-rose-400 text-rose-100 font-extrabold flex items-center gap-1">
+                        <span className="px-1.5 py-0.5 bg-rose-600/30 text-rose-100 font-extrabold flex items-center gap-1">
                           <Skull className="w-3 h-3" />
                           {lang === 'uk' ? 'БОС 1 НА 1' : 'BOSS 1v1'}
                         </span>
                       )}
                       {planet.isReverse && (
-                        <span className="px-1.5 py-0.5 border bg-amber-500/20 border-amber-400/60 text-amber-200 font-bold">
+                        <span className="px-1.5 py-0.5 bg-amber-500/20 text-amber-200 font-bold">
                           {lang === 'uk' ? '↺ РЕВЕРС' : '↺ REVERSE'}
                         </span>
                       )}
-                      <span className="px-1.5 py-0.5 border bg-slate-900 border-cyan-400/35 text-cyan-200 font-bold">
+                      <span className="px-1.5 py-0.5 bg-[#0a101d]/75 text-cyan-200 font-bold">
                         {planet.laps} {lang === 'uk' ? (planet.laps >= 5 ? 'КІЛ' : 'КОЛА') : 'LAPS'}
                       </span>
                       <span className={`px-1.5 py-0.5 border flex items-center gap-1 ${envMeta.cls}`}>
@@ -550,37 +606,37 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                         {envMeta.label}
                       </span>
                       {planet.timeOfDay === 'night' && (
-                        <span className="px-1.5 py-0.5 border bg-indigo-500/20 border-indigo-400/50 text-indigo-200 flex items-center gap-1">
+                        <span className="px-1.5 py-0.5 bg-indigo-500/20 text-indigo-200 flex items-center gap-1">
                           <Moon className="w-3 h-3" />
                           {lang === 'uk' ? 'НІЧ' : 'NIGHT'}
                         </span>
                       )}
                       {planet.timeOfDay === 'dusk' && (
-                        <span className="px-1.5 py-0.5 border bg-orange-500/20 border-orange-400/45 text-orange-200 flex items-center gap-1">
+                        <span className="px-1.5 py-0.5 bg-orange-500/20 text-orange-200 flex items-center gap-1">
                           <Sunset className="w-3 h-3" />
                           {lang === 'uk' ? 'СУТІНКИ' : 'DUSK'}
                         </span>
                       )}
                       {planet.weather === 'fog' && (
-                        <span className="px-1.5 py-0.5 border bg-slate-500/25 border-slate-300/40 text-slate-200 flex items-center gap-1">
+                        <span className="px-1.5 py-0.5 bg-slate-500/25 text-slate-200 flex items-center gap-1">
                           <CloudFog className="w-3 h-3" />
                           {lang === 'uk' ? 'ТУМАН' : 'FOG'}
                         </span>
                       )}
                       {planet.weather === 'blizzard' && (
-                        <span className="px-1.5 py-0.5 border bg-cyan-500/20 border-cyan-300/50 text-cyan-100 flex items-center gap-1">
+                        <span className="px-1.5 py-0.5 bg-cyan-500/20 text-cyan-100 flex items-center gap-1">
                           <Snowflake className="w-3 h-3" />
                           {lang === 'uk' ? 'ХУРТОВИНА' : 'BLIZZARD'}
                         </span>
                       )}
                       {planet.weather === 'sandstorm' && (
-                        <span className="px-1.5 py-0.5 border bg-amber-600/25 border-amber-400/50 text-amber-200 flex items-center gap-1">
+                        <span className="px-1.5 py-0.5 bg-amber-600/25 text-amber-200 flex items-center gap-1">
                           <Wind className="w-3 h-3" />
                           {lang === 'uk' ? 'БУРЯ' : 'STORM'}
                         </span>
                       )}
                       {activeWorld !== 'terra_prime' && (
-                        <span className="px-1.5 py-0.5 bg-slate-900 border border-white/15 text-slate-300">
+                        <span className="px-1.5 py-0.5 bg-[#0a101d]/75 text-slate-300">
                           {theme.gravityTag}
                         </span>
                       )}
@@ -591,7 +647,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                     </p>
 
                     {/* Track Hologram Box */}
-                    <div className="relative h-36 w-full bg-slate-950/90 border border-white/12 p-3 pt-5 pb-6 mb-4 flex items-center justify-center">
+                    <div className="relative h-36 w-full garage-chamfer-card bg-[#0a101d]/75 p-3 pt-5 pb-6 mb-4 flex items-center justify-center">
                       <div className="absolute top-1.5 left-2.5 right-2.5 flex items-center justify-between text-[9px] font-mono-tabular uppercase tracking-wider text-slate-400">
                         {preview.shortcutsCount > 0 || preview.gapsCount > 0 || preview.collapsingCount > 0 ? (
                           <>
@@ -632,8 +688,8 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                           {Array.from({ length: 5 }).map((_, i) => (
                             <span
                               key={i}
-                              className={`w-3.5 h-2 cyber-btn-slant ${
-                                i < divInfo.threatLevel ? 'bg-rose-500' : 'bg-slate-800'
+                              className={`w-3.5 h-2 ${
+                                i < divInfo.threatLevel ? 'bg-rose-500' : 'bg-[#0a101d]/80'
                               }`}
                             />
                           ))}
@@ -679,32 +735,40 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
 
                   <button
                     type="button"
-                    className={`w-full py-3 font-display text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                    className={`w-full py-3 pl-5 pr-4 font-display text-xs font-extrabold uppercase tracking-[0.1em] flex items-center justify-between cursor-pointer ${
                       unlocked
-                        ? isBoss
-                          ? 'cyber-btn-slant bg-gradient-to-r from-rose-600 to-amber-500 hover:from-rose-500 hover:to-amber-400 text-white shadow-[0_0_18px_rgba(244,63,94,0.4)]'
-                          : 'btn-launch'
+                        ? 'menu-cta-chamfer text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]'
                         : saveState.cash >= planet.unlockPrice
-                        ? 'cyber-btn-slant bg-cyan-400 hover:bg-cyan-300 text-slate-950'
-                        : 'cyber-btn-slant bg-slate-800 text-slate-400 border border-white/10'
+                        ? 'menu-row-chamfer bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 hover:text-white'
+                        : 'relative garage-chamfer-card bg-[#0a101d]/55 text-slate-400'
                     }`}
                   >
+                    {!unlocked && (
+                      <span
+                        className={`absolute left-0 top-1 bottom-1 w-[3px] ${
+                          saveState.cash >= planet.unlockPrice ? 'bg-cyan-400' : 'bg-slate-600/50'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
                     {unlocked ? (
                       <>
-                        <span>
+                        <span className="relative z-10">
                           {isBoss
                             ? lang === 'uk'
                               ? 'КИНУТИ ВИКЛИК БОСУ'
                               : 'CHALLENGE BOSS'
                             : t.enterBriefing}
                         </span>
-                        <ChevronRight className="w-4 h-4" />
+                        <span className="relative z-10 menu-cta-badge flex items-center px-2 py-0.5 bg-[#0b0e14]/80 border border-amber-200/40 text-amber-200">
+                          <ChevronRight className="w-3.5 h-3.5 text-amber-300" />
+                        </span>
                       </>
                     ) : (
-                      <>
+                      <span className="flex items-center gap-2 mx-auto">
                         <Lock className="w-3.5 h-3.5" />
                         <span>{t.unlockSector} · ${planet.unlockPrice.toLocaleString()}</span>
-                      </>
+                      </span>
                     )}
                   </button>
                 </div>
@@ -715,7 +779,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
       </div>
 
       {/* Bottom Sector Progression Footer */}
-      <footer className="flex items-center justify-between text-xs font-mono-tabular text-slate-400 px-2">
+      <footer className="relative z-20 flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-[0.18em] text-slate-400/80 px-4 sm:px-6 lg:px-8 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] bg-[#060a12]/55 border-t border-white/10">
         <span>{t.footerHint}</span>
         <span className="hidden sm:inline text-cyan-300">
           {t.activeRig}: {activeCar.name.toUpperCase()}
@@ -729,10 +793,10 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
           onClick={() => setUnlockTarget(null)}
         >
           <div
-            className="w-full max-w-md max-h-[92dvh] overflow-y-auto tactical-scroll cyber-panel-cyan p-4 sm:p-6 animate-submodal-in"
+            className="w-full max-w-md max-h-[92dvh] overflow-y-auto tactical-scroll garage-modal-shell p-5 sm:p-6 animate-submodal-in"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between text-[11px] font-mono-tabular text-cyan-300 tracking-[0.16em] uppercase mb-3">
+            <div className="flex items-center justify-between text-[11px] font-mono-tabular text-cyan-300 tracking-[0.18em] uppercase mb-2">
               <span className="flex items-center gap-1.5">
                 <Globe className="w-3.5 h-3.5" />
                 {t.licenseHeader}
@@ -741,20 +805,28 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                 type="button"
                 onClick={() => setUnlockTarget(null)}
                 aria-label={t.close}
-                className="p-1 text-slate-300 hover:text-white cursor-pointer"
+                className="p-1 text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <div className="flex items-center gap-2 mb-3" aria-hidden="true">
+              <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+              <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+            </div>
 
-            <h3 className="font-display text-2xl font-bold text-white uppercase">
+            <h3 className="font-display text-2xl font-extrabold uppercase text-white">
               {getPlanetInfo(unlockTarget.id, lang).name}
             </h3>
             <p className="text-xs text-slate-300 mt-1 mb-4">
               {getPlanetInfo(unlockTarget.id, lang).subtitle}
             </p>
 
-            <div className="bg-cyan-500/10 border border-cyan-400/35 p-3.5 cyber-chamfer-sm mb-5 space-y-2 text-xs font-mono-tabular">
+            <div className="relative garage-chamfer-card bg-[#0a101d]/55 p-3.5 pl-4 mb-5 space-y-2 text-xs font-mono-tabular">
+              <span
+                className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.5)]"
+                aria-hidden="true"
+              />
               <div className="flex justify-between">
                 <span className="text-slate-300">{t.division}</span>
                 <span className="text-cyan-300 font-bold">
@@ -779,8 +851,12 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setUnlockTarget(null)}
-                className="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-white/20 font-display text-xs font-bold uppercase tracking-wider cursor-pointer cyber-btn-slant"
+                className="flex-1 py-2.5 pl-4 pr-4 menu-row-chamfer group bg-[#0a101d]/45 hover:bg-[#0e172a]/85 text-slate-200 hover:text-white font-display text-xs font-bold uppercase tracking-[0.12em] cursor-pointer"
               >
+                <span
+                  className="absolute left-0 top-1 bottom-1 w-[3px] bg-slate-300/50 group-hover:bg-slate-200 transition-colors"
+                  aria-hidden="true"
+                />
                 {t.abort}
               </button>
               <button
@@ -792,15 +868,17 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                   onUnlockPlanet(id);
                   onSelectPlanetForBriefing(id);
                 }}
-                className={`flex-[2] py-2.5 font-display text-xs font-extrabold uppercase tracking-wider cursor-pointer cyber-btn-slant ${
+                className={`flex-[2] py-2.5 font-display text-xs font-extrabold uppercase tracking-[0.1em] ${
                   saveState.cash >= unlockTarget.unlockPrice
-                    ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
-                    : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                    ? 'menu-cta-chamfer text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)] cursor-pointer'
+                    : 'garage-chamfer-card bg-slate-800/80 text-slate-500 cursor-not-allowed'
                 }`}
               >
-                {saveState.cash >= unlockTarget.unlockPrice
-                  ? `${t.unlockAndEnter} · $${unlockTarget.unlockPrice.toLocaleString()}`
-                  : `${t.needCash} $${unlockTarget.unlockPrice.toLocaleString()}`}
+                <span className="relative z-10">
+                  {saveState.cash >= unlockTarget.unlockPrice
+                    ? `${t.unlockAndEnter} · $${unlockTarget.unlockPrice.toLocaleString()}`
+                    : `${t.needCash} $${unlockTarget.unlockPrice.toLocaleString()}`}
+                </span>
               </button>
             </div>
           </div>

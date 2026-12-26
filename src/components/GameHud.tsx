@@ -478,7 +478,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         }`}
       >
         <div
-          className={`px-4 sm:px-6 py-2 cyber-chamfer-sm bg-slate-950/92 border shadow-2xl font-display text-xs sm:text-sm md:text-base font-bold uppercase tracking-[0.14em] max-w-[92vw] text-center whitespace-normal sm:whitespace-nowrap ${captionToneClass}`}
+          className={`px-4 sm:px-6 py-2 garage-chamfer-card bg-[#0a101d]/90 backdrop-blur-sm border shadow-2xl font-display text-xs sm:text-sm md:text-base font-bold uppercase tracking-[0.14em] max-w-[92vw] text-center whitespace-normal sm:whitespace-nowrap ${captionToneClass}`}
         >
           {hud.cinematic.caption}
         </div>
@@ -988,7 +988,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     }}
                   >
                     <div
-                      className={`relative hud-visor-panel cyber-chamfer-sm transition-[width,box-shadow] duration-300 ease-out ${
+                      className={`relative hud-visor-panel garage-chamfer-card transition-[width,box-shadow] duration-300 ease-out ${
                         kcOpen
                           ? kcApproach
                             ? 'w-[min(640px,90vw)] shadow-[inset_0_0_0_1.5px_rgba(251,191,36,0.95)]'
@@ -1146,7 +1146,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 onClick={onCycleCamera}
                 title={t.switchCameraHint}
-                className={`flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-1.5 cyber-btn-slant text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`menu-row-chamfer flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   hud.cameraMode === 'cockpit'
                     ? 'bg-cyan-500/28 shadow-[inset_0_0_0_1px_rgba(0,240,255,0.88)] text-cyan-200'
                     : hud.cameraMode === 'hood'
@@ -1167,7 +1167,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 onClick={onCycleMusic}
                 title={t.switchMusicHint}
-                className="flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-1.5 cyber-btn-slant hud-glass-btn text-xs font-semibold text-slate-100 transition-all cursor-pointer whitespace-nowrap"
+                className="menu-row-chamfer flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-1.5 hud-glass-btn text-xs font-semibold text-slate-100 transition-all cursor-pointer whitespace-nowrap"
               >
                 <Music className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-amber-400 shrink-0" />
                 <span className="hidden xl:inline max-w-[140px] truncate font-display font-bold tracking-wide text-[11px]">
@@ -1182,7 +1182,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 onClick={onOpenShop}
                 aria-label={t.garage}
-                className="flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-1.5 cyber-btn-slant hud-glass-btn text-[11px] font-display font-bold uppercase tracking-wide text-white transition-all cursor-pointer whitespace-nowrap"
+                className="menu-row-chamfer flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 px-2 sm:px-3 py-1.5 hud-glass-btn text-[11px] font-display font-bold uppercase tracking-wide text-white transition-all cursor-pointer whitespace-nowrap"
               >
                 <Wrench className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-cyan-300 shrink-0" />
                 <span className="hidden sm:inline">{t.garage}</span>
@@ -1192,7 +1192,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 onClick={onToggleMute}
                 aria-label={muted ? t.unmute : t.mute}
-                className="flex items-center justify-center min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 p-1.5 cyber-chamfer-sm hud-glass-btn text-slate-100 transition-all cursor-pointer"
+                className="menu-row-chamfer flex items-center justify-center min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 p-1.5 hud-glass-btn text-slate-100 transition-all cursor-pointer"
               >
                 {muted ? (
                   <VolumeX className="w-4 h-4 text-rose-400" />
@@ -1205,7 +1205,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 onClick={onPause}
                 aria-label={t.pause}
-                className="flex items-center justify-center min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 p-1.5 cyber-chamfer-sm hud-glass-btn text-slate-100 transition-all cursor-pointer"
+                className="menu-row-chamfer flex items-center justify-center min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 p-1.5 hud-glass-btn text-slate-100 transition-all cursor-pointer"
               >
                 <Pause className="w-4 h-4 text-slate-100" />
               </button>
@@ -1419,10 +1419,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   data-active={pressedState.drift}
                   {...bindTouchKey('drift')}
-                  className={`touch-pad-btn h-11 sm:h-12 px-3.5 sm:px-4 cyber-btn-slant border font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider ${
+                  className={`touch-pad-btn h-11 sm:h-12 px-3.5 sm:px-4 garage-chamfer-card border font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider ${
                     pressedState.drift
                       ? 'bg-cyan-400 text-slate-950 border-cyan-200'
-                      : 'bg-slate-950/72 text-cyan-300 border-cyan-400/50'
+                      : 'bg-[#0a101d]/75 text-cyan-300 border-cyan-400/40'
                   }`}
                 >
                   {t.touchDrift}
@@ -1431,10 +1431,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   data-active={pressedState.brake}
                   {...bindTouchKey('brake')}
-                  className={`touch-pad-btn h-11 sm:h-12 px-3.5 sm:px-4 cyber-btn-slant border font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider ${
+                  className={`touch-pad-btn h-11 sm:h-12 px-3.5 sm:px-4 garage-chamfer-card border font-display text-[11px] sm:text-xs font-extrabold uppercase tracking-wider ${
                     pressedState.brake
                       ? 'bg-rose-500 text-white border-rose-300'
-                      : 'bg-slate-950/72 text-rose-300 border-rose-400/45'
+                      : 'bg-[#0a101d]/75 text-rose-300 border-rose-400/40'
                   }`}
                 >
                   {t.touchBrake}
@@ -1444,24 +1444,24 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div
                 ref={steerPadRef}
                 {...steerPadHandlers}
-                className="touch-pad-btn flex items-stretch gap-1.5 p-1 bg-slate-950/65 border border-cyan-400/35 cyber-chamfer-sm"
+                className="touch-pad-btn flex items-stretch gap-1.5 p-1 bg-[#060a12]/70 border border-cyan-400/30 garage-chamfer-card"
               >
                 <div
                   data-active={pressedState.left}
-                  className={`touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 cyber-chamfer-sm flex items-center justify-center border text-2xl sm:text-3xl font-bold select-none ${
+                  className={`touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 garage-chamfer-card flex items-center justify-center border text-2xl sm:text-3xl font-bold select-none ${
                     pressedState.left
                       ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-[0_0_20px_rgba(251,191,36,0.5)]'
-                      : 'bg-slate-900/80 text-cyan-100 border-cyan-400/25'
+                      : 'bg-[#0a101d]/80 text-cyan-100 border-white/10'
                   }`}
                 >
                   ◀
                 </div>
                 <div
                   data-active={pressedState.right}
-                  className={`touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 cyber-chamfer-sm flex items-center justify-center border text-2xl sm:text-3xl font-bold select-none ${
+                  className={`touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 garage-chamfer-card flex items-center justify-center border text-2xl sm:text-3xl font-bold select-none ${
                     pressedState.right
                       ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-[0_0_20px_rgba(251,191,36,0.5)]'
-                      : 'bg-slate-900/80 text-cyan-100 border-cyan-400/25'
+                      : 'bg-[#0a101d]/80 text-cyan-100 border-white/10'
                   }`}
                 >
                   ▶
@@ -1470,7 +1470,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
 
             {/* CENTER COMPACT TELEMETRY STRIP (tablets & landscape phones) */}
-            <div className="hidden sm:flex flex-col items-center gap-1 px-3 py-2 hud-visor-panel cyber-chamfer-sm pointer-events-none shrink min-w-[116px] max-w-[190px]">
+            <div className="hidden sm:flex flex-col items-center gap-1 px-3 py-2 hud-visor-panel garage-chamfer-card pointer-events-none shrink min-w-[116px] max-w-[190px]">
               <div className="flex items-baseline gap-1.5">
                 <span className="font-mono-tabular text-2xl font-extrabold text-white leading-none hud-glow-cyan">
                   {hud.speedKmh}
@@ -1507,7 +1507,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <button
                     type="button"
                     {...triggerInstantTouch(onChopper)}
-                    className="touch-pad-btn h-11 px-3 cyber-btn-slant bg-amber-400 text-slate-950 border border-amber-200 font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex items-center gap-1 shadow-[0_0_16px_rgba(251,191,36,0.55)]"
+                    className="touch-pad-btn h-11 px-3 menu-cta-chamfer font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex items-center gap-1"
                   >
                     <Crosshair className="w-3.5 h-3.5" />
                     <span>{t.touchChopper}</span>
@@ -1517,10 +1517,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   {...triggerInstantTouch(onEmp)}
-                  className={`touch-pad-btn h-11 min-w-[48px] px-2.5 cyber-chamfer-sm border font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex items-center justify-center gap-1 ${
+                  className={`touch-pad-btn h-11 min-w-[48px] px-2.5 garage-chamfer-card border font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex items-center justify-center gap-1 ${
                     hud.empCharge >= 100
                       ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow-[0_0_14px_rgba(34,211,238,0.5)]'
-                      : 'bg-slate-950/72 text-slate-400 border-cyan-400/25'
+                      : 'bg-[#0a101d]/75 text-slate-300 border-cyan-400/25'
                   }`}
                 >
                   <Radio className="w-3.5 h-3.5" />
@@ -1530,10 +1530,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   {...triggerInstantTouch(onJump)}
-                  className={`touch-pad-btn h-11 min-w-[50px] px-2.5 cyber-chamfer-sm border font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex items-center justify-center gap-1 ${
+                  className={`touch-pad-btn h-11 min-w-[50px] px-2.5 garage-chamfer-card border font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex items-center justify-center gap-1 ${
                     hud.jumpCharge >= 100
                       ? 'bg-sky-400 text-slate-950 border-sky-200'
-                      : 'bg-slate-950/72 text-sky-300/70 border-sky-500/35'
+                      : 'bg-[#0a101d]/75 text-sky-300/80 border-sky-500/30'
                   }`}
                 >
                   <ArrowUpCircle className="w-3.5 h-3.5" />
@@ -1543,7 +1543,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   {...triggerInstantTouch(onMine)}
-                  className="touch-pad-btn h-11 min-w-[52px] px-2.5 cyber-chamfer-sm bg-orange-600/90 border border-orange-300/60 text-white font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex flex-col items-center justify-center leading-none"
+                  className="touch-pad-btn h-11 min-w-[52px] px-2.5 garage-chamfer-card bg-orange-600/90 border border-orange-300/60 text-white font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex flex-col items-center justify-center leading-none"
                 >
                   <span>{t.touchTrap}</span>
                   <span className="font-mono-tabular text-[9px] text-orange-100 mt-0.5">{hud.mines}</span>
@@ -1552,7 +1552,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   {...triggerInstantTouch(onFire)}
-                  className="touch-pad-btn h-11 min-w-[56px] px-3 cyber-chamfer-sm bg-rose-600/95 border border-rose-300/70 text-white font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex flex-col items-center justify-center leading-none shadow-[0_0_14px_rgba(244,63,94,0.4)]"
+                  className="touch-pad-btn h-11 min-w-[56px] px-3 garage-chamfer-card bg-rose-600/95 border border-rose-300/70 text-white font-display text-[10px] sm:text-[11px] font-extrabold uppercase flex flex-col items-center justify-center leading-none shadow-[0_0_14px_rgba(244,63,94,0.4)]"
                 >
                   <span>{t.touchFire}</span>
                   <span className="font-mono-tabular text-[9px] text-rose-100 mt-0.5">{hud.rockets}</span>
@@ -1564,12 +1564,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   data-active={pressedState.nitro}
                   {...bindTouchKey('nitro')}
-                  className={`touch-pad-btn relative overflow-hidden w-16 h-16 sm:w-20 sm:h-20 cyber-chamfer-sm border font-display text-[11px] sm:text-xs font-extrabold uppercase flex flex-col items-center justify-center gap-0.5 ${
+                  className={`touch-pad-btn relative overflow-hidden w-16 h-16 sm:w-20 sm:h-20 garage-chamfer-card border font-display text-[11px] sm:text-xs font-extrabold uppercase flex flex-col items-center justify-center gap-0.5 ${
                     pressedState.nitro || hud.isBoosting
                       ? 'bg-cyan-400 text-slate-950 border-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.55)]'
                       : hud.nitro > 10
-                      ? 'bg-cyan-950/80 text-cyan-200 border-cyan-400/60'
-                      : 'bg-slate-950/72 text-slate-500 border-white/15'
+                      ? 'bg-[#0a1829]/85 text-cyan-200 border-cyan-400/50'
+                      : 'bg-[#0a101d]/75 text-slate-500 border-white/15'
                   }`}
                 >
                   <Zap className="w-5 h-5" />
@@ -1581,7 +1581,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   data-active={pressedState.gas}
                   {...bindTouchKey('gas')}
-                  className={`touch-pad-btn w-20 h-16 sm:w-24 sm:h-20 cyber-chamfer-sm border-2 font-display text-xs sm:text-sm font-extrabold uppercase flex flex-col items-center justify-center gap-0.5 ${
+                  className={`touch-pad-btn w-20 h-16 sm:w-24 sm:h-20 garage-chamfer-card border-2 font-display text-xs sm:text-sm font-extrabold uppercase flex flex-col items-center justify-center gap-0.5 ${
                     pressedState.gas
                       ? 'bg-amber-300 text-slate-950 border-white shadow-[0_0_24px_rgba(255,157,0,0.65)]'
                       : 'bg-amber-500/95 text-slate-950 border-amber-200'
@@ -1986,7 +1986,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <button
                       type="button"
                       onClick={onChopper}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1 cyber-btn-slant bg-gradient-to-r from-amber-500 via-amber-400 to-amber-300 hover:brightness-110 text-slate-950 text-[10px] font-display font-extrabold uppercase tracking-wider shadow-[0_0_16px_rgba(255,170,0,0.4)] transition-all cursor-pointer"
+                      className="menu-cta-chamfer w-full flex items-center justify-between gap-2 px-3 py-1 text-[10px] font-display font-extrabold uppercase tracking-wider transition-all cursor-pointer"
                     >
                       <span className="flex items-center gap-1">
                         <Crosshair className="w-3 h-3" />

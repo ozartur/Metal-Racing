@@ -71,24 +71,35 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
   const worldGoldCount = activeProg.won;
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-slate-950 tactical-scanlines animate-layer-in">
+    <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-[#060a12] animate-layer-in">
       {/* Live Full-Viewport 3D Space & Animated Planet Canvas (shifted slightly right on desktop) */}
       <div className="absolute inset-0 z-0">
         <div
           className="absolute inset-0 pointer-events-none"
           style={{
             background:
-              'radial-gradient(circle at 66% 48%, rgba(14, 116, 144, 0.22) 0%, rgba(15, 23, 42, 0.65) 45%, #040710 92%)',
+              'radial-gradient(circle at 66% 48%, rgba(14, 116, 144, 0.22) 0%, rgba(10, 16, 29, 0.65) 45%, #060a12 92%)',
           }}
         />
-        <div className="w-full h-full lg:pl-[280px]">
+        <div className="w-full h-full">
           <PlanetOrbit3D worldId={activeWorld.id} unlocked={activeLaunched} />
         </div>
       </div>
 
-      {/* Top Navigation Header */}
-      <header className="relative z-20 mx-2.5 sm:mx-3 md:mx-6 mt-[max(0.5rem,env(safe-area-inset-top))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] flex flex-wrap items-center justify-between gap-2 sm:gap-3 cyber-topbar bg-slate-950/92 border-b-2 border-cyan-400 px-3 sm:px-4 md:px-6 py-2.5 sm:py-3 backdrop-blur-md shadow-2xl">
-        <div className="flex items-center gap-3 md:gap-4">
+      {/* Smooth edge vignettes matching TitleScreen & Garage */}
+      <div className="fixed inset-0 menu-left-vignette pointer-events-none z-10" aria-hidden="true" />
+      <div className="fixed inset-0 menu-right-vignette pointer-events-none z-10" aria-hidden="true" />
+      <div
+        className="fixed inset-x-0 top-0 h-24 pointer-events-none z-10"
+        style={{
+          background: 'linear-gradient(180deg, rgba(6, 10, 18, 0.78) 0%, rgba(6, 10, 18, 0) 100%)',
+        }}
+        aria-hidden="true"
+      />
+
+      {/* Full-width Header matching TitleScreen.tsx verbatim */}
+      <header className="relative z-20 w-full flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-4 sm:px-6 lg:px-8 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 bg-[#060a12]/65 backdrop-blur-sm border-b border-white/10 shrink-0">
+        <div className="flex items-center gap-3 md:gap-4 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -96,29 +107,33 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
               soundEngine.playUiClick();
               onBack();
             }}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/70 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer cyber-btn-slant whitespace-nowrap"
+            className="menu-row-chamfer group flex items-center gap-1.5 pl-4 pr-4 py-2 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-amber-300 hover:text-white font-display font-bold text-xs uppercase tracking-[0.12em] cursor-pointer whitespace-nowrap shrink-0"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <span
+              className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/80 group-hover:bg-amber-300 group-hover:shadow-[0_0_12px_rgba(245,158,11,0.95)] transition-all"
+              aria-hidden="true"
+            />
+            <ChevronLeft className="w-4 h-4 shrink-0" />
             <span>{t.back}</span>
           </button>
 
-          <div>
-            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.2em] text-cyan-300">
+          <div className="min-w-0">
+            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.22em] text-cyan-300/90 truncate">
               {t.levelLabel}
             </div>
-            <h1 className="font-display text-lg md:text-2xl font-bold uppercase text-white leading-tight">
+            <h1 className="font-display text-lg md:text-2xl font-extrabold uppercase tracking-wide text-white leading-tight truncate">
               {t.heading}
             </h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3 sm:gap-4">
           <div className="hidden sm:flex items-center gap-3 text-xs font-mono-tabular">
             <span className="text-amber-300 font-bold flex items-center gap-1.5">
               <Trophy className="w-3.5 h-3.5" />
               {totalGoldCount}/{PLANETS.length}
             </span>
-            <span className="text-slate-600">/</span>
+            <span aria-hidden="true" className="h-3 w-px bg-white/15" />
             <span className="text-emerald-400 font-extrabold text-sm">
               ${saveState.cash.toLocaleString()}
             </span>
@@ -131,18 +146,22 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
               soundEngine.playUiClick();
               onOpenGarage();
             }}
-            className="flex items-center gap-1.5 px-4 py-2 cyber-btn-slant bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-400/50 font-display font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+            className="menu-row-chamfer group flex items-center gap-1.5 pl-4 pr-4 py-2 bg-[#0a101d]/55 hover:bg-[#1a1029]/85 text-slate-100 hover:text-white font-display font-bold text-xs uppercase tracking-[0.12em] cursor-pointer whitespace-nowrap"
           >
-            <Wrench className="w-3.5 h-3.5" />
+            <span
+              className="absolute left-0 top-1 bottom-1 w-[3px] bg-fuchsia-500/80 group-hover:bg-fuchsia-400 group-hover:shadow-[0_0_12px_rgba(217,70,239,0.95)] transition-all"
+              aria-hidden="true"
+            />
+            <Wrench className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
             <span>{t.garage}</span>
           </button>
         </div>
       </header>
 
       {/* Main Split Stage: Orbital Route Selector (Left) + Live 3D Planet & Tactical Dossier Card (Right/Bottom) */}
-      <div className="relative z-20 flex-1 flex flex-col lg:flex-row items-stretch justify-end lg:justify-between gap-2.5 lg:gap-4 px-2.5 sm:px-3 md:px-6 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] lg:py-4 pointer-events-none overflow-hidden">
+      <div className="relative z-20 flex-1 flex flex-col lg:flex-row items-stretch justify-end lg:justify-between gap-2.5 lg:gap-4 px-4 sm:px-6 lg:px-8 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] lg:py-4 pointer-events-none overflow-hidden">
         {/* Mobile/Tablet switcher so the 3D planet remains visible */}
-        <div className="lg:hidden pointer-events-auto self-center mt-auto flex items-center gap-1.5 bg-slate-950/90 border border-cyan-400/25 p-1 cyber-chamfer-sm backdrop-blur-md">
+        <div className="lg:hidden pointer-events-auto self-center mt-auto flex items-center gap-1.5 bg-[#060a12]/80 p-1 garage-chamfer-card backdrop-blur-md">
           <button
             type="button"
             onClick={() => {
@@ -150,13 +169,13 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
               soundEngine.playUiClick();
               setMobilePanel('route');
             }}
-            className={`px-3.5 py-1.5 font-display text-[10px] font-bold uppercase tracking-wider cyber-btn-slant border cursor-pointer ${
+            className={`px-3.5 py-1.5 font-display text-[10px] font-extrabold uppercase tracking-[0.1em] cursor-pointer ${
               mobilePanel === 'route'
-                ? 'bg-cyan-400 text-slate-950 border-cyan-200'
-                : 'bg-slate-900 text-slate-300 border-white/10'
+                ? 'menu-cta-chamfer text-white'
+                : 'menu-row-chamfer bg-[#0a101d]/60 text-slate-300'
             }`}
           >
-            {t.orbitalRoute}
+            <span className="relative z-10">{t.orbitalRoute}</span>
           </button>
           <button
             type="button"
@@ -165,29 +184,35 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
               soundEngine.playUiClick();
               setMobilePanel('dossier');
             }}
-            className={`px-3.5 py-1.5 font-display text-[10px] font-bold uppercase tracking-wider cyber-btn-slant border cursor-pointer ${
+            className={`px-3.5 py-1.5 font-display text-[10px] font-extrabold uppercase tracking-[0.1em] cursor-pointer ${
               mobilePanel === 'dossier'
-                ? 'bg-cyan-400 text-slate-950 border-cyan-200'
-                : 'bg-slate-900 text-slate-300 border-white/10'
+                ? 'menu-cta-chamfer text-white'
+                : 'menu-row-chamfer bg-[#0a101d]/60 text-slate-300'
             }`}
           >
-            {activeWorld.name}
+            <span className="relative z-10">{activeWorld.name}</span>
           </button>
         </div>
 
-        {/* Left: Cosmic Planet Route List */}
-        <aside className={`${mobilePanel === 'route' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[350px] max-h-[42dvh] lg:max-h-full cyber-panel p-3.5 sm:p-4 md:p-5 flex-col overflow-hidden`}>
-          <div className="flex items-center justify-between border-b border-amber-500/30 pb-2 mb-3 shrink-0">
-            <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-amber-400 flex items-center gap-1.5">
-              <Orbit className="w-3.5 h-3.5" />
-              {t.orbitalRoute}
-            </span>
-            <span className="font-mono-tabular text-[10px] text-cyan-300">
-              {CAREER_WORLDS.filter((w) => isWorldLaunched(w.id)).length} / {CAREER_WORLDS.length}
-            </span>
+        {/* Left: Cosmic Planet Route List floating cleanly over left vignette */}
+        <aside className={`${mobilePanel === 'route' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[340px] max-h-[42dvh] lg:max-h-full bg-[#060a12]/85 lg:bg-transparent backdrop-blur-md lg:backdrop-blur-none p-3.5 sm:p-4 lg:p-0 flex-col overflow-hidden`}>
+          <div className="space-y-2 mb-3 shrink-0">
+            <div className="flex items-center justify-between">
+              <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-amber-300 flex items-center gap-1.5">
+                <Orbit className="w-3.5 h-3.5" />
+                {t.orbitalRoute}
+              </span>
+              <span className="font-mono-tabular text-[10px] text-cyan-300">
+                {CAREER_WORLDS.filter((w) => isWorldLaunched(w.id)).length} / {CAREER_WORLDS.length}
+              </span>
+            </div>
+            <div className="flex items-center gap-2" aria-hidden="true">
+              <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+              <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+            </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto tactical-scroll pr-1 space-y-2.5">
+          <div className="flex-1 overflow-y-auto tactical-scroll pr-1 space-y-1.5">
             {CAREER_WORLDS.map((rawWorld, index) => {
               const w = getCareerWorldInfo(rawWorld.id, lang);
               const launched = isWorldLaunched(w.id);
@@ -203,24 +228,38 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                     soundEngine.playUiClick();
                     setSelectedWorldId(w.id);
                   }}
-                  className={`w-full text-left p-3.5 cyber-chamfer-sm border transition-all cursor-pointer relative ${
+                  className={`w-full text-left pl-4 pr-3.5 py-3 menu-row-chamfer group cursor-pointer ${
                     selected
                       ? launched
-                        ? 'bg-cyan-500/15 border-cyan-400 shadow-[0_0_20px_rgba(0,240,255,0.2)]'
+                        ? 'bg-cyan-500/18 text-white'
                         : readyToLaunch
-                        ? 'bg-amber-500/20 border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.28)]'
-                        : 'bg-amber-500/12 border-amber-400/80'
+                        ? 'bg-amber-500/20 text-white'
+                        : 'bg-amber-500/14 text-white'
                       : launched
-                      ? 'bg-slate-900/80 border-white/15 hover:border-cyan-400/60'
+                      ? 'bg-[#0a101d]/45 hover:bg-[#0e172a]/80 text-slate-100'
                       : readyToLaunch
-                      ? 'bg-amber-950/35 border-amber-400/60 hover:border-amber-300'
-                      : 'bg-slate-900/55 border-white/8 opacity-80 hover:opacity-100 hover:border-amber-500/40'
+                      ? 'bg-amber-950/40 hover:bg-amber-950/65 text-amber-100'
+                      : 'bg-[#0a101d]/35 hover:bg-[#0e172a]/65 opacity-80 hover:opacity-100 text-slate-300'
                   }`}
                 >
+                  <span
+                    className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                      selected
+                        ? launched
+                          ? 'bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                          : 'bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.95)]'
+                        : readyToLaunch
+                        ? 'bg-amber-400/80 group-hover:bg-amber-300'
+                        : launched
+                        ? 'bg-white/15 group-hover:bg-cyan-400/80'
+                        : 'bg-white/10 group-hover:bg-amber-400/60'
+                    }`}
+                    aria-hidden="true"
+                  />
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className="w-3 h-3 shrink-0 rounded-full border border-white/40"
+                        className="w-2.5 h-2.5 shrink-0 rounded-full"
                         style={{
                           backgroundColor: w.accentHex,
                           boxShadow: `0 0 10px ${w.accentHex}`,
@@ -232,16 +271,16 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                     </div>
 
                     {launched ? (
-                      <span className="px-1.5 py-0.5 bg-emerald-500/20 border border-emerald-400/50 text-[9px] font-mono-tabular font-extrabold text-emerald-300 uppercase">
+                      <span className="text-[9px] font-mono-tabular font-extrabold text-emerald-300 uppercase tracking-wider">
                         {t.activeOrbit}
                       </span>
                     ) : readyToLaunch ? (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-amber-500/25 border border-amber-400 text-[9px] font-mono-tabular font-extrabold text-amber-200 uppercase animate-pulse">
+                      <span className="inline-flex items-center gap-1 text-[9px] font-mono-tabular font-extrabold text-amber-300 uppercase animate-pulse">
                         <Rocket className="w-2.5 h-2.5 text-amber-300" />
                         {lang === 'uk' ? 'ГОТОВО ДО СТАРТУ' : 'READY TO LAUNCH'}
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-slate-800 border border-white/10 text-[9px] font-mono-tabular font-bold text-slate-400 uppercase">
+                      <span className="inline-flex items-center gap-1 text-[9px] font-mono-tabular font-bold text-slate-400 uppercase">
                         <Lock className="w-2.5 h-2.5 text-amber-400" />
                         {t.lockedOrbit}
                       </span>
@@ -249,7 +288,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-display text-lg font-bold uppercase text-white truncate">
+                    <h2 className="font-display text-lg font-extrabold uppercase tracking-wide text-white truncate">
                       {w.name}
                     </h2>
                     <span className="text-[10px] font-mono-tabular text-cyan-300 shrink-0">
@@ -265,23 +304,29 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
 
         {/* Center 3D Space Planet Hint */}
         <div className="hidden lg:flex flex-col items-center justify-end pb-2 pointer-events-none flex-1">
-          <div className="px-4 py-1.5 cyber-chamfer-sm bg-slate-950/75 border border-cyan-400/25 text-[10px] font-mono-tabular text-cyan-300 tracking-wider">
+          <div className="px-4 py-1.5 garage-chamfer-card bg-[#0a101d]/60 backdrop-blur-sm text-[10px] font-mono-tabular uppercase tracking-[0.18em] text-cyan-300/90">
             {t.dragToSpin}
           </div>
         </div>
 
-        {/* Right: Planetary Telemetry Card + Launch/Deploy Action */}
-        <aside className={`${mobilePanel === 'dossier' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[370px] max-h-[44dvh] lg:max-h-full cyber-panel-cyan p-4 sm:p-5 flex-col justify-between overflow-y-auto tactical-scroll`}>
+        {/* Right: Planetary Telemetry floating cleanly over right vignette */}
+        <aside className={`${mobilePanel === 'dossier' ? 'flex' : 'hidden'} lg:flex pointer-events-auto w-full lg:w-[360px] max-h-[44dvh] lg:max-h-full bg-[#060a12]/85 lg:bg-transparent backdrop-blur-md lg:backdrop-blur-none p-4 sm:p-5 lg:p-0 flex-col justify-between overflow-y-auto overflow-x-hidden tactical-scroll`}>
           <div>
-            <div className="flex items-center justify-between border-b border-cyan-400/30 pb-2 mb-3">
-              <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-300 flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5" />
-                {activeWorld.code} · {activeWorld.designation}
-              </span>
-              {!activeLaunched && <Lock className="w-4 h-4 text-amber-400 shrink-0" />}
+            <div className="space-y-2 mb-3">
+              <div className="flex items-center justify-between">
+                <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-300 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5" />
+                  {activeWorld.code} · {activeWorld.designation}
+                </span>
+                {!activeLaunched && <Lock className="w-4 h-4 text-amber-400 shrink-0" />}
+              </div>
+              <div className="flex items-center gap-2" aria-hidden="true">
+                <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+                <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+              </div>
             </div>
 
-            <h2 className="font-display text-2xl md:text-3xl font-bold uppercase text-white leading-tight">
+            <h2 className="font-display text-2xl md:text-3xl font-extrabold uppercase tracking-wide text-white leading-tight drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)]">
               {activeWorld.name}
             </h2>
             <p className="text-xs text-slate-300 leading-relaxed mt-1.5 mb-4">
@@ -289,33 +334,37 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
             </p>
 
             {/* Telemetry Grid */}
-            <div className="grid grid-cols-2 gap-2.5 mb-4 text-xs font-mono-tabular">
-              <div className="p-2.5 cyber-chamfer-sm bg-slate-900/85 border border-white/10">
-                <div className="text-[10px] text-slate-400 flex items-center gap-1">
+            <div className="grid grid-cols-2 gap-2 mb-4 text-xs font-mono-tabular">
+              <div className="relative garage-chamfer-card bg-[#0a101d]/55 pl-3.5 pr-2.5 py-2.5">
+                <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400/80" aria-hidden="true" />
+                <div className="text-[10px] text-slate-400 flex items-center gap-1 uppercase">
                   <Radio className="w-3 h-3 text-cyan-400" />
                   {t.gravity}
                 </div>
                 <div className="text-white font-bold mt-0.5">{activeWorld.gravity}</div>
               </div>
 
-              <div className="p-2.5 cyber-chamfer-sm bg-slate-900/85 border border-white/10">
-                <div className="text-[10px] text-slate-400 flex items-center gap-1">
+              <div className="relative garage-chamfer-card bg-[#0a101d]/55 pl-3.5 pr-2.5 py-2.5">
+                <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-sky-400/80" aria-hidden="true" />
+                <div className="text-[10px] text-slate-400 flex items-center gap-1 uppercase">
                   <Wind className="w-3 h-3 text-sky-400" />
                   {t.atmosphere}
                 </div>
                 <div className="text-white font-bold mt-0.5 truncate">{activeWorld.atmosphere}</div>
               </div>
 
-              <div className="p-2.5 cyber-chamfer-sm bg-slate-900/85 border border-white/10">
-                <div className="text-[10px] text-slate-400 flex items-center gap-1">
+              <div className="relative garage-chamfer-card bg-[#0a101d]/55 pl-3.5 pr-2.5 py-2.5">
+                <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/80" aria-hidden="true" />
+                <div className="text-[10px] text-slate-400 flex items-center gap-1 uppercase">
                   <Thermometer className="w-3 h-3 text-amber-400" />
                   {t.temperature}
                 </div>
                 <div className="text-amber-300 font-bold mt-0.5">{activeWorld.temperature}</div>
               </div>
 
-              <div className="p-2.5 cyber-chamfer-sm bg-slate-900/85 border border-white/10">
-                <div className="text-[10px] text-slate-400 flex items-center gap-1">
+              <div className="relative garage-chamfer-card bg-[#0a101d]/55 pl-3.5 pr-2.5 py-2.5">
+                <span className="absolute left-0 top-1 bottom-1 w-[3px] bg-emerald-400/80" aria-hidden="true" />
+                <div className="text-[10px] text-slate-400 flex items-center gap-1 uppercase">
                   <Trophy className="w-3 h-3 text-emerald-400" />
                   {activeLaunched ? t.sectorsCleared : t.tracksCount}
                 </div>
@@ -329,13 +378,17 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
 
             {/* Threat Bar */}
             <div className="flex items-center justify-between text-xs mb-4">
-              <span className="font-mono-tabular text-[11px] text-slate-400">{t.threatLevel}</span>
+              <span className="font-mono-tabular text-[11px] uppercase tracking-wider text-slate-400">
+                {t.threatLevel}
+              </span>
               <div className="flex gap-1">
                 {Array.from({ length: 5 }).map((_, i) => (
                   <span
                     key={i}
-                    className={`w-4 h-2 cyber-btn-slant ${
-                      i < activeWorld.threatLevel ? 'bg-rose-500' : 'bg-slate-800'
+                    className={`w-4 h-2 ${
+                      i < activeWorld.threatLevel
+                        ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.65)]'
+                        : 'bg-[#0a101d]/80'
                     }`}
                   />
                 ))}
@@ -344,7 +397,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
           </div>
 
           {/* CTA Section */}
-          <div className="space-y-2.5 pt-3 border-t border-white/10">
+          <div className="space-y-2 pt-3 border-t border-white/10">
             {activeLaunched ? (
               <>
                 <button
@@ -354,10 +407,14 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                     soundEngine.playUiClick();
                     onEnterWorldSectors(activeWorld.id);
                   }}
-                  className="btn-launch w-full py-3.5 px-5 flex items-center justify-center gap-2 text-sm md:text-base cursor-pointer shadow-[0_0_24px_rgba(255,157,0,0.45)]"
+                  className="menu-cta-chamfer group w-full py-3.5 pl-6 pr-4 flex items-center justify-between text-left cursor-pointer"
                 >
-                  <span>{t.enterPlanetSectors}</span>
-                  <ChevronRight className="w-4 h-4" />
+                  <span className="relative z-10 font-display text-sm md:text-base font-extrabold uppercase tracking-[0.09em] text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]">
+                    {t.enterPlanetSectors}
+                  </span>
+                  <span className="relative z-10 menu-cta-badge flex items-center gap-0.5 px-2.5 py-1 bg-[#0b0e14]/80 border border-amber-200/40 text-amber-200 font-mono-tabular text-[10px] font-extrabold tracking-widest group-hover:bg-[#0b0e14] transition-colors">
+                    <ChevronRight className="w-3.5 h-3.5 text-amber-300" />
+                  </span>
                 </button>
                 {canLaunchNextFromSelected && nextWorldId && nextWorldInfo && (
                   <button
@@ -367,14 +424,14 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                       soundEngine.playUiClick();
                       onLaunchTransfer(activeWorld.id, nextWorldId);
                     }}
-                    className={`w-full py-3 px-4 cyber-btn-slant font-display text-xs md:text-sm font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all ${
-                      nextAlreadyLaunched
-                        ? 'bg-slate-900 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-400/70'
-                        : 'bg-gradient-to-r from-amber-500 via-orange-500 to-cyan-500 hover:brightness-110 text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.45)]'
-                    }`}
+                    className="menu-row-chamfer group w-full py-3 pl-5 pr-4 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-amber-300 hover:text-white font-display text-xs md:text-sm font-extrabold uppercase tracking-[0.1em] flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Rocket className="w-4 h-4" />
-                    <span>
+                    <span
+                      className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/80 group-hover:bg-amber-300 group-hover:shadow-[0_0_12px_rgba(245,158,11,0.95)] transition-all"
+                      aria-hidden="true"
+                    />
+                    <Rocket className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
                       {lang === 'uk'
                         ? nextAlreadyLaunched
                           ? `ПЕРЕЛІТ ШАТЛОМ → ${nextWorldInfo.name}`
@@ -394,18 +451,27 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                   soundEngine.playUiClick();
                   onLaunchTransfer(prevWorldId, activeWorld.id);
                 }}
-                className="w-full py-3.5 px-5 cyber-btn-slant bg-gradient-to-r from-amber-500 via-orange-500 to-cyan-400 hover:brightness-110 text-slate-950 font-display text-sm md:text-base font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_28px_rgba(251,191,36,0.5)]"
+                className="menu-cta-chamfer group w-full py-3.5 pl-6 pr-4 flex items-center justify-between text-left cursor-pointer"
               >
-                <Rocket className="w-4 h-4" />
-                <span>
-                  {lang === 'uk'
-                    ? `ЗАПУСТИТИ ШАТЛ · ${activeWorld.name}`
-                    : `LAUNCH SHUTTLE · ${activeWorld.name}`}
+                <span className="relative z-10 flex items-center gap-2 font-display text-sm md:text-base font-extrabold uppercase tracking-[0.09em] text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]">
+                  <Rocket className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
+                    {lang === 'uk'
+                      ? `ЗАПУСТИТИ ШАТЛ · ${activeWorld.name}`
+                      : `LAUNCH SHUTTLE · ${activeWorld.name}`}
+                  </span>
+                </span>
+                <span className="relative z-10 menu-cta-badge flex items-center gap-0.5 px-2.5 py-1 bg-[#0b0e14]/80 border border-amber-200/40 text-amber-200 font-mono-tabular text-[10px] font-extrabold tracking-widest">
+                  <ChevronRight className="w-3.5 h-3.5 text-amber-300" />
                 </span>
               </button>
             ) : (
               <>
-                <div className="p-3 cyber-chamfer-sm bg-amber-500/10 border border-amber-400/40 text-[11px] text-amber-200 leading-snug">
+                <div className="relative garage-chamfer-card bg-[#0a101d]/60 pl-4 pr-3 py-3 text-[11px] text-amber-200 leading-snug">
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.5)]"
+                    aria-hidden="true"
+                  />
                   <div className="font-mono-tabular font-bold text-amber-300 uppercase mb-1 flex items-center gap-1.5">
                     <Lock className="w-3.5 h-3.5" />
                     {lang === 'uk' ? 'ОРБІТА ЗАКРИТА' : 'ORBIT LOCKED'}
@@ -426,8 +492,12 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                       soundEngine.playUiClick();
                       setSelectedWorldId(prevWorldId);
                     }}
-                    className="w-full py-2.5 px-4 cyber-btn-slant bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display text-xs font-extrabold uppercase tracking-wider cursor-pointer"
+                    className="menu-row-chamfer group w-full py-2.5 pl-4 pr-4 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-cyan-300 hover:text-white font-display text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
                   >
+                    <span
+                      className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400/80 group-hover:bg-cyan-300 group-hover:shadow-[0_0_12px_rgba(34,211,238,0.95)] transition-all"
+                      aria-hidden="true"
+                    />
                     {prevWorldInfo
                       ? lang === 'uk'
                         ? `ДО ${prevWorldInfo.name}`
@@ -442,7 +512,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
       </div>
 
       {/* Bottom Footer */}
-      <footer className="relative z-20 hidden sm:flex items-center justify-between text-xs font-mono-tabular text-slate-400 px-4 md:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <footer className="relative z-20 hidden sm:flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-[0.18em] text-slate-400/80 px-4 sm:px-6 lg:px-8 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <span>{t.footerHint}</span>
       </footer>
     </div>
