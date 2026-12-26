@@ -22,6 +22,7 @@ export interface TitleIntroSnapshot {
   blackAlpha: number; // 0..1 dip-to-black transition fade
   titleText: string;
   subtitleText: string;
+  awaitingEnter?: boolean;
 }
 
 const V8_PAINT: PaintOption = {
@@ -55,10 +56,9 @@ const SCENE_DURATIONS = [
   3.8, // 1: Street Pursuit (real GLB V8 Interceptor vs Police Interceptor)
   3.5, // 2: Aerial Lockdown (real GLB Police Gunship + Attack Gunship)
   3.5, // 3: Enter Omega-Archon (heroic low-angle real GLB reveal)
-  2.4, // 4: Final Pullback into live Menu backdrop
+  3.0, // 4: Final 3s Metal Racing title card — holds until user presses Enter
 ];
 const TOTAL_DURATION = SCENE_DURATIONS.reduce((a, b) => a + b, 0);
-const INTRO_FADE_OUT_SEC = 3.0;
 const MAX_ASSET_WAIT_SEC = 2.0;
 
 const SCENE_CAPTIONS: Record<Language, { title: string; sub: string }[]> = {
@@ -480,6 +480,7 @@ export class TitleIntroTeaser {
 
   private elapsed = 0;
   private waitElapsed = 0;
+  private holdElapsed = 0;
   private assetsReady = false;
   private lastSceneIdx = -1;
   private soundTriggers = new Set<number>();
@@ -739,6 +740,7 @@ export class TitleIntroTeaser {
     if (this.disposed) return;
     this.elapsed = 0;
     this.waitElapsed = 0;
+    this.holdElapsed = 0;
     this.lastSceneIdx = -1;
     this.soundTriggers.clear();
     this.chaseVoiceTriggered = false;
@@ -845,32 +847,14 @@ export class TitleIntroTeaser {
 
     if (holdAtEndOfScene0) {
       this.waitElapsed += dt;
+    } else if (this.elapsed < TOTAL_DURATION) {
+      this.elapsed = Math.min(TOTAL_DURATION, this.elapsed + dt);
     } else {
-      this.elapsed += dt;
+      this.holdElapsed += dt;
     }
 
-    if (this.elapsed >= TOTAL_DURATION) {
-      this.active = false;
-      soundEngine.stopMusic();
-      return {
-        active: false,
-        sceneIndex: SCENE_DURATIONS.length - 1,
-        progress: 1,
-        blackAlpha: 0,
-        titleText: '',
-        subtitleText: '',
-      };
-    }
-
-    // Smooth 3-second fade-out of intro track at the end of the teaser
-    const remainingSec = TOTAL_DURATION - this.elapsed;
-    if (remainingSec <= INTRO_FADE_OUT_SEC) {
-      const uFade = THREE.MathUtils.clamp(remainingSec / INTRO_FADE_OUT_SEC, 0, 1);
-      const smoothFade = uFade * uFade * (3 - 2 * uFade);
-      soundEngine.setIntroMusicFade(smoothFade);
-    } else {
-      soundEngine.setIntroMusicFade(1.0);
-    }
+    // Keep intro music playing at full volume until the user explicitly presses Enter / clicks the button
+    soundEngine.setIntroMusicFade(1.0);
 
     const { idx, localT, localDur, u } = this.getSceneTiming(this.elapsed);
 
@@ -1052,16 +1036,18 @@ export class TitleIntroTeaser {
       this.camera.lookAt(0.85, 1.12, -1.2);
       this.camera.updateProjectionMatrix();
     } else {
-      // Scene 4: Smooth settle onto the live Terra Prime main menu orbit shot
-      const ang = THREE.MathUtils.lerp(-0.18, 0.0, u);
+      // Scene 4: Smooth settle onto the live Terra Prime skyline and gently breathe while awaiting Enter
+      const holdDrift = this.holdElapsed > 0 ? Math.sin(this.holdElapsed * 0.28) * 0.055 : 0;
+      const ang = THREE.MathUtils.lerp(-0.18, 0.0, u) + holdDrift;
       const r = THREE.MathUtils.lerp(166, 196, u);
-      const y = THREE.MathUtils.lerp(68, 92, u);
+      const y = THREE.MathUtils.lerp(68, 92, u) + (this.holdElapsed > 0 ? Math.sin(this.holdElapsed * 0.22) * 1.6 : 0);
       liveCamera.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
       liveCamera.lookAt(0, 18, 0);
       liveCamera.updateProjectionMatrix();
     }
 
     const cap = SCENE_CAPTIONS[language][idx] ?? { title: '', sub: '' };
+    const isFinalTitleCard = idx === SCENE_DURATIONS.length - 1;
     return {
       active: true,
       sceneIndex: idx,
@@ -1069,6 +1055,7 @@ export class TitleIntroTeaser {
       blackAlpha: this.computeBlackAlpha(idx, localT, localDur),
       titleText: cap.title,
       subtitleText: cap.sub,
+      awaitingEnter: isFinalTitleCard,
     };
   }
 

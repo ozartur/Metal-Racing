@@ -1110,7 +1110,7 @@ class RockAudioEngine {
 
   private getTrackSpecByIdx(idx: number): { normalizedIdx: number; src: string; loop: boolean } {
     if (idx === INTRO_TRACK_IDX) {
-      return { normalizedIdx: INTRO_TRACK_IDX, src: INTRO_MUSIC_TRACK.src, loop: false };
+      return { normalizedIdx: INTRO_TRACK_IDX, src: INTRO_MUSIC_TRACK.src, loop: true };
     }
     if (idx === GARAGE_TRACK_IDX) {
       return { normalizedIdx: GARAGE_TRACK_IDX, src: GARAGE_MUSIC_TRACK.src, loop: true };
