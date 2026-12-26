@@ -1463,6 +1463,7 @@ export default function App() {
           onOpenSettings={() => navigateTo('settings')}
           onToggleMute={handleToggleMute}
           onCycleMusic={handleCycleMusic}
+          onHoverTarget={(target) => engineRef.current?.setTitleMenuHover(target)}
         />
       )}
 

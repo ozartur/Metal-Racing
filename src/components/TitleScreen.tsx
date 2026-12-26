@@ -1,22 +1,21 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
+  ChevronRight,
+  ChevronsRight,
   Crosshair,
-  Flame,
   FlaskConical,
-  Map,
   Music,
-  Play,
   ScanSearch,
   Settings,
   Trophy,
   Volume2,
   VolumeX,
   Wrench,
-  Zap,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { getCarInfo, getLocale, getLocalizedRank, getPlanetInfo } from '../game/i18n';
+import type { TitleMenuHoverTarget } from '../game/titleShowcase';
 import { SaveState } from '../game/types';
 
 interface TitleScreenProps {
@@ -32,6 +31,7 @@ interface TitleScreenProps {
   onOpenSettings: () => void;
   onToggleMute: () => void;
   onCycleMusic: () => void;
+  onHoverTarget?: (target: TitleMenuHoverTarget) => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -47,303 +47,369 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenSettings,
   onToggleMute,
   onCycleMusic,
+  onHoverTarget,
 }) => {
+  const [devDrawerOpen, setDevDrawerOpen] = useState(false);
+
   const lang = saveState.language;
   const t = getLocale(lang).title;
   const activeCar = getCarInfo(saveState.selectedCar, lang);
   const activePlanet = getPlanetInfo(saveState.selectedPlanet, lang);
   const rank = getLocalizedRank(saveState.wins, saveState.takedowns, lang);
 
+  const onHoverTargetRef = useRef(onHoverTarget);
+  onHoverTargetRef.current = onHoverTarget;
+
+  // Reset showcase camera smoothly on unmount
+  useEffect(() => {
+    return () => {
+      onHoverTargetRef.current?.('idle');
+    };
+  }, []);
+
+  // Secret shortcut to reveal/hide Developer & Test Mode controls (F9 or Ctrl+Shift+D)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if (e.code === 'F9' || (e.ctrlKey && e.shiftKey && e.code === 'KeyD')) {
+        e.preventDefault();
+        setDevDrawerOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleHover = (target: TitleMenuHoverTarget) => {
+    onHoverTarget?.(target);
+  };
+
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between gap-3 safe-inset-hud md:p-6 overflow-y-auto tactical-scroll pointer-events-auto tactical-scanlines animate-layer-in">
-      {/* Top Telemetry & Audio Strip */}
-      <header className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0 pointer-events-auto">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3 md:gap-4 px-3 sm:px-5 py-2 sm:py-2.5 cyber-chamfer-sm bg-slate-950/90 border border-amber-500/35 shadow-xl text-[11px] sm:text-xs md:text-sm">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between overflow-hidden pointer-events-none select-none animate-layer-in">
+      {/* Smooth full-height dark left gradient vignette (keeps 3D city & hover-car 100% open on right) */}
+      <div className="fixed inset-0 menu-left-vignette pointer-events-none" aria-hidden="true" />
+      <div
+        className="fixed inset-x-0 top-0 h-24 pointer-events-none"
+        style={{
+          background: 'linear-gradient(180deg, rgba(6, 10, 18, 0.78) 0%, rgba(6, 10, 18, 0) 100%)',
+        }}
+        aria-hidden="true"
+      />
+
+      {/* Ultra-clean minimalist Top Telemetry & Audio Strip */}
+      <header className="relative z-20 w-full flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 lg:px-8 py-2.5 bg-[#060a12]/65 backdrop-blur-sm border-b border-white/10 pointer-events-auto">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-4 text-[11px] sm:text-xs">
           <div className="flex items-center gap-1.5">
-            <Award className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="font-display font-bold text-white uppercase">{saveState.pilotName}</span>
+            <Award className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="font-display font-bold text-white uppercase tracking-wide">
+              {saveState.pilotName}
+            </span>
             {testMode && (
-              <span className="px-1.5 py-0.5 bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 text-[10px] font-mono-tabular font-bold uppercase tracking-wider">
+              <span className="px-1.5 py-0.5 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[9px] font-mono-tabular font-bold uppercase tracking-wider">
                 {lang === 'uk' ? 'ТЕСТ' : 'TEST'}
               </span>
             )}
-            <span className="text-slate-400 text-[11px] font-mono-tabular hidden sm:inline">
-              · {rank.title}
+            <span className="hidden sm:inline px-1.5 py-0.5 bg-white/5 border border-white/10 text-slate-300 text-[9px] font-mono-tabular uppercase tracking-wider">
+              {rank.title}
             </span>
           </div>
-          <span aria-hidden="true" className="text-slate-700">
-            /
-          </span>
+
+          <span aria-hidden="true" className="hidden sm:inline h-3 w-px bg-white/15" />
+
           <div className="flex items-center gap-1.5">
-            <Trophy className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-slate-400 uppercase text-[11px] font-mono-tabular">{t.wins}</span>
+            <Trophy className="w-3 h-3 text-amber-400 shrink-0" />
+            <span className="text-slate-400 uppercase text-[10px] font-mono-tabular">{t.wins}</span>
             <strong className="font-mono-tabular text-amber-300">{saveState.wins}</strong>
           </div>
-          <span aria-hidden="true" className="text-slate-700">
-            /
-          </span>
+
           <div className="flex items-center gap-1.5">
-            <Crosshair className="w-3.5 h-3.5 text-orange-400" />
-            <span className="text-slate-400 uppercase text-[11px] font-mono-tabular">{t.ko}</span>
+            <Crosshair className="w-3 h-3 text-orange-400 shrink-0" />
+            <span className="text-slate-400 uppercase text-[10px] font-mono-tabular">{t.ko}</span>
             <strong className="font-mono-tabular text-orange-300">{saveState.takedowns}</strong>
           </div>
-          <span aria-hidden="true" className="text-slate-700">
-            /
-          </span>
+
           <div className="flex items-center gap-1.5">
-            <span className="text-slate-400 uppercase text-[11px] font-mono-tabular">{t.bank}</span>
+            <span className="text-slate-400 uppercase text-[10px] font-mono-tabular">{t.bank}:</span>
             <strong className="font-mono-tabular text-emerald-400">
               ${saveState.cash.toLocaleString()}
             </strong>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 pointer-events-auto">
+        <div className="flex items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={onCycleMusic}
             title={t.switchMusicHint}
-            className="flex items-center gap-1.5 sm:gap-2 min-h-[38px] px-3 sm:px-4 py-1.5 sm:py-2 cyber-btn-slant text-xs font-semibold text-slate-100 bg-slate-950/90 border border-amber-500/35 hover:border-amber-400 hover:bg-slate-900 transition-colors cursor-pointer whitespace-nowrap shadow-lg"
+            className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
           >
             <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="font-display font-bold max-w-[115px] sm:max-w-none truncate">
+            <span className="font-display font-bold max-w-[120px] sm:max-w-[190px] truncate">
               {soundEngine.getTrackName(musicTrackIdx)}
             </span>
-            {musicTrackIdx >= 0 && (
-              <span className="hidden sm:inline text-[10px] font-mono-tabular text-amber-300/90 shrink-0">
-                {musicTrackIdx + 1}/{soundEngine.getTrackCount()}
-              </span>
-            )}
-            <kbd className="hidden sm:inline px-1.5 py-0.5 bg-slate-800 border border-white/15 text-amber-300 font-mono-tabular text-[10px] font-bold">
+            <kbd className="hidden sm:inline px-1 py-0.5 bg-white/8 border border-white/15 text-slate-300 font-mono-tabular text-[9px] font-bold">
               M
             </kbd>
           </button>
+
+          <span aria-hidden="true" className="h-3.5 w-px bg-white/15" />
 
           <button
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? t.unmuteAudio : t.muteAudio}
-            className="flex items-center gap-1.5 px-4 py-2 cyber-btn-slant text-xs font-semibold text-slate-100 bg-slate-950/90 border border-cyan-400/35 hover:border-cyan-400 hover:bg-slate-900 transition-colors cursor-pointer whitespace-nowrap shadow-lg"
+            className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
           >
             {muted ? (
-              <VolumeX className="w-4 h-4 text-rose-400" />
+              <VolumeX className="w-3.5 h-3.5 text-rose-400 shrink-0" />
             ) : (
-              <Volume2 className="w-4 h-4 text-cyan-400" />
+              <Volume2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             )}
-            <span className="font-display font-bold uppercase">{muted ? t.muted : t.audio}</span>
+            <span className="font-display font-bold uppercase tracking-wider text-[10px] sm:text-[11px]">
+              {muted ? t.muted : t.audio}
+            </span>
           </button>
         </div>
       </header>
 
-      {/* Center Stage (Mobile) / Top-Left Under Telemetry Strip (Desktop): Metallic Title Logo & Command Stack */}
-      <div className="my-auto py-3 flex flex-col items-center text-center lg:my-0 lg:mt-4 lg:mb-auto lg:py-0 lg:items-start lg:text-left pointer-events-none shrink-0">
-        <div className="pointer-events-auto max-w-2xl lg:max-w-[450px] w-full cyber-panel overflow-hidden animate-submodal-in">
-          <div className="h-2 lg:h-1.5 w-full hazard-stripes" />
+      {/* Left-Side Frameless Cinematic Command Column */}
+      <div className="relative z-20 flex-1 flex flex-col justify-center px-6 sm:px-10 lg:px-14 xl:px-16 pb-10 sm:pb-12">
+        <div
+          className="pointer-events-auto w-full max-w-[330px] sm:max-w-[360px] flex flex-col"
+          onMouseLeave={() => handleHover('idle')}
+        >
+          {/* Title & Status Stack */}
+          <div className="mb-7 sm:mb-8">
+            <div className="text-[10px] font-mono-tabular uppercase tracking-[0.28em] text-slate-300/80 mb-2">
+              {t.championship}
+            </div>
 
-          <div className="px-4 py-5 sm:px-6 sm:py-7 md:px-10 md:py-9 lg:px-6 lg:py-5 flex flex-col items-center">
-            <div className="flex items-center gap-3 lg:gap-2.5 mb-3 lg:mb-2">
-              <svg viewBox="0 0 64 64" className="w-12 h-12 md:w-14 md:h-14 lg:w-10 lg:h-10 shrink-0" aria-hidden="true">
+            <div className="flex items-center gap-3 mb-2.5">
+              <svg
+                viewBox="0 0 64 64"
+                className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 drop-shadow-[0_0_16px_rgba(245,158,11,0.45)]"
+                aria-hidden="true"
+              >
                 <polygon
                   points="32,3 59,16 55,51 32,61 9,51 5,16"
                   fill="#0b1120"
-                  stroke="#ff9d00"
-                  strokeWidth="2.5"
+                  stroke="#f59e0b"
+                  strokeWidth="2.8"
                 />
                 <path d="M19 44 L29 14 L35 28 L45 14 L39 46 Z" fill="#f97316" />
                 <path d="M16 49 H48" stroke="#00f0ff" strokeWidth="2.5" />
                 <circle cx="32" cy="11" r="2.2" fill="#00f0ff" />
               </svg>
-              <div className="text-left">
-                <div className="text-[11px] lg:text-[9px] font-mono-tabular uppercase tracking-[0.2em] lg:tracking-[0.18em] text-cyan-300 font-bold">
-                  {t.championship}
-                </div>
-                <h1 className="font-display text-4xl sm:text-5xl md:text-6xl lg:text-4xl font-bold uppercase tracking-tight text-white leading-none">
-                  METAL{' '}
-                  <span className="bg-gradient-to-r from-amber-300 via-orange-400 to-rose-500 bg-clip-text text-transparent">
-                    RACING
-                  </span>
-                </h1>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-3 lg:gap-2 text-xs lg:text-[11px] font-mono-tabular text-slate-300 mb-6 lg:mb-4">
-              <span className="flex items-center gap-1.5">
-                <Flame className="w-3.5 h-3.5 lg:w-3 lg:h-3 text-amber-400" />
-                {t.rig}: <strong className="text-white">{activeCar.name}</strong>
-              </span>
-              <span className="text-slate-600">·</span>
-              <span>
-                {t.activeSector}: <strong className="text-cyan-300">{activePlanet.name}</strong>
-              </span>
-            </div>
-
-            {/* 4 Primary Matryoshka Entry Commands */}
-            <div className="w-full max-w-md lg:max-w-none space-y-2.5 lg:space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onOpenCareerMap();
-                }}
-                className="btn-launch w-full py-4 px-6 lg:py-2.5 lg:px-4 flex items-center justify-between text-base md:text-lg lg:text-sm cursor-pointer shadow-[0_0_28px_rgba(255,157,0,0.42)]"
-              >
-                <span className="flex items-center gap-2.5 lg:gap-2">
-                  <Map className="w-5 h-5 lg:w-4 lg:h-4" />
-                  <span>{t.careerMode}</span>
+              <h1 className="font-display text-3xl sm:text-[40px] font-extrabold uppercase tracking-wide text-white leading-none whitespace-nowrap drop-shadow-[0_2px_18px_rgba(0,0,0,0.85)]">
+                METAL{' '}
+                <span className="bg-gradient-to-r from-amber-300 via-amber-400 to-orange-500 bg-clip-text text-transparent">
+                  RACING
                 </span>
-                <span className="px-2 py-0.5 lg:px-1.5 bg-slate-950/20 text-[10px] lg:text-[9px] font-mono-tabular font-extrabold">
-                  ENTER
+              </h1>
+            </div>
+
+            {/* Single crisp telemetry status line */}
+            <div className="font-mono-tabular text-[10px] sm:text-[11px] uppercase tracking-[0.14em] text-slate-300/80 flex items-center gap-1.5 truncate">
+              <span className="text-slate-400">{t.rig}:</span>
+              <span className="text-white font-semibold">{activeCar.name}</span>
+              <span className="text-amber-400/75 mx-1">//</span>
+              <span className="text-slate-400">{t.activeSector}:</span>
+              <span className="text-cyan-300 font-semibold truncate">{activePlanet.name}</span>
+            </div>
+
+            {/* Futuristic chamfered divider accent with diagonal hazard stripes */}
+            <div className="mt-3.5 flex items-center gap-2" aria-hidden="true">
+              <div className="h-[2px] flex-1 bg-gradient-to-r from-amber-400/85 via-amber-400/35 to-transparent" />
+              <div className="w-14 h-[5px] menu-stripe-accent opacity-80" />
+            </div>
+          </div>
+
+          {/* Primary Dominator CTA — CAREER MODE */}
+          <button
+            type="button"
+            onMouseEnter={() => handleHover('career')}
+            onFocus={() => handleHover('career')}
+            onBlur={() => handleHover('idle')}
+            onClick={() => {
+              soundEngine.unlock();
+              soundEngine.playUiClick();
+              onOpenCareerMap();
+            }}
+            className="menu-cta-chamfer group w-full py-3.5 sm:py-4 pl-6 pr-4 mb-5 flex items-center justify-between text-left cursor-pointer"
+          >
+            <span className="relative z-10 font-display text-lg sm:text-[21px] font-extrabold uppercase tracking-[0.09em] text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]">
+              {t.careerMode}
+            </span>
+
+            <span className="relative z-10 menu-cta-badge flex items-center gap-0.5 px-2.5 py-1 bg-[#0b0e14]/80 border border-amber-200/40 text-amber-200 font-mono-tabular text-[10px] font-extrabold tracking-widest group-hover:bg-[#0b0e14] transition-colors">
+              <span>ENTER</span>
+              <ChevronRight className="w-3 h-3 text-amber-300" />
+            </span>
+          </button>
+
+          {/* Secondary Frameless Rows with 3px Glowing Left Accent Bars */}
+          <nav className="flex flex-col gap-1.5" aria-label="Main Menu">
+            {/* QUICK RACE — Cyan Accent */}
+            <button
+              type="button"
+              onMouseEnter={() => handleHover('quick_race')}
+              onFocus={() => handleHover('quick_race')}
+              onBlur={() => handleHover('idle')}
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playUiClick();
+                onQuickRace();
+              }}
+              className="menu-row-chamfer group w-full py-3 pl-5 pr-4 flex items-center justify-between bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-100 hover:text-white cursor-pointer"
+            >
+              <span
+                className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400/80 group-hover:bg-cyan-300 group-hover:shadow-[0_0_12px_rgba(34,211,238,0.95)] transition-all"
+                aria-hidden="true"
+              />
+              <span className="flex items-center gap-3">
+                <ChevronsRight className="w-4 h-4 text-cyan-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                <span className="font-display text-sm sm:text-[15px] font-bold uppercase tracking-[0.14em]">
+                  {t.quickRace}
                 </span>
-              </button>
+              </span>
+              <span
+                className="w-4 h-[2px] bg-cyan-400/0 group-hover:bg-cyan-400/75 transition-all"
+                aria-hidden="true"
+              />
+            </button>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick();
-                    onQuickRace();
-                  }}
-                  className="py-3 px-4 lg:py-2 lg:px-3 cyber-btn-slant bg-slate-900/95 hover:bg-slate-800 text-amber-300 border border-amber-500/45 hover:border-amber-400 font-display font-bold text-sm lg:text-xs uppercase tracking-wider flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Zap className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
-                  <span>{t.quickRace}</span>
-                </button>
+            {/* GARAGE & ARMORY — Violet/Magenta Accent */}
+            <button
+              type="button"
+              onMouseEnter={() => handleHover('garage')}
+              onFocus={() => handleHover('garage')}
+              onBlur={() => handleHover('idle')}
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playUiClick();
+                onOpenGarage();
+              }}
+              className="menu-row-chamfer group w-full py-3 pl-5 pr-4 flex items-center justify-between bg-[#0a101d]/40 hover:bg-[#1a1029]/80 text-slate-100 hover:text-white cursor-pointer"
+            >
+              <span
+                className="absolute left-0 top-1 bottom-1 w-[3px] bg-fuchsia-500/80 group-hover:bg-fuchsia-400 group-hover:shadow-[0_0_12px_rgba(217,70,239,0.95)] transition-all"
+                aria-hidden="true"
+              />
+              <span className="flex items-center gap-3">
+                <Wrench className="w-4 h-4 text-fuchsia-400 group-hover:rotate-12 transition-transform shrink-0" />
+                <span className="font-display text-sm sm:text-[15px] font-bold uppercase tracking-[0.14em]">
+                  {t.garageArmory}
+                </span>
+              </span>
+              <span
+                className="w-4 h-[2px] bg-fuchsia-400/0 group-hover:bg-fuchsia-400/75 transition-all"
+                aria-hidden="true"
+              />
+            </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick();
-                    onOpenGarage();
-                  }}
-                  className="py-3 px-4 lg:py-2 lg:px-3 cyber-btn-slant bg-slate-900/95 hover:bg-slate-800 text-cyan-300 border border-cyan-400/45 hover:border-cyan-300 font-display font-bold text-sm lg:text-xs uppercase tracking-wider flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Wrench className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
-                  <span>{t.garageArmory}</span>
-                </button>
-              </div>
+            {/* PILOT & SETTINGS — Silver-Blue Accent */}
+            <button
+              type="button"
+              onMouseEnter={() => handleHover('settings')}
+              onFocus={() => handleHover('settings')}
+              onBlur={() => handleHover('idle')}
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playUiClick();
+                onOpenSettings();
+              }}
+              className="menu-row-chamfer group w-full py-3 pl-5 pr-4 flex items-center justify-between bg-[#0a101d]/40 hover:bg-[#131b2c]/80 text-slate-200 hover:text-white cursor-pointer"
+            >
+              <span
+                className="absolute left-0 top-1 bottom-1 w-[3px] bg-slate-300/65 group-hover:bg-sky-200 group-hover:shadow-[0_0_10px_rgba(186,230,253,0.8)] transition-all"
+                aria-hidden="true"
+              />
+              <span className="flex items-center gap-3">
+                <Settings className="w-4 h-4 text-slate-300 group-hover:rotate-45 transition-transform shrink-0" />
+                <span className="font-display text-sm sm:text-[15px] font-bold uppercase tracking-[0.14em]">
+                  {t.pilotSettings}
+                </span>
+              </span>
+              <span
+                className="w-4 h-[2px] bg-slate-300/0 group-hover:bg-sky-200/75 transition-all"
+                aria-hidden="true"
+              />
+            </button>
+          </nav>
 
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  onOpenSettings();
-                }}
-                className="w-full py-2.5 px-4 lg:py-1.5 lg:px-3 cyber-btn-slant bg-slate-950/85 hover:bg-slate-900 text-slate-300 hover:text-white border border-white/15 hover:border-white/35 font-display font-bold text-xs lg:text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer"
-              >
-                <Settings className="w-3.5 h-3.5 lg:w-3 lg:h-3 text-slate-400" />
-                <span>{t.pilotSettings}</span>
-              </button>
-
-              {onToggleTestMode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick();
-                    onToggleTestMode();
-                  }}
-                  className={`w-full py-2.5 px-4 lg:py-1.5 lg:px-3 cyber-btn-slant font-display font-bold text-xs lg:text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer border ${
-                    testMode
-                      ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.28)]'
-                      : 'bg-slate-950/85 hover:bg-emerald-950/50 text-emerald-300 hover:text-emerald-200 border-emerald-500/40 hover:border-emerald-400'
-                  }`}
-                >
-                  <FlaskConical className="w-3.5 h-3.5 lg:w-3 lg:h-3 text-emerald-400" />
-                  <span>
-                    {testMode
-                      ? lang === 'uk'
-                        ? 'Вийти з тест-режиму'
-                        : 'Exit Test Mode'
-                      : lang === 'uk'
-                        ? 'Тестування · Все відкрито'
-                        : 'Test Mode · Unlock All'}
-                  </span>
-                </button>
-              )}
-
-              {onOpenDevMode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick();
-                    onOpenDevMode();
-                  }}
-                  className="w-full py-2.5 px-4 lg:py-1.5 lg:px-3 cyber-btn-slant font-display font-bold text-xs lg:text-[11px] uppercase tracking-widest flex items-center justify-center gap-2 lg:gap-1.5 transition-colors cursor-pointer border bg-slate-950/85 hover:bg-amber-950/45 text-amber-300 hover:text-amber-200 border-amber-500/45 hover:border-amber-400"
-                >
-                  <ScanSearch className="w-3.5 h-3.5 lg:w-3 lg:h-3 text-amber-400" />
-                  <span>
-                    {lang === 'uk'
-                      ? 'Розробник · Огляд 3D і маркер'
-                      : 'Dev Mode · 3D Fly & Marker'}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            <div className="mt-5 lg:mt-3.5 flex items-center gap-2 lg:gap-1.5 text-[11px] lg:text-[10px] font-mono-tabular uppercase tracking-[0.16em] text-amber-300/85 animate-delta-pulse">
-              <Play className="w-3 h-3 lg:w-2.5 lg:h-2.5 fill-amber-300" />
-              <span>{t.pressEnterHint}</span>
-            </div>
+          {/* Subtle angled bottom accent bar */}
+          <div className="mt-8 flex items-center gap-2 opacity-60" aria-hidden="true">
+            <div className="w-7 h-[2px] bg-amber-400/70" />
+            <div className="w-2 h-[2px] bg-cyan-400/70" />
+            <div className="w-20 h-[1px] bg-gradient-to-r from-white/30 to-transparent" />
           </div>
         </div>
       </div>
 
-      {/* Bottom Compact Keyboard Strip */}
-      <footer className="hidden sm:flex flex-wrap items-center justify-center gap-3 text-xs text-slate-300 font-medium bg-slate-950/88 border border-amber-500/25 cyber-chamfer-sm px-4 py-2 self-center shadow-lg shrink-0 pointer-events-auto">
-        <span>
-          <kbd className="px-1.5 py-0.5 bg-slate-800 text-white font-mono-tabular text-[11px] mr-1">
-            WASD
-          </kbd>
-          {t.keyDrive}
-        </span>
-        <span>
-          <kbd className="px-1.5 py-0.5 bg-slate-800 text-white font-mono-tabular text-[11px] mr-1">
-            SPACE
-          </kbd>
-          {t.keyDrift}
-        </span>
-        <span>
-          <kbd className="px-1.5 py-0.5 bg-slate-800 text-white font-mono-tabular text-[11px] mr-1">
-            SHIFT
-          </kbd>
-          {t.keyNitro}
-        </span>
-        <span>
-          <kbd className="px-1.5 py-0.5 bg-slate-800 text-amber-300 font-mono-tabular text-[11px] mr-1">
-            C
-          </kbd>
-          {t.keyJump}
-        </span>
-        <span>
-          <kbd className="px-1.5 py-0.5 bg-slate-800 text-orange-300 font-mono-tabular text-[11px] mr-1">
-            E
-          </kbd>
-          {t.keyFire}
-        </span>
-        <span>
-          <kbd className="px-1.5 py-0.5 bg-slate-800 text-rose-300 font-mono-tabular text-[11px] mr-1">
-            Q
-          </kbd>
-          {t.keyTrap}
-        </span>
-        <span>
-          <kbd className="px-1.5 py-0.5 bg-slate-800 text-cyan-300 font-mono-tabular text-[11px] mr-1">
-            R
-          </kbd>
-          {t.keyGunship}
-        </span>
-        <span>
-          <kbd className="px-1.5 py-0.5 bg-slate-800 text-emerald-300 font-mono-tabular text-[11px] mr-1">
-            M
-          </kbd>
-          {t.keyMusic}
-        </span>
-      </footer>
+      {/* Hidden Developer & Test Mode Drawer (Toggled ONLY via F9 or Ctrl+Shift+D) */}
+      {devDrawerOpen && (onToggleTestMode || onOpenDevMode) && (
+        <div className="fixed bottom-5 left-6 z-40 pointer-events-auto w-[280px] cyber-chamfer-sm bg-[#060a12]/92 border border-amber-500/45 backdrop-blur-md p-3 shadow-2xl animate-submodal-in">
+          <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-white/10">
+            <span className="font-mono-tabular text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300">
+              {lang === 'uk' ? 'ІНСТРУМЕНТИ РОЗРОБНИКА' : 'DEVELOPER TOOLS'}
+            </span>
+            <kbd className="px-1.5 py-0.5 bg-white/10 text-slate-300 font-mono-tabular text-[9px]">
+              F9
+            </kbd>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            {onToggleTestMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  onToggleTestMode();
+                }}
+                className={`w-full py-2 px-3 cyber-btn-slant font-display font-bold text-[11px] uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer border ${
+                  testMode
+                    ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400'
+                    : 'bg-slate-900/90 hover:bg-emerald-950/50 text-emerald-300 border-emerald-500/40'
+                }`}
+              >
+                <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
+                <span>
+                  {testMode
+                    ? lang === 'uk'
+                      ? 'Вийти з тест-режиму'
+                      : 'Exit Test Mode'
+                    : lang === 'uk'
+                      ? 'Тест-режим · Все відкрито'
+                      : 'Test Mode · Unlock All'}
+                </span>
+              </button>
+            )}
+
+            {onOpenDevMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  setDevDrawerOpen(false);
+                  onOpenDevMode();
+                }}
+                className="w-full py-2 px-3 cyber-btn-slant font-display font-bold text-[11px] uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer border bg-slate-900/90 hover:bg-amber-950/45 text-amber-300 border-amber-500/45"
+              >
+                <ScanSearch className="w-3.5 h-3.5 text-amber-400" />
+                <span>
+                  {lang === 'uk'
+                    ? 'Огляд 3D і маркер'
+                    : 'Dev Mode · 3D Fly & Marker'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

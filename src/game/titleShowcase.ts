@@ -5,6 +5,8 @@ import { soundEngine } from './audio';
 import { disposeSceneResources } from './sceneLifecycle';
 import { PaintOption } from './types';
 
+export type TitleMenuHoverTarget = 'idle' | 'career' | 'quick_race' | 'garage' | 'settings';
+
 const OMEGA_PAINT: PaintOption = {
   id: 'cobalt',
   name: 'Electric Blue',
@@ -88,6 +90,17 @@ export class TitleHeroShowcase {
   private readonly omegaRest = new THREE.Vector3(4.15, -1.35, 2.2);
   private readonly omegaRestRot = new THREE.Euler(0.04, -0.54, 0.04);
   private readonly omegaScale = 1.62;
+
+  // Interactive hover camera & hover-car state (60+ FPS damped lerp)
+  private hoverTarget: TitleMenuHoverTarget = 'idle';
+  private readonly baseCamPos = new THREE.Vector3(0.35, -0.15, 22.0);
+  private readonly baseCamLook = new THREE.Vector3(1.35, -0.15, 0);
+  private curCamPos = new THREE.Vector3(0.35, -0.15, 22.0);
+  private curCamLook = new THREE.Vector3(1.35, -0.15, 0);
+  private curPitchOffset = 0;
+  private curYawOffset = 0;
+  private curLiftOffset = 0;
+  private curThrust = 1.0;
 
   constructor(
     environmentTex: THREE.Texture | null,
@@ -194,6 +207,10 @@ export class TitleHeroShowcase {
     }
   }
 
+  public setHoverTarget(target: TitleMenuHoverTarget): void {
+    this.hoverTarget = target;
+  }
+
   private clearGestureListener(): void {
     if (this.gestureCleanup) {
       this.gestureCleanup();
@@ -235,11 +252,76 @@ export class TitleHeroShowcase {
       soundEngine.playCarPassBy('omega_archon', 62, 0.45);
     }
 
+    // Smooth interactive camera & hover-car reaction on menu item hover
+    let dstCamX = this.baseCamPos.x;
+    let dstCamY = this.baseCamPos.y;
+    let dstCamZ = this.baseCamPos.z;
+    let dstLookX = this.baseCamLook.x;
+    let dstLookY = this.baseCamLook.y;
+    let dstLookZ = this.baseCamLook.z;
+    let dstPitch = 0;
+    let dstYaw = 0;
+    let dstLift = 0;
+    let dstThrust = 1.0;
+
+    if (this.hoverTarget === 'career') {
+      // Wide cinematic establishing angle; thrusters pulse slightly brighter
+      dstCamX = 0.95;
+      dstCamY = 0.25;
+      dstCamZ = 23.6;
+      dstLookX = 1.65;
+      dstLookY = -0.05;
+      dstLift = 0.14;
+      dstThrust = 1.42;
+    } else if (this.hoverTarget === 'quick_race') {
+      // Ready-for-launch crouch: car pitches forward, camera shifts lower & closer
+      dstCamX = 0.05;
+      dstCamY = -0.62;
+      dstCamZ = 20.4;
+      dstLookX = 1.85;
+      dstLookY = -0.35;
+      dstPitch = 0.075;
+      dstLift = -0.18;
+      dstThrust = 1.56;
+    } else if (this.hoverTarget === 'garage') {
+      // Smooth zoom closer toward gullwing doors & hull details
+      dstCamX = 2.35;
+      dstCamY = -0.25;
+      dstCamZ = 16.5;
+      dstLookX = 3.75;
+      dstLookY = -0.85;
+      dstLookZ = 1.5;
+      dstYaw = 0.14;
+      dstThrust = 1.12;
+    } else if (this.hoverTarget === 'settings') {
+      dstCamX = 0.55;
+      dstCamY = 0.05;
+      dstCamZ = 21.8;
+      dstLookX = 1.45;
+      dstLookY = -0.1;
+      dstThrust = 1.0;
+    }
+
+    const camLambda = 4.6;
+    this.curCamPos.x = THREE.MathUtils.damp(this.curCamPos.x, dstCamX, camLambda, dt);
+    this.curCamPos.y = THREE.MathUtils.damp(this.curCamPos.y, dstCamY, camLambda, dt);
+    this.curCamPos.z = THREE.MathUtils.damp(this.curCamPos.z, dstCamZ, camLambda, dt);
+    this.curCamLook.x = THREE.MathUtils.damp(this.curCamLook.x, dstLookX, camLambda, dt);
+    this.curCamLook.y = THREE.MathUtils.damp(this.curCamLook.y, dstLookY, camLambda, dt);
+    this.curCamLook.z = THREE.MathUtils.damp(this.curCamLook.z, dstLookZ, camLambda, dt);
+    this.camera.position.copy(this.curCamPos);
+    this.camera.lookAt(this.curCamLook);
+
+    this.curPitchOffset = THREE.MathUtils.damp(this.curPitchOffset, dstPitch, 5.2, dt);
+    this.curYawOffset = THREE.MathUtils.damp(this.curYawOffset, dstYaw, 5.2, dt);
+    this.curLiftOffset = THREE.MathUtils.damp(this.curLiftOffset, dstLift, 4.8, dt);
+    this.curThrust = THREE.MathUtils.damp(this.curThrust, dstThrust, 5.0, dt);
+
     // One-shot smooth entrance into the right-side hero zone, then subtle anti-gravity hover suspension
     const p = THREE.MathUtils.clamp(t / 1.05, 0, 1);
     const ease = easeOutExpo(p);
     const hoverWave = Math.sin(elapsed * 2.25);
-    const hoverLift = hoverWave * 0.085 * ease;
+    const hoverLift = (hoverWave * 0.085 + this.curLiftOffset) * ease;
 
     if (p < 1) {
       this.omegaHolder.position.set(
@@ -248,21 +330,22 @@ export class TitleHeroShowcase {
         this.omegaRest.z,
       );
       this.omegaHolder.rotation.set(
-        this.omegaRestRot.x + Math.sin(elapsed * 1.55) * 0.011 * ease,
-        THREE.MathUtils.lerp(this.omegaRestRot.y - 0.22, this.omegaRestRot.y, ease),
+        this.omegaRestRot.x + (Math.sin(elapsed * 1.55) * 0.011 + this.curPitchOffset) * ease,
+        THREE.MathUtils.lerp(this.omegaRestRot.y - 0.22, this.omegaRestRot.y + this.curYawOffset, ease),
         this.omegaRestRot.z + (1 - ease) * 0.04 + Math.cos(elapsed * 1.85) * 0.014 * ease,
       );
       for (const w of this.omegaRig.allWheelSpinners) w.rotation.x += (1 - ease) * 24 * dt;
     } else {
       this.omegaHolder.position.set(this.omegaRest.x, this.omegaRest.y + hoverLift, this.omegaRest.z);
       this.omegaHolder.rotation.set(
-        this.omegaRestRot.x + Math.sin(elapsed * 1.55) * 0.011,
-        this.omegaRestRot.y,
+        this.omegaRestRot.x + Math.sin(elapsed * 1.55) * 0.011 + this.curPitchOffset,
+        this.omegaRestRot.y + this.curYawOffset,
         this.omegaRestRot.z + Math.cos(elapsed * 1.85) * 0.014,
       );
     }
 
     // Drive quad hover-turbine shader plumes, ion rotors, and shockwave rings
+    this.omegaRig.setHoverThrust?.(this.curThrust);
     this.omegaRig.onAnimate?.(dt, elapsed, 0);
 
     // Fade the feathered oval 0.5 black shadow gently in sync under Omega-Archon

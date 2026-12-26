@@ -80,7 +80,7 @@ import {
   LensProfileConfig,
   resolveLensProfile,
 } from './lensDirt';
-import { isDesktopShowcaseViewport, TitleHeroShowcase } from './titleShowcase';
+import { isDesktopShowcaseViewport, TitleHeroShowcase, TitleMenuHoverTarget } from './titleShowcase';
 import { TitleIntroSnapshot, TitleIntroTeaser } from './titleIntroTeaser';
 import { OccluderProp, RaceTrack } from './track';
 import {
@@ -1894,6 +1894,10 @@ export class RockRacingEngine {
 
     this.sceneSuspended = false;
     this.emitHud();
+  }
+
+  public setTitleMenuHover(target: TitleMenuHoverTarget): void {
+    this.titleShowcase?.setHoverTarget(target);
   }
 
   private disposeTitleIntro(): void {
