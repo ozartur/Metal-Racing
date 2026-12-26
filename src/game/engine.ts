@@ -3623,6 +3623,11 @@ export class RockRacingEngine {
         '/3d/police_interceptor_spec/texture_emissive.png',
         '/3d/POLICE INTERCEPTOR SPEC/texture_emissive.png',
       ]),
+      loadGlbSceneOnce('/3d/mlrs_rocket_launcher_spec/base_basic_pbr.glb'),
+      loadFirstEmissiveTexture([
+        '/3d/mlrs_rocket_launcher_spec/texture_emissive.png',
+        '/3d/MLRS ROCKET_LAUNCHER_SPEC/texture_emissive.png',
+      ]),
     ];
     if (targetPlanet.biomeTheme === 'luna') {
       encounterPreloads.push(loadGlbSceneOnce('/3d/orbital_dropship_spec/base_basic_pbr.glb'));

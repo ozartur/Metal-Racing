@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  hasGlbAsset,
   loadFirstEmissiveTexture,
   loadGlbSceneOnce,
   whenGlbAssetsReady,
@@ -5661,11 +5662,26 @@ export function attachGlbToRig(
   const isPoliceAsset = glbUrl.toLowerCase().includes('police');
   const paintCfg = isPoliceAsset ? undefined : options.paintConfig;
 
+  const glbAvailable = hasGlbAsset(glbUrl);
+  if (glbAvailable && options.hideObjects) {
+    for (const h of options.hideObjects) {
+      h.visible = false;
+    }
+  }
+
   void Promise.all([
     loadGlbSceneOnce(glbUrl),
     emissiveUrls.length > 0 ? loadFirstEmissiveTexture(emissiveUrls) : Promise.resolve(null),
   ]).then(([sourceScene, emissiveTex]) => {
-    if (!sourceScene || !root.parent) return;
+    if (!sourceScene) {
+      if (glbAvailable && options.hideObjects) {
+        for (const h of options.hideObjects) {
+          h.visible = true;
+        }
+      }
+      return;
+    }
+    if (!root.parent) return;
 
     const cloned = sourceScene.clone(true);
     cloned.rotation.y = options.yaw ?? 0;

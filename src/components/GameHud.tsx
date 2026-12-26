@@ -411,6 +411,361 @@ export const GameHud: React.FC<GameHudProps> = ({
     );
   };
 
+  // Preserved circular holographic radar (moved to bottom-right beside speedometer on desktop; kept top-right on touch mobile)
+  const radarDialElement = (
+    <div className="relative w-20 h-20 sm:w-28 sm:h-28 lg:w-44 lg:h-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(0,235,255,0.16)_0%,rgba(5,18,30,0.52)_58%,rgba(3,10,18,0.68)_100%)] shadow-[0_0_24px_rgba(0,240,255,0.22),inset_0_0_18px_rgba(0,240,255,0.26)] border border-cyan-300/55 overflow-hidden shrink-0">
+      {/* Rotating radar sweep cone */}
+      <div
+        className="hud-radar-sweep absolute inset-0 rounded-full pointer-events-none"
+        style={{
+          background:
+            'conic-gradient(from 0deg, rgba(0,240,255,0.22) 0deg, rgba(0,240,255,0.04) 44deg, transparent 74deg, transparent 360deg)',
+        }}
+      />
+      <svg viewBox="0 0 100 100" className="relative z-10 w-full h-full">
+        <defs>
+          <clipPath id="hud-radar-clip">
+            <circle cx="50" cy="50" r="45.5" />
+          </clipPath>
+        </defs>
+
+        {/* Concentric holographic range rings */}
+        <circle cx="50" cy="50" r="48.6" fill="none" stroke="rgba(0,240,255,0.55)" strokeWidth="0.7" />
+        <circle cx="50" cy="50" r="35" fill="none" stroke="rgba(0,240,255,0.26)" strokeWidth="0.6" strokeDasharray="2.2 2" />
+        <circle cx="50" cy="50" r="21" fill="none" stroke="rgba(0,240,255,0.24)" strokeWidth="0.55" />
+        {/* Crosshairs */}
+        <line x1="50" y1="6" x2="50" y2="94" stroke="rgba(0,240,255,0.22)" strokeWidth="0.5" />
+        <line x1="6" y1="50" x2="94" y2="50" stroke="rgba(0,240,255,0.22)" strokeWidth="0.5" />
+
+        {/* Outer degree compass ticks */}
+        {radarTicks.map((tk, i) => (
+          <line
+            key={i}
+            x1={tk.x1}
+            y1={tk.y1}
+            x2={tk.x2}
+            y2={tk.y2}
+            stroke={tk.major ? 'rgba(0,240,255,0.85)' : 'rgba(0,240,255,0.34)'}
+            strokeWidth={tk.major ? '0.95' : '0.5'}
+          />
+        ))}
+
+        {/* Clipped, Zoomed, Heading-Up Local Track Portion */}
+        <g clipPath="url(#hud-radar-clip)">
+          <g transform={radarMapTransform}>
+            {/* Outer cyan holographic glow */}
+            <path
+              d={hud.minimapPath}
+              fill="none"
+              stroke="#00f0ff"
+              strokeOpacity="0.3"
+              strokeWidth="4.4"
+              strokeLinejoin="round"
+            />
+            {/* Dark inner road bed */}
+            <path
+              d={hud.minimapPath}
+              fill="none"
+              stroke="#071929"
+              strokeWidth="2.8"
+              strokeLinejoin="round"
+            />
+            {/* Crisp glowing cyan centerline/edges */}
+            <path
+              d={hud.minimapPath}
+              fill="none"
+              stroke="#67e8f9"
+              strokeOpacity="0.96"
+              strokeWidth="0.9"
+              strokeLinejoin="round"
+            />
+            {(hud.shortcutMinimapPaths ?? []).map((scPath, idx) => (
+              <path
+                key={`sc-${idx}`}
+                d={scPath}
+                fill="none"
+                stroke="#22d3ee"
+                strokeOpacity="0.9"
+                strokeWidth="0.9"
+                strokeDasharray="1.8 1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ))}
+            {/* Rival dots (player rendered as fixed upward arrow at center!) */}
+            {hud.minimapDots
+              .filter((d) => !d.isPlayer)
+              .map((dot, idx) => (
+                <g key={idx}>
+                  <circle cx={dot.x} cy={dot.y} r="2.2" fill={dot.color} fillOpacity="0.28" />
+                  <circle
+                    cx={dot.x}
+                    cy={dot.y}
+                    r="1.35"
+                    fill={dot.color}
+                    stroke="#040b14"
+                    strokeWidth="0.45"
+                  />
+                </g>
+              ))}
+          </g>
+        </g>
+
+        {/* Crisp Center Player Heading-Up Arrow (exact Screenshot 3 marker!) */}
+        <g transform="translate(50 54)">
+          <polygon
+            points="0,-5.4 3.4,3.4 0,1.6 -3.4,3.4"
+            fill="#f8fafc"
+            stroke="#00f0ff"
+            strokeWidth="0.8"
+            style={{ filter: 'drop-shadow(0 0 4px rgba(0,240,255,0.9))' }}
+          />
+        </g>
+
+        {/* Rotating Cardinal Compass Letters (True North!) */}
+        {compassLabels.map((c) => (
+          <text
+            key={c.label}
+            x={c.x}
+            y={c.y}
+            textAnchor="middle"
+            fill={c.label === 'N' ? '#fde68a' : '#67e8f9'}
+            fontSize="5.4"
+            fontFamily="JetBrains Mono"
+            fontWeight="700"
+          >
+            {c.label}
+          </text>
+        ))}
+      </svg>
+    </div>
+  );
+
+  // Preserved telemetry wing card (relocated to top-right with mirrored bottom-left chamfer facing center)
+  const telemetryWingElement = (
+    <div className="hud-visor-panel hud-top-right-wing-clip px-3.5 py-2.5 min-w-[196px] space-y-1.5">
+      <div className="grid grid-cols-3 gap-1.5 pb-1.5 border-b border-cyan-400/25">
+        <div className="flex flex-col">
+          <span className="text-[9px] font-mono-tabular text-cyan-200/75 uppercase tracking-wider">
+            {t.gear}
+          </span>
+          <span className="font-display text-lg font-bold text-amber-300 hud-glow-amber leading-tight tabular-nums">
+            {hud.gear === -1 ? 'R' : `G${hud.gear}`}
+          </span>
+        </div>
+        <div className="flex flex-col items-center">
+          <span className="text-[9px] font-mono-tabular text-cyan-200/75 uppercase tracking-wider">
+            {t.ko}
+          </span>
+          <span className="font-display text-lg font-bold text-orange-300 leading-tight tabular-nums">
+            {hud.takedowns}
+          </span>
+        </div>
+        <div className="flex flex-col items-end">
+          <span className="text-[9px] font-mono-tabular text-cyan-200/75 uppercase tracking-wider">
+            {t.hull}
+          </span>
+          <span
+            className={`font-mono-tabular text-xs font-bold leading-tight mt-0.5 tabular-nums ${
+              hpPct < 35 ? 'text-rose-400 hud-glow-red' : 'text-emerald-300'
+            }`}
+          >
+            {hud.hp} HP
+          </span>
+        </div>
+      </div>
+
+      {/* Hull / Shield bar */}
+      <div className="flex items-center gap-1.5">
+        <Shield
+          className={`w-3 h-3 shrink-0 ${
+            hpPct < 35 ? 'text-rose-400' : 'text-emerald-400'
+          }`}
+        />
+        <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-100 ${
+              hpPct < 35
+                ? 'bg-gradient-to-r from-rose-600 to-rose-400'
+                : 'bg-gradient-to-r from-emerald-500 to-cyan-300'
+            }`}
+            style={{ width: `${hpPct}%` }}
+          />
+        </div>
+        <span className="font-mono-tabular text-[10px] text-slate-100 w-8 text-right tabular-nums">
+          {hpPct}%
+        </span>
+      </div>
+
+      {/* Nitro bar */}
+      <div className="flex items-center gap-1.5">
+        <Zap
+          className={`w-3 h-3 shrink-0 ${
+            hud.isBoosting ? 'text-amber-300' : 'text-cyan-400'
+          }`}
+        />
+        <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-100 ${
+              hud.isBoosting
+                ? 'bg-gradient-to-r from-amber-500 to-amber-300'
+                : 'bg-gradient-to-r from-cyan-500 to-cyan-300'
+            }`}
+            style={{ width: `${nitroPct}%` }}
+          />
+        </div>
+        <span className="font-mono-tabular text-[10px] text-cyan-200 w-8 text-right tabular-nums">
+          {nitroPct}%
+        </span>
+      </div>
+
+      {/* Jump charge [C] */}
+      <div className="flex items-center gap-1.5">
+        <ArrowUpCircle
+          className={`w-3 h-3 shrink-0 ${
+            hud.jumpCharge >= 100 ? 'text-amber-400' : 'text-slate-500'
+          }`}
+        />
+        <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-r from-amber-500 to-amber-300 transition-all duration-100"
+            style={{ width: `${hud.jumpCharge}%` }}
+          />
+        </div>
+        <span className="font-mono-tabular text-[10px] text-amber-300 w-8 text-right">
+          [C]
+        </span>
+      </div>
+
+      {/* EMP Electro-Wave Charge [F] */}
+      <div className="flex items-center gap-1.5 pointer-events-auto">
+        <Radio
+          className={`w-3 h-3 shrink-0 ${
+            hud.empCharge >= 100 ? 'text-cyan-300' : 'text-slate-500'
+          }`}
+        />
+        <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-100 ${
+              hud.empCharge >= 100
+                ? 'bg-gradient-to-r from-cyan-500 to-cyan-200 shadow-[0_0_8px_rgba(0,240,255,0.6)]'
+                : 'bg-cyan-800/85'
+            }`}
+            style={{ width: `${hud.empCharge}%` }}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={onEmp}
+          disabled={hud.empCharge < 100}
+          className={`font-mono-tabular text-[10px] w-8 text-right cursor-pointer ${
+            hud.empCharge >= 100
+              ? 'text-cyan-300 font-bold hover:text-white hud-glow-cyan'
+              : 'text-slate-500'
+          }`}
+        >
+          [F]
+        </button>
+      </div>
+
+      {/* Drift Mini-Turbo Charge */}
+      {(hud.isDrifting || hud.driftCharge > 0 || hud.isMiniTurbo) && (
+        <div className="flex items-center gap-1.5">
+          <Gauge
+            className={`w-3 h-3 shrink-0 ${
+              hud.isMiniTurbo
+                ? 'text-orange-400'
+                : hud.driftCharge >= 85
+                ? 'text-rose-400'
+                : 'text-cyan-400'
+            }`}
+          />
+          <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
+            <div
+              className={`h-full transition-all duration-75 ${
+                hud.isMiniTurbo
+                  ? 'bg-orange-400'
+                  : hud.driftCharge >= 85
+                  ? 'bg-rose-500'
+                  : 'bg-cyan-400'
+              }`}
+              style={{ width: `${hud.isMiniTurbo ? 100 : hud.driftCharge}%` }}
+            />
+          </div>
+          <span className="font-mono-tabular text-[10px] font-bold text-orange-300 w-8 text-right tabular-nums">
+            {hud.isMiniTurbo ? t.turbo : `${hud.driftCharge}%`}
+          </span>
+        </div>
+      )}
+
+      {/* Weapons / Ammo */}
+      <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tabular pt-1 border-t border-cyan-400/20">
+        <span className="flex items-center gap-1 text-orange-300 font-semibold truncate">
+          <Rocket className="w-3 h-3 shrink-0" />
+          [E] {hud.rockets}/{hud.maxRockets}
+        </span>
+        <span className="flex items-center gap-1 text-rose-300 font-semibold truncate">
+          <Flame className="w-3 h-3 shrink-0" />
+          [Q] {hud.mines}/{hud.maxMines}
+        </span>
+      </div>
+
+      {/* Gunship Strike Charge / Call Button */}
+      <div className="pt-1 border-t border-cyan-400/20 pointer-events-auto">
+        {hud.chopperActive === 'police' ? (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1 bg-slate-950/85 border border-blue-500/80 text-[10px] font-bold text-blue-200">
+            <span className="flex items-center gap-1.5 truncate">
+              <Crosshair className="w-3 h-3 text-rose-400 animate-pulse shrink-0" />
+              {t.policeChopper}
+            </span>
+            <span className="font-mono-tabular text-blue-300 shrink-0">{t.evade}</span>
+          </div>
+        ) : hud.chopperActive === 'hostile' ? (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1 bg-rose-950/85 border border-rose-500/80 text-[10px] font-bold text-rose-200">
+            <span className="flex items-center gap-1.5 truncate">
+              <Crosshair className="w-3 h-3 text-rose-400 shrink-0" />
+              {t.bountyChopper}
+            </span>
+            <span className="font-mono-tabular text-rose-300 shrink-0">{t.evade}</span>
+          </div>
+        ) : hud.chopperActive === 'allied' ? (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1 bg-cyan-950/85 border border-cyan-400/75 text-[10px] font-bold text-cyan-200">
+            <span className="flex items-center gap-1.5 truncate">
+              <Crosshair className="w-3 h-3 text-cyan-300 shrink-0" />
+              {t.gunshipHunting}
+            </span>
+            <span className="font-mono-tabular text-cyan-300 shrink-0">{t.active}</span>
+          </div>
+        ) : hud.chopperReady ? (
+          <button
+            type="button"
+            onClick={onChopper}
+            className="menu-cta-chamfer w-full flex items-center justify-between gap-2 px-3 py-1 text-[10px] font-display font-extrabold uppercase tracking-wider transition-all cursor-pointer"
+          >
+            <span className="flex items-center gap-1">
+              <Crosshair className="w-3 h-3" />
+              {t.callGunship}
+            </span>
+            <span className="font-mono-tabular">[R]</span>
+          </button>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            <Crosshair className="w-3 h-3 text-amber-400/80 shrink-0" />
+            <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-amber-500 to-amber-300 transition-all duration-150"
+                style={{ width: `${Math.min(100, hud.strikePoints)}%` }}
+              />
+            </div>
+            <span className="font-mono-tabular text-[10px] text-amber-200 w-8 text-right tabular-nums">
+              {hud.strikePoints}%
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none overflow-hidden">
       {/* Cinematic Letterbox Bars (11vh smooth slide) */}
@@ -1117,136 +1472,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               })()}
           </div>
 
-          {/* Top-Right: Clean Circular Holographic Radar (utility buttons moved to Escape menu / music moved bottom-left) */}
+          {/* Top-Right: Telemetry Wing (desktop) tilting inward & down toward visor center; radar stays here on mobile touch */}
           <div className="hud-corner-tr flex flex-col items-end gap-2 shrink-0">
-
-            {/* Frameless Circular Holographic Cyan Radar — ZOOMED Local Partial Track, Heading-Up */}
-            <div className="relative w-20 h-20 sm:w-28 sm:h-28 lg:w-44 lg:h-44 rounded-full bg-[radial-gradient(circle_at_center,rgba(0,235,255,0.16)_0%,rgba(5,18,30,0.52)_58%,rgba(3,10,18,0.68)_100%)] shadow-[0_0_24px_rgba(0,240,255,0.22),inset_0_0_18px_rgba(0,240,255,0.26)] border border-cyan-300/55 overflow-hidden">
-              {/* Rotating radar sweep cone */}
-              <div
-                className="hud-radar-sweep absolute inset-0 rounded-full pointer-events-none"
-                style={{
-                  background:
-                    'conic-gradient(from 0deg, rgba(0,240,255,0.22) 0deg, rgba(0,240,255,0.04) 44deg, transparent 74deg, transparent 360deg)',
-                }}
-              />
-              <svg viewBox="0 0 100 100" className="relative z-10 w-full h-full">
-                <defs>
-                  <clipPath id="hud-radar-clip">
-                    <circle cx="50" cy="50" r="45.5" />
-                  </clipPath>
-                </defs>
-
-                {/* Concentric holographic range rings */}
-                <circle cx="50" cy="50" r="48.6" fill="none" stroke="rgba(0,240,255,0.55)" strokeWidth="0.7" />
-                <circle cx="50" cy="50" r="35" fill="none" stroke="rgba(0,240,255,0.26)" strokeWidth="0.6" strokeDasharray="2.2 2" />
-                <circle cx="50" cy="50" r="21" fill="none" stroke="rgba(0,240,255,0.24)" strokeWidth="0.55" />
-                {/* Crosshairs */}
-                <line x1="50" y1="6" x2="50" y2="94" stroke="rgba(0,240,255,0.22)" strokeWidth="0.5" />
-                <line x1="6" y1="50" x2="94" y2="50" stroke="rgba(0,240,255,0.22)" strokeWidth="0.5" />
-
-                {/* Outer degree compass ticks */}
-                {radarTicks.map((tk, i) => (
-                  <line
-                    key={i}
-                    x1={tk.x1}
-                    y1={tk.y1}
-                    x2={tk.x2}
-                    y2={tk.y2}
-                    stroke={tk.major ? 'rgba(0,240,255,0.85)' : 'rgba(0,240,255,0.34)'}
-                    strokeWidth={tk.major ? '0.95' : '0.5'}
-                  />
-                ))}
-
-                {/* Clipped, Zoomed, Heading-Up Local Track Portion */}
-                <g clipPath="url(#hud-radar-clip)">
-                  <g transform={radarMapTransform}>
-                    {/* Outer cyan holographic glow */}
-                    <path
-                      d={hud.minimapPath}
-                      fill="none"
-                      stroke="#00f0ff"
-                      strokeOpacity="0.3"
-                      strokeWidth="4.4"
-                      strokeLinejoin="round"
-                    />
-                    {/* Dark inner road bed */}
-                    <path
-                      d={hud.minimapPath}
-                      fill="none"
-                      stroke="#071929"
-                      strokeWidth="2.8"
-                      strokeLinejoin="round"
-                    />
-                    {/* Crisp glowing cyan centerline/edges */}
-                    <path
-                      d={hud.minimapPath}
-                      fill="none"
-                      stroke="#67e8f9"
-                      strokeOpacity="0.96"
-                      strokeWidth="0.9"
-                      strokeLinejoin="round"
-                    />
-                    {(hud.shortcutMinimapPaths ?? []).map((scPath, idx) => (
-                      <path
-                        key={`sc-${idx}`}
-                        d={scPath}
-                        fill="none"
-                        stroke="#22d3ee"
-                        strokeOpacity="0.9"
-                        strokeWidth="0.9"
-                        strokeDasharray="1.8 1.4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    ))}
-                    {/* Rival dots (player rendered as fixed upward arrow at center!) */}
-                    {hud.minimapDots
-                      .filter((d) => !d.isPlayer)
-                      .map((dot, idx) => (
-                        <g key={idx}>
-                          <circle cx={dot.x} cy={dot.y} r="2.2" fill={dot.color} fillOpacity="0.28" />
-                          <circle
-                            cx={dot.x}
-                            cy={dot.y}
-                            r="1.35"
-                            fill={dot.color}
-                            stroke="#040b14"
-                            strokeWidth="0.45"
-                          />
-                        </g>
-                      ))}
-                  </g>
-                </g>
-
-                {/* Crisp Center Player Heading-Up Arrow (exact Screenshot 3 marker!) */}
-                <g transform="translate(50 54)">
-                  <polygon
-                    points="0,-5.4 3.4,3.4 0,1.6 -3.4,3.4"
-                    fill="#f8fafc"
-                    stroke="#00f0ff"
-                    strokeWidth="0.8"
-                    style={{ filter: 'drop-shadow(0 0 4px rgba(0,240,255,0.9))' }}
-                  />
-                </g>
-
-                {/* Rotating Cardinal Compass Letters (True North!) */}
-                {compassLabels.map((c) => (
-                  <text
-                    key={c.label}
-                    x={c.x}
-                    y={c.y}
-                    textAnchor="middle"
-                    fill={c.label === 'N' ? '#fde68a' : '#67e8f9'}
-                    fontSize="5.4"
-                    fontFamily="JetBrains Mono"
-                    fontWeight="700"
-                  >
-                    {c.label}
-                  </text>
-                ))}
-              </svg>
-            </div>
+            {showTouchControls ? radarDialElement : telemetryWingElement}
           </div>
         </div>
 
@@ -1554,10 +1782,10 @@ export const GameHud: React.FC<GameHudProps> = ({
               </button>
             </div>
 
-            {/* Bottom-Right: Airy Curved Radial Tachometer + Chamfered Telemetry Wing (exact 1:1 Screenshot 3!) */}
+            {/* Bottom-Right: Twin-Dial Cluster — Stationary Tachometer overlapping left rim of Circular Radar */}
             <div className="hud-corner-br flex items-end gap-0">
               {/* Open floating circular multi-ring SVG gauge */}
-              <div className="relative w-[158px] h-[154px] shrink-0 flex items-center justify-center -mr-3 z-10">
+              <div className="relative w-[158px] h-[154px] shrink-0 flex items-center justify-center -mr-9 z-10">
                 <svg viewBox="0 0 148 148" className="w-full h-full overflow-visible">
                   <circle
                     cx={gaugeCx}
@@ -1726,228 +1954,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
               </div>
 
-              {/* Joined Right Telemetry Wing (chamfered cyan glass plate) */}
-              <div className="hud-visor-panel hud-right-wing-clip pl-5 pr-3.5 py-2.5 min-w-[196px] space-y-1.5">
-                <div className="grid grid-cols-3 gap-1.5 pb-1.5 border-b border-cyan-400/25">
-                  <div className="flex flex-col">
-                    <span className="text-[9px] font-mono-tabular text-cyan-200/75 uppercase tracking-wider">
-                      {t.gear}
-                    </span>
-                    <span className="font-display text-lg font-bold text-amber-300 hud-glow-amber leading-tight tabular-nums">
-                      {hud.gear === -1 ? 'R' : `G${hud.gear}`}
-                    </span>
-                  </div>
-                  <div className="flex flex-col items-center">
-                    <span className="text-[9px] font-mono-tabular text-cyan-200/75 uppercase tracking-wider">
-                      {t.ko}
-                    </span>
-                    <span className="font-display text-lg font-bold text-orange-300 leading-tight tabular-nums">
-                      {hud.takedowns}
-                    </span>
-                  </div>
-                  <div className="flex flex-col items-end">
-                    <span className="text-[9px] font-mono-tabular text-cyan-200/75 uppercase tracking-wider">
-                      {t.hull}
-                    </span>
-                    <span
-                      className={`font-mono-tabular text-xs font-bold leading-tight mt-0.5 tabular-nums ${
-                        hpPct < 35 ? 'text-rose-400 hud-glow-red' : 'text-emerald-300'
-                      }`}
-                    >
-                      {hud.hp} HP
-                    </span>
-                  </div>
-                </div>
-
-                {/* Hull / Shield bar */}
-                <div className="flex items-center gap-1.5">
-                  <Shield
-                    className={`w-3 h-3 shrink-0 ${
-                      hpPct < 35 ? 'text-rose-400' : 'text-emerald-400'
-                    }`}
-                  />
-                  <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-100 ${
-                        hpPct < 35
-                          ? 'bg-gradient-to-r from-rose-600 to-rose-400'
-                          : 'bg-gradient-to-r from-emerald-500 to-cyan-300'
-                      }`}
-                      style={{ width: `${hpPct}%` }}
-                    />
-                  </div>
-                  <span className="font-mono-tabular text-[10px] text-slate-100 w-8 text-right tabular-nums">
-                    {hpPct}%
-                  </span>
-                </div>
-
-                {/* Nitro bar */}
-                <div className="flex items-center gap-1.5">
-                  <Zap
-                    className={`w-3 h-3 shrink-0 ${
-                      hud.isBoosting ? 'text-amber-300' : 'text-cyan-400'
-                    }`}
-                  />
-                  <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-100 ${
-                        hud.isBoosting
-                          ? 'bg-gradient-to-r from-amber-500 to-amber-300'
-                          : 'bg-gradient-to-r from-cyan-500 to-cyan-300'
-                      }`}
-                      style={{ width: `${nitroPct}%` }}
-                    />
-                  </div>
-                  <span className="font-mono-tabular text-[10px] text-cyan-200 w-8 text-right tabular-nums">
-                    {nitroPct}%
-                  </span>
-                </div>
-
-                {/* Jump charge [C] */}
-                <div className="flex items-center gap-1.5">
-                  <ArrowUpCircle
-                    className={`w-3 h-3 shrink-0 ${
-                      hud.jumpCharge >= 100 ? 'text-amber-400' : 'text-slate-500'
-                    }`}
-                  />
-                  <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-amber-500 to-amber-300 transition-all duration-100"
-                      style={{ width: `${hud.jumpCharge}%` }}
-                    />
-                  </div>
-                  <span className="font-mono-tabular text-[10px] text-amber-300 w-8 text-right">
-                    [C]
-                  </span>
-                </div>
-
-                {/* EMP Electro-Wave Charge [F] */}
-                <div className="flex items-center gap-1.5 pointer-events-auto">
-                  <Radio
-                    className={`w-3 h-3 shrink-0 ${
-                      hud.empCharge >= 100 ? 'text-cyan-300' : 'text-slate-500'
-                    }`}
-                  />
-                  <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-100 ${
-                        hud.empCharge >= 100
-                          ? 'bg-gradient-to-r from-cyan-500 to-cyan-200 shadow-[0_0_8px_rgba(0,240,255,0.6)]'
-                          : 'bg-cyan-800/85'
-                      }`}
-                      style={{ width: `${hud.empCharge}%` }}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onEmp}
-                    disabled={hud.empCharge < 100}
-                    className={`font-mono-tabular text-[10px] w-8 text-right cursor-pointer ${
-                      hud.empCharge >= 100
-                        ? 'text-cyan-300 font-bold hover:text-white hud-glow-cyan'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    [F]
-                  </button>
-                </div>
-
-                {/* Drift Mini-Turbo Charge */}
-                {(hud.isDrifting || hud.driftCharge > 0 || hud.isMiniTurbo) && (
-                  <div className="flex items-center gap-1.5">
-                    <Gauge
-                      className={`w-3 h-3 shrink-0 ${
-                        hud.isMiniTurbo
-                          ? 'text-orange-400'
-                          : hud.driftCharge >= 85
-                          ? 'text-rose-400'
-                          : 'text-cyan-400'
-                      }`}
-                    />
-                    <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
-                      <div
-                        className={`h-full transition-all duration-75 ${
-                          hud.isMiniTurbo
-                            ? 'bg-orange-400'
-                            : hud.driftCharge >= 85
-                            ? 'bg-rose-500'
-                            : 'bg-cyan-400'
-                        }`}
-                        style={{ width: `${hud.isMiniTurbo ? 100 : hud.driftCharge}%` }}
-                      />
-                    </div>
-                    <span className="font-mono-tabular text-[10px] font-bold text-orange-300 w-8 text-right tabular-nums">
-                      {hud.isMiniTurbo ? t.turbo : `${hud.driftCharge}%`}
-                    </span>
-                  </div>
-                )}
-
-                {/* Weapons / Ammo */}
-                <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tabular pt-1 border-t border-cyan-400/20">
-                  <span className="flex items-center gap-1 text-orange-300 font-semibold truncate">
-                    <Rocket className="w-3 h-3 shrink-0" />
-                    [E] {hud.rockets}/{hud.maxRockets}
-                  </span>
-                  <span className="flex items-center gap-1 text-rose-300 font-semibold truncate">
-                    <Flame className="w-3 h-3 shrink-0" />
-                    [Q] {hud.mines}/{hud.maxMines}
-                  </span>
-                </div>
-
-                {/* Gunship Strike Charge / Call Button */}
-                <div className="pt-1 border-t border-cyan-400/20 pointer-events-auto">
-                  {hud.chopperActive === 'police' ? (
-                    <div className="flex items-center justify-between gap-2 px-2.5 py-1 bg-slate-950/85 border border-blue-500/80 text-[10px] font-bold text-blue-200">
-                      <span className="flex items-center gap-1.5 truncate">
-                        <Crosshair className="w-3 h-3 text-rose-400 animate-pulse shrink-0" />
-                        {t.policeChopper}
-                      </span>
-                      <span className="font-mono-tabular text-blue-300 shrink-0">{t.evade}</span>
-                    </div>
-                  ) : hud.chopperActive === 'hostile' ? (
-                    <div className="flex items-center justify-between gap-2 px-2.5 py-1 bg-rose-950/85 border border-rose-500/80 text-[10px] font-bold text-rose-200">
-                      <span className="flex items-center gap-1.5 truncate">
-                        <Crosshair className="w-3 h-3 text-rose-400 shrink-0" />
-                        {t.bountyChopper}
-                      </span>
-                      <span className="font-mono-tabular text-rose-300 shrink-0">{t.evade}</span>
-                    </div>
-                  ) : hud.chopperActive === 'allied' ? (
-                    <div className="flex items-center justify-between gap-2 px-2.5 py-1 bg-cyan-950/85 border border-cyan-400/75 text-[10px] font-bold text-cyan-200">
-                      <span className="flex items-center gap-1.5 truncate">
-                        <Crosshair className="w-3 h-3 text-cyan-300 shrink-0" />
-                        {t.gunshipHunting}
-                      </span>
-                      <span className="font-mono-tabular text-cyan-300 shrink-0">{t.active}</span>
-                    </div>
-                  ) : hud.chopperReady ? (
-                    <button
-                      type="button"
-                      onClick={onChopper}
-                      className="menu-cta-chamfer w-full flex items-center justify-between gap-2 px-3 py-1 text-[10px] font-display font-extrabold uppercase tracking-wider transition-all cursor-pointer"
-                    >
-                      <span className="flex items-center gap-1">
-                        <Crosshair className="w-3 h-3" />
-                        {t.callGunship}
-                      </span>
-                      <span className="font-mono-tabular">[R]</span>
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-1.5">
-                      <Crosshair className="w-3 h-3 text-amber-400/80 shrink-0" />
-                      <div className="flex-1 h-1.5 bg-slate-950/85 overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-amber-500 to-amber-300 transition-all duration-150"
-                          style={{ width: `${Math.min(100, hud.strikePoints)}%` }}
-                        />
-                      </div>
-                      <span className="font-mono-tabular text-[10px] text-amber-200 w-8 text-right tabular-nums">
-                        {hud.strikePoints}%
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
+              {/* Swapped Circular Holographic Radar (sits in the old telemetry wing slot, forming dual car/motorcycle gauges) */}
+              {radarDialElement}
             </div>
           </div>
         )}

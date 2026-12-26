@@ -1272,7 +1272,7 @@ const CAR_UK: Record<CarId, { name: string; tagline: string }> = {
     tagline: 'Важкий марсіанський штурмовик із поворотними гондолами двигунів на кінцівках крил',
   },
   spec_mlrs: {
-    name: 'Військова РСЗВ (Град)',
+    name: 'MLRS Rocket Launcher',
     tagline: 'Гусенична ракетна установка з 12-ствольною туреллю залпового вогню та кабіною',
   },
   spec_drone: {

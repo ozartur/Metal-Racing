@@ -397,6 +397,10 @@
   clip-path: polygon(16px 0, 100% 0, 100% 100%, 0 100%, 0 16px);
 }
 
+.hud-top-right-wing-clip {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 16px 100%, 0 calc(100% - 16px));
+}
+
 .hud-glass-btn {
   background:
     linear-gradient(160deg, rgba(0, 224, 255, 0.16) 0%, rgba(6, 16, 26, 0.66) 60%, rgba(4, 10, 18, 0.78) 100%);
