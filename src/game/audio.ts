@@ -209,8 +209,34 @@ const MENU_TRACK_IDX = -1;
 const VICTORY_TRACK_IDX = -2;
 const GARAGE_TRACK_IDX = -3;
 const INTRO_TRACK_IDX = -4;
+const MENU_THEME_STORAGE_KEY = 'metal_racing_menu_theme_idx_v1';
 const MUSIC_VOLUME = 0.42;
 const SFX_VOLUME = 0.34;
+
+export interface SelectableMusicTrack {
+  idx: number;
+  name: string;
+  isDefault?: boolean;
+  group: 'menu' | 'race' | 'garage' | 'victory';
+}
+
+function loadSavedMenuThemeIdx(): number {
+  try {
+    const raw = localStorage.getItem(MENU_THEME_STORAGE_KEY);
+    if (raw === null) return MENU_TRACK_IDX;
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed)) return MENU_TRACK_IDX;
+    if (parsed === MENU_TRACK_IDX || parsed === GARAGE_TRACK_IDX || parsed === VICTORY_TRACK_IDX) {
+      return parsed;
+    }
+    if (parsed >= 0 && parsed < RACE_MUSIC_TRACKS.length) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return MENU_TRACK_IDX;
+}
 
 const MISSILE_FIRE_SFX_SRC = '/assets/aistudio/voicebosch-missile-explosion-168600_0c71f1c1.mp3';
 const CAR_HIT_EXPLOSION_SFX_SRC = '/assets/aistudio/dragon-studio-massive-explosion-3-397984_b2063ffe.mp3';
@@ -585,6 +611,8 @@ class RockAudioEngine {
   private gestureBound = false;
   private lifecycleBound = false;
   private currentTrack = MENU_TRACK_IDX;
+  private menuThemeTrackIdx = loadSavedMenuThemeIdx();
+  private menuThemeSwitchToken = 0;
   private racePlaylistCursor = 0; // Start with newly added Ukrainian tracks, then rotate through all race tracks
   private victoryPlaylistCursor = 0;
   private musicRetryTimer: number | null = null;
@@ -2152,6 +2180,88 @@ class RockAudioEngine {
     return this.currentTrack;
   }
 
+  public getMenuThemeTrackIdx(): number {
+    return this.menuThemeTrackIdx;
+  }
+
+  public getAllMusicTracks(): SelectableMusicTrack[] {
+    const tracks: SelectableMusicTrack[] = [
+      {
+        idx: MENU_TRACK_IDX,
+        name: MENU_MUSIC_TRACK.name,
+        isDefault: true,
+        group: 'menu',
+      },
+    ];
+    for (let i = 0; i < RACE_MUSIC_TRACKS.length; i++) {
+      const t = RACE_MUSIC_TRACKS[i];
+      if (t.src === MENU_MUSIC_TRACK.src) continue;
+      tracks.push({
+        idx: i,
+        name: t.name,
+        group: 'race',
+      });
+    }
+    tracks.push({
+      idx: GARAGE_TRACK_IDX,
+      name: GARAGE_MUSIC_TRACK.name,
+      group: 'garage',
+    });
+    if (VICTORY_MUSIC_TRACKS[0]) {
+      tracks.push({
+        idx: VICTORY_TRACK_IDX,
+        name: VICTORY_MUSIC_TRACKS[0].name,
+        group: 'victory',
+      });
+    }
+    return tracks;
+  }
+
+  private normalizeMenuThemeIdx(idx: number): number {
+    if (idx === MENU_TRACK_IDX || idx === GARAGE_TRACK_IDX || idx === VICTORY_TRACK_IDX) {
+      return idx;
+    }
+    if (idx >= 0 && idx < RACE_MUSIC_TRACKS.length) {
+      if (RACE_MUSIC_TRACKS[idx].src === MENU_MUSIC_TRACK.src) {
+        return MENU_TRACK_IDX;
+      }
+      return idx;
+    }
+    return MENU_TRACK_IDX;
+  }
+
+  public setMenuThemeTrack(idx: number, crossfade = true): number {
+    const normalized = this.normalizeMenuThemeIdx(idx);
+    this.menuThemeTrackIdx = normalized;
+    try {
+      localStorage.setItem(MENU_THEME_STORAGE_KEY, String(normalized));
+    } catch {
+      // ignore storage errors
+    }
+
+    const token = ++this.menuThemeSwitchToken;
+    this.introMusicFade = 1.0;
+
+    if (!crossfade || this.musicMuted || !this.musicActive) {
+      const spec = this.getTrackSpecByIdx(normalized);
+      this.currentTrack = spec.normalizedIdx;
+      this.playMusicSource(spec.src, true, true);
+      this.onTrackChangeListener?.(this.currentTrack);
+      return this.currentTrack;
+    }
+
+    void this.fadeOutMusic(0.32).then(() => {
+      if (token !== this.menuThemeSwitchToken) return;
+      const spec = this.getTrackSpecByIdx(normalized);
+      this.currentTrack = spec.normalizedIdx;
+      this.jCutMusicFade = 0;
+      this.playMusicSource(spec.src, true, true);
+      this.fadeInMusic(0.45);
+      this.onTrackChangeListener?.(this.currentTrack);
+    });
+    return normalized;
+  }
+
   public setIntroMusicFade(factor: number): void {
     const next = Math.max(0, Math.min(1, Number.isFinite(factor) ? factor : 1));
     if (Math.abs(next - this.introMusicFade) < 0.002) return;
@@ -2160,15 +2270,22 @@ class RockAudioEngine {
   }
 
   public startIntroMusic(): void {
+    this.menuThemeSwitchToken += 1;
     this.introMusicFade = 1.0;
     this.playTrack(INTRO_TRACK_IDX, true);
     this.onTrackChangeListener?.(this.currentTrack);
   }
 
   public startMenuMusic(): void {
+    this.menuThemeSwitchToken += 1;
     this.introMusicFade = 1.0;
-    const shouldReset = this.currentTrack !== MENU_TRACK_IDX || !this.musicActive;
-    this.playTrack(MENU_TRACK_IDX, shouldReset);
+    const targetIdx = this.normalizeMenuThemeIdx(this.menuThemeTrackIdx);
+    const shouldReset = this.currentTrack !== targetIdx || !this.musicActive;
+    const spec = this.getTrackSpecByIdx(targetIdx);
+    this.preGarageTrack = null;
+    this.preGarageTime = 0;
+    this.currentTrack = spec.normalizedIdx;
+    this.playMusicSource(spec.src, true, shouldReset);
     this.onTrackChangeListener?.(this.currentTrack);
   }
 

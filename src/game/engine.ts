@@ -107,6 +107,9 @@ import {
   MinimapDot,
   PAINT_OPTIONS,
   PaintOption,
+  loadMenuBackdropPlanetId,
+  resolveIntroCutscenePlanetId,
+  saveMenuBackdropPlanetId,
   PLANETS,
   PlanetConfig,
   PlanetId,
@@ -668,6 +671,7 @@ export class RockRacingEngine {
   private hdrPromises = new Map<string, Promise<void>>();
   private preparedPlanetId: PlanetId | null = null;
   private preparedCarId: string | null = null;
+  private menuBackdropPlanetId: PlanetId = loadMenuBackdropPlanetId();
   private sceneSuspended = false;
   private onIntroComplete?: () => void;
   private camera: THREE.PerspectiveCamera;
@@ -981,10 +985,7 @@ export class RockRacingEngine {
     this.cash = initialSave.cash;
     this.onHudUpdate = onHudUpdate;
     this.onPhaseRequest = onPhaseRequest;
-    this.planet =
-      PLANETS.find((p) => p.id === 'terra_apex_boss') ??
-      PLANETS.find((p) => p.id === initialSave.selectedPlanet) ??
-      PLANETS[0];
+    this.planet = this.getIntroCutscenePlanet(initialSave.selectedPlanet);
 
     this.isSoftwareGl = (() => {
       const probe = document.createElement('canvas').getContext('webgl2');
@@ -1630,11 +1631,14 @@ export class RockRacingEngine {
 
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    if (!this.track) {
-      this.loadPlanetScene(this.planet);
+    const startupGfx = getActiveGraphicsSettings();
+    const bootBackdrop = startupGfx.introEnabled
+      ? this.getIntroCutscenePlanet()
+      : this.getTitleBackdropPlanet();
+    if (!this.track || this.planet.id !== bootBackdrop.id) {
+      this.loadPlanetScene(bootBackdrop);
     }
 
-    const startupGfx = getActiveGraphicsSettings();
     if (startupGfx.introEnabled) {
       try {
         this.titleIntro = new TitleIntroTeaser(
@@ -1880,7 +1884,7 @@ export class RockRacingEngine {
       titleText: '',
       subtitleText: '',
     };
-    const titleBackdrop = PLANETS.find((p) => p.id === 'terra_apex_boss') ?? PLANETS[0];
+    const titleBackdrop = this.getTitleBackdropPlanet();
     if (!this.track || this.planet.id !== titleBackdrop.id) {
       this.loadPlanetScene(titleBackdrop);
     }
@@ -1922,6 +1926,34 @@ export class RockRacingEngine {
 
   public setTitleMenuHover(target: TitleMenuHoverTarget): void {
     this.titleShowcase?.setHoverTarget(target);
+  }
+
+  public getMenuBackdropPlanetId(): PlanetId {
+    return this.menuBackdropPlanetId;
+  }
+
+  public setMenuBackdropPlanetId(planetId: PlanetId): void {
+    this.menuBackdropPlanetId = planetId;
+    saveMenuBackdropPlanetId(planetId);
+  }
+
+  private getIntroCutscenePlanet(fallbackId?: PlanetId): PlanetConfig {
+    const introPlanetId = resolveIntroCutscenePlanetId(this.menuBackdropPlanetId);
+    return (
+      PLANETS.find((p) => p.id === introPlanetId) ??
+      PLANETS.find((p) => p.id === 'terra_apex_boss') ??
+      (fallbackId ? PLANETS.find((p) => p.id === fallbackId) : undefined) ??
+      PLANETS[0]
+    );
+  }
+
+  private getTitleBackdropPlanet(fallbackId?: PlanetId): PlanetConfig {
+    return (
+      PLANETS.find((p) => p.id === this.menuBackdropPlanetId) ??
+      PLANETS.find((p) => p.id === 'terra_apex_boss') ??
+      (fallbackId ? PLANETS.find((p) => p.id === fallbackId) : undefined) ??
+      PLANETS[0]
+    );
   }
 
   private disposeTitleIntro(): void {
@@ -3906,7 +3938,9 @@ export class RockRacingEngine {
       this.clearActiveChopper();
       this.clearStage2Threats();
       this.resetAllOccluders();
-      const titleBackdrop = PLANETS.find((p) => p.id === 'terra_apex_boss');
+      const titleBackdrop = this.titleIntro?.active
+        ? this.getIntroCutscenePlanet()
+        : this.getTitleBackdropPlanet();
       if (titleBackdrop && (!this.track || this.planet.id !== titleBackdrop.id)) {
         this.loadPlanetScene(titleBackdrop);
       }

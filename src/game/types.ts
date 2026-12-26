@@ -3797,6 +3797,108 @@ export interface HudSnapshot {
     blackAlpha: number;
     titleText: string;
     subtitleText: string;
+    awaitingEnter?: boolean;
   };
   standings: StandingRow[];
 }
+
+export interface MenuBackdropOption {
+  id: PlanetId;
+  shortUk: string;
+  shortEn: string;
+  labelUk: string;
+  labelEn: string;
+  accent: string;
+  isDefault?: boolean;
+  /** Future hook: dedicated opening cutscene preset bound to this menu backdrop (not yet active) */
+  introCutsceneId?: string;
+  /** Future hook: backdrop planet used during the opening cutscene (defaults to Terra Prime) */
+  introBackdropPlanetId?: PlanetId;
+}
+
+export const MENU_BACKDROP_STORAGE_KEY = 'metal_racing_menu_backdrop_v1';
+export const DEFAULT_INTRO_CUTSCENE_PLANET_ID: PlanetId = 'terra_apex_boss';
+
+/**
+ * Resolves the planet backdrop for the opening intro cutscene.
+ * Currently decoupled from the Main Menu backdrop selector and locked to
+ * `terra_apex_boss` until custom per-planet intro cutscenes are wired in.
+ */
+export function resolveIntroCutscenePlanetId(_menuBackdropId?: PlanetId): PlanetId {
+  return DEFAULT_INTRO_CUTSCENE_PLANET_ID;
+}
+
+export const MENU_BACKDROP_OPTIONS: MenuBackdropOption[] = [
+  {
+    id: 'terra_apex_boss',
+    shortUk: 'Terra',
+    shortEn: 'Terra',
+    labelUk: 'Terra · Нічне місто',
+    labelEn: 'Terra · Night City',
+    accent: '#22d3ee',
+    isDefault: true,
+    introCutsceneId: 'terra_night_city_default',
+    introBackdropPlanetId: 'terra_apex_boss',
+  },
+  {
+    id: 'new_mojave',
+    shortUk: 'Olympus',
+    shortEn: 'Olympus',
+    labelUk: 'Ares IV · Olympus Caldera',
+    labelEn: 'Ares IV · Olympus Caldera',
+    accent: '#f97316',
+  },
+  {
+    id: 'phobos_plains_rev',
+    shortUk: 'Phobos Rev',
+    shortEn: 'Phobos Rev',
+    labelUk: 'Ares IV · Phobos Plains · Rev',
+    labelEn: 'Ares IV · Phobos Plains · Rev',
+    accent: '#f59e0b',
+  },
+  {
+    id: 'aegir_ice_canyon',
+    shortUk: 'Glacius',
+    shortEn: 'Glacius',
+    labelUk: 'Glacius-VII · Крижаний сектор',
+    labelEn: 'Glacius-VII · Ice Sector',
+    accent: '#38bdf8',
+  },
+  {
+    id: 'luna_citadel_boss',
+    shortUk: 'Luna-IX',
+    shortEn: 'Luna-IX',
+    labelUk: 'Luna-IX · Затемнення',
+    labelEn: 'Luna-IX · Eclipse',
+    accent: '#c084fc',
+  },
+  {
+    id: 'kronos_citadel_gate',
+    shortUk: 'Kronos-V',
+    shortEn: 'Kronos-V',
+    labelUk: 'Kronos-V · Брама Цитаделі',
+    labelEn: 'Kronos-V · Citadel Gate',
+    accent: '#fbbf24',
+  },
+];
+
+export function loadMenuBackdropPlanetId(): PlanetId {
+  try {
+    const raw = localStorage.getItem(MENU_BACKDROP_STORAGE_KEY);
+    if (raw && MENU_BACKDROP_OPTIONS.some((opt) => opt.id === raw)) {
+      return raw as PlanetId;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'terra_apex_boss';
+}
+
+export function saveMenuBackdropPlanetId(planetId: PlanetId): void {
+  try {
+    localStorage.setItem(MENU_BACKDROP_STORAGE_KEY, planetId);
+  } catch {
+    // ignore storage errors
+  }
+}
+

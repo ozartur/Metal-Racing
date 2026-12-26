@@ -43,10 +43,12 @@ import {
   HullFinish,
   inferLaunchedWorlds,
   Language,
+  loadMenuBackdropPlanetId,
   PAINT_OPTIONS,
   PaintId,
   PLANETS,
   PlanetId,
+  saveMenuBackdropPlanetId,
   REAR_WEAPONS,
   RearWeaponId,
   SaveState,
@@ -342,7 +344,9 @@ export default function App() {
     hintText?: string;
   }>({ visible: false, fadingOut: false });
   const [muted, setMuted] = useState(false);
-  const [musicTrackIdx, setMusicTrackIdx] = useState(-1);
+  const [musicTrackIdx, setMusicTrackIdx] = useState(() => soundEngine.getMenuThemeTrackIdx());
+  const [menuThemeTrackIdx, setMenuThemeTrackIdx] = useState(() => soundEngine.getMenuThemeTrackIdx());
+  const [menuBackdropId, setMenuBackdropId] = useState<PlanetId>(() => loadMenuBackdropPlanetId());
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [lastSettlement, setLastSettlement] = useState<{
     contract: ContractId;
@@ -1136,6 +1140,24 @@ export default function App() {
     setHud((prev) => ({ ...prev, musicTrackIdx: idx }));
   };
 
+  const handleSelectMenuMusic = (trackIdx: number) => {
+    soundEngine.unlock();
+    const idx = soundEngine.setMenuThemeTrack(trackIdx, true);
+    setMenuThemeTrackIdx(idx);
+    setMusicTrackIdx(idx);
+    setHud((prev) => ({ ...prev, musicTrackIdx: idx }));
+  };
+
+  const handleSelectMenuBackdrop = useCallback(
+    (planetId: PlanetId) => {
+      saveMenuBackdropPlanetId(planetId);
+      setMenuBackdropId(planetId);
+      engineRef.current?.setMenuBackdropPlanetId(planetId);
+      void runSceneTransition({ target: 'title' });
+    },
+    [runSceneTransition],
+  );
+
   const handleUpdatePilotName = (name: string) => {
     const toastT = getLocale(saveState.language).toasts;
     setSaveState((prev) => ({ ...prev, pilotName: name }));
@@ -1503,6 +1525,8 @@ export default function App() {
           saveState={saveState}
           muted={muted}
           musicTrackIdx={hud.musicTrackIdx ?? musicTrackIdx}
+          menuThemeTrackIdx={menuThemeTrackIdx}
+          menuBackdropId={menuBackdropId}
           testMode={testMode}
           onOpenDevMode={handleOpenDevMode}
           onToggleTestMode={() => {
@@ -1541,6 +1565,8 @@ export default function App() {
           onOpenSettings={() => navigateTo('settings')}
           onToggleMute={handleToggleMute}
           onCycleMusic={handleCycleMusic}
+          onSelectMenuMusic={handleSelectMenuMusic}
+          onSelectMenuBackdrop={handleSelectMenuBackdrop}
           onHoverTarget={(target) => engineRef.current?.setTitleMenuHover(target)}
         />
       )}

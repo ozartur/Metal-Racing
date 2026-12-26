@@ -1,10 +1,13 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  Check,
+  ChevronDown,
   ChevronRight,
   ChevronsRight,
   Crosshair,
   FlaskConical,
+  Globe,
   Music,
   ScanSearch,
   Settings,
@@ -16,12 +19,14 @@ import {
 import { soundEngine } from '../game/audio';
 import { getCarInfo, getLocale, getLocalizedRank, getPlanetInfo } from '../game/i18n';
 import type { TitleMenuHoverTarget } from '../game/titleShowcase';
-import { SaveState } from '../game/types';
+import { MENU_BACKDROP_OPTIONS, PlanetId, SaveState } from '../game/types';
 
 interface TitleScreenProps {
   saveState: SaveState;
   muted: boolean;
   musicTrackIdx: number;
+  menuThemeTrackIdx: number;
+  menuBackdropId: PlanetId;
   testMode?: boolean;
   onToggleTestMode?: () => void;
   onOpenDevMode?: () => void;
@@ -31,6 +36,8 @@ interface TitleScreenProps {
   onOpenSettings: () => void;
   onToggleMute: () => void;
   onCycleMusic: () => void;
+  onSelectMenuMusic: (trackIdx: number) => void;
+  onSelectMenuBackdrop: (planetId: PlanetId) => void;
   onHoverTarget?: (target: TitleMenuHoverTarget) => void;
 }
 
@@ -38,6 +45,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   saveState,
   muted,
   musicTrackIdx,
+  menuThemeTrackIdx,
+  menuBackdropId,
   testMode = false,
   onToggleTestMode,
   onOpenDevMode,
@@ -47,13 +56,26 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenSettings,
   onToggleMute,
   onCycleMusic,
+  onSelectMenuMusic,
+  onSelectMenuBackdrop,
   onHoverTarget,
 }) => {
   const lang = saveState.language;
+  const isUk = lang === 'uk';
   const t = getLocale(lang).title;
   const activeCar = getCarInfo(saveState.selectedCar, lang);
   const activePlanet = getPlanetInfo(saveState.selectedPlanet, lang);
   const rank = getLocalizedRank(saveState.wins, saveState.takedowns, lang);
+
+  const [openDropdown, setOpenDropdown] = useState<'backdrop' | 'music' | null>(null);
+  const topControlsRef = useRef<HTMLDivElement | null>(null);
+
+  const allTracks = useMemo(() => soundEngine.getAllMusicTracks(), []);
+  const activeBackdrop =
+    MENU_BACKDROP_OPTIONS.find((opt) => opt.id === menuBackdropId) ?? MENU_BACKDROP_OPTIONS[0];
+  const activeTrackLabel = soundEngine.getTrackName(
+    openDropdown === 'music' ? menuThemeTrackIdx : musicTrackIdx,
+  );
 
   const onHoverTargetRef = useRef(onHoverTarget);
   onHoverTargetRef.current = onHoverTarget;
@@ -64,6 +86,29 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       onHoverTargetRef.current?.('idle');
     };
   }, []);
+
+  // Close open top-bar dropdown on click outside or Escape
+  useEffect(() => {
+    if (!openDropdown) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (topControlsRef.current && !topControlsRef.current.contains(e.target as Node)) {
+        setOpenDropdown(null);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpenDropdown(null);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey, true);
+    };
+  }, [openDropdown]);
 
   const handleHover = (target: TitleMenuHoverTarget) => {
     onHoverTarget?.(target);
@@ -81,8 +126,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         aria-hidden="true"
       />
 
-      {/* Ultra-clean minimalist Top Telemetry & Audio Strip */}
-      <header className="relative z-20 w-full flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 lg:px-8 py-2.5 bg-[#060a12]/65 backdrop-blur-sm border-b border-white/10 pointer-events-auto">
+      {/* Ultra-clean minimalist Top Telemetry & Selector Strip */}
+      <header className="relative z-30 w-full flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 lg:px-8 py-2 bg-[#060a12]/65 backdrop-blur-sm border-b border-white/10 pointer-events-auto">
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-4 text-[11px] sm:text-xs">
           <div className="flex items-center gap-1.5">
             <Award className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
@@ -91,7 +136,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </span>
             {testMode && (
               <span className="px-1.5 py-0.5 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[9px] font-mono-tabular font-bold uppercase tracking-wider">
-                {lang === 'uk' ? 'ТЕСТ' : 'TEST'}
+                {isUk ? 'ТЕСТ' : 'TEST'}
               </span>
             )}
             <span className="hidden sm:inline px-1.5 py-0.5 bg-white/5 border border-white/10 text-slate-300 text-[9px] font-mono-tabular uppercase tracking-wider">
@@ -121,21 +166,184 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3">
-          <button
-            type="button"
-            onClick={onCycleMusic}
-            title={t.switchMusicHint}
-            className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="font-display font-bold max-w-[120px] sm:max-w-[190px] truncate">
-              {soundEngine.getTrackName(musicTrackIdx)}
-            </span>
-            <kbd className="hidden sm:inline px-1 py-0.5 bg-white/8 border border-white/15 text-slate-300 font-mono-tabular text-[9px] font-bold">
-              M
-            </kbd>
-          </button>
+        <div ref={topControlsRef} className="flex items-center gap-2 sm:gap-2.5">
+          {/* 3D Menu Backdrop Selector Dropdown (ФОН МЕНЮ) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playUiClick();
+                setOpenDropdown((prev) => (prev === 'backdrop' ? null : 'backdrop'));
+              }}
+              aria-expanded={openDropdown === 'backdrop'}
+              className="menu-row-chamfer group relative py-1.5 pl-3.5 pr-2.5 flex items-center gap-2 bg-[#0a101d]/60 hover:bg-[#0e172a]/85 border border-white/10 text-slate-100 hover:text-white cursor-pointer whitespace-nowrap"
+            >
+              <span
+                className="absolute left-0 top-1 bottom-1 w-[3px] bg-cyan-400/80 group-hover:bg-cyan-300 group-hover:shadow-[0_0_12px_rgba(34,211,238,0.95)] transition-all"
+                aria-hidden="true"
+              />
+              <Globe className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span className="hidden md:inline font-mono-tabular text-[10px] uppercase tracking-[0.12em] text-slate-400">
+                {isUk ? 'ФОН МЕНЮ' : 'ENV'} //
+              </span>
+              <span className="font-display font-bold text-[11px] sm:text-xs uppercase tracking-[0.06em] max-w-[96px] sm:max-w-[125px] truncate">
+                {isUk ? activeBackdrop.shortUk : activeBackdrop.shortEn}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-cyan-300/90 shrink-0 transition-transform ${
+                  openDropdown === 'backdrop' ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {openDropdown === 'backdrop' && (
+              <div className="absolute right-0 top-full mt-2 w-[260px] sm:w-[285px] bg-[#0a101d]/92 backdrop-blur-md border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.82)] p-1.5 flex flex-col gap-1 animate-layer-in">
+                <div className="px-3 py-1 font-mono-tabular text-[9px] uppercase tracking-[0.22em] text-cyan-300/80 border-b border-white/10 mb-0.5">
+                  {isUk ? 'Фон меню · 3D сцена' : 'Menu Backdrop · 3D Scene'}
+                </div>
+                {MENU_BACKDROP_OPTIONS.map((opt) => {
+                  const isActive = opt.id === menuBackdropId;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.unlock();
+                        soundEngine.playUiClick();
+                        setOpenDropdown(null);
+                        if (opt.id !== menuBackdropId) {
+                          onSelectMenuBackdrop(opt.id);
+                        }
+                      }}
+                      className={`menu-row-chamfer group w-full py-2 pl-3.5 pr-3 flex items-center justify-between gap-2 text-left cursor-pointer ${
+                        isActive
+                          ? 'bg-[#0e172a]/95 text-white'
+                          : 'bg-[#0a101d]/45 hover:bg-[#0e172a]/80 text-slate-200 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                          isActive
+                            ? 'bg-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                            : 'bg-cyan-400/50 group-hover:bg-cyan-300 group-hover:shadow-[0_0_10px_rgba(34,211,238,0.8)]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="flex flex-col min-w-0">
+                        <span className="font-display text-xs font-bold uppercase tracking-[0.08em] truncate">
+                          {isUk ? opt.labelUk : opt.labelEn}
+                        </span>
+                        {opt.isDefault && (
+                          <span className="font-mono-tabular text-[9px] uppercase tracking-[0.14em] text-slate-400">
+                            {isUk ? 'За замовчуванням' : 'Default'}
+                          </span>
+                        )}
+                      </span>
+                      {isActive && <Check className="w-3.5 h-3.5 text-cyan-300 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Persistent Menu Music Selector Dropdown (МУЗ МЕНЮ) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playUiClick();
+                setOpenDropdown((prev) => (prev === 'music' ? null : 'music'));
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                onCycleMusic();
+              }}
+              title={t.switchMusicHint}
+              aria-expanded={openDropdown === 'music'}
+              className="menu-row-chamfer group relative py-1.5 pl-3.5 pr-2.5 flex items-center gap-2 bg-[#0a101d]/60 hover:bg-[#19150b]/85 border border-white/10 text-slate-100 hover:text-white cursor-pointer whitespace-nowrap"
+            >
+              <span
+                className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400/80 group-hover:bg-amber-300 group-hover:shadow-[0_0_12px_rgba(251,191,36,0.95)] transition-all"
+                aria-hidden="true"
+              />
+              <Music className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="font-display font-bold text-[11px] sm:text-xs max-w-[115px] sm:max-w-[165px] truncate">
+                {activeTrackLabel}
+              </span>
+              <kbd className="hidden xl:inline px-1 py-0.5 bg-white/8 border border-white/15 text-slate-300 font-mono-tabular text-[9px] font-bold">
+                M
+              </kbd>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-amber-300/90 shrink-0 transition-transform ${
+                  openDropdown === 'music' ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {openDropdown === 'music' && (
+              <div className="absolute right-0 top-full mt-2 w-[275px] sm:w-[315px] max-h-[340px] bg-[#0a101d]/92 backdrop-blur-md border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.82)] p-1.5 flex flex-col animate-layer-in">
+                <div className="px-3 py-1 font-mono-tabular text-[9px] uppercase tracking-[0.22em] text-amber-300/85 border-b border-white/10 mb-1 flex items-center justify-between">
+                  <span>{isUk ? 'Музика меню · Головна тема' : 'Menu Music · Main Theme'}</span>
+                  <span className="text-slate-400">{allTracks.length}</span>
+                </div>
+                <div className="overflow-y-auto flex flex-col gap-1 pr-0.5">
+                  {allTracks.map((track) => {
+                    const isActive = track.idx === menuThemeTrackIdx;
+                    return (
+                      <button
+                        key={track.idx}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.unlock();
+                          soundEngine.playUiClick();
+                          setOpenDropdown(null);
+                          onSelectMenuMusic(track.idx);
+                        }}
+                        className={`menu-row-chamfer group w-full py-2 pl-3.5 pr-3 flex items-center justify-between gap-2 text-left cursor-pointer shrink-0 ${
+                          isActive
+                            ? 'bg-amber-950/55 text-white'
+                            : 'bg-[#0a101d]/45 hover:bg-[#1a150b]/85 text-slate-200 hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                            isActive
+                              ? 'bg-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.95)]'
+                              : 'bg-amber-500/45 group-hover:bg-amber-300 group-hover:shadow-[0_0_10px_rgba(251,191,36,0.8)]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="flex flex-col min-w-0">
+                          <span className="font-display text-xs font-bold tracking-[0.04em] truncate">
+                            {track.name}
+                          </span>
+                          {(track.isDefault || track.group === 'garage' || track.group === 'victory') && (
+                            <span className="font-mono-tabular text-[9px] uppercase tracking-[0.14em] text-slate-400">
+                              {track.isDefault
+                                ? isUk
+                                  ? 'За замовчуванням'
+                                  : 'Default Theme'
+                                : track.group === 'garage'
+                                  ? isUk
+                                    ? 'Тема гаражу'
+                                    : 'Garage Theme'
+                                  : isUk
+                                    ? 'Тема перемоги'
+                                    : 'Victory Theme'}
+                            </span>
+                          )}
+                        </span>
+                        {isActive && <Check className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
 
           <span aria-hidden="true" className="h-3.5 w-px bg-white/15" />
 
