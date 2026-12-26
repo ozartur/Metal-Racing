@@ -6,9 +6,9 @@ import React, { useEffect, useState } from 'react';
  * and change this constant to `'/assets/studio-logo.png'` to replace the
  * geometric placeholder emblem while keeping the exact same fade/pulse/exit animation.
  */
-export const STUDIO_LOGO_SRC: string | null = null;
+export const STUDIO_LOGO_SRC: string | null = '/assets/aistudio/IMG_6586_655af0c6.PNG';
 
-export const STUDIO_SPLASH_DURATION_MS = 2800;
+export const STUDIO_SPLASH_DURATION_MS = 4200;
 
 interface StudioSplashScreenProps {
   onComplete: () => void;
@@ -45,8 +45,8 @@ export const StudioSplashScreen: React.FC<StudioSplashScreenProps> = ({ onComple
         {showCustomLogo ? (
           <img
             src={STUDIO_LOGO_SRC!}
-            alt="Studio Logo"
-            className="w-36 h-36 sm:w-44 sm:h-44 object-contain drop-shadow-[0_0_28px_rgba(245,158,11,0.28)]"
+            alt="Logo"
+            className="w-[188px] h-[188px] sm:w-[229px] sm:h-[229px] object-contain studio-emblem-pulse drop-shadow-[0_0_28px_rgba(245,158,11,0.28)]"
             onError={() => setImgFailed(true)}
           />
         ) : (
@@ -85,7 +85,7 @@ export const StudioSplashScreen: React.FC<StudioSplashScreenProps> = ({ onComple
 
         <div className="flex flex-col items-center gap-2">
           <div className="font-display text-lg sm:text-2xl font-bold tracking-[0.42em] text-white uppercase pl-[0.42em]">
-            STUDIO <span className="text-amber-400">//</span> PRESENTS
+            PRESENTS
           </div>
           <div className="w-28 h-[1px] bg-gradient-to-r from-transparent via-amber-400/70 to-transparent" />
         </div>
