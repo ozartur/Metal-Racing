@@ -5200,6 +5200,11 @@ export class RaceTrack {
         const shuttle = buildOrbitalCargoShuttleRig(planet.accentHex, 1.55);
         shuttle.position.set(Math.cos(a) * r, 118 + (sh % 3) * 32, Math.sin(a) * r);
         shuttle.rotation.y = -a;
+        shuttle.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh && obj.userData.opticalBeacon) {
+            this.blinkingBeacons.push(obj as THREE.Mesh);
+          }
+        });
         shuttleGroup.add(shuttle);
       }
       this.orbitalShuttlesGroup = shuttleGroup;
@@ -5481,6 +5486,11 @@ export class RaceTrack {
             : buildOrbitalCargoShuttleRig(planet.accentHex, 1.7);
         craft.position.set(Math.cos(a) * r, 128 + (sh % 3) * 34, Math.sin(a) * r);
         craft.rotation.y = -a;
+        craft.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh && obj.userData.opticalBeacon) {
+            this.blinkingBeacons.push(obj as THREE.Mesh);
+          }
+        });
         satGroup.add(craft);
       }
       this.orbitalShuttlesGroup = satGroup;
@@ -9183,9 +9193,7 @@ export class RaceTrack {
               : buildLunarCryoSpireRig(planet.accentHex, sc * 0.85, placed);
         } else if (envBiome === 'radar_array') {
           if (placed % 2 === 0) {
-            const dish = buildLunarRadarDishRig(planet.accentHex, sc * 1.05);
-            this.blinkingBeacons.push(dish.beacon);
-            prop = dish.group;
+            prop = buildLunarRadarDishRig(planet.accentHex, sc * 1.05).group;
           } else {
             prop = buildLunarOrbitalArchRig(planet.accentHex, sc * 0.78);
           }
@@ -9201,9 +9209,7 @@ export class RaceTrack {
           if (placed % 4 === 0) {
             prop = buildLunarBiodomeRig(planet.accentHex, sc * 0.85, placed);
           } else if (placed % 4 === 1) {
-            const dish = buildLunarRadarDishRig(planet.accentHex, sc * 0.85);
-            this.blinkingBeacons.push(dish.beacon);
-            prop = dish.group;
+            prop = buildLunarRadarDishRig(planet.accentHex, sc * 0.85).group;
           } else {
             prop = new THREE.Group();
             const baseRock = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.9, 0), rockMat);
@@ -9230,6 +9236,11 @@ export class RaceTrack {
             continue;
           }
         }
+        prop.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh && obj.userData.opticalBeacon) {
+            this.blinkingBeacons.push(obj as THREE.Mesh);
+          }
+        });
       } else if (isVolcano) {
         const sc = 0.92 + (placed % 4) * 0.18;
         if (envBiome === 'mars_volcano') {

@@ -217,13 +217,54 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/FOREST LANTERN POST/base_basic_shaded.glb',
     '/3d/forest_lantern/base_basic_shaded.glb',
   ],
+  '/3d/lunar_he3_silo/base_basic_pbr.glb': [
+    '/3d/lunar_he3_silo/base_basic_pbr.glb',
+    '/3d/HELIUM-3 SILO/base_basic_pbr.glb',
+    '/3d/HELIUM-3 SILO/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_biodome/base_basic_pbr.glb': [
+    '/3d/lunar_biodome/base_basic_pbr.glb',
+    '/3d/LUNAR BIODOME/base_basic_pbr.glb',
+    '/3d/LUNAR BIODOME/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_cryo_spire/base_basic_pbr.glb': [
+    '/3d/lunar_cryo_spire/base_basic_pbr.glb',
+    '/3d/LUNAR CRYO SPIRE/base_basic_pbr.glb',
+    '/3d/LUNAR CRYO SPIRE/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_lava_arch/base_basic_pbr.glb': [
+    '/3d/lunar_lava_arch/base_basic_pbr.glb',
+    '/3d/LUNAR LAVA ARCH/base_basic_pbr.glb',
+    '/3d/LUNAR LAVA ARCH/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_orbital_arch/base_basic_pbr.glb': [
+    '/3d/lunar_orbital_arch/base_basic_pbr.glb',
+    '/3d/LUNAR ORBITAL ARCH/base_basic_pbr.glb',
+    '/3d/LUNAR ORBITAL ARCH/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_radar_dish/base_basic_pbr.glb': [
+    '/3d/lunar_radar_dish/base_basic_pbr.glb',
+    '/3d/LUNAR RADAR DISH/base_basic_pbr.glb',
+    '/3d/LUNAR RADAR DISH/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_spaceport_gantry/base_basic_pbr.glb': [
+    '/3d/lunar_spaceport_gantry/base_basic_pbr.glb',
+    '/3d/LUNAR SPACEPORT GANTRY/base_basic_pbr.glb',
+    '/3d/LUNAR SPACEPORT GANTRY/base_basic_shaded.glb',
+    '/3d/LUNAR SPACEPORT GANTRY/base.glb',
+  ],
+  '/3d/orbital_shuttle/base_basic_pbr.glb': [
+    '/3d/orbital_shuttle/base_basic_pbr.glb',
+    '/3d/ORBITAL CARGO SHUTTLE/base_basic_pbr.glb',
+    '/3d/ORBITAL CARGO SHUTTLE/base_basic_shaded.glb',
+  ],
   '/3d/base_basic_pbr.glb': [
     '/3d/base_basic_pbr.glb',
     '/3d/base_basic_shaded.glb',
   ],
 };
 
-const REMOTE_GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/ozartur/Metal-Racing/main/public';
+const REMOTE_GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/ozartur/Metal-Racing/clean/public';
 
 // Exact paths verified in ozartur/Metal-Racing/main (skipped by importer because each is >10 MB)
 const REMOTE_PBR_MAP: Record<string, string> = {
@@ -326,9 +367,17 @@ export function resolveGlbCandidates(url: string): string[] {
     if (candidate.toLowerCase().includes('pbr')) pushIfLocalExists(candidate);
   }
 
-  // 2. If no local PBR exists, pull the exact original PBR GLB from the GitHub repo
-  const hasLocalPbr = Array.from(ordered).some((c) => c.toLowerCase().includes('pbr'));
-  if (!wantsShaded && !hasLocalPbr) {
+  // 2. Prefer local shaded GLB before hitting remote GitHub Raw (instant local load, zero timeouts)
+  for (const candidate of mapped) {
+    if (candidate.toLowerCase().includes('shaded')) pushIfLocalExists(candidate);
+  }
+  for (const candidate of findNormalizedFolderMatches(clean, ['base_basic_shaded.glb'])) {
+    pushIfLocalExists(candidate);
+  }
+
+  // 3. Only fall back to GitHub Raw (clean branch) when no local GLB is indexed in virtual:3d-assets
+  const hasAnyLocal = ordered.size > 0;
+  if (!wantsShaded && !hasAnyLocal) {
     let remotePath: string | undefined = REMOTE_PBR_MAP[clean];
     if (!remotePath && parts.length >= 4 && parts[1] === '3d') {
       const key = `${normalizeFolderKey(parts[2])}/${requestedFile.toLowerCase()}`;
@@ -337,14 +386,6 @@ export function resolveGlbCandidates(url: string): string[] {
     if (remotePath) {
       ordered.add(`${REMOTE_GITHUB_RAW_BASE}${remotePath}`);
     }
-  }
-
-  // 3. Always include local shaded GLB fallback
-  for (const candidate of mapped) {
-    if (candidate.toLowerCase().includes('shaded')) pushIfLocalExists(candidate);
-  }
-  for (const candidate of findNormalizedFolderMatches(clean, ['base_basic_shaded.glb'])) {
-    pushIfLocalExists(candidate);
   }
 
   return Array.from(ordered);
@@ -755,7 +796,7 @@ export async function preloadUiImages(urls: readonly string[]): Promise<void> {
 }
 
 let activeGlbLoads = 0;
-const MAX_CONCURRENT_GLB_LOADS = 1;
+const MAX_CONCURRENT_GLB_LOADS = 6;
 const glbLoadQueue: Array<() => void> = [];
 let glbPumpScheduled = false;
 
@@ -833,30 +874,42 @@ function schedulePumpGlbQueue(): void {
   });
 }
 
+const GLB_FETCH_TIMEOUT_MS = 45000;
+
 function loadSingleGlb(url: string, retried = false): Promise<THREE.Group | null> {
   return new Promise((resolve) => {
     const run = () => {
+      let settled = false;
+      const finish = (scene: THREE.Group | null, shouldRetry: boolean, err?: unknown) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeoutId);
+        activeGlbLoads = Math.max(0, activeGlbLoads - 1);
+        if (shouldRetry && !retried) {
+          // Back off once on transient HTTP 429 / network hiccup before giving up
+          window.setTimeout(() => {
+            loadSingleGlb(url, true).then(resolve);
+          }, 900);
+        } else {
+          if (err) console.warn(`[Metal Racing] Failed to load GLB ${url}:`, err);
+          resolve(scene);
+        }
+        schedulePumpGlbQueue();
+      };
+
+      const timeoutId = window.setTimeout(() => {
+        finish(null, false, new Error(`Timed out after ${GLB_FETCH_TIMEOUT_MS}ms`));
+      }, GLB_FETCH_TIMEOUT_MS);
+
       getSharedGltfLoader().load(
         encodeURI(url),
         (gltf) => {
           normalizeGlbSceneMaterials(gltf.scene);
-          resolve(gltf.scene);
-          activeGlbLoads = Math.max(0, activeGlbLoads - 1);
-          schedulePumpGlbQueue();
+          finish(gltf.scene, false);
         },
         undefined,
         (err) => {
-          activeGlbLoads = Math.max(0, activeGlbLoads - 1);
-          if (!retried) {
-            // Back off once on transient HTTP 429 / network hiccup before giving up
-            window.setTimeout(() => {
-              loadSingleGlb(url, true).then(resolve);
-            }, 900);
-          } else {
-            console.warn(`[Metal Racing] Failed to load GLB ${url}:`, err);
-            resolve(null);
-          }
-          schedulePumpGlbQueue();
+          finish(null, true, err);
         },
       );
     };

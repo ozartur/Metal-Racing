@@ -6573,6 +6573,8 @@ export function attachGlbToRig(
       recolorSource?: 'blue' | 'red';
     };
     onPlaced?: (bounds: {
+      minX: number;
+      maxX: number;
       minY: number;
       maxY: number;
       minZ: number;
@@ -6745,11 +6747,12 @@ export function attachGlbToRig(
     }
 
     cloned.scale.setScalar(scale);
+    const posX = -center.x * scale;
     const posY = options.centerY
       ? -center.y * scale + (options.offsetY ?? 0)
       : -box.min.y * scale + (options.offsetY ?? 0);
     const posZ = -center.z * scale + (options.offsetZ ?? 0);
-    cloned.position.set(-center.x * scale, posY, posZ);
+    cloned.position.set(posX, posY, posZ);
 
     const modelRoot = new THREE.Group();
     modelRoot.name = 'custom_glb_prop_model';
@@ -6765,6 +6768,8 @@ export function attachGlbToRig(
 
     if (options.onPlaced) {
       options.onPlaced({
+        minX: box.min.x * scale + posX,
+        maxX: box.max.x * scale + posX,
         minY: box.min.y * scale + posY,
         maxY: box.max.y * scale + posY,
         minZ: box.min.z * scale + posZ,
@@ -10882,8 +10887,144 @@ export function buildForestLanternRig(colorHex: number): THREE.Group {
   return group;
 }
 
+type LunarEmissiveFilterMode = 'lava_only' | 'cryo_only' | 'orbital_rings';
+
+interface LunarGlbLightingOpts {
+  roughness: number;
+  metalness: number;
+  envMapIntensity: number;
+  emissiveColor?: number;
+  emissiveIntensity: number;
+  colorTint?: number;
+  emissiveMaskFilter?: LunarEmissiveFilterMode;
+}
+
+const filteredLunarEmissiveCache = new Map<string, THREE.Texture>();
+
+function filterLunarEmissiveTexture(
+  srcTex: THREE.Texture,
+  mode: LunarEmissiveFilterMode,
+): THREE.Texture {
+  const cacheKey = `${srcTex.uuid}|${mode}`;
+  const cached = filteredLunarEmissiveCache.get(cacheKey);
+  if (cached) return cached;
+
+  const img = srcTex.image as HTMLImageElement | HTMLCanvasElement | ImageBitmap | undefined;
+  if (!img || typeof document === 'undefined') return srcTex;
+  const srcW = (img as HTMLImageElement).naturalWidth || img.width || 0;
+  const srcH = (img as HTMLImageElement).naturalHeight || img.height || 0;
+  if (srcW <= 0 || srcH <= 0) return srcTex;
+
+  const targetW = Math.min(1024, srcW);
+  const targetH = Math.min(1024, srcH);
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return srcTex;
+
+  ctx.drawImage(img as CanvasImageSource, 0, 0, targetW, targetH);
+  const imgData = ctx.getImageData(0, 0, targetW, targetH);
+  const data = imgData.data;
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+
+    if (mode === 'lava_only') {
+      // Isolate molten orange/red/yellow cracks; zero out neutral gray basalt patches
+      const warmth = r - b;
+      if (warmth > 30 && r > g * 1.06 && r > 60) {
+        const w = Math.min(1, (warmth - 30) / 48);
+        data[i] = Math.min(255, Math.round(r * (0.85 + 0.15 * w)));
+        data[i + 1] = Math.round(g * w);
+        data[i + 2] = Math.round(b * w * 0.45);
+      } else {
+        data[i] = 0;
+        data[i + 1] = 0;
+        data[i + 2] = 0;
+      }
+    } else if (mode === 'cryo_only') {
+      // Isolate cool cyan/ice-blue crystals; suppress gray/white rock base islands
+      const coolness = b - r;
+      if (coolness > 12 && b > 52) {
+        const w = Math.min(1, (coolness - 12) / 36);
+        data[i] = Math.round(r * w);
+        data[i + 1] = Math.round(g * w);
+        data[i + 2] = Math.round(b * w);
+      } else {
+        data[i] = 0;
+        data[i + 1] = 0;
+        data[i + 2] = 0;
+      }
+    } else if (mode === 'orbital_rings') {
+      // Keep bright white-hot ring cores & cyan glow; strip faint gray column spill
+      const sat = mx - mn;
+      if (sat < 18 && mx < 145) {
+        data[i] = 0;
+        data[i + 1] = 0;
+        data[i + 2] = 0;
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  const filtered = new THREE.CanvasTexture(canvas);
+  filtered.flipY = srcTex.flipY;
+  filtered.colorSpace = THREE.SRGBColorSpace;
+  filtered.wrapS = srcTex.wrapS;
+  filtered.wrapT = srcTex.wrapT;
+  filtered.anisotropy = Math.max(srcTex.anisotropy || 1, 4);
+  markSharedTexture(filtered);
+  filtered.needsUpdate = true;
+  filteredLunarEmissiveCache.set(cacheKey, filtered);
+  return filtered;
+}
+
+function tuneLunarGlbLighting(modelRoot: THREE.Object3D, opts: LunarGlbLightingOpts): void {
+  modelRoot.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+      if (mat.userData.lunarLightingTuned) continue;
+      mat.userData.lunarLightingTuned = true;
+      if (opts.colorTint !== undefined) {
+        mat.color.setHex(opts.colorTint);
+      }
+      mat.roughness = opts.roughness;
+      mat.metalness = opts.metalness;
+      mat.envMapIntensity = opts.envMapIntensity;
+      mat.fog = true;
+      mat.side = THREE.DoubleSide;
+      if (mat.map) {
+        mat.map.colorSpace = THREE.SRGBColorSpace;
+        mat.map.anisotropy = Math.max(mat.map.anisotropy || 1, 4);
+        mat.map.needsUpdate = true;
+      }
+      if (mat.emissiveMap) {
+        if (opts.emissiveMaskFilter) {
+          mat.emissiveMap = filterLunarEmissiveTexture(mat.emissiveMap, opts.emissiveMaskFilter);
+        }
+        mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+        mat.emissive.setHex(opts.emissiveColor ?? 0xffffff);
+        mat.emissiveIntensity = opts.emissiveIntensity;
+        mat.emissiveMap.needsUpdate = true;
+      }
+      mat.needsUpdate = true;
+    }
+  });
+}
+
 export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const hullMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72, metalness: 0.45 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, metalness: 0.5 });
   const domeMat = new THREE.MeshStandardMaterial({
@@ -10905,14 +11046,12 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
   });
 
   const baseR = (7.2 + (seed % 3) * 2.1) * scale;
-  // Sculpted outer crater rim cradle
   const craterRim = new THREE.Mesh(new THREE.TorusGeometry(baseR * 1.18, baseR * 0.22, 6, 16), rimMat);
   craterRim.rotation.x = Math.PI / 2;
   craterRim.scale.set(1, 1, 0.55);
   craterRim.position.y = 0.5 * scale;
-  group.add(craterRim);
+  fallbackGroup.add(craterRim);
 
-  // Pressurized habitat ring & glowing amber geodesic dome
   const plinth = new THREE.Mesh(new THREE.CylinderGeometry(baseR * 0.86, baseR * 0.95, 2.2 * scale, 12), darkMat);
   plinth.position.y = 1.1 * scale;
   const dome = new THREE.Mesh(
@@ -10925,9 +11064,8 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
     new THREE.MeshBasicMaterial({ color: 0xfde68a, wireframe: true, transparent: true, opacity: 0.32 }),
   );
   cage.position.y = 2.0 * scale;
-  group.add(plinth, dome, cage);
+  fallbackGroup.add(plinth, dome, cage);
 
-  // Pressurized golden conduit pipeline extending sideways with twin sub-pods
   const pipeLen = baseR * 1.65;
   const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.45 * scale, 0.45 * scale, pipeLen, 6), pipeMat);
   pipe.rotation.z = Math.PI / 2;
@@ -10939,18 +11077,49 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
   sidePod.position.set(baseR * 1.72, 0.9 * scale, 0);
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * scale, 0.28 * scale, 14 * scale, 6), hullMat);
   mast.position.set(-baseR * 0.72, 7.2 * scale, -baseR * 0.42);
-  const beacon = createOpticalBeaconRig(accentHex, 0.36 * scale, {
+  fallbackGroup.add(pipe, sidePod, mast);
+
+  const beacon = createOpticalBeaconRig(accentHex, 0.4 * scale, {
     cadence: 'aviation',
     phaseOffset: (seed * 0.23) % 1,
   });
   beacon.position.set(-baseR * 0.72, 14.3 * scale, -baseR * 0.42);
-  group.add(pipe, sidePod, mast, beacon);
+  group.add(beacon);
+
+  // Calibrated emissive mask (4.9% lit pixels, avg RGB 102/108/104)
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/LUNAR BIODOME/base_basic_shaded.glb',
+    ['/3d/LUNAR BIODOME/texture_emissive.png'],
+    {
+      targetHeight: (12.0 + (seed % 3) * 2.2) * scale,
+      maxHorizWidth: 26 * scale,
+      yaw: (seed * 0.9) % (Math.PI * 2),
+      emissiveIntensity: 1.65,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ maxY, modelRoot }) => {
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.42,
+          metalness: 0.36,
+          envMapIntensity: 0.65,
+          emissiveIntensity: 1.65,
+        });
+        beacon.position.set(0, maxY + 0.45 * scale, 0);
+      },
+    },
+  );
 
   return group;
 }
 
 export function buildLunarOrbitalArchRig(accentHex: number, scale = 1): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const metalMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.75 });
   const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
   const panelMat = new THREE.MeshStandardMaterial({
@@ -10965,7 +11134,7 @@ export function buildLunarOrbitalArchRig(accentHex: number, scale = 1): THREE.Gr
   ring.position.y = 0.2 * scale;
   const glowArc = new THREE.Mesh(new THREE.TorusGeometry(8.9 * scale, 0.18 * scale, 4, 24, Math.PI), glowMat);
   glowArc.position.y = 0.2 * scale;
-  group.add(ring, glowArc);
+  fallbackGroup.add(ring, glowArc);
 
   [-9.5 * scale, 9.5 * scale].forEach((x, idx) => {
     const base = new THREE.Mesh(new THREE.BoxGeometry(2.8 * scale, 3.6 * scale, 2.8 * scale), metalMat);
@@ -10973,13 +11142,51 @@ export function buildLunarOrbitalArchRig(accentHex: number, scale = 1): THREE.Gr
     const wing = new THREE.Mesh(new THREE.BoxGeometry(0.25 * scale, 3.2 * scale, 9.5 * scale), panelMat);
     wing.position.set(x + (idx === 0 ? -1.8 : 1.8) * scale, 5.5 * scale, 0);
     wing.rotation.z = idx === 0 ? 0.42 : -0.42;
-    group.add(base, wing);
+    fallbackGroup.add(base, wing);
   });
+
+  const beaconL = createOpticalBeaconRig(accentHex, 0.36 * scale, { cadence: 'aviation', phaseOffset: 0.15 });
+  const beaconR = createOpticalBeaconRig(accentHex, 0.36 * scale, { cadence: 'aviation', phaseOffset: 0.65 });
+  beaconL.position.set(-9.5 * scale, 4.2 * scale, 0);
+  beaconR.position.set(9.5 * scale, 4.2 * scale, 0);
+  group.add(beaconL, beaconR);
+
+  // Calibrated emissive mask (3.5% lit pixels, avg RGB 69/81/84)
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/LUNAR ORBITAL ARCH/base_basic_shaded.glb',
+    ['/3d/LUNAR ORBITAL ARCH/texture_emissive.png'],
+    {
+      targetHeight: 11.5 * scale,
+      maxHorizWidth: 28 * scale,
+      emissiveIntensity: 2.4,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ minX, maxX, maxY, modelRoot }) => {
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.38,
+          metalness: 0.62,
+          envMapIntensity: 0.72,
+          emissiveIntensity: 2.4,
+          emissiveMaskFilter: 'orbital_rings',
+        });
+        const spanX = Math.max(4 * scale, (maxX - minX) * 0.36);
+        beaconL.position.set(-spanX, maxY * 0.92, 0);
+        beaconR.position.set(spanX, maxY * 0.92, 0);
+      },
+    },
+  );
+
   return group;
 }
 
 export function buildLunarHe3SiloRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const hullMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.55, metalness: 0.62 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78, metalness: 0.5 });
   const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
@@ -10987,7 +11194,7 @@ export function buildLunarHe3SiloRig(accentHex: number, scale = 1, seed = 0): TH
 
   const pad = new THREE.Mesh(new THREE.CylinderGeometry(7.2 * scale, 8.2 * scale, 1.6 * scale, 6), darkMat);
   pad.position.y = 0.8 * scale;
-  group.add(pad);
+  fallbackGroup.add(pad);
 
   [
     [-2.4, -1.6, 1.0],
@@ -11002,20 +11209,56 @@ export function buildLunarHe3SiloRig(accentHex: number, scale = 1, seed = 0): TH
     const band = new THREE.Mesh(new THREE.TorusGeometry(2.05 * scale, 0.16 * scale, 4, 12), glowMat);
     band.rotation.x = Math.PI / 2;
     band.position.set(ox * scale, sh * 0.68 + 1.2 * scale, oz * scale);
-    group.add(silo, cap, band);
+    fallbackGroup.add(silo, cap, band);
   });
 
   const crane = new THREE.Mesh(new THREE.BoxGeometry(8.5 * scale, 0.7 * scale, 0.8 * scale), glowMat);
   crane.position.set(0, h * 0.92 + 1.2 * scale, 0);
-  group.add(crane);
+  fallbackGroup.add(crane);
+
+  const beacon = createOpticalBeaconRig(accentHex, 0.4 * scale, {
+    cadence: 'aviation',
+    phaseOffset: (seed * 0.31) % 1,
+  });
+  beacon.position.set(0, h * 1.1 + 1.8 * scale, 0);
+  group.add(beacon);
+
+  // Calibrated emissive mask (0.8% lit pixels, avg RGB 82/87/91)
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/HELIUM-3 SILO/base_basic_shaded.glb',
+    ['/3d/HELIUM-3 SILO/texture_emissive.png'],
+    {
+      targetHeight: (17.5 + (seed % 3) * 3.5) * scale,
+      maxHorizWidth: 16 * scale,
+      yaw: (seed * 1.15) % (Math.PI * 2),
+      emissiveIntensity: 2.6,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ maxY, modelRoot }) => {
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.44,
+          metalness: 0.58,
+          envMapIntensity: 0.68,
+          emissiveIntensity: 2.6,
+        });
+        beacon.position.set(0, maxY + 0.4 * scale, 0);
+      },
+    },
+  );
+
   return group;
 }
 
 export function buildLunarRadarDishRig(accentHex: number, scale = 1): { group: THREE.Group; beacon: THREE.Mesh } {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const metalMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.7 });
   const dishMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.55, side: THREE.DoubleSide });
-  const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
 
   const base = new THREE.Mesh(new THREE.CylinderGeometry(3.2 * scale, 4.6 * scale, 5.5 * scale, 8), metalMat);
   base.position.y = 2.75 * scale;
@@ -11029,22 +11272,52 @@ export function buildLunarRadarDishRig(accentHex: number, scale = 1): { group: T
   dish.rotation.x = Math.PI;
   const emitter = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * scale, 0.25 * scale, 4.8 * scale, 6), metalMat);
   emitter.position.y = -2.2 * scale;
-  const beacon = createOpticalBeaconRig(accentHex, 0.46 * scale, {
+  dishPivot.add(dish, emitter);
+
+  const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * scale, 0.45 * scale, 26 * scale, 5), metalMat);
+  spire.position.set(3.4 * scale, 13 * scale, -1.5 * scale);
+  fallbackGroup.add(base, mast, dishPivot, spire);
+
+  const beacon = createOpticalBeaconRig(accentHex, 0.48 * scale, {
     cadence: 'double',
     phaseOffset: 0.17,
   });
-  beacon.position.y = -4.6 * scale;
-  dishPivot.add(dish, emitter, beacon);
+  beacon.position.set(0, 18.2 * scale, 0);
+  group.add(beacon);
 
-  // Tall thin rim communications spire alongside dish
-  const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * scale, 0.45 * scale, 26 * scale, 5), metalMat);
-  spire.position.set(3.4 * scale, 13 * scale, -1.5 * scale);
-  group.add(base, mast, dishPivot, spire);
+  // Calibrated emissive mask (0.1% lit pixels, avg RGB 163/86/79)
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/LUNAR RADAR DISH/base_basic_shaded.glb',
+    ['/3d/LUNAR RADAR DISH/texture_emissive.png'],
+    {
+      targetHeight: 24 * scale,
+      maxHorizWidth: 16 * scale,
+      emissiveIntensity: 3.0,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ maxY, modelRoot }) => {
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.4,
+          metalness: 0.64,
+          envMapIntensity: 0.7,
+          emissiveIntensity: 3.0,
+        });
+        beacon.position.set(0, maxY + 0.55 * scale, 0);
+      },
+    },
+  );
+
   return { group, beacon };
 }
 
 export function buildLunarCryoSpireRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const iceMat = new THREE.MeshStandardMaterial({
     color: 0xa5f3fc,
     emissive: accentHex,
@@ -11059,7 +11332,7 @@ export function buildLunarCryoSpireRig(accentHex: number, scale = 1, seed = 0): 
   const plinth = new THREE.Mesh(new THREE.DodecahedronGeometry(4.4 * scale, 0), rockMat);
   plinth.scale.set(1.3, 0.55, 1.2);
   plinth.position.y = 1.4 * scale;
-  group.add(plinth);
+  fallbackGroup.add(plinth);
 
   [
     [0, 0, 1.0, 0, 0],
@@ -11069,13 +11342,45 @@ export function buildLunarCryoSpireRig(accentHex: number, scale = 1, seed = 0): 
     const spire = new THREE.Mesh(new THREE.ConeGeometry(2.5 * sc * scale, h * sc, 5), iceMat);
     spire.position.set(ox * scale, h * sc * 0.48, oz * scale);
     spire.rotation.set(rx, seed * 0.5, rz);
-    group.add(spire);
+    fallbackGroup.add(spire);
   });
+
+  // Calibrated emissive mask (37.2% lit pixels, avg RGB 121/170/192) — kept restrained so bloom never clips
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/LUNAR CRYO SPIRE/base_basic_shaded.glb',
+    ['/3d/LUNAR CRYO SPIRE/texture_emissive.png'],
+    {
+      targetHeight: (16.5 + (seed % 4) * 3.5) * scale,
+      maxHorizWidth: 18 * scale,
+      yaw: (seed * 1.35) % (Math.PI * 2),
+      emissiveIntensity: 0.95,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ modelRoot }) => {
+        tuneLunarGlbLighting(modelRoot, {
+          colorTint: 0xf0f9ff,
+          roughness: 0.3,
+          metalness: 0.22,
+          envMapIntensity: 0.75,
+          emissiveColor: 0x7dd3fc,
+          emissiveIntensity: 0.95,
+          emissiveMaskFilter: 'cryo_only',
+        });
+      },
+    },
+  );
+
   return group;
 }
 
 export function buildLunarSpaceportGantryRig(accentHex: number, scale = 1): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.72 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.75, metalness: 0.6 });
   const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
@@ -11085,7 +11390,7 @@ export function buildLunarSpaceportGantryRig(accentHex: number, scale = 1): THRE
   const ring = new THREE.Mesh(new THREE.TorusGeometry(6.8 * scale, 0.2 * scale, 4, 18), glowMat);
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 1.25 * scale;
-  group.add(pad, ring);
+  fallbackGroup.add(pad, ring);
 
   const tower = new THREE.Mesh(new THREE.BoxGeometry(2.4 * scale, 22 * scale, 2.4 * scale), steelMat);
   tower.position.set(-5.8 * scale, 11 * scale, 0);
@@ -11094,17 +11399,52 @@ export function buildLunarSpaceportGantryRig(accentHex: number, scale = 1): THRE
   const arm2 = new THREE.Mesh(new THREE.BoxGeometry(7.2 * scale, 0.8 * scale, 1.0 * scale), steelMat);
   arm2.position.set(-2.4 * scale, 11.5 * scale, 0);
 
-  // Parked sleek cargo shuttle hull on launchpad
-  const shuttle = new THREE.Mesh(new THREE.ConeGeometry(2.4 * scale, 12 * scale, 6), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.6 }));
+  const shuttle = new THREE.Mesh(
+    new THREE.ConeGeometry(2.4 * scale, 12 * scale, 6),
+    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.6 }),
+  );
   shuttle.position.set(1.2 * scale, 7.6 * scale, 0);
   const thruster = new THREE.Mesh(new THREE.CylinderGeometry(1.8 * scale, 2.1 * scale, 1.6 * scale, 8), glowMat);
   thruster.position.set(1.2 * scale, 1.8 * scale, 0);
-  group.add(tower, arm, arm2, shuttle, thruster);
+  fallbackGroup.add(tower, arm, arm2, shuttle, thruster);
+
+  const beaconTop = createOpticalBeaconRig(0xff3b30, 0.44 * scale, { cadence: 'aviation', phaseOffset: 0.0 });
+  beaconTop.position.set(-5.8 * scale, 22.5 * scale, 0);
+  group.add(beaconTop);
+
+  // Calibrated emissive mask (2.2% lit pixels, avg RGB 103/194/202)
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/LUNAR SPACEPORT GANTRY/base_basic_shaded.glb',
+    ['/3d/LUNAR SPACEPORT GANTRY/texture_emissive.png'],
+    {
+      targetHeight: 24 * scale,
+      maxHorizWidth: 22 * scale,
+      emissiveIntensity: 2.2,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ maxY, modelRoot }) => {
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.44,
+          metalness: 0.62,
+          envMapIntensity: 0.68,
+          emissiveIntensity: 2.2,
+        });
+        beaconTop.position.set(0, maxY + 0.45 * scale, 0);
+      },
+    },
+  );
+
   return group;
 }
 
 export function buildOrbitalCargoShuttleRig(accentHex: number, scale = 1): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const hullMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.42, metalness: 0.72 });
   const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
   const body = new THREE.Mesh(new THREE.BoxGeometry(4.6 * scale, 2.2 * scale, 13.5 * scale), hullMat);
@@ -11118,12 +11458,49 @@ export function buildOrbitalCargoShuttleRig(accentHex: number, scale = 1): THREE
   engL.position.set(-1.6 * scale, 0, -6.9 * scale);
   const engR = engL.clone();
   engR.position.x = 1.6 * scale;
-  group.add(body, nose, wing, engL, engR);
+  fallbackGroup.add(body, nose, wing, engL, engR);
+
+  const navPort = createOpticalBeaconRig(0xff2a4b, 0.36 * scale, { cadence: 'aviation', phaseOffset: 0.0 });
+  const navStarboard = createOpticalBeaconRig(0x22c55e, 0.36 * scale, { cadence: 'aviation', phaseOffset: 0.0 });
+  navPort.position.set(-6.2 * scale, 0.2 * scale, -1.6 * scale);
+  navStarboard.position.set(6.2 * scale, 0.2 * scale, -1.6 * scale);
+  group.add(navPort, navStarboard);
+
+  // Calibrated emissive mask (0.5% lit pixels, avg RGB 72/101/113) — flying sky craft centered on Y
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/ORBITAL CARGO SHUTTLE/base_basic_shaded.glb',
+    ['/3d/ORBITAL CARGO SHUTTLE/texture_emissive.png'],
+    {
+      targetLength: 16.5 * scale,
+      centerY: true,
+      emissiveIntensity: 3.0,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ minX, maxX, modelRoot }) => {
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.34,
+          metalness: 0.68,
+          envMapIntensity: 0.78,
+          emissiveIntensity: 3.0,
+        });
+        const halfX = Math.max(3.5 * scale, (maxX - minX) * 0.48);
+        navPort.position.set(-halfX, 0.2 * scale, 0);
+        navStarboard.position.set(halfX, 0.2 * scale, 0);
+      },
+    },
+  );
+
   return group;
 }
 
 export function buildLunarLavaArchRig(accentHex: number, scale = 1): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x2a2224, roughness: 0.94, flatShading: true });
   const glowMat = new THREE.MeshStandardMaterial({
     color: accentHex,
@@ -11135,7 +11512,33 @@ export function buildLunarLavaArchRig(accentHex: number, scale = 1): THREE.Group
   arch.position.y = 0.2 * scale;
   const fissure = new THREE.Mesh(new THREE.BoxGeometry(12 * scale, 0.45 * scale, 1.6 * scale), glowMat);
   fissure.position.y = 0.3 * scale;
-  group.add(arch, fissure);
+  fallbackGroup.add(arch, fissure);
+
+  // Calibrated emissive mask (22.8% lit pixels, avg RGB 102/72/65) — matte basalt, glowing lava veins
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/LUNAR LAVA ARCH/base_basic_shaded.glb',
+    ['/3d/LUNAR LAVA ARCH/texture_emissive.png'],
+    {
+      targetHeight: 11.5 * scale,
+      maxHorizWidth: 28 * scale,
+      emissiveIntensity: 2.2,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ modelRoot }) => {
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.8,
+          metalness: 0.12,
+          envMapIntensity: 0.42,
+          emissiveIntensity: 2.2,
+          emissiveMaskFilter: 'lava_only',
+        });
+      },
+    },
+  );
+
   return group;
 }
 

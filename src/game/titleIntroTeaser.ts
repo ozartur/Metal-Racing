@@ -493,22 +493,23 @@ export class TitleIntroTeaser {
   private textures: ProceduralTextures;
   private environmentTex: THREE.Texture | null;
   private isSoftwareGl: boolean;
+  private chaseBuilt = false;
   private chaseDisposed = false;
   private aerialBuilt = false;
   private aerialDisposed = false;
   private omegaBuilt = false;
   private omegaDisposed = false;
 
-  // Dedicated crisp 3D scenes for Scenes 1, 2, 3 (Scenes 0 & 4 drive the live Terra city camera!)
-  private chaseScene: THREE.Scene;
+  // Dedicated crisp 3D scenes built lazily on demand (Scenes 0 & 4 drive the live Terra city camera!)
+  private chaseScene: THREE.Scene | null = null;
   private aerialScene: THREE.Scene | null = null;
   private omegaScene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera;
 
-  // Chase actors (Scene 1)
-  private chaseRoad: THREE.Group;
-  private chaseV8: CombatCarRig;
-  private chaseCop: PursuitInterceptorRig;
+  // Chase actors (Scene 1 — built lazily during Scene 0)
+  private chaseRoad: THREE.Group | null = null;
+  private chaseV8: CombatCarRig | null = null;
+  private chaseCop: PursuitInterceptorRig | null = null;
   private chaseBuildings: THREE.Group[] = [];
 
   // Aerial actors (Scene 2 — built lazily during Scene 1)
@@ -545,7 +546,7 @@ export class TitleIntroTeaser {
         }
         hdrTex.mapping = THREE.EquirectangularReflectionMapping;
         this.nightCityHdrTex = hdrTex;
-        if (!this.chaseDisposed) this.applyNightCityHdr(this.chaseScene, 0.56, 0.015);
+        if (!this.chaseDisposed && this.chaseScene) this.applyNightCityHdr(this.chaseScene, 0.56, 0.015);
         if (!this.aerialDisposed && this.aerialScene) this.applyNightCityHdr(this.aerialScene, 0.54, 0.015);
         if (!this.omegaDisposed && this.omegaScene) this.applyNightCityHdr(this.omegaScene, 0.5, 0.02);
       },
@@ -566,26 +567,34 @@ export class TitleIntroTeaser {
     this.textures = textures;
     this.isSoftwareGl = isSoftwareGl;
     this.camera = new THREE.PerspectiveCamera(38, Math.max(0.8, aspect), 0.5, 420);
+  }
 
-    // Track real GLB decode completion so Scenes 1-3 never cut in before models appear
-    void whenGlbAssetsReady(INTRO_GLB_URLS).then(() => {
+  private ensureChaseScene(): void {
+    if (this.chaseBuilt || this.chaseDisposed || this.disposed) return;
+    this.chaseBuilt = true;
+
+    // Track only Scene 1 GLB decode completion so Scene 1 never cuts in before its cars/buildings appear
+    const scene1Urls = INTRO_GLB_URLS.filter((u) => u !== '/3d/base_basic_pbr.glb');
+    void whenGlbAssetsReady(scene1Urls).then(() => {
       if (!this.disposed) this.assetsReady = true;
     });
 
     // ─── SCENE 1: Street Pursuit (3-plane real GLB skyscraper canyon highway chase) ───
-    this.chaseScene = new THREE.Scene();
-    if (environmentTex) this.chaseScene.environment = environmentTex;
-    addCleanNightLighting(this.chaseScene, textures, 148, -4);
+    const chaseScene = new THREE.Scene();
+    this.chaseScene = chaseScene;
+    if (this.environmentTex) chaseScene.environment = this.environmentTex;
+    addCleanNightLighting(chaseScene, this.textures, 148, -4);
+    this.applyNightCityHdr(chaseScene, 0.56, 0.015);
 
-    this.chaseRoad = createRoadDashStrip(221, textures);
-    this.chaseScene.add(this.chaseRoad);
+    this.chaseRoad = createRoadDashStrip(221, this.textures);
+    chaseScene.add(this.chaseRoad);
 
     // 8 real GLB skyscrapers flanking the highway closely (4 left + 4 right, 36m spacing)
     // plus mid-tier urban blocks behind them so no bare blue void appears between towers
     const canyonRowZ = [-68, -32, 4, 40];
     const midBlockGeo = new THREE.BoxGeometry(1, 1, 1);
     const midBlockMat = new THREE.MeshStandardMaterial({
-      map: cloneRepeatTex(textures.metalPanel, 2, 4),
+      map: cloneRepeatTex(this.textures.metalPanel, 2, 4),
       color: 0x162033,
       roughness: 0.62,
       metalness: 0.35,
@@ -594,7 +603,7 @@ export class TitleIntroTeaser {
       const z = canyonRowZ[i];
       const leftG = new THREE.Group();
       leftG.position.set(-24, 0, z);
-      this.chaseScene.add(leftG);
+      chaseScene.add(leftG);
       spawnCityBuilding(leftG, i % 3 === 1 ? '15' : i % 3 === 2 ? '7' : '13', 0, 0, 0, 56 + (i % 3) * 10, 21, 0, 1.45);
       const leftBack = new THREE.Mesh(midBlockGeo, midBlockMat);
       leftBack.scale.set(22, 44 + (i % 2) * 16, 26);
@@ -604,7 +613,7 @@ export class TitleIntroTeaser {
 
       const rightG = new THREE.Group();
       rightG.position.set(24, 0, z - 16);
-      this.chaseScene.add(rightG);
+      chaseScene.add(rightG);
       spawnCityBuilding(rightG, i % 3 === 1 ? '13' : i % 3 === 2 ? '15' : '7', 0, 0, 0, 50 + (i % 2) * 18, 21, Math.PI, 1.45);
       const rightBack = new THREE.Mesh(midBlockGeo, midBlockMat);
       rightBack.scale.set(22, 42 + ((i + 1) % 2) * 18, 26);
@@ -615,21 +624,21 @@ export class TitleIntroTeaser {
 
     // Two scrolling overhead highway gantries gliding at full pursuit speed along the 144m corridor
     for (const gz of [-46, 26]) {
-      const gantry = buildHighwayGantry(24, textures);
+      const gantry = buildHighwayGantry(24, this.textures);
       gantry.position.set(0, 0, gz);
-      this.chaseScene.add(gantry);
+      chaseScene.add(gantry);
       this.chaseBuildings.push(gantry);
     }
 
     // Hero fleeing V8 Interceptor (real GLB, midground right third)
-    this.chaseV8 = buildCombatCar('marauder', V8_PAINT, textures, isSoftwareGl, false, false);
+    this.chaseV8 = buildCombatCar('marauder', V8_PAINT, this.textures, this.isSoftwareGl, false, false);
     this.chaseV8.hpBarGroup.visible = false;
     this.chaseV8.nitroFlames.forEach((f) => { f.visible = false; });
     this.chaseV8.jumpJets.forEach((j) => { j.visible = false; });
     this.chaseV8.headlightLights.forEach((l) => { l.visible = false; });
     this.chaseV8.root.position.set(2.4, 0.28, 7.5);
     this.chaseV8.root.rotation.y = 0.04;
-    this.chaseScene.add(this.chaseV8.root);
+    chaseScene.add(this.chaseV8.root);
 
     // Pursuing Police Interceptor (real GLB, left-rear midground flank, clean internal strobes)
     this.chaseCop = buildPursuitInterceptorRig(false);
@@ -637,7 +646,7 @@ export class TitleIntroTeaser {
     if (this.chaseCop.strobeLight) this.chaseCop.strobeLight.visible = false;
     this.chaseCop.root.position.set(-2.5, 0.24, -4.8);
     this.chaseCop.root.rotation.y = 0.07;
-    this.chaseScene.add(this.chaseCop.root);
+    chaseScene.add(this.chaseCop.root);
 
     this.loadNightCityHdr();
   }
@@ -772,11 +781,9 @@ export class TitleIntroTeaser {
     this.elapsed = TOTAL_DURATION;
   }
 
-  /** Queues all intro sub-scenes (aerial + omega) so their GLBs/textures preload behind the boot screen. */
+  /** No-op: sub-scenes now build lazily as each teaser scene plays instead of all up front. */
   public buildAllScenesForPreload(): void {
-    if (this.disposed) return;
-    this.ensureAerialScene();
-    this.ensureOmegaScene();
+    // Intentionally lazy to keep cold boot fast.
   }
 
   /** Resets timeline cleanly so the intro cutscene begins from exact frame 0 once revealed. */
@@ -793,33 +800,16 @@ export class TitleIntroTeaser {
   }
 
   /**
-   * Compiles GPU shaders and renders 2 hidden warmup frames for every intro sub-scene
-   * behind the cold-boot black loading screen so zero textures pop in during playback.
+   * Kept for API compatibility; skips compiling Scene 1/2/3 before Scene 0 opens
+   * so cold boot only waits on Scene 0 (the live Terra Prime skyline).
    */
   public async prewarmAllScenesAsync(
-    renderer: THREE.WebGLRenderer,
-    isSoftwareGl: boolean,
+    _renderer: THREE.WebGLRenderer,
+    _isSoftwareGl: boolean,
     onProgress?: (ratio: number) => void,
   ): Promise<void> {
     if (this.disposed) return;
-    this.buildAllScenesForPreload();
-    await whenGlbAssetsReady(INTRO_GLB_URLS);
-    if (this.disposed) return;
-    this.assetsReady = true;
-
-    const scenesToWarm: THREE.Scene[] = [];
-    if (!this.chaseDisposed) scenesToWarm.push(this.chaseScene);
-    if (!this.aerialDisposed && this.aerialScene) scenesToWarm.push(this.aerialScene);
-    if (!this.omegaDisposed && this.omegaScene) scenesToWarm.push(this.omegaScene);
-
-    this.camera.position.set(0, 6, -18);
-    this.camera.lookAt(0, 2, 0);
-
-    for (let i = 0; i < scenesToWarm.length; i++) {
-      if (this.disposed) return;
-      await prewarmSceneAsync(renderer, scenesToWarm[i], this.camera, 2, isSoftwareGl);
-      onProgress?.((i + 1) / Math.max(1, scenesToWarm.length));
-    }
+    onProgress?.(1);
     this.resetToFrameZero();
   }
 
@@ -903,12 +893,17 @@ export class TitleIntroTeaser {
     const { idx, localT, localDur, u } = this.getSceneTiming(this.elapsed);
 
     // Pre-warm upcoming scene right before transition, free finished scenes immediately
+    if (idx === 0) this.ensureChaseScene();
     if (idx === 1) this.ensureAerialScene();
     if (idx === 2) this.ensureOmegaScene();
 
     if (idx >= 2 && !this.chaseDisposed) {
       this.chaseDisposed = true;
-      this.disposeSubScene(this.chaseScene);
+      if (this.chaseScene) this.disposeSubScene(this.chaseScene);
+      this.chaseScene = null;
+      this.chaseRoad = null;
+      this.chaseV8 = null;
+      this.chaseCop = null;
     }
     if (idx >= 3 && !this.aerialDisposed) {
       this.aerialDisposed = true;
@@ -959,30 +954,35 @@ export class TitleIntroTeaser {
         this.chaseVoiceTriggered = true;
         soundEngine.playPoliceVoice('car', language);
       }
+      this.ensureChaseScene();
       const speed = 38;
       // Scroll roadway in -Z to match buildings, overhead gantries & forward-spinning wheels
-      this.chaseRoad.position.z = 8.5 - ((this.elapsed * speed) % 17.0);
+      if (this.chaseRoad) {
+        this.chaseRoad.position.z = 8.5 - ((this.elapsed * speed) % 17.0);
+      }
       for (const b of this.chaseBuildings) {
         b.position.z -= speed * dt;
         if (b.position.z < -86) b.position.z += 144;
       }
 
-      // Spin wheels fast with speed-reactive motion-blur overlays
-      for (const w of this.chaseV8.allWheelSpinners) w.rotation.x += dt * 30;
-      for (const w of this.chaseCop.wheels) w.rotation.x += dt * 30;
-      this.chaseV8.setWheelSpinBlur?.(1.0);
-      this.chaseCop.setWheelSpinBlur?.(1.0);
+      if (this.chaseV8 && this.chaseCop) {
+        // Spin wheels fast with speed-reactive motion-blur overlays
+        for (const w of this.chaseV8.allWheelSpinners) w.rotation.x += dt * 30;
+        for (const w of this.chaseCop.wheels) w.rotation.x += dt * 30;
+        this.chaseV8.setWheelSpinBlur?.(1.0);
+        this.chaseCop.setWheelSpinBlur?.(1.0);
 
-      // Blink AAA optical police strobes
-      const { redVal, blueVal } = updatePoliceStrobe(this.chaseCop.strobeRig, strobeT, 1.0);
-      this.chaseCop.redMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
-      this.chaseCop.blueMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
+        // Blink AAA optical police strobes
+        const { redVal, blueVal } = updatePoliceStrobe(this.chaseCop.strobeRig, strobeT, 1.0);
+        this.chaseCop.redMat.color.setRGB(0.2 + redVal * 0.8, 0.02 + redVal * 0.08, 0.05 + redVal * 0.14);
+        this.chaseCop.blueMat.color.setRGB(0.04 + blueVal * 0.18, 0.1 + blueVal * 0.45, 0.24 + blueVal * 0.76);
 
-      // Subtle lateral pursuit weave
-      this.chaseV8.root.position.x = 2.1 + Math.sin(localT * 1.45) * 0.75;
-      this.chaseV8.root.rotation.y = Math.cos(localT * 1.45) * 0.06;
-      this.chaseCop.root.position.x = -2.2 + Math.sin(localT * 1.45 - 0.55) * 0.85;
-      this.chaseCop.root.rotation.y = Math.cos(localT * 1.45 - 0.55) * 0.07;
+        // Subtle lateral pursuit weave
+        this.chaseV8.root.position.x = 2.1 + Math.sin(localT * 1.45) * 0.75;
+        this.chaseV8.root.rotation.y = Math.cos(localT * 1.45) * 0.06;
+        this.chaseCop.root.position.x = -2.2 + Math.sin(localT * 1.45 - 0.55) * 0.85;
+        this.chaseCop.root.rotation.y = Math.cos(localT * 1.45 - 0.55) * 0.07;
+      }
 
       // Dramatic front-3/4 low rolling camera (3-plane: Police car -> V8 -> Towering GLB city)
       this.camera.fov = 38;
@@ -1108,7 +1108,7 @@ export class TitleIntroTeaser {
   public render(renderer: THREE.WebGLRenderer): boolean {
     if (!this.active || this.disposed) return false;
     const { idx } = this.getSceneTiming(this.elapsed);
-    if (idx === 1 && !this.chaseDisposed) {
+    if (idx === 1 && !this.chaseDisposed && this.chaseScene) {
       renderer.render(this.chaseScene, this.camera);
       return true;
     }
@@ -1134,9 +1134,13 @@ export class TitleIntroTeaser {
     this.omegaShadowTex = null;
     this.nightCityHdrTex?.dispose();
     this.nightCityHdrTex = null;
-    if (!this.chaseDisposed) {
+    if (!this.chaseDisposed && this.chaseScene) {
       this.chaseDisposed = true;
       this.disposeSubScene(this.chaseScene);
+      this.chaseScene = null;
+      this.chaseRoad = null;
+      this.chaseV8 = null;
+      this.chaseCop = null;
     }
     if (!this.aerialDisposed && this.aerialScene) {
       this.aerialDisposed = true;

@@ -1679,7 +1679,6 @@ export class RockRacingEngine {
           this.isSoftwareGl,
           w / Math.max(1, h),
         );
-        this.titleIntro.buildAllScenesForPreload();
         this.titleIntroSnap = {
           active: true,
           sceneIndex: 0,
@@ -1763,17 +1762,6 @@ export class RockRacingEngine {
     if (this.disposed) return false;
 
     if (this.titleIntro) {
-      await this.titleIntro.prewarmAllScenesAsync(
-        this.renderer,
-        this.isSoftwareGl,
-        (ratio) => {
-          onProgress?.({
-            progress: 0.78 + ratio * 0.2,
-            statusText: uk ? 'ПРОГРІВ КАДРІВ ІНТРО...' : 'WARMING UP INTRO SCENES...',
-          });
-        },
-      );
-      if (this.disposed) return false;
       this.titleIntro.resetToFrameZero();
       this.titleIntroSnap = {
         active: true,
