@@ -344,10 +344,14 @@ function findNormalizedFolderMatches(cleanUrl: string, targetFiles: string[]): s
  * 2. Original >10MB base_basic_pbr.glb straight from ozartur/Metal-Racing on GitHub Raw (CORS-enabled)
  * 3. Local color-normalized base_basic_shaded.glb (instant offline fallback)
  */
-export function resolveGlbCandidates(url: string): string[] {
+export function resolveGlbCandidates(
+  url: string,
+  options?: { preferPbr?: boolean },
+): string[] {
   const clean = stripQuery(url);
   const query = getQuery(url);
   const ordered = new Set<string>();
+  const preferPbr = options?.preferPbr === true;
 
   const pushIfLocalExists = (candidate: string) => {
     if (availableAssetSet.has(candidate)) ordered.add(candidate + query);
@@ -358,9 +362,9 @@ export function resolveGlbCandidates(url: string): string[] {
 
   const parts = clean.split('/');
   const requestedFile = parts[parts.length - 1];
-  const wantsShaded = requestedFile.toLowerCase().includes('shaded');
+  const wantsShaded = !preferPbr && requestedFile.toLowerCase().includes('shaded');
 
-  // Explicit shaded request uses local shaded first
+  // Explicit shaded request (when NOT forcing PBR) uses local shaded first
   if (wantsShaded) {
     pushIfLocalExists(clean);
   }
@@ -370,14 +374,34 @@ export function resolveGlbCandidates(url: string): string[] {
   for (const candidate of mapped) {
     if (candidate.toLowerCase().includes('pbr')) pushIfLocalExists(candidate);
   }
-  if (!wantsShaded) {
+  if (!wantsShaded && (!preferPbr || !clean.toLowerCase().includes('shaded'))) {
     pushIfLocalExists(clean);
   }
   for (const candidate of findNormalizedFolderMatches(clean, [requestedFile, 'base_basic_pbr.glb'])) {
     if (candidate.toLowerCase().includes('pbr')) pushIfLocalExists(candidate);
   }
 
-  // 2. Prefer local shaded GLB before hitting remote GitHub Raw (instant local load, zero timeouts)
+  // When preferPbr is set (e.g. 1:1 dev showcase), check remote GitHub Raw PBR BEFORE falling back to local shaded!
+  const addRemotePbrIfAvailable = () => {
+    let remotePath: string | undefined = REMOTE_PBR_MAP[clean];
+    if (!remotePath && parts.length >= 4 && parts[1] === '3d') {
+      const key = `${normalizeFolderKey(parts[2])}/${requestedFile.toLowerCase()}`;
+      remotePath = remotePbrByNormKey.get(key);
+      if (!remotePath) {
+        const pbrKey = `${normalizeFolderKey(parts[2])}/base_basic_pbr.glb`;
+        remotePath = remotePbrByNormKey.get(pbrKey);
+      }
+    }
+    if (remotePath) {
+      ordered.add(`${REMOTE_GITHUB_RAW_BASE}${remotePath}`);
+    }
+  };
+
+  if (preferPbr) {
+    addRemotePbrIfAvailable();
+  }
+
+  // 2. Local shaded GLB fallback
   for (const candidate of mapped) {
     if (candidate.toLowerCase().includes('shaded')) pushIfLocalExists(candidate);
   }
@@ -385,17 +409,10 @@ export function resolveGlbCandidates(url: string): string[] {
     pushIfLocalExists(candidate);
   }
 
-  // 3. Only fall back to GitHub Raw (clean branch) when no local GLB is indexed in virtual:3d-assets
+  // 3. Default mode: only fall back to GitHub Raw when no local GLB is indexed in virtual:3d-assets
   const hasAnyLocal = ordered.size > 0;
-  if (!wantsShaded && !hasAnyLocal) {
-    let remotePath: string | undefined = REMOTE_PBR_MAP[clean];
-    if (!remotePath && parts.length >= 4 && parts[1] === '3d') {
-      const key = `${normalizeFolderKey(parts[2])}/${requestedFile.toLowerCase()}`;
-      remotePath = remotePbrByNormKey.get(key);
-    }
-    if (remotePath) {
-      ordered.add(`${REMOTE_GITHUB_RAW_BASE}${remotePath}`);
-    }
+  if (!preferPbr && !wantsShaded && !hasAnyLocal) {
+    addRemotePbrIfAvailable();
   }
 
   return Array.from(ordered);
@@ -897,7 +914,11 @@ function schedulePumpGlbQueue(): void {
 
 const GLB_FETCH_TIMEOUT_MS = 45000;
 
-function loadSingleGlb(url: string, retried = false): Promise<THREE.Group | null> {
+function loadSingleGlb(
+  url: string,
+  retried = false,
+  maxTextureSize?: number,
+): Promise<THREE.Group | null> {
   return new Promise((resolve) => {
     const run = () => {
       let settled = false;
@@ -909,7 +930,7 @@ function loadSingleGlb(url: string, retried = false): Promise<THREE.Group | null
         if (shouldRetry && !retried) {
           // Back off once on transient HTTP 429 / network hiccup before giving up
           window.setTimeout(() => {
-            loadSingleGlb(url, true).then(resolve);
+            loadSingleGlb(url, true, maxTextureSize).then(resolve);
           }, 900);
         } else {
           if (err) console.warn(`[Metal Racing] Failed to load GLB ${url}:`, err);
@@ -925,7 +946,10 @@ function loadSingleGlb(url: string, retried = false): Promise<THREE.Group | null
       getSharedGltfLoader().load(
         encodeURI(url),
         (gltf) => {
-          normalizeGlbSceneMaterials(gltf.scene);
+          normalizeGlbSceneMaterials(
+            gltf.scene,
+            maxTextureSize !== undefined ? { maxTextureSize } : undefined,
+          );
           finish(gltf.scene, false);
         },
         undefined,
@@ -939,8 +963,11 @@ function loadSingleGlb(url: string, retried = false): Promise<THREE.Group | null
   });
 }
 
-export function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
-  const candidates = resolveGlbCandidates(url);
+export function loadGlbSceneOnce(
+  url: string,
+  options?: { preferPbr?: boolean; maxTextureSize?: number },
+): Promise<THREE.Group | null> {
+  const candidates = resolveGlbCandidates(url, options?.preferPbr ? { preferPbr: true } : undefined);
   if (candidates.length === 0) {
     if (!warnedMissingUrls.has(url)) {
       warnedMissingUrls.add(url);
@@ -949,13 +976,17 @@ export function loadGlbSceneOnce(url: string): Promise<THREE.Group | null> {
     return Promise.resolve(null);
   }
 
-  const cacheKey = candidates.join('|');
+  const cacheSuffix =
+    options?.preferPbr || options?.maxTextureSize !== undefined
+      ? `|pbr=${options.preferPbr ? 1 : 0}|t=${options.maxTextureSize ?? ''}`
+      : '';
+  const cacheKey = candidates.join('|') + cacheSuffix;
   const existing = glbSceneCache.get(cacheKey);
   if (existing) return existing;
 
   const promise = (async () => {
     for (const candidate of candidates) {
-      const scene = await loadSingleGlb(candidate);
+      const scene = await loadSingleGlb(candidate, false, options?.maxTextureSize);
       if (scene) return scene;
     }
     return null;

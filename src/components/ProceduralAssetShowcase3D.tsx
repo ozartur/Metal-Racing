@@ -1,10 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { loadGlbSceneOnce } from '../game/glbLoader';
+import { withPbrPreviewGraphics } from '../game/graphicsSettings';
 import { updateOpticalBeacon } from '../game/models';
-import { createProceduralTextures, ProceduralTextures } from '../game/textures';
+import { PreviewAnimHandles, ProceduralAssetEntry } from '../game/proceduralCatalog';
 import { disposeSceneResources } from '../game/sceneLifecycle';
-import { ProceduralAssetEntry } from '../game/proceduralCatalog';
+import { createProceduralTextures, ProceduralTextures } from '../game/textures';
 
 export interface ProceduralAssetMetrics {
   width: number;
@@ -24,6 +29,19 @@ interface ProceduralAssetShowcase3DProps {
   onMetrics?: (metrics: ProceduralAssetMetrics) => void;
 }
 
+interface PlasmaFxData {
+  isNight: boolean;
+  innerAuraMat: THREE.MeshBasicMaterial;
+  arcInnerMesh: THREE.Mesh;
+  arcInnerMat: THREE.MeshBasicMaterial;
+  arcOuterMesh: THREE.Mesh;
+  arcOuterMat: THREE.MeshBasicMaterial;
+  coreSprite: THREE.Sprite;
+  coreSpriteMat: THREE.SpriteMaterial;
+  ringMats: THREE.MeshBasicMaterial[];
+  filamentMat: THREE.MeshBasicMaterial;
+}
+
 function isHiddenHierarchy(obj: THREE.Object3D, stopAt: THREE.Object3D): boolean {
   let cur: THREE.Object3D | null = obj;
   while (cur && cur !== stopAt) {
@@ -33,7 +51,7 @@ function isHiddenHierarchy(obj: THREE.Object3D, stopAt: THREE.Object3D): boolean
   return false;
 }
 
-function isBeaconSubtree(obj: THREE.Object3D, stopAt: THREE.Object3D): boolean {
+function isOpticalBeaconSubtree(obj: THREE.Object3D, stopAt: THREE.Object3D): boolean {
   let cur: THREE.Object3D | null = obj;
   while (cur && cur !== stopAt) {
     if (cur.userData?.opticalBeacon) return true;
@@ -47,7 +65,7 @@ function measureObjectMetrics(root: THREE.Object3D): {
   triangles: number;
   meshes: number;
   beacons: THREE.Mesh[];
-  extraLightAnchors: THREE.Object3D[];
+  previewAnims: PreviewAnimHandles[];
 } {
   root.updateMatrixWorld(true);
   const box = new THREE.Box3();
@@ -55,25 +73,19 @@ function measureObjectMetrics(root: THREE.Object3D): {
   let triangles = 0;
   let meshes = 0;
   const beacons: THREE.Mesh[] = [];
-  const extraLightAnchors: THREE.Object3D[] = [];
+  const previewAnims: PreviewAnimHandles[] = [];
 
   root.traverse((obj) => {
+    if (obj.userData?.previewAnim) {
+      previewAnims.push(obj.userData.previewAnim as PreviewAnimHandles);
+    }
     if ((obj as THREE.Mesh).isMesh && obj.userData?.opticalBeacon) {
       if (!isHiddenHierarchy(obj, root)) {
         beacons.push(obj as THREE.Mesh);
       }
       return;
     }
-    if (obj.userData?.lightAnchor && !isHiddenHierarchy(obj, root)) {
-      extraLightAnchors.push(obj);
-      return;
-    }
-    if ((obj as THREE.Light).isLight && !isHiddenHierarchy(obj, root)) {
-      extraLightAnchors.push(obj);
-      return;
-    }
-    if ((obj as THREE.Sprite).isSprite || isBeaconSubtree(obj, root)) return;
-    if (obj.parent?.userData?.lightAnchor && obj.parent.userData.lightAnchor.label === 'thruster') return;
+    if ((obj as THREE.Sprite).isSprite || isOpticalBeaconSubtree(obj, root)) return;
     if ((obj as THREE.Mesh).isMesh && !isHiddenHierarchy(obj, root)) {
       const m = obj as THREE.Mesh;
       meshes += 1;
@@ -91,91 +103,7 @@ function measureObjectMetrics(root: THREE.Object3D): {
       }
     }
   });
-  return { box, triangles, meshes, beacons, extraLightAnchors };
-}
-
-function buildLightAnchorMarkers(
-  targetGroup: THREE.Group,
-  pivot: THREE.Group,
-  beacons: THREE.Mesh[],
-  extraLights: THREE.Object3D[],
-): void {
-  pivot.updateMatrixWorld(true);
-  const invPivot = new THREE.Matrix4().copy(pivot.matrixWorld).invert();
-  const worldPos = new THREE.Vector3();
-  const localPos = new THREE.Vector3();
-
-  const arm = 0.42;
-  const lineGeo = new THREE.BufferGeometry();
-  const verts = new Float32Array([
-    -arm, 0, 0, arm, 0, 0,
-    0, -arm, 0, 0, arm, 0,
-    0, 0, -arm, 0, 0, arm,
-  ]);
-  lineGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
-
-  const pinGeo = new THREE.OctahedronGeometry(0.14, 0);
-  const ringGeo = new THREE.RingGeometry(0.24, 0.28, 24);
-  ringGeo.rotateX(-Math.PI / 2);
-
-  const addMarkerAt = (obj: THREE.Object3D, hex: number) => {
-    obj.getWorldPosition(worldPos);
-    localPos.copy(worldPos).applyMatrix4(invPivot);
-
-    const holder = new THREE.Group();
-    holder.position.copy(localPos);
-
-    const lineMat = new THREE.LineBasicMaterial({
-      color: hex,
-      transparent: true,
-      opacity: 0.95,
-      depthTest: false,
-    });
-    const cross = new THREE.LineSegments(lineGeo.clone(), lineMat);
-    cross.renderOrder = 30;
-
-    const pinMat = new THREE.MeshBasicMaterial({
-      color: hex,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.95,
-      depthTest: false,
-    });
-    const pin = new THREE.Mesh(pinGeo.clone(), pinMat);
-    pin.renderOrder = 31;
-
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.72,
-      depthTest: false,
-    });
-    const ring = new THREE.Mesh(ringGeo.clone(), ringMat);
-    ring.renderOrder = 30;
-
-    holder.add(cross, pin, ring);
-    targetGroup.add(holder);
-  };
-
-  beacons.forEach((b) => {
-    const rig = b.userData.opticalBeacon as { baseColor?: THREE.Color } | undefined;
-    const hex = rig?.baseColor ? rig.baseColor.getHex() : 0x22d3ee;
-    addMarkerAt(b, hex === 0x000000 ? 0x22d3ee : hex);
-  });
-  extraLights.forEach((l) => {
-    const meta = l.userData?.lightAnchor as { color?: number } | undefined;
-    const col = meta?.color
-      ? meta.color
-      : (l as THREE.Light).color
-        ? (l as THREE.Light).color.getHex()
-        : 0xfacc15;
-    addMarkerAt(l, col);
-  });
-
-  lineGeo.dispose();
-  pinGeo.dispose();
-  ringGeo.dispose();
+  return { box, triangles, meshes, beacons, previewAnims };
 }
 
 function findGlbSubtree(root: THREE.Object3D): THREE.Object3D | null {
@@ -188,20 +116,164 @@ function findGlbSubtree(root: THREE.Object3D): THREE.Object3D | null {
   return found;
 }
 
+function expectsGlbRigSubtree(rootObj: THREE.Object3D): boolean {
+  let yes = false;
+  rootObj.traverse((node) => {
+    if (!yes && node.userData?.expectsGlbRig) yes = true;
+  });
+  return yes;
+}
+
+function buildGameEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  // Matches src/game/engine.ts outdoor automotive environment map 1-to-1
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x0c1424);
+
+  const groundCard = new THREE.Mesh(
+    new THREE.PlaneGeometry(80, 80),
+    new THREE.MeshBasicMaterial({ color: 0x090d14 }),
+  );
+  groundCard.rotation.x = -Math.PI / 2;
+  groundCard.position.y = -6;
+  envScene.add(groundCard);
+
+  const horizonBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(28, 28, 9, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x2f4b78, side: THREE.BackSide }),
+  );
+  horizonBand.position.y = 1.5;
+  envScene.add(horizonBand);
+
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(28, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
+    new THREE.MeshBasicMaterial({ color: 0x4b6e9e, side: THREE.BackSide }),
+  );
+  envScene.add(skyDome);
+
+  const stripGeo = new THREE.PlaneGeometry(24, 3.2);
+  const keyStrip = new THREE.Mesh(stripGeo, new THREE.MeshBasicMaterial({ color: 0xfff3dc }));
+  keyStrip.position.set(12, 16, 10);
+  keyStrip.lookAt(0, 0, 0);
+  envScene.add(keyStrip);
+
+  const rimStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(22, 2.4),
+    new THREE.MeshBasicMaterial({ color: 0x99ccff }),
+  );
+  rimStrip.position.set(-14, 11, -12);
+  rimStrip.lookAt(0, 0, 0);
+  envScene.add(rimStrip);
+
+  const zenithStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(18, 4.5),
+    new THREE.MeshBasicMaterial({ color: 0xdbeafe }),
+  );
+  zenithStrip.position.set(0, 22, 0);
+  zenithStrip.rotation.x = Math.PI / 2;
+  envScene.add(zenithStrip);
+
+  const envRT = pmrem.fromScene(envScene, 0.035);
+
+  groundCard.geometry.dispose();
+  (groundCard.material as THREE.Material).dispose();
+  horizonBand.geometry.dispose();
+  (horizonBand.material as THREE.Material).dispose();
+  skyDome.geometry.dispose();
+  (skyDome.material as THREE.Material).dispose();
+  stripGeo.dispose();
+  (keyStrip.material as THREE.Material).dispose();
+  rimStrip.geometry.dispose();
+  (rimStrip.material as THREE.Material).dispose();
+  zenithStrip.geometry.dispose();
+  (zenithStrip.material as THREE.Material).dispose();
+  pmrem.dispose();
+
+  return envRT;
+}
+
+function updatePreviewAnimations(
+  handlesList: PreviewAnimHandles[],
+  elapsed: number,
+  dt: number,
+): void {
+  for (let h = 0; h < handlesList.length; h++) {
+    const handles = handlesList[h];
+
+    if (handles.ventRotors) {
+      for (let i = 0; i < handles.ventRotors.length; i++) {
+        handles.ventRotors[i].rotation.y += dt * 7.5;
+      }
+    }
+
+    if (handles.hazardStrobes) {
+      for (let i = 0; i < handles.hazardStrobes.length; i++) {
+        const hs = handles.hazardStrobes[i];
+        const cycle = ((elapsed * 1.15 + hs.phase) % 1.0 + 1.0) % 1.0;
+        const flash1 = Math.exp(-Math.pow((cycle - 0.10) / 0.042, 2));
+        const flash2 = Math.exp(-Math.pow((cycle - 0.25) / 0.045, 2));
+        const flash = Math.min(1.0, flash1 + flash2 * 0.85);
+        hs.coreMat.opacity = 0.22 + flash * 0.78;
+        if (hs.isAmber) {
+          hs.coreMat.color.setRGB(1.0, 0.72 + flash * 0.24, 0.15 + flash * 0.6);
+          hs.lensMat.emissiveIntensity = 0.28 + flash * 2.9;
+        } else {
+          hs.coreMat.color.setRGB(1.0, 0.16 + flash * 0.56, 0.14 + flash * 0.42);
+          hs.lensMat.emissiveIntensity = 0.26 + flash * 3.1;
+        }
+      }
+    }
+
+    if (handles.generatorCores) {
+      for (let i = 0; i < handles.generatorCores.length; i++) {
+        const coreMesh = handles.generatorCores[i];
+        const mat = coreMesh.material as THREE.MeshStandardMaterial;
+        const pulse = Math.sin(elapsed * 5.2 + i);
+        mat.emissiveIntensity = 1.45 + pulse * 0.65;
+        const fx = coreMesh.userData.plasmaFx as PlasmaFxData | undefined;
+        if (fx) {
+          const gain = fx.isNight ? 1.0 : 0.76;
+          const crackle =
+            0.72 +
+            0.18 * Math.sin(elapsed * 19.5 + i * 2.7) +
+            0.1 * Math.sin(elapsed * 43.0 + i * 5.1);
+          const surge = Math.sin(elapsed * 3.4 + i * 1.9) > 0.88 ? 1.32 : 1.0;
+          fx.arcInnerMesh.rotation.y += dt * (2.6 + (i % 3) * 0.45);
+          fx.arcOuterMesh.rotation.y -= dt * (1.85 + (i % 2) * 0.35);
+          fx.innerAuraMat.opacity = Math.min(0.92, (0.46 + pulse * 0.1) * gain * surge);
+          fx.arcInnerMat.opacity = Math.min(1.0, 0.88 * gain * crackle * surge);
+          fx.arcOuterMat.opacity = Math.min(0.95, 0.72 * gain * (1.1 - crackle * 0.28) * surge);
+          fx.coreSpriteMat.opacity = Math.min(1.0, (0.82 + pulse * 0.12) * gain * surge);
+          const flareScale = (3.85 + pulse * 0.45) * (surge > 1 ? 1.18 : 1.0);
+          fx.coreSprite.scale.set(flareScale, flareScale * 1.08, 1);
+          const ringOp = Math.min(0.95, (0.68 + crackle * 0.2) * gain * surge);
+          for (let r = 0; r < fx.ringMats.length; r++) {
+            fx.ringMats[r].opacity = ringOp;
+          }
+          fx.filamentMat.opacity = Math.min(1.0, 0.78 * gain * crackle * surge);
+        }
+      }
+    }
+
+    if (handles.kronosRotors) {
+      for (let i = 0; i < handles.kronosRotors.length; i++) {
+        handles.kronosRotors[i].rotation.z += dt * (i % 2 === 0 ? 1.35 : -0.65);
+      }
+    }
+  }
+}
+
 interface ShowcaseRuntime {
   pivot: THREE.Group;
-  anchorOverlay: THREE.Group;
   textures: ProceduralTextures;
   activeObj: THREE.Object3D | null;
   activeIsClonedGlb: boolean;
   activeBeacons: THREE.Mesh[];
-  activeExtraLights: THREE.Object3D[];
+  activePreviewAnims: PreviewAnimHandles[];
   waitingForRigGlb: boolean;
   waitElapsed: number;
   lookTargetY: number;
   setLookTargetY: (y: number) => void;
-  clearAnchors: () => void;
-  rebuildAnchors: () => void;
   clearActiveObj: () => void;
 }
 
@@ -219,121 +291,129 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
   const onMetricsRef = useRef(onMetrics);
   onMetricsRef.current = onMetrics;
   const [loadingGlb, setLoadingGlb] = useState(false);
-  const [showLightAnchors, setShowLightAnchors] = useState(true);
-  const [anchorCount, setAnchorCount] = useState(0);
+  const [loadError, setLoadError] = useState(false);
 
-  // Sync dev anchor overlay visibility
-  useEffect(() => {
-    const runtime = runtimeRef.current;
-    if (!runtime) return;
-    runtime.anchorOverlay.visible = showLightAnchors;
-  }, [showLightAnchors]);
-
-  // Persistent single WebGLRenderer for the lifetime of the modal (prevents Chrome WebGL context exhaustion!)
+  // Persistent single WebGLRenderer matching src/game/engine.ts PBR + PMREM + ACES + Bloom pipeline
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
 
     const w = host.clientWidth || window.innerWidth;
     const h = host.clientHeight || window.innerHeight;
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(pixelRatio);
     renderer.setSize(w, h);
-    renderer.setClearColor(0x070b14, 1);
+    renderer.setClearColor(0x060911, 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 0.96;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
-    renderer.domElement.style.backgroundColor = '#070b14';
+    renderer.domElement.style.backgroundColor = '#060911';
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x070b14);
-    scene.fog = new THREE.FogExp2(0x070b14, 0.012);
+    scene.background = new THREE.Color(0x060911);
+    scene.fog = new THREE.FogExp2(0x060911, 0.01);
+
+    const envRT = buildGameEnvironmentMap(renderer);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.72;
 
     const camera = new THREE.PerspectiveCamera(40, w / Math.max(1, h), 0.1, 400);
 
-    // Studio lighting
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 1.25);
-    scene.add(hemi);
-    const keyLight = new THREE.DirectionalLight(0xfff4df, 2.35);
-    keyLight.position.set(16, 22, 18);
-    scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.45);
-    rimLight.position.set(-18, 12, -14);
-    scene.add(rimLight);
-    const fillLight = new THREE.DirectionalLight(0xf59e0b, 0.6);
-    fillLight.position.set(10, 4, -18);
-    scene.add(fillLight);
+    // Post-processing pipeline matching src/game/engine.ts (half-res UnrealBloomPass + ACES OutputPass)
+    const composer = new EffectComposer(renderer);
+    composer.setPixelRatio(pixelRatio);
+    composer.setSize(w, h);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+      0.5,
+      0.5,
+      1.08,
+    );
+    composer.addPass(bloomPass);
+    const outputPass = new OutputPass();
+    composer.addPass(outputPass);
 
-    // Reference turntable + grid
-    const grid = new THREE.GridHelper(32, 32, 0x38bdf8, 0x1e293b);
+    // Game-matched lighting rig (src/game/engine.ts)
+    const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x161c28, 0.39);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xffe7c7, 2.15);
+    sun.position.set(58, 54, 38);
+    sun.castShadow = true;
+    sun.shadow.mapSize.width = 2048;
+    sun.shadow.mapSize.height = 2048;
+    const shadowExtent = 12;
+    sun.shadow.camera.left = -shadowExtent;
+    sun.shadow.camera.right = shadowExtent;
+    sun.shadow.camera.top = shadowExtent;
+    sun.shadow.camera.bottom = -shadowExtent;
+    sun.shadow.camera.near = 20;
+    sun.shadow.camera.far = 160;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.025;
+    scene.add(sun);
+    scene.add(sun.target);
+
+    const rim = new THREE.DirectionalLight(0x60a5fa, 0.72);
+    rim.position.set(-60, 28, -56);
+    rim.castShadow = false;
+    scene.add(rim);
+
+    // Subtle matte turntable surface so real shadows and light pools render cleanly
+    const grid = new THREE.GridHelper(32, 32, 0x1e3a5f, 0x0f172a);
     const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
     gridMats.forEach((m) => {
       m.transparent = true;
-      m.opacity = 0.45;
+      m.opacity = 0.38;
     });
     scene.add(grid);
 
     const pedestal = new THREE.Mesh(
       new THREE.CylinderGeometry(5.8, 6.2, 0.18, 48),
       new THREE.MeshStandardMaterial({
-        color: 0x0d1526,
-        roughness: 0.45,
-        metalness: 0.65,
+        color: 0x0b1220,
+        roughness: 0.68,
+        metalness: 0.35,
       }),
     );
-    pedestal.position.y = -0.1;
+    pedestal.position.y = -0.09;
+    pedestal.receiveShadow = true;
     scene.add(pedestal);
 
     const textures = createProceduralTextures(renderer.capabilities.getMaxAnisotropy());
     const pivot = new THREE.Group();
     scene.add(pivot);
 
-    const anchorOverlay = new THREE.Group();
-    anchorOverlay.name = 'dev_light_anchor_overlay';
-    pivot.add(anchorOverlay);
-
     let contextLost = false;
     const runtime: ShowcaseRuntime = {
       pivot,
-      anchorOverlay,
       textures,
       activeObj: null,
       activeIsClonedGlb: false,
       activeBeacons: [],
-      activeExtraLights: [],
+      activePreviewAnims: [],
       waitingForRigGlb: false,
       waitElapsed: 0,
       lookTargetY: 2.6,
       setLookTargetY: (y: number) => {
         runtime.lookTargetY = y;
       },
-      clearAnchors: () => {
-        disposeSceneResources(anchorOverlay, { clearChildren: true, disposeTextures: false });
-      },
-      rebuildAnchors: () => {
-        runtime.clearAnchors();
-        if (runtime.activeBeacons.length > 0 || runtime.activeExtraLights.length > 0) {
-          buildLightAnchorMarkers(
-            anchorOverlay,
-            pivot,
-            runtime.activeBeacons,
-            runtime.activeExtraLights,
-          );
-        }
-      },
       clearActiveObj: () => {
-        runtime.clearAnchors();
         runtime.activeBeacons = [];
-        runtime.activeExtraLights = [];
+        runtime.activePreviewAnims = [];
         runtime.waitingForRigGlb = false;
         runtime.waitElapsed = 0;
         if (!runtime.activeObj) return;
@@ -352,19 +432,19 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
     };
     runtimeRef.current = runtime;
 
-    // Re-normalize framing and light pins once an async rig GLB finishes attaching
+    // Re-normalize framing once an async rig GLB finishes attaching inside buildPreview
     const normalizeCurrentObject = (isShowingGlb: boolean, glbLoadFailed = false) => {
       const obj = runtime.activeObj;
       if (!obj) return;
       obj.scale.setScalar(1);
       obj.position.set(0, 0, 0);
 
-      const { box, triangles, meshes, beacons, extraLightAnchors } = measureObjectMetrics(obj);
+      const { box, triangles, meshes, beacons, previewAnims } = measureObjectMetrics(obj);
       const size = new THREE.Vector3();
       const center = new THREE.Vector3();
       if (box.isEmpty()) {
-        size.set(2, 2, 2);
-        center.set(0, 1, 0);
+        size.set(0, 0, 0);
+        center.set(0, 0, 0);
       } else {
         box.getSize(size);
         box.getCenter(center);
@@ -380,16 +460,16 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
         glbLoadFailed,
       });
 
-      const maxDim = Math.max(size.x, size.y, size.z, 0.5);
-      const targetVisual = 6.2;
-      const scale = targetVisual / maxDim;
-      obj.scale.multiplyScalar(scale);
-      obj.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-      runtime.setLookTargetY(size.y * scale * 0.45);
+      if (!box.isEmpty()) {
+        const maxDim = Math.max(size.x, size.y, size.z, 0.5);
+        const targetVisual = 6.2;
+        const scale = targetVisual / maxDim;
+        obj.scale.multiplyScalar(scale);
+        obj.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+        runtime.setLookTargetY(size.y * scale * 0.45);
+      }
       runtime.activeBeacons = beacons;
-      runtime.activeExtraLights = extraLightAnchors;
-      runtime.rebuildAnchors();
-      setAnchorCount(beacons.length + extraLightAnchors.length);
+      runtime.activePreviewAnims = previewAnims;
     };
 
     // Orbit controls
@@ -442,6 +522,8 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
       camera.aspect = nw / Math.max(1, nh);
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
+      composer.setSize(nw, nh);
+      bloomPass.resolution.set(Math.max(1, Math.floor(nw / 2)), Math.max(1, Math.floor(nh / 2)));
     };
     window.addEventListener('resize', onResize);
 
@@ -459,7 +541,7 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
         yaw += dt * 0.35;
       }
 
-      // Detect async attachGlbToRig completion inside buildPreview rigs so framing + light pins snap to final GLB
+      // Detect async attachGlbToRig completion inside buildPreview rigs so framing snaps to final PBR GLB
       if (runtime.waitingForRigGlb && runtime.activeObj) {
         runtime.waitElapsed += dt;
         if (findGlbSubtree(runtime.activeObj)) {
@@ -469,12 +551,18 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
         } else if (runtime.waitElapsed > 12.0) {
           runtime.waitingForRigGlb = false;
           setLoadingGlb(false);
+          setLoadError(true);
         }
       }
 
-      // Animate all attached optical beacons live in Dev Garage preview
+      // Animate all attached optical beacons live (exact in-game updateOpticalBeacon)
       for (let i = 0; i < runtime.activeBeacons.length; i++) {
         updateOpticalBeacon(runtime.activeBeacons[i], elapsed, i);
+      }
+
+      // Animate mechanical rotors, xenon hazard strobes, and generator plasma cores (matches src/game/track.ts)
+      if (runtime.activePreviewAnims.length > 0) {
+        updatePreviewAnimations(runtime.activePreviewAnims, elapsed, dt);
       }
 
       if (!contextLost) {
@@ -485,7 +573,7 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
           Math.cos(yaw) * cosP * distance,
         );
         camera.lookAt(0, runtime.lookTargetY, 0);
-        renderer.render(scene, camera);
+        composer.render();
       }
     };
     rafId = requestAnimationFrame(animate);
@@ -502,6 +590,11 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
       runtime.clearActiveObj();
       runtimeRef.current = null;
       textures.dispose();
+      bloomPass.dispose();
+      outputPass.dispose();
+      composer.dispose();
+      scene.environment = null;
+      envRT.dispose();
       disposeSceneResources(scene, { clearChildren: true, disposeTextures: false });
       renderer.dispose();
       renderer.forceContextLoss();
@@ -511,12 +604,27 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
     };
   }, []);
 
-  // Swap only the active model inside the persistent renderer when asset / viewMode changes
+  // Swap active model using the exact in-game PBR loaders & rig builders (no placeholders or fake geometry)
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!runtime) return;
 
     let cancelled = false;
+    setLoadError(false);
+
+    const reportEmptyFailure = (glbLoadFailed: boolean) => {
+      runtime.clearActiveObj();
+      setLoadError(true);
+      onMetricsRef.current?.({
+        width: 0,
+        height: 0,
+        depth: 0,
+        triangles: 0,
+        meshes: 0,
+        showingGlb: false,
+        glbLoadFailed,
+      });
+    };
 
     const mountNormalized = (
       obj: THREE.Object3D,
@@ -531,12 +639,12 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
       runtime.waitElapsed = 0;
       runtime.pivot.add(obj);
 
-      const { box, triangles, meshes, beacons, extraLightAnchors } = measureObjectMetrics(obj);
+      const { box, triangles, meshes, beacons, previewAnims } = measureObjectMetrics(obj);
       const size = new THREE.Vector3();
       const center = new THREE.Vector3();
       if (box.isEmpty()) {
-        size.set(2, 2, 2);
-        center.set(0, 1, 0);
+        size.set(0, 0, 0);
+        center.set(0, 0, 0);
       } else {
         box.getSize(size);
         box.getCenter(center);
@@ -552,42 +660,35 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
         glbLoadFailed,
       });
 
-      const maxDim = Math.max(size.x, size.y, size.z, 0.5);
-      const targetVisual = 6.2;
-      const scale = targetVisual / maxDim;
-      obj.scale.multiplyScalar(scale);
-      obj.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-      runtime.setLookTargetY(size.y * scale * 0.45);
-      runtime.activeBeacons = beacons;
-      runtime.activeExtraLights = extraLightAnchors;
-      runtime.rebuildAnchors();
-      setAnchorCount(beacons.length + extraLightAnchors.length);
-    };
-
-    const mountProcedural = (glbLoadFailed = false, waitForRigGlb = false) => {
-      let builtObj: THREE.Object3D;
-      try {
-        builtObj = asset.buildPreview(runtime.textures);
-      } catch {
-        builtObj = new THREE.Mesh(
-          new THREE.BoxGeometry(2, 2, 2),
-          new THREE.MeshStandardMaterial({ color: 0xf43f5e, wireframe: true }),
-        );
+      if (!box.isEmpty()) {
+        const maxDim = Math.max(size.x, size.y, size.z, 0.5);
+        const targetVisual = 6.2;
+        const scale = targetVisual / maxDim;
+        obj.scale.multiplyScalar(scale);
+        obj.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+        runtime.setLookTargetY(size.y * scale * 0.45);
       }
-      mountNormalized(builtObj, false, glbLoadFailed, waitForRigGlb);
+      runtime.activeBeacons = beacons;
+      runtime.activePreviewAnims = previewAnims;
     };
 
-    const expectsGlbRigSubtree = (rootObj: THREE.Object3D): boolean => {
-      let yes = false;
-      rootObj.traverse((node) => {
-        if (!yes && node.userData?.expectsGlbRig) yes = true;
-      });
-      return yes;
+    const mountProcedural = () => {
+      let builtObj: THREE.Object3D | null = null;
+      try {
+        builtObj = withPbrPreviewGraphics(() => asset.buildPreview(runtime.textures));
+      } catch {
+        builtObj = null;
+      }
+      if (!builtObj) {
+        reportEmptyFailure(false);
+        return;
+      }
+      mountNormalized(builtObj, false, false, false);
     };
 
-    const loadDirectGlb = (url: string) => {
+    const loadDirectPbrGlb = (url: string) => {
       setLoadingGlb(true);
-      loadGlbSceneOnce(url)
+      loadGlbSceneOnce(url, { preferPbr: true, maxTextureSize: 2048 })
         .then((sourceScene) => {
           if (cancelled || runtimeRef.current !== runtime) return;
           setLoadingGlb(false);
@@ -610,23 +711,56 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
             });
             mountNormalized(clone, true, false, false);
           } else {
-            mountProcedural(true, false);
+            reportEmptyFailure(true);
           }
         })
         .catch(() => {
           if (cancelled || runtimeRef.current !== runtime) return;
           setLoadingGlb(false);
-          mountProcedural(true, false);
+          reportEmptyFailure(true);
         });
     };
 
-    const shouldLoadGlb = Boolean(resolvedGlbUrl && viewMode === 'glb');
-    // For rigs wired to a GLB via buildPreview (attachGlbToRig), mount the actual rig so attached beacons & emissive masks are visible!
-    // For standalone InstancedMesh GLBs (e.g. Capped Canyon Spire) whose buildPreview only returns a procedural placeholder, load the GLB directly!
-    if (shouldLoadGlb && asset.boundGlbUrl && resolvedGlbUrl) {
+    const loadFromGameAsset = (fallbackUrl: string | null) => {
+      if (!asset.loadGameAsset) {
+        if (fallbackUrl) {
+          loadDirectPbrGlb(fallbackUrl);
+        } else {
+          reportEmptyFailure(true);
+        }
+        return;
+      }
+      setLoadingGlb(true);
+      withPbrPreviewGraphics(() => asset.loadGameAsset!())
+        .then((loadedObj) => {
+          if (cancelled || runtimeRef.current !== runtime) return;
+          if (loadedObj) {
+            setLoadingGlb(false);
+            mountNormalized(loadedObj, true, false, false);
+          } else if (fallbackUrl) {
+            loadDirectPbrGlb(fallbackUrl);
+          } else {
+            setLoadingGlb(false);
+            reportEmptyFailure(true);
+          }
+        })
+        .catch(() => {
+          if (cancelled || runtimeRef.current !== runtime) return;
+          if (fallbackUrl) {
+            loadDirectPbrGlb(fallbackUrl);
+          } else {
+            setLoadingGlb(false);
+            reportEmptyFailure(true);
+          }
+        });
+    };
+
+    const shouldLoadGlb = Boolean((resolvedGlbUrl || asset.loadGameAsset) && viewMode === 'glb');
+
+    if (shouldLoadGlb && asset.boundGlbUrl) {
       let builtObj: THREE.Object3D | null = null;
       try {
-        builtObj = asset.buildPreview(runtime.textures);
+        builtObj = withPbrPreviewGraphics(() => asset.buildPreview(runtime.textures));
       } catch {
         builtObj = null;
       }
@@ -637,13 +771,13 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
         if (builtObj) {
           disposeSceneResources(builtObj, { clearChildren: true, disposeTextures: false });
         }
-        loadDirectGlb(resolvedGlbUrl);
+        loadFromGameAsset(resolvedGlbUrl);
       }
-    } else if (shouldLoadGlb && resolvedGlbUrl) {
-      loadDirectGlb(resolvedGlbUrl);
+    } else if (shouldLoadGlb) {
+      loadFromGameAsset(resolvedGlbUrl);
     } else {
       setLoadingGlb(false);
-      mountProcedural(false, false);
+      mountProcedural();
     }
 
     return () => {
@@ -661,24 +795,16 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
       {loadingGlb && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="px-4 py-2 bg-[#060a12]/85 border border-emerald-400/50 text-emerald-300 font-mono-tabular text-xs uppercase tracking-widest">
-            Завантаження GLB...
+            Завантаження PBR-моделі...
           </div>
         </div>
       )}
-      {anchorCount > 0 && (
-        <button
-          type="button"
-          onClick={() => setShowLightAnchors((v) => !v)}
-          className={`absolute bottom-5 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 border font-mono-tabular text-[11px] uppercase tracking-wider transition-colors cursor-pointer ${
-            showLightAnchors
-              ? 'bg-cyan-950/85 border-cyan-400/75 text-cyan-200'
-              : 'bg-[#060a12]/80 border-slate-600/70 text-slate-300 hover:border-cyan-400/60'
-          }`}
-        >
-          {showLightAnchors
-            ? `Точки світла: ${anchorCount} (маркери увімк.)`
-            : `Точки світла: ${anchorCount} (маркери вимк.)`}
-        </button>
+      {!loadingGlb && loadError && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div className="px-4 py-2 bg-[#060a12]/85 border border-rose-500/60 text-rose-300 font-mono-tabular text-xs uppercase tracking-widest">
+            Не вдалося завантажити модель
+          </div>
+        </div>
       )}
     </div>
   );

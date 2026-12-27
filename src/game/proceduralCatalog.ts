@@ -4,6 +4,7 @@ import * as roadProps from './realisticProps';
 import * as roadAssets from './realisticRoadAssets';
 import * as roadSigns from './realisticSigns';
 import * as gantryMod from './realisticGantry';
+import { loadOverpassPreviewGroup } from './highwayOverpass';
 import { getAvailable3dAssets, resolveGlbCandidates } from './glbLoader';
 import { ProceduralTextures } from './textures';
 
@@ -47,6 +48,8 @@ export interface ProceduralAssetEntry {
   descriptionEn: string;
   geometryHint: string;
   buildPreview: (textures: ProceduralTextures) => THREE.Object3D;
+  /** Loads the exact in-game GLB template (with PBR materials, emissive masks, alpha cutouts). */
+  loadGameAsset?: () => Promise<THREE.Object3D | null>;
 }
 
 export function suggestedPathToUrl(suggestedGlbPath: string): string {
@@ -61,13 +64,13 @@ export function resolveCatalogGlbInfo(entry: ProceduralAssetEntry): ResolvedGlbI
   const localAssets = new Set(getAvailable3dAssets());
 
   if (entry.boundGlbUrl) {
-    const candidates = resolveGlbCandidates(entry.boundGlbUrl);
-    const localHit = candidates.find((c) => localAssets.has(c));
-    if (localHit) {
+    const candidates = resolveGlbCandidates(entry.boundGlbUrl, { preferPbr: true });
+    const localPbrHit = candidates.find((c) => localAssets.has(c) && c.toLowerCase().includes('pbr'));
+    if (localPbrHit) {
       return {
         state: 'bound_local',
         hasGlb: true,
-        resolvedUrl: localHit,
+        resolvedUrl: localPbrHit,
         candidates,
         isRemote: false,
       };
@@ -80,6 +83,16 @@ export function resolveCatalogGlbInfo(entry: ProceduralAssetEntry): ResolvedGlbI
         resolvedUrl: remoteHit,
         candidates,
         isRemote: true,
+      };
+    }
+    const localHit = candidates.find((c) => localAssets.has(c));
+    if (localHit) {
+      return {
+        state: 'bound_local',
+        hasGlb: true,
+        resolvedUrl: localHit,
+        candidates,
+        isRemote: false,
       };
     }
     if (candidates.length > 0) {
@@ -95,7 +108,7 @@ export function resolveCatalogGlbInfo(entry: ProceduralAssetEntry): ResolvedGlbI
 
   // Check if user already dropped a GLB file at the suggested target path
   const targetUrl = suggestedPathToUrl(entry.suggestedGlbPath);
-  const dropCandidates = resolveGlbCandidates(targetUrl);
+  const dropCandidates = resolveGlbCandidates(targetUrl, { preferPbr: true });
   const dropLocal = dropCandidates.find((c) => localAssets.has(c));
   if (dropLocal) {
     return {
@@ -164,114 +177,67 @@ function extractObject3D(result: unknown): THREE.Object3D | null {
   return null;
 }
 
-function buildPlaceholderWireframe(label: string): THREE.Group {
+export interface PreviewAnimHandles {
+  ventRotors?: THREE.Group[];
+  generatorCores?: THREE.Mesh[];
+  kronosRotors?: THREE.Group[];
+  hazardStrobes?: Array<{
+    coreMat: THREE.MeshBasicMaterial;
+    lensMat: THREE.MeshPhysicalMaterial;
+    isAmber: boolean;
+    phase: number;
+  }>;
+}
+
+function attachPreviewAnim(obj: THREE.Object3D, handles: PreviewAnimHandles): THREE.Object3D {
+  obj.userData.previewAnim = handles;
+  return obj;
+}
+
+function assemblePartsTemplateGroup(
+  parts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material; localMatrix: THREE.Matrix4 }> | null,
+  groupName: string,
+): THREE.Group | null {
+  if (!parts || parts.length === 0) return null;
+  const group = new THREE.Group();
+  group.name = groupName;
+  for (const part of parts) {
+    const mesh = new THREE.Mesh(part.geometry, part.material);
+    mesh.userData.sharedGeometry = true;
+    mesh.userData.sharedMaterial = true;
+    mesh.applyMatrix4(part.localMatrix);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
+async function loadGrassTuftPreviewGroup(): Promise<THREE.Group | null> {
+  const tufts = await gameModels.loadGrassTuftTemplates();
+  if (!tufts || tufts.length === 0) return null;
+  const group = new THREE.Group();
+  group.name = 'grass_medium_game_tufts';
+  const count = Math.min(tufts.length, 5);
+  tufts.slice(0, count).forEach((t, idx) => {
+    const mesh = new THREE.Mesh(t.geometry, t.material);
+    mesh.userData.sharedGeometry = true;
+    mesh.userData.sharedMaterial = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    const angle = (idx / Math.max(1, count)) * Math.PI * 2;
+    const dist = idx === 0 ? 0 : 0.42;
+    mesh.position.set(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
+    mesh.rotation.y = idx * 1.25;
+    group.add(mesh);
+  });
+  return group;
+}
+
+function emptyFallbackGroup(name: string): THREE.Group {
   const g = new THREE.Group();
-  const mesh = new THREE.Mesh(
-    new THREE.OctahedronGeometry(2.2, 0),
-    new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.35,
-      wireframe: true,
-    }),
-  );
-  mesh.position.y = 2.4;
-  mesh.name = label;
-  g.add(mesh);
+  g.name = name;
   return g;
-}
-
-/** Exact replica of the inline industrial pillar from src/game/track.ts (Chem VI screenshot). */
-function buildChemViCappedSpirePreview(): THREE.Group {
-  const prop = new THREE.Group();
-  const propRadius = 3.6;
-  const propHeight = 14.5;
-  const rockMat = new THREE.MeshStandardMaterial({
-    color: 0x451c14,
-    roughness: 0.94,
-    flatShading: true,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: 0xd96b27,
-    roughness: 0.88,
-    flatShading: true,
-  });
-
-  const lowerShelf = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.85, 0), rockMat);
-  lowerShelf.scale.set(1.25, 0.65, 1.15);
-  lowerShelf.position.set(0, propHeight * 0.22, 0);
-
-  const mainSpire = new THREE.Mesh(
-    new THREE.CylinderGeometry(propRadius * 0.42, propRadius * 0.78, propHeight * 0.78, 7),
-    rockMat,
-  );
-  mainSpire.position.set(0, propHeight * 0.44, 0);
-
-  const capCrown = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.54, 0), trimMat);
-  capCrown.scale.set(1.1, 0.52, 1.1);
-  capCrown.position.set(0, propHeight * 0.86, 0);
-
-  const sideBoulder = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.48, 0), rockMat);
-  sideBoulder.position.set(propRadius * 0.72, propRadius * 0.35, 0.4);
-
-  prop.add(lowerShelf, mainSpire, capCrown, sideBoulder);
-  return prop;
-}
-
-/** Exact replica of the Glacius inline ice spire cluster from src/game/track.ts. */
-function buildGlaciusIceSpirePreview(): THREE.Group {
-  const prop = new THREE.Group();
-  const propRadius = 4.0;
-  const propHeight = 16.0;
-  const rockMat = new THREE.MeshStandardMaterial({
-    color: 0x264466,
-    roughness: 0.62,
-    flatShading: true,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: 0x7dd3fc,
-    roughness: 0.28,
-    metalness: 0.15,
-    flatShading: true,
-  });
-
-  const plinth = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.72, 0), rockMat);
-  plinth.scale.set(1.2, 0.5, 1.2);
-  plinth.position.y = 1.2;
-  prop.add(plinth);
-  (
-    [
-      [0, 0, 1.0, 0],
-      [1.6, 0.8, 0.65, 0.22],
-      [-1.4, -0.7, 0.55, -0.25],
-    ] as const
-  ).forEach(([cx, cz, sc, tilt]) => {
-    const spire = new THREE.Mesh(new THREE.ConeGeometry(2.6 * sc, propHeight * sc, 5), trimMat);
-    spire.position.set(cx, propHeight * sc * 0.5, cz);
-    spire.rotation.z = tilt;
-    prop.add(spire);
-  });
-  return prop;
-}
-
-/** Exact replica of the Lunar mare rock shard from src/game/track.ts. */
-function buildLunarCraterShardPreview(): THREE.Group {
-  const prop = new THREE.Group();
-  const propRadius = 3.8;
-  const propHeight = 12.0;
-  const rockMat = new THREE.MeshStandardMaterial({
-    color: 0x64748b,
-    roughness: 0.96,
-    flatShading: true,
-  });
-  const baseRock = new THREE.Mesh(new THREE.DodecahedronGeometry(propRadius * 0.9, 0), rockMat);
-  baseRock.scale.set(1.4, 0.52, 1.3);
-  baseRock.position.y = 1.6;
-  const shard = new THREE.Mesh(new THREE.ConeGeometry(propRadius * 0.45, propHeight * 0.68, 5), rockMat);
-  shard.position.set(0.4, propHeight * 0.34, 0);
-  shard.rotation.z = 0.18;
-  prop.add(baseRock, shard);
-  return prop;
 }
 
 const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
@@ -282,18 +248,23 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     nameEn: 'Capped Canyon Spire',
     category: 'terrain_rock',
     status: 'fallback_no_glb',
-    boundGlbUrl: '/3d/CAPPED CANYON SPIRE/base_basic_shaded.glb',
+    boundGlbUrl: '/3d/CAPPED CANYON SPIRE/base_basic_pbr.glb',
     sourceFile: 'src/game/track.ts (L9348)',
-    builderName: 'inline:industrialSpire',
-    suggestedGlbPath: 'public/3d/CAPPED CANYON SPIRE/base_basic_shaded.glb',
+    builderName: 'loadCappedCanyonSpireTemplate',
+    suggestedGlbPath: 'public/3d/CAPPED CANYON SPIRE/base_basic_pbr.glb',
     whereUsedUk: 'Chem VI та стандартні каньйонні/індустріальні траси Terra.',
     whereUsedEn: 'Chem VI and default canyon/industrial Terra circuits.',
     descriptionUk:
       'Підключено реальну GLB-модель через InstancedMesh із миттєвим процедурним резервом під час завантаження.',
     descriptionEn:
       'Wired to the real GLB via InstancedMesh with instant procedural fallback while loading.',
-    geometryHint: 'GLB: CAPPED CANYON SPIRE/base_basic_shaded.glb',
-    buildPreview: () => buildChemViCappedSpirePreview(),
+    geometryHint: 'GLB: CAPPED CANYON SPIRE/base_basic_pbr.glb',
+    buildPreview: () => emptyFallbackGroup('chem_vi_capped_spire'),
+    loadGameAsset: async () =>
+      assemblePartsTemplateGroup(
+        await gameModels.loadCappedCanyonSpireTemplate(true),
+        'capped_canyon_spire_game_asset',
+      ),
   },
   {
     id: 'glacius_ice_spire_cluster',
@@ -301,18 +272,23 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     nameEn: 'Glacial Ice Spire Cluster',
     category: 'terrain_rock',
     status: 'fallback_no_glb',
-    boundGlbUrl: '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_shaded.glb',
+    boundGlbUrl: '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_pbr.glb',
     sourceFile: 'src/game/track.ts (L9321)',
-    builderName: 'inline:iceSpireCluster',
-    suggestedGlbPath: 'public/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_shaded.glb',
+    builderName: 'loadGlacialIceSpireTemplate',
+    suggestedGlbPath: 'public/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_pbr.glb',
     whereUsedUk: 'Сектори Glacius-VII та зимові гірські траси.',
     whereUsedEn: 'Glacius-VII sectors and alpine snow circuits.',
     descriptionUk:
       'Підключено реальну GLB-модель з окремою emissive-маскою кристалів через InstancedMesh із процедурним резервом.',
     descriptionEn:
       'Wired to the real GLB with dedicated crystal emissive mask via InstancedMesh and procedural fallback.',
-    geometryHint: 'GLB: GLACIAL ICE SPIRE CLUSTER/base_basic_shaded.glb (+ emissive)',
-    buildPreview: () => buildGlaciusIceSpirePreview(),
+    geometryHint: 'GLB: GLACIAL ICE SPIRE CLUSTER/base_basic_pbr.glb (+ emissive)',
+    buildPreview: () => emptyFallbackGroup('glacius_ice_spire_cluster'),
+    loadGameAsset: async () =>
+      assemblePartsTemplateGroup(
+        await gameModels.loadGlacialIceSpireTemplate(true),
+        'glacial_ice_spire_game_asset',
+      ),
   },
   {
     id: 'lunar_crater_shard',
@@ -320,18 +296,23 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     nameEn: 'Lunar Crater Shard',
     category: 'terrain_rock',
     status: 'fallback_no_glb',
-    boundGlbUrl: '/3d/LUNAR CRATER SHARD/base_basic_shaded.glb',
+    boundGlbUrl: '/3d/LUNAR CRATER SHARD/base_basic_pbr.glb',
     sourceFile: 'src/game/track.ts (L9144)',
-    builderName: 'inline:lunarCraterShard',
-    suggestedGlbPath: 'public/3d/LUNAR CRATER SHARD/base_basic_shaded.glb',
+    builderName: 'loadLunarCraterShardTemplate',
+    suggestedGlbPath: 'public/3d/LUNAR CRATER SHARD/base_basic_pbr.glb',
     whereUsedUk: 'Luna-IX (рівнини mare_dunes).',
     whereUsedEn: 'Luna-IX (mare_dunes tracks).',
     descriptionUk:
       'Підключено реальну GLB-модель з emissive-маскою кристалів через InstancedMesh із процедурним резервом.',
     descriptionEn:
       'Wired to the real GLB with emissive facet mask via InstancedMesh and procedural fallback.',
-    geometryHint: 'GLB: LUNAR CRATER SHARD/base_basic_shaded.glb (+ emissive)',
-    buildPreview: () => buildLunarCraterShardPreview(),
+    geometryHint: 'GLB: LUNAR CRATER SHARD/base_basic_pbr.glb (+ emissive)',
+    buildPreview: () => emptyFallbackGroup('lunar_crater_shard'),
+    loadGameAsset: async () =>
+      assemblePartsTemplateGroup(
+        await gameModels.loadLunarCraterShardTemplate(true),
+        'lunar_crater_shard_game_asset',
+      ),
   },
   {
     id: 'cliff_monolith_rig',
@@ -339,18 +320,23 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     nameEn: 'Cliff Monolith Rig',
     category: 'terrain_rock',
     status: 'fallback_no_glb',
-    boundGlbUrl: '/3d/CLIFF MONOLITH RIG/base_basic_shaded.glb',
+    boundGlbUrl: '/3d/CLIFF MONOLITH RIG/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
-    builderName: 'buildCliffMonolithRig',
-    suggestedGlbPath: 'public/3d/CLIFF MONOLITH RIG/base_basic_shaded.glb',
+    builderName: 'loadCliffMonolithTemplate',
+    suggestedGlbPath: 'public/3d/CLIFF MONOLITH RIG/base_basic_pbr.glb',
     whereUsedUk: 'Basalt Cliffs, Saguaro Dunes та Pine Hollow (усі денні й нічні версії Terra Prime).',
     whereUsedEn: 'Basalt Cliffs, Saguaro Dunes, and Pine Hollow (day & night Terra Prime tracks).',
     descriptionUk:
       'Підключено реальну GLB-модель через InstancedMesh із миттєвим процедурним резервом під час завантаження.',
     descriptionEn:
       'Wired to the real GLB via InstancedMesh with instant procedural fallback while loading.',
-    geometryHint: 'GLB: CLIFF MONOLITH RIG/base_basic_shaded.glb',
+    geometryHint: 'GLB: CLIFF MONOLITH RIG/base_basic_pbr.glb',
     buildPreview: () => gameModels.buildCliffMonolithRig(0x451c14, 0x6b2f20, 0xf59e0b, false, 0.85, 2),
+    loadGameAsset: async () =>
+      assemblePartsTemplateGroup(
+        await gameModels.loadCliffMonolithTemplate(true),
+        'cliff_monolith_game_asset',
+      ),
   },
 
   // ── TERRA PROPS & BUILDINGS ───────────────────────────────────────────────
@@ -379,7 +365,7 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     nameEn: 'Floodlight Tower CP (GLB)',
     category: 'terra',
     status: 'fallback_no_glb',
-    boundGlbUrl: '/3d/FLOODLIGHT TOWER CP/base_basic_shaded.glb',
+    boundGlbUrl: '/3d/FLOODLIGHT TOWER CP/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
     builderName: 'buildFloodlightTower (cp)',
     suggestedGlbPath: 'public/3d/FLOODLIGHT TOWER CP/base_basic_pbr.glb',
@@ -389,7 +375,7 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
       'Підключено GLB-модель стадіонної щогли CP (6.48MB shaded + 161KB emissive локально / PBR з GitHub Raw на ultra, 16.5 м) із широким світловим променем і плямою на дорозі.',
     descriptionEn:
       'Bound to FLOODLIGHT TOWER CP GLB (6.48MB shaded + 161KB emissive local / remote PBR on ultra, 16.5m) with wide forward stadium floodlight beam and road pool.',
-    geometryHint: 'GLB: FLOODLIGHT TOWER CP (shaded + emissive local / PBR remote)',
+    geometryHint: 'GLB: FLOODLIGHT TOWER CP (PBR + emissive)',
     buildPreview: (tex) => gameModels.buildFloodlightTower(0xf59e0b, tex, true, 'cp'),
   },
   {
@@ -409,7 +395,7 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     descriptionEn:
       'Bound to real GLB (GitHub Raw PBR + local shaded fallback + texture_emissive.png). Oriented forward (+Z) toward the road on both sides of the start straight.',
     geometryHint: 'GLB: public/3d/SPECTATOR GRANDSTAND/base_basic_pbr.glb',
-    buildPreview: (tex) => gameModels.buildSpectatorGrandstand(0xf59e0b, tex),
+    buildPreview: (tex) => gameModels.buildSpectatorGrandstand(0xf59e0b, tex, true),
   },
   {
     id: 'fuel_tank_complex',
@@ -428,7 +414,7 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     descriptionEn:
       'Bound to textured GLB (local 4.79 MB shaded on low/med/high, GitHub Raw PBR on ultra + texture_emissive.png). Shared geometry/material, no cast/receive shadow, auto texture downscaling.',
     geometryHint: 'GLB: public/3d/FUEL TANK COMPLEX/base_basic_pbr.glb',
-    buildPreview: (tex) => gameModels.buildFuelTankComplex(0xf59e0b, tex),
+    buildPreview: (tex) => gameModels.buildFuelTankComplex(0xf59e0b, tex, true),
   },
   {
     id: 'comms_tower',
@@ -466,7 +452,10 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     descriptionEn:
       'Bound to real GLB (9.8 m, both fan vents oriented +Z toward road, local 6.22 MB shaded on low/med/high, GitHub Raw PBR on ultra). Added amber and cyan indicator lights.',
     geometryHint: 'GLB: public/3d/VENTILATION SHAFT/base_basic_pbr.glb',
-    buildPreview: (tex) => gameModels.buildVentilationShaft(0xf97316, tex).group,
+    buildPreview: (tex) => {
+      const built = gameModels.buildVentilationShaft(0xf97316, tex);
+      return attachPreviewAnim(built.group, { ventRotors: [built.rotor] });
+    },
   },
   {
     id: 'power_generator',
@@ -485,7 +474,10 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     descriptionEn:
       'Bound to real GLB (9.0 m, local 6.48 MB shaded + texture_emissive on low/med/high, GitHub Raw PBR on ultra). Added animated crackling electric plasma core inside.',
     geometryHint: 'GLB: public/3d/POWER GENERATOR/base_basic_pbr.glb',
-    buildPreview: (tex) => gameModels.buildPowerGenerator(0x38bdf8, tex, false).group,
+    buildPreview: (tex) => {
+      const built = gameModels.buildPowerGenerator(0x38bdf8, tex, true);
+      return attachPreviewAnim(built.group, { generatorCores: [built.core] });
+    },
   },
   {
     id: 'skyscraper_rig',
@@ -552,7 +544,7 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     status: 'fallback_no_glb',
     boundGlbUrl: '/3d/tree_small/pine_tree-v1.glb',
     sourceFile: 'src/game/models.ts',
-    builderName: 'loadPineTreeTemplate / buildPineTreeFallbackGroup',
+    builderName: 'loadPineTreeTemplate',
     suggestedGlbPath: 'public/3d/tree_small/pine_tree-v1.glb',
     whereUsedUk: 'Лісові та снігові траси Terra / Glacius.',
     whereUsedEn: 'Forest and snowy Terra / Glacius circuits.',
@@ -562,6 +554,8 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
       'Already bound to local GLB (public/3d/tree_small/pine_tree-v1.glb). Use the GLB / Procedural toggle below to compare against the cone fallback.',
     geometryHint: 'GLB: pine_tree-v1.glb (fallback: ConeGeometry)',
     buildPreview: () => gameModels.buildPineTreeFallbackGroup(true, 1.0, 1),
+    loadGameAsset: async () =>
+      assemblePartsTemplateGroup(await gameModels.loadPineTreeTemplate(), 'pine_tree_game_asset'),
   },
   {
     id: 'cactus_rig',
@@ -571,7 +565,7 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     status: 'fallback_no_glb',
     boundGlbUrl: '/3d/\u0421actus/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
-    builderName: 'loadSaguaroCactusTemplate / buildCactusRig',
+    builderName: 'loadSaguaroCactusTemplate',
     suggestedGlbPath: 'public/3d/Сactus/base_basic_pbr.glb',
     whereUsedUk: 'Пустельні траси Terra / Ares IV.',
     whereUsedEn: 'Desert tracks on Terra / Ares IV.',
@@ -581,6 +575,11 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
       'Bound to real GLB (GitHub Raw: /3d/Сactus/base_basic_pbr.glb, Cyrillic "С"). Toggle below to compare GLB vs procedural fallback.',
     geometryHint: 'GLB: Сactus/base_basic_pbr.glb (fallback: Cylinder)',
     buildPreview: () => gameModels.buildCactusRig(1.0, 2),
+    loadGameAsset: async () =>
+      assemblePartsTemplateGroup(
+        await gameModels.loadSaguaroCactusTemplate(),
+        'saguaro_cactus_game_asset',
+      ),
   },
   {
     id: 'grass_medium_glb',
@@ -598,7 +597,8 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
       'Локальна GLB-модель трави для заповнення газонів та узбіч через InstancedMesh.',
     descriptionEn: 'Local grass tuft GLB instanced along green Terra roadsides.',
     geometryHint: 'GLB: public/3d/grass_medium.glb',
-    buildPreview: () => buildPlaceholderWireframe('grass_medium.glb'),
+    buildPreview: () => emptyFallbackGroup('grass_medium_glb'),
+    loadGameAsset: () => loadGrassTuftPreviewGroup(),
   },
   {
     id: 'highway_overpass_glb',
@@ -606,17 +606,18 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     nameEn: 'Highway Overpass (GLB)',
     category: 'road_prop',
     status: 'fallback_no_glb',
-    boundGlbUrl: '/3d/Highway_overpass/base_basic_shaded.glb',
+    boundGlbUrl: '/3d/Highway_overpass/base_basic_pbr.glb',
     sourceFile: 'src/game/highwayOverpass.ts',
-    builderName: 'HighwayOverpass',
-    suggestedGlbPath: 'public/3d/Highway_overpass/base_basic_shaded.glb',
+    builderName: 'loadOverpassPreviewGroup',
+    suggestedGlbPath: 'public/3d/Highway_overpass/base_basic_pbr.glb',
     whereUsedUk: 'Міські та магістральні траси з естакадами.',
     whereUsedEn: 'City and highway circuits with elevated overpasses.',
     descriptionUk:
       'Реальна GLB-естакада, підключена замість процедурної коробки.',
     descriptionEn: 'Real GLB highway overpass replacing the procedural box fallback.',
-    geometryHint: 'GLB: Highway_overpass/base_basic_shaded.glb',
-    buildPreview: () => buildPlaceholderWireframe('Highway_overpass'),
+    geometryHint: 'GLB: Highway_overpass/base_basic_pbr.glb (+ emissive)',
+    buildPreview: () => emptyFallbackGroup('highway_overpass_glb'),
+    loadGameAsset: () => loadOverpassPreviewGroup('pbr_glb'),
   },
   {
     id: 'magma_canyon_ares_glb',
@@ -624,17 +625,22 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     nameEn: 'Magma Canyon Rocks (Ares IV GLB)',
     category: 'mars',
     status: 'fallback_no_glb',
-    boundGlbUrl: '/3d/Magma_Canyon_Ares IV/base_basic_shaded.glb',
+    boundGlbUrl: '/3d/Magma_Canyon_Ares IV/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
     builderName: 'loadMagmaCanyonAresTemplate',
-    suggestedGlbPath: 'public/3d/Magma_Canyon_Ares IV/base_basic_shaded.glb',
+    suggestedGlbPath: 'public/3d/Magma_Canyon_Ares IV/base_basic_pbr.glb',
     whereUsedUk: 'Траси Ares IV (Olympus / Magma Canyon).',
     whereUsedEn: 'Ares IV tracks (Olympus / Magma Canyon).',
     descriptionUk:
       'Реальна GLB-скеля, що обрамляє коридори Ares IV.',
     descriptionEn: 'Real GLB canyon rock wall lining Ares IV corridors.',
-    geometryHint: 'GLB: Magma_Canyon_Ares IV/base_basic_shaded.glb',
-    buildPreview: () => buildPlaceholderWireframe('Magma_Canyon_Ares IV'),
+    geometryHint: 'GLB: Magma_Canyon_Ares IV/base_basic_pbr.glb',
+    buildPreview: () => emptyFallbackGroup('magma_canyon_ares_glb'),
+    loadGameAsset: async () =>
+      assemblePartsTemplateGroup(
+        await gameModels.loadMagmaCanyonAresTemplate(true),
+        'magma_canyon_ares_game_asset',
+      ),
   },
   {
     id: 'diamond_ore_ares_glb',
@@ -642,17 +648,22 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     nameEn: 'Diamond Ore Crystals (Ares IV GLB)',
     category: 'mars',
     status: 'fallback_no_glb',
-    boundGlbUrl: '/3d/Diamond_for_Ares IV/base_basic_shaded.glb',
+    boundGlbUrl: '/3d/Diamond_for_Ares IV/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
     builderName: 'loadDiamondOreAresTemplate',
-    suggestedGlbPath: 'public/3d/Diamond_for_Ares IV/base_basic_shaded.glb',
+    suggestedGlbPath: 'public/3d/Diamond_for_Ares IV/base_basic_pbr.glb',
     whereUsedUk: 'Кристалічні каньйони Ares IV.',
     whereUsedEn: 'Crystal canyon sectors on Ares IV.',
     descriptionUk:
       'Реальна GLB-модель кристалічної руди Ares IV.',
     descriptionEn: 'Real GLB crystal ore cluster for Ares IV.',
-    geometryHint: 'GLB: Diamond_for_Ares IV/base_basic_shaded.glb',
-    buildPreview: () => buildPlaceholderWireframe('Diamond_for_Ares IV'),
+    geometryHint: 'GLB: Diamond_for_Ares IV/base_basic_pbr.glb (+ emissive)',
+    buildPreview: () => emptyFallbackGroup('diamond_ore_ares_glb'),
+    loadGameAsset: async () =>
+      assemblePartsTemplateGroup(
+        await gameModels.loadDiamondOreAresTemplate(true),
+        'diamond_ore_ares_game_asset',
+      ),
   },
 
   // ── LUNA-IX PROPS ─────────────────────────────────────────────────────────
@@ -1076,7 +1087,10 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
       'Величезний вітрогенератор із ротором, що обертається під час гонки.',
     descriptionEn: 'Colossal atmospheric turbine with rotating blades.',
     geometryHint: 'Pylon + gold hub + spinning blades',
-    buildPreview: () => gameModels.buildKronosStormTurbineRig(0xfb923c, 0.6).group,
+    buildPreview: () => {
+      const built = gameModels.buildKronosStormTurbineRig(0xfb923c, 0.6);
+      return attachPreviewAnim(built.group, { kronosRotors: [built.rotor] });
+    },
   },
   {
     id: 'kronos_void_gate',
@@ -1093,7 +1107,10 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
       'Гігантське кільце порталу із золотим і фіолетовим енергетичним контуром.',
     descriptionEn: 'Colossal obsidian portal torus ringed with violet/gold energy.',
     geometryHint: 'TorusGeometry(20) + rotating core',
-    buildPreview: () => gameModels.buildKronosVoidGateRig(0xc084fc, 0.45).group,
+    buildPreview: () => {
+      const built = gameModels.buildKronosVoidGateRig(0xc084fc, 0.45);
+      return attachPreviewAnim(built.group, { kronosRotors: [built.rotor] });
+    },
   },
 
   // ── ROAD PROPS & BARRIERS ─────────────────────────────────────────────────
@@ -1180,7 +1197,12 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
       'Світячийся стробоскопічний маяк у захисній клітці.',
     descriptionEn: 'Caged flashing amber/red safety beacon marking track dangers.',
     geometryHint: 'Lathe lens + metal cage',
-    buildPreview: () => roadProps.buildHazardBeaconLampAAA('red').group,
+    buildPreview: () => {
+      const built = roadProps.buildHazardBeaconLampAAA('red');
+      return attachPreviewAnim(built.group, {
+        hazardStrobes: [{ coreMat: built.coreMat, lensMat: built.lensMat, isAmber: false, phase: 0 }],
+      });
+    },
   },
   {
     id: 'roadwork_cone',
@@ -1655,9 +1677,9 @@ export function getDiscoveredProceduralCatalog(): ProceduralAssetEntry[] {
               fn.length >= 2
                 ? (fn as (a: number, b: ProceduralTextures) => unknown)(0xf59e0b, textures)
                 : (fn as () => unknown)();
-            return extractObject3D(out) ?? buildPlaceholderWireframe(key);
+            return extractObject3D(out) ?? emptyFallbackGroup(key);
           } catch {
-            return buildPlaceholderWireframe(key);
+            return emptyFallbackGroup(key);
           }
         },
       });

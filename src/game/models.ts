@@ -6590,8 +6590,10 @@ export function attachGlbToRig(
     }) => void;
   },
 ): void {
+  const activeGfx = getActiveGraphicsSettings();
+  const preferPbr = activeGfx.overpassMode === 'pbr_glb';
   const emissiveIntensity = options.emissiveIntensity ?? 1.35;
-  const matCacheKey = `${glbUrl}|${emissiveUrls.join(',')}|${emissiveIntensity}|${options.alphaCutout ?? ''}`;
+  const matCacheKey = `${glbUrl}|${emissiveUrls.join(',')}|${emissiveIntensity}|${options.alphaCutout ?? ''}|pbr=${preferPbr ? 1 : 0}`;
   const isPoliceAsset = glbUrl.toLowerCase().includes('police');
   const paintCfg = isPoliceAsset ? undefined : options.paintConfig;
 
@@ -6607,7 +6609,10 @@ export function attachGlbToRig(
   }
 
   void Promise.all([
-    loadGlbSceneOnce(glbUrl),
+    loadGlbSceneOnce(glbUrl, {
+      preferPbr,
+      maxTextureSize: activeGfx.maxGlbTextureSize,
+    }),
     emissiveUrls.length > 0 ? loadFirstEmissiveTexture(emissiveUrls) : Promise.resolve(null),
   ]).then(([sourceScene, emissiveTex]) => {
     if (!sourceScene) {
@@ -9834,11 +9839,18 @@ export interface MagmaCanyonPartTemplate {
 }
 
 let magmaCanyonAresTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+let magmaCanyonAresPbrPromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 
-export function loadMagmaCanyonAresTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
-  if (magmaCanyonAresTemplatePromise) return magmaCanyonAresTemplatePromise;
-  const glbUrl = '/3d/Magma_Canyon_Ares IV/base_basic_shaded.glb';
-  magmaCanyonAresTemplatePromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+export function loadMagmaCanyonAresTemplate(preferPbr = false): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (preferPbr && magmaCanyonAresPbrPromise) return magmaCanyonAresPbrPromise;
+  if (!preferPbr && magmaCanyonAresTemplatePromise) return magmaCanyonAresTemplatePromise;
+  const glbUrl = preferPbr
+    ? '/3d/Magma_Canyon_Ares IV/base_basic_pbr.glb'
+    : '/3d/Magma_Canyon_Ares IV/base_basic_shaded.glb';
+  const promise = loadGlbSceneOnce(
+    glbUrl,
+    preferPbr ? { preferPbr: true, maxTextureSize: 2048 } : undefined,
+  ).then((sourceScene) => {
     if (!sourceScene) return null;
     sourceScene.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(sourceScene);
@@ -9890,17 +9902,26 @@ export function loadMagmaCanyonAresTemplate(): Promise<MagmaCanyonPartTemplate[]
     });
     return parts.length > 0 ? parts : null;
   });
-  return magmaCanyonAresTemplatePromise;
+  if (preferPbr) {
+    magmaCanyonAresPbrPromise = promise;
+  } else {
+    magmaCanyonAresTemplatePromise = promise;
+  }
+  return promise;
 }
 
 let diamondOreAresTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+let diamondOreAresPbrPromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 
-export function loadDiamondOreAresTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
-  if (diamondOreAresTemplatePromise) return diamondOreAresTemplatePromise;
-  const glbUrl = '/3d/Diamond_for_Ares IV/base_basic_shaded.glb';
+export function loadDiamondOreAresTemplate(preferPbr = false): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (preferPbr && diamondOreAresPbrPromise) return diamondOreAresPbrPromise;
+  if (!preferPbr && diamondOreAresTemplatePromise) return diamondOreAresTemplatePromise;
+  const glbUrl = preferPbr
+    ? '/3d/Diamond_for_Ares IV/base_basic_pbr.glb'
+    : '/3d/Diamond_for_Ares IV/base_basic_shaded.glb';
   const emissiveUrl = '/3d/Diamond_for_Ares IV/texture_emissive.png';
-  diamondOreAresTemplatePromise = Promise.all([
-    loadGlbSceneOnce(glbUrl),
+  const promise = Promise.all([
+    loadGlbSceneOnce(glbUrl, preferPbr ? { preferPbr: true, maxTextureSize: 2048 } : undefined),
     loadFirstEmissiveTexture([emissiveUrl]),
   ]).then(([sourceScene, emissiveTex]) => {
     if (!sourceScene) return null;
@@ -9958,7 +9979,12 @@ export function loadDiamondOreAresTemplate(): Promise<MagmaCanyonPartTemplate[] 
     });
     return parts.length > 0 ? parts : null;
   });
-  return diamondOreAresTemplatePromise;
+  if (preferPbr) {
+    diamondOreAresPbrPromise = promise;
+  } else {
+    diamondOreAresTemplatePromise = promise;
+  }
+  return promise;
 }
 
 let saguaroCactusTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
@@ -10020,11 +10046,18 @@ export function loadSaguaroCactusTemplate(): Promise<MagmaCanyonPartTemplate[] |
 }
 
 let cappedCanyonSpireTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+let cappedCanyonSpirePbrPromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 
-export function loadCappedCanyonSpireTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
-  if (cappedCanyonSpireTemplatePromise) return cappedCanyonSpireTemplatePromise;
-  const glbUrl = '/3d/CAPPED CANYON SPIRE/base_basic_shaded.glb';
-  cappedCanyonSpireTemplatePromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+export function loadCappedCanyonSpireTemplate(preferPbr = false): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (preferPbr && cappedCanyonSpirePbrPromise) return cappedCanyonSpirePbrPromise;
+  if (!preferPbr && cappedCanyonSpireTemplatePromise) return cappedCanyonSpireTemplatePromise;
+  const glbUrl = preferPbr
+    ? '/3d/CAPPED CANYON SPIRE/base_basic_pbr.glb'
+    : '/3d/CAPPED CANYON SPIRE/base_basic_shaded.glb';
+  const promise = loadGlbSceneOnce(
+    glbUrl,
+    preferPbr ? { preferPbr: true, maxTextureSize: 2048 } : undefined,
+  ).then((sourceScene) => {
     if (!sourceScene) return null;
     sourceScene.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(sourceScene);
@@ -10076,17 +10109,26 @@ export function loadCappedCanyonSpireTemplate(): Promise<MagmaCanyonPartTemplate
     });
     return parts.length > 0 ? parts : null;
   });
-  return cappedCanyonSpireTemplatePromise;
+  if (preferPbr) {
+    cappedCanyonSpirePbrPromise = promise;
+  } else {
+    cappedCanyonSpireTemplatePromise = promise;
+  }
+  return promise;
 }
 
 let glacialIceSpireTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+let glacialIceSpirePbrPromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 
-export function loadGlacialIceSpireTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
-  if (glacialIceSpireTemplatePromise) return glacialIceSpireTemplatePromise;
-  const glbUrl = '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_shaded.glb';
+export function loadGlacialIceSpireTemplate(preferPbr = false): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (preferPbr && glacialIceSpirePbrPromise) return glacialIceSpirePbrPromise;
+  if (!preferPbr && glacialIceSpireTemplatePromise) return glacialIceSpireTemplatePromise;
+  const glbUrl = preferPbr
+    ? '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_pbr.glb'
+    : '/3d/GLACIAL ICE SPIRE CLUSTER/base_basic_shaded.glb';
   const emissiveUrl = '/3d/GLACIAL ICE SPIRE CLUSTER/texture_emissive.png';
-  glacialIceSpireTemplatePromise = Promise.all([
-    loadGlbSceneOnce(glbUrl),
+  const promise = Promise.all([
+    loadGlbSceneOnce(glbUrl, preferPbr ? { preferPbr: true, maxTextureSize: 2048 } : undefined),
     loadFirstEmissiveTexture([emissiveUrl]),
   ]).then(([sourceScene, emissiveTex]) => {
     if (!sourceScene) return null;
@@ -10143,15 +10185,27 @@ export function loadGlacialIceSpireTemplate(): Promise<MagmaCanyonPartTemplate[]
     });
     return parts.length > 0 ? parts : null;
   });
-  return glacialIceSpireTemplatePromise;
+  if (preferPbr) {
+    glacialIceSpirePbrPromise = promise;
+  } else {
+    glacialIceSpireTemplatePromise = promise;
+  }
+  return promise;
 }
 
 let cliffMonolithTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+let cliffMonolithPbrPromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 
-export function loadCliffMonolithTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
-  if (cliffMonolithTemplatePromise) return cliffMonolithTemplatePromise;
-  const glbUrl = '/3d/CLIFF MONOLITH RIG/base_basic_shaded.glb';
-  cliffMonolithTemplatePromise = loadGlbSceneOnce(glbUrl).then((sourceScene) => {
+export function loadCliffMonolithTemplate(preferPbr = false): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (preferPbr && cliffMonolithPbrPromise) return cliffMonolithPbrPromise;
+  if (!preferPbr && cliffMonolithTemplatePromise) return cliffMonolithTemplatePromise;
+  const glbUrl = preferPbr
+    ? '/3d/CLIFF MONOLITH RIG/base_basic_pbr.glb'
+    : '/3d/CLIFF MONOLITH RIG/base_basic_shaded.glb';
+  const promise = loadGlbSceneOnce(
+    glbUrl,
+    preferPbr ? { preferPbr: true, maxTextureSize: 2048 } : undefined,
+  ).then((sourceScene) => {
     if (!sourceScene) return null;
     sourceScene.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(sourceScene);
@@ -10200,17 +10254,26 @@ export function loadCliffMonolithTemplate(): Promise<MagmaCanyonPartTemplate[] |
     });
     return parts.length > 0 ? parts : null;
   });
-  return cliffMonolithTemplatePromise;
+  if (preferPbr) {
+    cliffMonolithPbrPromise = promise;
+  } else {
+    cliffMonolithTemplatePromise = promise;
+  }
+  return promise;
 }
 
 let lunarCraterShardTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+let lunarCraterShardPbrPromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 
-export function loadLunarCraterShardTemplate(): Promise<MagmaCanyonPartTemplate[] | null> {
-  if (lunarCraterShardTemplatePromise) return lunarCraterShardTemplatePromise;
-  const glbUrl = '/3d/LUNAR CRATER SHARD/base_basic_shaded.glb';
+export function loadLunarCraterShardTemplate(preferPbr = false): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (preferPbr && lunarCraterShardPbrPromise) return lunarCraterShardPbrPromise;
+  if (!preferPbr && lunarCraterShardTemplatePromise) return lunarCraterShardTemplatePromise;
+  const glbUrl = preferPbr
+    ? '/3d/LUNAR CRATER SHARD/base_basic_pbr.glb'
+    : '/3d/LUNAR CRATER SHARD/base_basic_shaded.glb';
   const emissiveUrl = '/3d/LUNAR CRATER SHARD/texture_emissive.png';
-  lunarCraterShardTemplatePromise = Promise.all([
-    loadGlbSceneOnce(glbUrl),
+  const promise = Promise.all([
+    loadGlbSceneOnce(glbUrl, preferPbr ? { preferPbr: true, maxTextureSize: 2048 } : undefined),
     loadFirstEmissiveTexture([emissiveUrl]),
   ]).then(([sourceScene, emissiveTex]) => {
     if (!sourceScene) return null;
@@ -10267,7 +10330,12 @@ export function loadLunarCraterShardTemplate(): Promise<MagmaCanyonPartTemplate[
     });
     return parts.length > 0 ? parts : null;
   });
-  return lunarCraterShardTemplatePromise;
+  if (preferPbr) {
+    lunarCraterShardPbrPromise = promise;
+  } else {
+    lunarCraterShardTemplatePromise = promise;
+  }
+  return promise;
 }
 
 export interface GrassTuftTemplate {

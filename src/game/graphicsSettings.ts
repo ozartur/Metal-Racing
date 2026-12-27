@@ -140,6 +140,24 @@ export function setActiveGraphicsSettings(next: GraphicsSettings): void {
   saveGraphicsSettings(activeSettings);
 }
 
+/**
+ * Runs a model-building callback with PBR + full 2048px textures enabled temporarily,
+ * without touching localStorage or the player's saved graphics preset.
+ */
+export function withPbrPreviewGraphics<T>(fn: () => T): T {
+  const prev = activeSettings;
+  activeSettings = {
+    ...prev,
+    overpassMode: 'pbr_glb',
+    maxGlbTextureSize: 2048,
+  };
+  try {
+    return fn();
+  } finally {
+    activeSettings = prev;
+  }
+}
+
 export function getEffectivePixelRatio(
   isSoftwareGl: boolean,
   settings: GraphicsSettings = activeSettings,

@@ -308,6 +308,29 @@ function loadOverpassAssetOnce(
   return promise;
 }
 
+/**
+ * Reuses the exact in-game overpass loader, materials, PBR channels, and emissive lamp texture
+ * for 1-to-1 preview rendering without duplicating geometry or falling back to placeholders.
+ */
+export async function loadOverpassPreviewGroup(
+  mode: OverpassDetailMode = 'pbr_glb',
+): Promise<THREE.Group | null> {
+  const asset = await loadOverpassAssetOnce(8, mode, 2048);
+  if (!asset || asset.meshes.length === 0) return null;
+  const group = new THREE.Group();
+  group.name = 'highway_overpass_game_asset';
+  for (const part of asset.meshes) {
+    const mesh = new THREE.Mesh(part.geometry, part.material);
+    mesh.userData.sharedGeometry = true;
+    mesh.userData.sharedMaterial = true;
+    mesh.applyMatrix4(part.localMatrix);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
 function getUnderpassDecalTexture(maxAnisotropy: number): THREE.CanvasTexture {
   if (cachedUnderpassDecalTex) return cachedUnderpassDecalTex;
   const c = document.createElement('canvas');
