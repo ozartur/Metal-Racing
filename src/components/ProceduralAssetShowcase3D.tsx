@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { loadGlbSceneOnce } from '../game/glbLoader';
+import { updateOpticalBeacon } from '../game/models';
 import { createProceduralTextures, ProceduralTextures } from '../game/textures';
 import { disposeSceneResources } from '../game/sceneLifecycle';
 import { ProceduralAssetEntry } from '../game/proceduralCatalog';
@@ -23,17 +24,52 @@ interface ProceduralAssetShowcase3DProps {
   onMetrics?: (metrics: ProceduralAssetMetrics) => void;
 }
 
+function isHiddenHierarchy(obj: THREE.Object3D, stopAt: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur && cur !== stopAt) {
+    if (!cur.visible) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function isBeaconSubtree(obj: THREE.Object3D, stopAt: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur && cur !== stopAt) {
+    if (cur.userData?.opticalBeacon) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 function measureObjectMetrics(root: THREE.Object3D): {
   box: THREE.Box3;
   triangles: number;
   meshes: number;
+  beacons: THREE.Mesh[];
+  extraLightAnchors: THREE.Object3D[];
 } {
   root.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(root);
+  const box = new THREE.Box3();
+  const tmpBox = new THREE.Box3();
   let triangles = 0;
   let meshes = 0;
+  const beacons: THREE.Mesh[] = [];
+  const extraLightAnchors: THREE.Object3D[] = [];
+
   root.traverse((obj) => {
-    if ((obj as THREE.Mesh).isMesh) {
+    if ((obj as THREE.Mesh).isMesh && obj.userData?.opticalBeacon) {
+      if (!isHiddenHierarchy(obj, root)) {
+        beacons.push(obj as THREE.Mesh);
+      }
+      return;
+    }
+    if ((obj as THREE.Light).isLight && !isHiddenHierarchy(obj, root)) {
+      extraLightAnchors.push(obj);
+      return;
+    }
+    if ((obj as THREE.Sprite).isSprite || isBeaconSubtree(obj, root)) return;
+    if ((obj as THREE.Mesh).isMesh && !isHiddenHierarchy(obj, root)) {
       const m = obj as THREE.Mesh;
       meshes += 1;
       const geo = m.geometry;
@@ -43,19 +79,119 @@ function measureObjectMetrics(root: THREE.Object3D): {
         } else if (geo.attributes?.position) {
           triangles += Math.floor(geo.attributes.position.count / 3);
         }
+        tmpBox.setFromObject(m);
+        if (!tmpBox.isEmpty()) {
+          box.union(tmpBox);
+        }
       }
     }
   });
-  return { box, triangles, meshes };
+  return { box, triangles, meshes, beacons, extraLightAnchors };
+}
+
+function buildLightAnchorMarkers(
+  targetGroup: THREE.Group,
+  pivot: THREE.Group,
+  beacons: THREE.Mesh[],
+  extraLights: THREE.Object3D[],
+): void {
+  pivot.updateMatrixWorld(true);
+  const invPivot = new THREE.Matrix4().copy(pivot.matrixWorld).invert();
+  const worldPos = new THREE.Vector3();
+  const localPos = new THREE.Vector3();
+
+  const arm = 0.42;
+  const lineGeo = new THREE.BufferGeometry();
+  const verts = new Float32Array([
+    -arm, 0, 0, arm, 0, 0,
+    0, -arm, 0, 0, arm, 0,
+    0, 0, -arm, 0, 0, arm,
+  ]);
+  lineGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+
+  const pinGeo = new THREE.OctahedronGeometry(0.14, 0);
+  const ringGeo = new THREE.RingGeometry(0.24, 0.28, 24);
+  ringGeo.rotateX(-Math.PI / 2);
+
+  const addMarkerAt = (obj: THREE.Object3D, hex: number) => {
+    obj.getWorldPosition(worldPos);
+    localPos.copy(worldPos).applyMatrix4(invPivot);
+
+    const holder = new THREE.Group();
+    holder.position.copy(localPos);
+
+    const lineMat = new THREE.LineBasicMaterial({
+      color: hex,
+      transparent: true,
+      opacity: 0.95,
+      depthTest: false,
+    });
+    const cross = new THREE.LineSegments(lineGeo.clone(), lineMat);
+    cross.renderOrder = 30;
+
+    const pinMat = new THREE.MeshBasicMaterial({
+      color: hex,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.95,
+      depthTest: false,
+    });
+    const pin = new THREE.Mesh(pinGeo.clone(), pinMat);
+    pin.renderOrder = 31;
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+      depthTest: false,
+    });
+    const ring = new THREE.Mesh(ringGeo.clone(), ringMat);
+    ring.renderOrder = 30;
+
+    holder.add(cross, pin, ring);
+    targetGroup.add(holder);
+  };
+
+  beacons.forEach((b) => {
+    const rig = b.userData.opticalBeacon as { baseColor?: THREE.Color } | undefined;
+    const hex = rig?.baseColor ? rig.baseColor.getHex() : 0x22d3ee;
+    addMarkerAt(b, hex === 0x000000 ? 0x22d3ee : hex);
+  });
+  extraLights.forEach((l) => {
+    const col = (l as THREE.Light).color ? (l as THREE.Light).color.getHex() : 0xfacc15;
+    addMarkerAt(l, col);
+  });
+
+  lineGeo.dispose();
+  pinGeo.dispose();
+  ringGeo.dispose();
+}
+
+function findGlbSubtree(root: THREE.Object3D): THREE.Object3D | null {
+  let found: THREE.Object3D | null = null;
+  root.traverse((obj) => {
+    if (!found && obj.name === 'custom_glb_prop_model') {
+      found = obj;
+    }
+  });
+  return found;
 }
 
 interface ShowcaseRuntime {
   pivot: THREE.Group;
+  anchorOverlay: THREE.Group;
   textures: ProceduralTextures;
   activeObj: THREE.Object3D | null;
   activeIsClonedGlb: boolean;
+  activeBeacons: THREE.Mesh[];
+  activeExtraLights: THREE.Object3D[];
+  waitingForRigGlb: boolean;
+  waitElapsed: number;
   lookTargetY: number;
   setLookTargetY: (y: number) => void;
+  clearAnchors: () => void;
+  rebuildAnchors: () => void;
   clearActiveObj: () => void;
 }
 
@@ -73,6 +209,15 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
   const onMetricsRef = useRef(onMetrics);
   onMetricsRef.current = onMetrics;
   const [loadingGlb, setLoadingGlb] = useState(false);
+  const [showLightAnchors, setShowLightAnchors] = useState(true);
+  const [anchorCount, setAnchorCount] = useState(0);
+
+  // Sync dev anchor overlay visibility
+  useEffect(() => {
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+    runtime.anchorOverlay.visible = showLightAnchors;
+  }, [showLightAnchors]);
 
   // Persistent single WebGLRenderer for the lifetime of the modal (prevents Chrome WebGL context exhaustion!)
   useEffect(() => {
@@ -142,19 +287,52 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
     const pivot = new THREE.Group();
     scene.add(pivot);
 
+    const anchorOverlay = new THREE.Group();
+    anchorOverlay.name = 'dev_light_anchor_overlay';
+    pivot.add(anchorOverlay);
+
     let contextLost = false;
     const runtime: ShowcaseRuntime = {
       pivot,
+      anchorOverlay,
       textures,
       activeObj: null,
       activeIsClonedGlb: false,
+      activeBeacons: [],
+      activeExtraLights: [],
+      waitingForRigGlb: false,
+      waitElapsed: 0,
       lookTargetY: 2.6,
       setLookTargetY: (y: number) => {
         runtime.lookTargetY = y;
       },
+      clearAnchors: () => {
+        disposeSceneResources(anchorOverlay, { clearChildren: true, disposeTextures: false });
+      },
+      rebuildAnchors: () => {
+        runtime.clearAnchors();
+        if (runtime.activeBeacons.length > 0 || runtime.activeExtraLights.length > 0) {
+          buildLightAnchorMarkers(
+            anchorOverlay,
+            pivot,
+            runtime.activeBeacons,
+            runtime.activeExtraLights,
+          );
+        }
+      },
       clearActiveObj: () => {
+        runtime.clearAnchors();
+        runtime.activeBeacons = [];
+        runtime.activeExtraLights = [];
+        runtime.waitingForRigGlb = false;
+        runtime.waitElapsed = 0;
         if (!runtime.activeObj) return;
         pivot.remove(runtime.activeObj);
+        // Never dispose shared BufferGeometries/materials cloned from glbLoader cache
+        const glbSub = findGlbSubtree(runtime.activeObj);
+        if (glbSub && glbSub.parent) {
+          glbSub.parent.remove(glbSub);
+        }
         if (!runtime.activeIsClonedGlb) {
           disposeSceneResources(runtime.activeObj, { clearChildren: true, disposeTextures: false });
         }
@@ -163,6 +341,46 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
       },
     };
     runtimeRef.current = runtime;
+
+    // Re-normalize framing and light pins once an async rig GLB finishes attaching
+    const normalizeCurrentObject = (isShowingGlb: boolean, glbLoadFailed = false) => {
+      const obj = runtime.activeObj;
+      if (!obj) return;
+      obj.scale.setScalar(1);
+      obj.position.set(0, 0, 0);
+
+      const { box, triangles, meshes, beacons, extraLightAnchors } = measureObjectMetrics(obj);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      if (box.isEmpty()) {
+        size.set(2, 2, 2);
+        center.set(0, 1, 0);
+      } else {
+        box.getSize(size);
+        box.getCenter(center);
+      }
+
+      onMetricsRef.current?.({
+        width: Number(size.x.toFixed(2)),
+        height: Number(size.y.toFixed(2)),
+        depth: Number(size.z.toFixed(2)),
+        triangles,
+        meshes,
+        showingGlb: isShowingGlb,
+        glbLoadFailed,
+      });
+
+      const maxDim = Math.max(size.x, size.y, size.z, 0.5);
+      const targetVisual = 6.2;
+      const scale = targetVisual / maxDim;
+      obj.scale.multiplyScalar(scale);
+      obj.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+      runtime.setLookTargetY(size.y * scale * 0.45);
+      runtime.activeBeacons = beacons;
+      runtime.activeExtraLights = extraLightAnchors;
+      runtime.rebuildAnchors();
+      setAnchorCount(beacons.length + extraLightAnchors.length);
+    };
 
     // Orbit controls
     let yaw = 0.62;
@@ -191,7 +409,7 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      distance = THREE.MathUtils.clamp(distance + e.deltaY * 0.012, 5.2, 26.0);
+      distance = THREE.MathUtils.clamp(distance + e.deltaY * 0.012, 4.0, 26.0);
     };
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -219,14 +437,34 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
 
     let rafId = 0;
     let prevTime = performance.now();
+    let elapsed = 0;
 
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, (now - prevTime) * 0.001);
       prevTime = now;
+      elapsed += dt;
 
       if (!dragging && autoRotateRef.current) {
         yaw += dt * 0.35;
+      }
+
+      // Detect async attachGlbToRig completion inside buildPreview rigs so framing + light pins snap to final GLB
+      if (runtime.waitingForRigGlb && runtime.activeObj) {
+        runtime.waitElapsed += dt;
+        if (findGlbSubtree(runtime.activeObj)) {
+          runtime.waitingForRigGlb = false;
+          setLoadingGlb(false);
+          normalizeCurrentObject(true, false);
+        } else if (runtime.waitElapsed > 12.0) {
+          runtime.waitingForRigGlb = false;
+          setLoadingGlb(false);
+        }
+      }
+
+      // Animate all attached optical beacons live in Dev Garage preview
+      for (let i = 0; i < runtime.activeBeacons.length; i++) {
+        updateOpticalBeacon(runtime.activeBeacons[i], elapsed, i);
       }
 
       if (!contextLost) {
@@ -270,13 +508,20 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
 
     let cancelled = false;
 
-    const mountNormalized = (obj: THREE.Object3D, isGlb: boolean, glbLoadFailed = false) => {
+    const mountNormalized = (
+      obj: THREE.Object3D,
+      isGlb: boolean,
+      glbLoadFailed = false,
+      waitForRigGlb = false,
+    ) => {
       runtime.clearActiveObj();
       runtime.activeObj = obj;
       runtime.activeIsClonedGlb = isGlb;
+      runtime.waitingForRigGlb = waitForRigGlb;
+      runtime.waitElapsed = 0;
       runtime.pivot.add(obj);
 
-      const { box, triangles, meshes } = measureObjectMetrics(obj);
+      const { box, triangles, meshes, beacons, extraLightAnchors } = measureObjectMetrics(obj);
       const size = new THREE.Vector3();
       const center = new THREE.Vector3();
       if (box.isEmpty()) {
@@ -303,9 +548,13 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
       obj.scale.multiplyScalar(scale);
       obj.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
       runtime.setLookTargetY(size.y * scale * 0.45);
+      runtime.activeBeacons = beacons;
+      runtime.activeExtraLights = extraLightAnchors;
+      runtime.rebuildAnchors();
+      setAnchorCount(beacons.length + extraLightAnchors.length);
     };
 
-    const mountProcedural = (glbLoadFailed = false) => {
+    const mountProcedural = (glbLoadFailed = false, waitForRigGlb = false) => {
       let builtObj: THREE.Object3D;
       try {
         builtObj = asset.buildPreview(runtime.textures);
@@ -315,11 +564,15 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
           new THREE.MeshStandardMaterial({ color: 0xf43f5e, wireframe: true }),
         );
       }
-      mountNormalized(builtObj, false, glbLoadFailed);
+      mountNormalized(builtObj, false, glbLoadFailed, waitForRigGlb);
     };
 
     const shouldLoadGlb = Boolean(resolvedGlbUrl && viewMode === 'glb');
-    if (shouldLoadGlb && resolvedGlbUrl) {
+    // For rigs wired to a GLB via buildPreview (attachGlbToRig), mount the actual rig so attached beacons & emissive masks are visible!
+    if (shouldLoadGlb && asset.boundGlbUrl) {
+      setLoadingGlb(true);
+      mountProcedural(false, true);
+    } else if (shouldLoadGlb && resolvedGlbUrl) {
       setLoadingGlb(true);
       loadGlbSceneOnce(resolvedGlbUrl)
         .then((sourceScene) => {
@@ -342,19 +595,19 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
                 });
               }
             });
-            mountNormalized(clone, true, false);
+            mountNormalized(clone, true, false, false);
           } else {
-            mountProcedural(true);
+            mountProcedural(true, false);
           }
         })
         .catch(() => {
           if (cancelled || runtimeRef.current !== runtime) return;
           setLoadingGlb(false);
-          mountProcedural(true);
+          mountProcedural(true, false);
         });
     } else {
       setLoadingGlb(false);
-      mountProcedural(false);
+      mountProcedural(false, false);
     }
 
     return () => {
@@ -375,6 +628,21 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
             Завантаження GLB...
           </div>
         </div>
+      )}
+      {anchorCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowLightAnchors((v) => !v)}
+          className={`absolute bottom-5 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 border font-mono-tabular text-[11px] uppercase tracking-wider transition-colors cursor-pointer ${
+            showLightAnchors
+              ? 'bg-cyan-950/85 border-cyan-400/75 text-cyan-200'
+              : 'bg-[#060a12]/80 border-slate-600/70 text-slate-300 hover:border-cyan-400/60'
+          }`}
+        >
+          {showLightAnchors
+            ? `Точки світла: ${anchorCount} (маркери увімк.)`
+            : `Точки світла: ${anchorCount} (маркери вимк.)`}
+        </button>
       )}
     </div>
   );

@@ -1056,6 +1056,7 @@ export interface OpticalBeaconRig {
   baseStreakH: number;
   phaseOffset: number;
   cadence: 'aviation' | 'double';
+  hasHardware: boolean;
 }
 
 let cachedBeaconCollarMat: THREE.MeshStandardMaterial | null = null;
@@ -1100,19 +1101,22 @@ export function createOpticalBeaconRig(
   const baseColor = new THREE.Color(colorHex);
   const { collar: collarMat, cap: capMat } = getBeaconHardwareMats();
 
+  const hasHardware = options?.withHardware === true;
   const lensMat = new THREE.MeshStandardMaterial({
     color: baseColor.clone().multiplyScalar(0.32),
     emissive: baseColor.clone(),
     emissiveIntensity: 0.25,
     roughness: 0.16,
     metalness: 0.08,
-    transparent: true,
-    opacity: 0.94,
+    transparent: !hasHardware,
+    opacity: hasHardware ? 0.94 : 0.0,
+    depthWrite: hasHardware,
+    visible: hasHardware,
   });
 
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(radius, 14, 10), lensMat);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 8), lensMat);
 
-  if (options?.withHardware !== false) {
+  if (hasHardware) {
     const collar = new THREE.Mesh(
       new THREE.CylinderGeometry(radius * 1.16, radius * 1.28, radius * 0.62, 12),
       collarMat,
@@ -1208,6 +1212,7 @@ export function createOpticalBeaconRig(
     baseStreakH,
     phaseOffset: options?.phaseOffset ?? 0,
     cadence: options?.cadence ?? 'aviation',
+    hasHardware,
   };
   dome.userData.opticalBeacon = rig;
   return dome;
@@ -1262,9 +1267,11 @@ export function updateOpticalBeacon(beacon: THREE.Mesh, elapsed: number, index: 
   }
   if (flash < 0.005) flash = 0;
 
-  // Lens dome smoothly shifts from dark ruby/tinted glass to incandescent hot center
-  rig.lensMat.emissiveIntensity = 0.12 + flash * 3.2;
-  rig.lensMat.color.copy(rig.baseColor).multiplyScalar(0.28).lerp(_beaconWhite, flash * 0.52);
+  // Lens dome smoothly shifts from dark ruby/tinted glass to incandescent hot center (when hardware is enabled)
+  if (rig.hasHardware) {
+    rig.lensMat.emissiveIntensity = 0.12 + flash * 3.2;
+    rig.lensMat.color.copy(rig.baseColor).multiplyScalar(0.28).lerp(_beaconWhite, flash * 0.52);
+  }
 
   // Hot white-tinted optical pinpoint core
   _beaconMixTmp.copy(rig.baseColor).lerp(_beaconWhite, 0.28 + flash * 0.58);
@@ -6765,6 +6772,7 @@ export function attachGlbToRig(
     }
 
     targetGroup.add(modelRoot);
+    targetGroup.updateMatrixWorld(true);
 
     if (options.onPlaced) {
       options.onPlaced({
@@ -6778,6 +6786,96 @@ export function attachGlbToRig(
       });
     }
   });
+}
+
+/**
+ * Finds the exact vertex-cluster anchor on a placed GLB model in `parentSpace` local coordinates.
+ * Works regardless of scale, yaw, or centering offsets so beacons sit flush on real geometry tips
+ * (e.g. off-center antenna feed horns, gantry masts, dome spires, swept wingtips) instead of floating.
+ */
+function snapPointToModelExtreme(
+  modelRoot: THREE.Object3D,
+  parentSpace: THREE.Object3D,
+  mode: 'maxY' | 'minX' | 'maxX',
+  options?: { band?: number; insetY?: number },
+): THREE.Vector3 {
+  modelRoot.updateMatrixWorld(true);
+  parentSpace.updateMatrixWorld(true);
+  const invParent = new THREE.Matrix4().copy(parentSpace.matrixWorld).invert();
+  const toParent = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+
+  let minX = Infinity, maxX = -Infinity;
+  let minY = Infinity, maxY = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+
+  const meshes: THREE.Mesh[] = [];
+  modelRoot.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      const pos = m.geometry?.attributes?.position;
+      if (!pos) return;
+      meshes.push(m);
+      toParent.multiplyMatrices(invParent, m.matrixWorld);
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(toParent);
+        if (v.x < minX) minX = v.x;
+        if (v.x > maxX) maxX = v.x;
+        if (v.y < minY) minY = v.y;
+        if (v.y > maxY) maxY = v.y;
+        if (v.z < minZ) minZ = v.z;
+        if (v.z > maxZ) maxZ = v.z;
+      }
+    }
+  });
+
+  if (!Number.isFinite(maxY)) return new THREE.Vector3(0, 0, 0);
+
+  const sizeX = Math.max(0.001, maxX - minX);
+  const sizeY = Math.max(0.001, maxY - minY);
+  const band = options?.band ?? (mode === 'maxY' ? 0.025 : 0.035);
+  const insetY = options?.insetY ?? 0.0;
+
+  let sx = 0, sy = 0, sz = 0, n = 0;
+  for (const m of meshes) {
+    const pos = m.geometry.attributes.position;
+    toParent.multiplyMatrices(invParent, m.matrixWorld);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(toParent);
+      const hit =
+        mode === 'maxY'
+          ? v.y >= maxY - sizeY * band
+          : mode === 'minX'
+            ? v.x <= minX + sizeX * band
+            : v.x >= maxX - sizeX * band;
+      if (hit) {
+        sx += v.x;
+        sy += v.y;
+        sz += v.z;
+        n++;
+      }
+    }
+  }
+
+  if (n === 0) {
+    return mode === 'maxY'
+      ? new THREE.Vector3((minX + maxX) * 0.5, maxY - sizeY * insetY, (minZ + maxZ) * 0.5)
+      : mode === 'minX'
+        ? new THREE.Vector3(minX, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
+        : new THREE.Vector3(maxX, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+  }
+
+  const res = new THREE.Vector3(sx / n, sy / n, sz / n);
+  if (mode === 'maxY' && insetY > 0) {
+    res.y = maxY - sizeY * insetY;
+  } else if (mode === 'maxY') {
+    res.y = maxY;
+  } else if (mode === 'minX') {
+    res.x = minX;
+  } else {
+    res.x = maxX;
+  }
+  return res;
 }
 
 interface HeliSplitGeometryCacheEntry {
@@ -11116,14 +11214,14 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
       shareMaterials: true,
-      onPlaced: ({ maxY, modelRoot }) => {
+      onPlaced: ({ modelRoot }) => {
         tuneLunarGlbLighting(modelRoot, {
           roughness: 0.42,
           metalness: 0.36,
           envMapIntensity: 0.65,
           emissiveIntensity: 1.65,
         });
-        beacon.position.set(0, maxY + 0.5 * scale, 0);
+        beacon.position.copy(snapPointToModelExtreme(modelRoot, group, 'maxY', { band: 0.025, insetY: 0.008 }));
       },
     },
   );
@@ -11253,14 +11351,14 @@ export function buildLunarHe3SiloRig(accentHex: number, scale = 1, seed = 0): TH
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
       shareMaterials: true,
-      onPlaced: ({ maxY, modelRoot }) => {
+      onPlaced: ({ modelRoot }) => {
         tuneLunarGlbLighting(modelRoot, {
           roughness: 0.44,
           metalness: 0.58,
           envMapIntensity: 0.68,
           emissiveIntensity: 2.6,
         });
-        beacon.position.set(0, maxY + 0.4 * scale, 0);
+        beacon.position.copy(snapPointToModelExtreme(modelRoot, group, 'maxY', { band: 0.025, insetY: 0.008 }));
       },
     },
   );
@@ -11294,7 +11392,7 @@ export function buildLunarRadarDishRig(accentHex: number, scale = 1): { group: T
   spire.position.set(3.4 * scale, 13 * scale, -1.5 * scale);
   fallbackGroup.add(base, mast, dishPivot, spire);
 
-  const beacon = createOpticalBeaconRig(accentHex, 0.48 * scale, {
+  const beacon = createOpticalBeaconRig(0xff3b30, 0.52 * scale, {
     cadence: 'double',
     phaseOffset: 0.17,
   });
@@ -11315,14 +11413,15 @@ export function buildLunarRadarDishRig(accentHex: number, scale = 1): { group: T
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
       shareMaterials: true,
-      onPlaced: ({ maxY, modelRoot }) => {
+      onPlaced: ({ modelRoot }) => {
         tuneLunarGlbLighting(modelRoot, {
           roughness: 0.4,
           metalness: 0.64,
           envMapIntensity: 0.7,
           emissiveIntensity: 3.0,
         });
-        beacon.position.set(0, maxY + 0.6 * scale, 0);
+        // Snap flush onto the off-center red feed-horn emitter at the apex of the tripod (raw y≈0.961h, z≈+0.410d)
+        beacon.position.copy(snapPointToModelExtreme(modelRoot, group, 'maxY', { band: 0.02, insetY: 0.036 }));
       },
     },
   );
@@ -11447,14 +11546,14 @@ export function buildLunarSpaceportGantryRig(accentHex: number, scale = 1): THRE
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
       shareMaterials: true,
-      onPlaced: ({ maxY, modelRoot }) => {
+      onPlaced: ({ modelRoot }) => {
         tuneLunarGlbLighting(modelRoot, {
           roughness: 0.44,
           metalness: 0.62,
           envMapIntensity: 0.68,
           emissiveIntensity: 2.2,
         });
-        beaconTop.position.set(0, maxY + 0.6 * scale, 0);
+        beaconTop.position.copy(snapPointToModelExtreme(modelRoot, group, 'maxY', { band: 0.025, insetY: 0.008 }));
       },
     },
   );
@@ -11501,16 +11600,15 @@ export function buildOrbitalCargoShuttleRig(accentHex: number, scale = 1): THREE
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
       shareMaterials: true,
-      onPlaced: ({ minX, maxX, modelRoot }) => {
+      onPlaced: ({ modelRoot }) => {
         tuneLunarGlbLighting(modelRoot, {
           roughness: 0.34,
           metalness: 0.68,
           envMapIntensity: 0.78,
           emissiveIntensity: 3.0,
         });
-        const halfX = Math.max(3.5 * scale, (maxX - minX) * 0.48);
-        navPort.position.set(-halfX, 0.2 * scale, 0);
-        navStarboard.position.set(halfX, 0.2 * scale, 0);
+        navPort.position.copy(snapPointToModelExtreme(modelRoot, group, 'minX', { band: 0.035 }));
+        navStarboard.position.copy(snapPointToModelExtreme(modelRoot, group, 'maxX', { band: 0.035 }));
       },
     },
   );
@@ -11709,7 +11807,7 @@ export function buildMarsGreenBiodomeRig(accentHex: number, scale = 1, seed = 0)
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
       shareMaterials: true,
-      onPlaced: ({ maxY, modelRoot }) => {
+      onPlaced: ({ modelRoot }) => {
         tuneLunarGlbLighting(modelRoot, {
           roughness: 0.36,
           metalness: 0.38,
@@ -11717,7 +11815,7 @@ export function buildMarsGreenBiodomeRig(accentHex: number, scale = 1, seed = 0)
           emissiveIntensity: 1.35,
           emissiveMaskFilter: 'orbital_rings',
         });
-        beacon.position.set(0, maxY + 0.55 * scale, 0);
+        beacon.position.copy(snapPointToModelExtreme(modelRoot, group, 'maxY', { band: 0.025, insetY: 0.008 }));
       },
     },
   );
