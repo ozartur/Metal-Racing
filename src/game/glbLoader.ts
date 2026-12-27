@@ -280,6 +280,18 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_shaded.glb',
     '/3d/mars_elevator_spire/base_basic_shaded.glb',
   ],
+  '/3d/mars_volcano_cone/base_basic_pbr.glb': [
+    '/3d/mars_volcano_cone/base_basic_pbr.glb',
+    '/3d/MARS VOLCANO CONE/base_basic_pbr.glb',
+    '/3d/MARS VOLCANO CONE/base_basic_shaded.glb',
+    '/3d/mars_volcano_cone/base_basic_shaded.glb',
+  ],
+  '/3d/MARS VOLCANO CONE/base_basic_pbr.glb': [
+    '/3d/MARS VOLCANO CONE/base_basic_pbr.glb',
+    '/3d/mars_volcano_cone/base_basic_pbr.glb',
+    '/3d/MARS VOLCANO CONE/base_basic_shaded.glb',
+    '/3d/mars_volcano_cone/base_basic_shaded.glb',
+  ],
   '/3d/base_basic_pbr.glb': [
     '/3d/base_basic_pbr.glb',
     '/3d/base_basic_shaded.glb',
@@ -323,6 +335,8 @@ const REMOTE_PBR_MAP: Record<string, string> = {
   '/3d/power_generator/base_basic_pbr.glb': '/3d/POWER GENERATOR/base_basic_pbr.glb',
   '/3d/mars_elevator_spire/base_basic_pbr.glb': '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb',
   '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb': '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb',
+  '/3d/mars_volcano_cone/base_basic_pbr.glb': '/3d/MARS VOLCANO CONE/base_basic_pbr.glb',
+  '/3d/MARS VOLCANO CONE/base_basic_pbr.glb': '/3d/MARS VOLCANO CONE/base_basic_pbr.glb',
   '/3d/\u0421actus/base_basic_pbr.glb': '/3d/\u0421actus/base_basic_pbr.glb',
   '/3d/base_basic_pbr.glb': '/3d/base_basic_pbr.glb',
 };

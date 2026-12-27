@@ -815,20 +815,22 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
   // ── ARES IV / MARS PROPS ──────────────────────────────────────────────────
   {
     id: 'mars_volcano_cone',
-    nameUk: 'Вулканічний конус Ares IV',
-    nameEn: 'Mars Volcano Cone',
+    nameUk: 'Вулканічний конус Ares IV (GLB)',
+    nameEn: 'Mars Volcano Cone (GLB)',
     category: 'mars',
-    status: 'procedural_only',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/MARS VOLCANO CONE/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
     builderName: 'buildMarsVolcanoConeRig',
-    suggestedGlbPath: 'public/3d/mars_volcano_cone/base_basic_pbr.glb',
+    suggestedGlbPath: 'public/3d/MARS VOLCANO CONE/base_basic_pbr.glb',
     whereUsedUk: 'Ares IV (mars_volcano, mars_rift).',
     whereUsedEn: 'Ares IV (mars_volcano, mars_rift).',
     descriptionUk:
-      'Марсіанський конус вулкана з розжареним кратером на вершині.',
-    descriptionEn: 'Martian volcanic cone crowned with a glowing lava crater.',
-    geometryHint: 'Truncated Cone/Cylinder + emissive rim',
-    buildPreview: () => gameModels.buildMarsVolcanoConeRig(0xf97316, 0.75, 1),
+      'Прив’язаний до реального PBR GLB (28–38 м заввишки, база ~60–78 м у реалістичному масштабі до ~5–6 м авто). Без ліхтарів і маячків — лише делікатне акцентне світіння лавових тріщин (rift_lava_only) та легкий жар у кратері.',
+    descriptionEn:
+      'Bound to real PBR GLB (28–38 m tall, ~60–78 m wide basalt apron vs ~5–6 m cars). No lamps or beacons — subtle molten lava fissure glow (rift_lava_only) and soft crater ember warmth only.',
+    geometryHint: 'GLB: public/3d/MARS VOLCANO CONE/base_basic_pbr.glb',
+    buildPreview: () => gameModels.buildMarsVolcanoConeRig(0xf97316, 1.0, 1),
   },
   {
     id: 'mars_green_biodome',

@@ -11927,48 +11927,129 @@ export function buildLunarLavaArchRig(accentHex: number, scale = 1): THREE.Group
 
 export function buildMarsVolcanoConeRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
+  // Deterministic per-instance organic variation so neighboring volcano cones never look cloned
+  const h1 = Math.abs(Math.sin(seed * 19.317 + 41.721) * 43758.5453) % 1;
+  const h2 = Math.abs(Math.sin(seed * 47.113 + 17.429) * 24634.6345) % 1;
+  const h3 = Math.abs(Math.sin(seed * 83.291 + 9.137) * 19583.7131) % 1;
+
+  const heightMult = 0.84 + h1 * 0.38; // natural ~24m .. ~46m spread
+  const widthMultX = 0.9 + h2 * 0.22; // gentle asymmetry preserving crater roundness
+  const widthMultZ = 0.9 + h3 * 0.22;
+  const yaw = h2 * Math.PI * 2;
+
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x3b1712, roughness: 0.94, flatShading: true });
   const rimMat = new THREE.MeshStandardMaterial({ color: 0x5c2419, roughness: 0.9, flatShading: true });
   const magmaMat = new THREE.MeshStandardMaterial({
     color: 0xffedd5,
     emissive: accentHex,
-    emissiveIntensity: 1.85,
+    emissiveIntensity: 1.55,
     roughness: 0.35,
   });
-  const smokeMat = new THREE.MeshBasicMaterial({
-    color: 0x78584e,
-    transparent: true,
-    opacity: 0.34,
-    depthWrite: false,
-  });
 
-  const h = (18 + (seed % 3) * 6.5) * scale;
-  const rBase = (10.5 + (seed % 2) * 2.5) * scale;
+  // Lean procedural fallback (hidden automatically once real GLB attaches)
+  const h = (26 + (seed % 3) * 5.0) * heightMult * scale;
+  const rBase = (28 + (seed % 2) * 4.0) * scale;
   const cone = new THREE.Mesh(new THREE.CylinderGeometry(rBase * 0.28, rBase, h, 8), rockMat);
   cone.position.y = h * 0.48;
-  const crater = new THREE.Mesh(new THREE.TorusGeometry(rBase * 0.3, rBase * 0.1, 6, 12), rimMat);
+  const crater = new THREE.Mesh(new THREE.TorusGeometry(rBase * 0.3, rBase * 0.08, 6, 12), rimMat);
   crater.rotation.x = Math.PI / 2;
   crater.position.y = h * 0.95;
   const lavaPool = new THREE.Mesh(new THREE.CircleGeometry(rBase * 0.27, 10), magmaMat);
   lavaPool.rotation.x = -Math.PI / 2;
-  lavaPool.position.y = h * 0.93;
-  group.add(cone, crater, lavaPool);
+  lavaPool.position.y = h * 0.92;
+  fallbackGroup.add(cone, crater, lavaPool);
 
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + seed * 0.6;
-    const vein = new THREE.Mesh(new THREE.BoxGeometry(0.65 * scale, h * 0.92, 0.55 * scale), magmaMat);
-    vein.position.set(Math.cos(a) * rBase * 0.58, h * 0.46, Math.sin(a) * rBase * 0.58);
-    vein.rotation.z = Math.cos(a) * 0.36;
-    vein.rotation.x = -Math.sin(a) * 0.36;
-    group.add(vein);
+    const vein = new THREE.Mesh(new THREE.BoxGeometry(1.1 * scale, h * 0.85, 0.75 * scale), magmaMat);
+    vein.position.set(Math.cos(a) * rBase * 0.56, h * 0.44, Math.sin(a) * rBase * 0.56);
+    vein.rotation.z = Math.cos(a) * 0.46;
+    vein.rotation.x = -Math.sin(a) * 0.46;
+    fallbackGroup.add(vein);
   }
-  const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(rBase * 0.34, 0), smokeMat);
-  puff.scale.set(1.2, 0.72, 1.1);
-  puff.position.set(0.6 * scale, h * 1.18, 0);
-  const puff2 = new THREE.Mesh(new THREE.DodecahedronGeometry(rBase * 0.46, 0), smokeMat);
-  puff2.scale.set(1.35, 0.62, 1.2);
-  puff2.position.set(2.8 * scale, h * 1.44, -1.2 * scale);
-  group.add(puff, puff2);
+
+  // Zero-lag subtle molten crater ember glow only (no beacons, no lamps, no dynamic PointLights)
+  const craterGlowGroup = new THREE.Group();
+  craterGlowGroup.name = 'mars_volcano_crater_glow';
+  craterGlowGroup.visible = false;
+  group.add(craterGlowGroup);
+
+  // Realistic volcanic cone scale vs ~5-6.35m cars, 20-41m rift pillars, 31-40m biodomes, and 76m elevator spire:
+  // Raw concept aspect W ≈ 2.1 * H -> ~28-38m tall cone with ~60-78m wide scalloped basalt apron.
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/mars_volcano_cone/base_basic_pbr.glb',
+    [
+      '/3d/MARS VOLCANO CONE/texture_emissive.png',
+      '/3d/mars_volcano_cone/texture_emissive.png',
+      getRemoteAssetUrl('/3d/MARS VOLCANO CONE/texture_emissive.png'),
+    ],
+    {
+      targetHeight: (28.0 + (seed % 3) * 5.0) * heightMult * scale,
+      maxHorizWidth: (64.0 + (seed % 3) * 8.0) * scale,
+      offsetY: -0.9 * scale,
+      yaw,
+      emissiveIntensity: 1.65,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ minX, maxX, minY, maxY, minZ, maxZ, modelRoot }) => {
+        modelRoot.scale.set(widthMultX, 1.0, widthMultZ);
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.9,
+          metalness: 0.06,
+          envMapIntensity: 0.34,
+          emissiveIntensity: 1.65,
+          emissiveMaskFilter: 'rift_lava_only',
+        });
+
+        const placedH = Math.max(1.0, maxY - minY);
+        const placedW = Math.max(1.0, Math.min((maxX - minX) * widthMultX, (maxZ - minZ) * widthMultZ));
+        const craterRadius = placedW * 0.095;
+        const craterY = minY + placedH * 0.89;
+
+        const { glowTex } = getGeneratorPlasmaTextures();
+
+        // Subtle molten magma pool disc recessed inside the open crater rim
+        const discMat = new THREE.MeshBasicMaterial({
+          map: glowTex,
+          color: 0xff5a1f,
+          transparent: true,
+          opacity: 0.62,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(craterRadius, 16), discMat);
+        disc.rotation.x = -Math.PI / 2;
+        disc.position.y = craterY;
+        craterGlowGroup.add(disc);
+
+        // Soft warm accent ember halo lingering just inside the caldera mouth
+        const emberMat = new THREE.SpriteMaterial({
+          map: glowTex,
+          color: 0xff6b24,
+          transparent: true,
+          opacity: 0.38,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          depthTest: true,
+        });
+        const ember = new THREE.Sprite(emberMat);
+        ember.position.set(0, craterY + placedH * 0.03, 0);
+        const sprScale = craterRadius * 2.55;
+        ember.scale.set(sprScale, sprScale * 0.72, 1);
+        craterGlowGroup.add(ember);
+
+        craterGlowGroup.visible = true;
+      },
+    },
+  );
+
   return group;
 }
 

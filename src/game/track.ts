@@ -9251,12 +9251,26 @@ export class RaceTrack {
             envBiome === 'mars_elevator' ||
             envBiome === 'mars_polar');
         const isForgeSpire = isVolcano && envBiome === 'mars_forge' && placed % 3 === 1;
-        propRadius = isBiodomeBiome ? 38.0 : isForgeSpire ? 32.0 : isLunaLargeProp ? 30.0 : 8.4;
+        const isVolcanoCone =
+          isVolcano &&
+          ((envBiome === 'mars_volcano' && placed % 3 === 0) ||
+            (envBiome === 'mars_rift' && placed % 3 === 1));
+        propRadius = isBiodomeBiome
+          ? 38.0
+          : isVolcanoCone
+          ? 36.0
+          : isForgeSpire
+          ? 32.0
+          : isLunaLargeProp
+          ? 30.0
+          : 8.4;
         propHeight =
           envBiome === 'mars_elevator'
             ? 76.0
             : isForgeSpire
             ? 62.0
+            : isVolcanoCone
+            ? 34.0
             : isBiodomeBiome
             ? 38.0
             : isLunaLargeProp
