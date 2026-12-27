@@ -64,11 +64,16 @@ function measureObjectMetrics(root: THREE.Object3D): {
       }
       return;
     }
+    if (obj.userData?.lightAnchor && !isHiddenHierarchy(obj, root)) {
+      extraLightAnchors.push(obj);
+      return;
+    }
     if ((obj as THREE.Light).isLight && !isHiddenHierarchy(obj, root)) {
       extraLightAnchors.push(obj);
       return;
     }
     if ((obj as THREE.Sprite).isSprite || isBeaconSubtree(obj, root)) return;
+    if (obj.parent?.userData?.lightAnchor && obj.parent.userData.lightAnchor.label === 'thruster') return;
     if ((obj as THREE.Mesh).isMesh && !isHiddenHierarchy(obj, root)) {
       const m = obj as THREE.Mesh;
       meshes += 1;
@@ -159,7 +164,12 @@ function buildLightAnchorMarkers(
     addMarkerAt(b, hex === 0x000000 ? 0x22d3ee : hex);
   });
   extraLights.forEach((l) => {
-    const col = (l as THREE.Light).color ? (l as THREE.Light).color.getHex() : 0xfacc15;
+    const meta = l.userData?.lightAnchor as { color?: number } | undefined;
+    const col = meta?.color
+      ? meta.color
+      : (l as THREE.Light).color
+        ? (l as THREE.Light).color.getHex()
+        : 0xfacc15;
     addMarkerAt(l, col);
   });
 
@@ -567,14 +577,17 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
       mountNormalized(builtObj, false, glbLoadFailed, waitForRigGlb);
     };
 
-    const shouldLoadGlb = Boolean(resolvedGlbUrl && viewMode === 'glb');
-    // For rigs wired to a GLB via buildPreview (attachGlbToRig), mount the actual rig so attached beacons & emissive masks are visible!
-    if (shouldLoadGlb && asset.boundGlbUrl) {
+    const expectsGlbRigSubtree = (rootObj: THREE.Object3D): boolean => {
+      let yes = false;
+      rootObj.traverse((node) => {
+        if (!yes && node.userData?.expectsGlbRig) yes = true;
+      });
+      return yes;
+    };
+
+    const loadDirectGlb = (url: string) => {
       setLoadingGlb(true);
-      mountProcedural(false, true);
-    } else if (shouldLoadGlb && resolvedGlbUrl) {
-      setLoadingGlb(true);
-      loadGlbSceneOnce(resolvedGlbUrl)
+      loadGlbSceneOnce(url)
         .then((sourceScene) => {
           if (cancelled || runtimeRef.current !== runtime) return;
           setLoadingGlb(false);
@@ -605,6 +618,29 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
           setLoadingGlb(false);
           mountProcedural(true, false);
         });
+    };
+
+    const shouldLoadGlb = Boolean(resolvedGlbUrl && viewMode === 'glb');
+    // For rigs wired to a GLB via buildPreview (attachGlbToRig), mount the actual rig so attached beacons & emissive masks are visible!
+    // For standalone InstancedMesh GLBs (e.g. Capped Canyon Spire) whose buildPreview only returns a procedural placeholder, load the GLB directly!
+    if (shouldLoadGlb && asset.boundGlbUrl && resolvedGlbUrl) {
+      let builtObj: THREE.Object3D | null = null;
+      try {
+        builtObj = asset.buildPreview(runtime.textures);
+      } catch {
+        builtObj = null;
+      }
+      if (builtObj && expectsGlbRigSubtree(builtObj)) {
+        setLoadingGlb(true);
+        mountNormalized(builtObj, false, false, true);
+      } else {
+        if (builtObj) {
+          disposeSceneResources(builtObj, { clearChildren: true, disposeTextures: false });
+        }
+        loadDirectGlb(resolvedGlbUrl);
+      }
+    } else if (shouldLoadGlb && resolvedGlbUrl) {
+      loadDirectGlb(resolvedGlbUrl);
     } else {
       setLoadingGlb(false);
       mountProcedural(false, false);

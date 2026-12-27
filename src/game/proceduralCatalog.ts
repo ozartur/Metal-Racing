@@ -777,8 +777,8 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     whereUsedUk: 'Пролітає в небі або стоїть біля космопортів.',
     whereUsedEn: 'Overhead flyovers and docked beside spaceports.',
     descriptionUk:
-      'Вантажний космічний корабель із 2K emissive-маскою сопел і бортовими вогнями.',
-    descriptionEn: 'Cargo shuttle spacecraft with 2K emissive engine mask and nav lights.',
+      'Вантажний космічний корабель із бірюзовою підсвіткою кабіни та 4 постійними синіми плазмовими соплами ззаду (без миготливих маячків).',
+    descriptionEn: 'Cargo shuttle spacecraft with cyan cockpit canopy glow and 4 steady rear blue plasma thrusters (no blinking strobes).',
     geometryHint: 'ORBITAL CARGO SHUTTLE GLB + texture_emissive.png',
     buildPreview: () => gameModels.buildOrbitalCargoShuttleRig(0x38bdf8, 0.8),
   },

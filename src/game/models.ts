@@ -6596,6 +6596,10 @@ export function attachGlbToRig(
   const paintCfg = isPoliceAsset ? undefined : options.paintConfig;
 
   const glbAvailable = hasGlbAsset(glbUrl);
+  if (glbAvailable) {
+    root.userData.expectsGlbRig = true;
+    targetGroup.userData.expectsGlbRig = true;
+  }
   if (glbAvailable && options.hideObjects) {
     for (const h of options.hideObjects) {
       h.visible = false;
@@ -11561,6 +11565,120 @@ export function buildLunarSpaceportGantryRig(accentHex: number, scale = 1): THRE
   return group;
 }
 
+let cachedShuttlePlumeTex: THREE.CanvasTexture | null = null;
+
+function getShuttleThrusterPlumeTexture(): THREE.CanvasTexture {
+  if (cachedShuttlePlumeTex) return cachedShuttlePlumeTex;
+  const w = 32;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Three.js ConeGeometry with flipY=true maps bottom of canvas (y=h) to v=0 (nozzle base)
+    // and top of canvas (y=0) to v=1 (trailing exhaust tip).
+    const grad = ctx.createLinearGradient(0, h, 0, 0);
+    grad.addColorStop(0.0, 'rgba(235, 250, 255, 0.96)');
+    grad.addColorStop(0.14, 'rgba(105, 212, 255, 0.88)');
+    grad.addColorStop(0.42, 'rgba(38, 132, 255, 0.48)');
+    grad.addColorStop(0.76, 'rgba(18, 64, 185, 0.14)');
+    grad.addColorStop(1.0, 'rgba(0, 24, 96, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  markSharedTexture(tex);
+  cachedShuttlePlumeTex = tex;
+  return tex;
+}
+
+/**
+ * Measures the exact centers and radii of the 4 circular rear engine nozzles (2 stacked left/right)
+ * on the Orbital Cargo Shuttle GLB in `parentSpace` coordinates.
+ */
+function findShuttleRearNozzles(
+  modelRoot: THREE.Object3D,
+  parentSpace: THREE.Object3D,
+): Array<{ center: THREE.Vector3; radius: number }> {
+  modelRoot.updateMatrixWorld(true);
+  parentSpace.updateMatrixWorld(true);
+  const invParent = new THREE.Matrix4().copy(parentSpace.matrixWorld).invert();
+  const toParent = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  const allRearMeshes: THREE.Mesh[] = [];
+
+  modelRoot.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      const pos = m.geometry?.attributes?.position;
+      if (!pos) return;
+      allRearMeshes.push(m);
+      toParent.multiplyMatrices(invParent, m.matrixWorld);
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(toParent);
+        if (v.y < minY) minY = v.y;
+        if (v.y > maxY) maxY = v.y;
+        if (v.z < minZ) minZ = v.z;
+        if (v.z > maxZ) maxZ = v.z;
+      }
+    }
+  });
+
+  const sizeZ = Math.max(0.001, maxZ - minZ);
+  const rearCutoff = minZ + sizeZ * 0.025;
+  const midY = (minY + maxY) * 0.5 - (maxY - minY) * 0.08;
+
+  // 4 quadrants: UL (x<0, y>=midY), UR (x>=0, y>=midY), LL (x<0, y<midY), LR (x>=0, y<midY)
+  const buckets = Array.from({ length: 4 }, () => ({
+    minX: Infinity,
+    maxX: -Infinity,
+    minY: Infinity,
+    maxY: -Infinity,
+    minZ: Infinity,
+    count: 0,
+  }));
+
+  for (const m of allRearMeshes) {
+    const pos = m.geometry.attributes.position;
+    toParent.multiplyMatrices(invParent, m.matrixWorld);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(toParent);
+      if (v.z > rearCutoff) continue;
+      if (Math.abs(v.x) < 0.05 * sizeZ) continue;
+      const qIdx = (v.y >= midY ? 0 : 2) + (v.x >= 0 ? 1 : 0);
+      const b = buckets[qIdx];
+      if (v.x < b.minX) b.minX = v.x;
+      if (v.x > b.maxX) b.maxX = v.x;
+      if (v.y < b.minY) b.minY = v.y;
+      if (v.y > b.maxY) b.maxY = v.y;
+      if (v.z < b.minZ) b.minZ = v.z;
+      b.count++;
+    }
+  }
+
+  const out: Array<{ center: THREE.Vector3; radius: number }> = [];
+  for (const b of buckets) {
+    if (b.count < 8) continue;
+    const dx = b.maxX - b.minX;
+    const dy = b.maxY - b.minY;
+    const radius = Math.max(0.2, Math.min(dx, dy) * 0.44);
+    out.push({
+      center: new THREE.Vector3((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, b.minZ),
+      radius,
+    });
+  }
+  return out;
+}
+
 export function buildOrbitalCargoShuttleRig(accentHex: number, scale = 1): THREE.Group {
   const group = new THREE.Group();
   const fallbackGroup = new THREE.Group();
@@ -11581,13 +11699,14 @@ export function buildOrbitalCargoShuttleRig(accentHex: number, scale = 1): THREE
   engR.position.x = 1.6 * scale;
   fallbackGroup.add(body, nose, wing, engL, engR);
 
-  const navPort = createOpticalBeaconRig(0xff2a4b, 0.36 * scale, { cadence: 'aviation', phaseOffset: 0.0 });
-  const navStarboard = createOpticalBeaconRig(0x22c55e, 0.36 * scale, { cadence: 'aviation', phaseOffset: 0.0 });
-  navPort.position.set(-6.2 * scale, 0.2 * scale, -1.6 * scale);
-  navStarboard.position.set(6.2 * scale, 0.2 * scale, -1.6 * scale);
-  group.add(navPort, navStarboard);
+  const thrusterGroup = new THREE.Group();
+  thrusterGroup.name = 'shuttle_thruster_plumes';
+  group.add(thrusterGroup);
 
-  // Calibrated emissive mask (0.5% lit pixels, avg RGB 72/101/113) — flying sky craft centered on Y
+  // Verified 1:1 from ORBITAL CARGO SHUTTLE GLB + texture_emissive.png:
+  // - NO blinking red/green aviation strobes anywhere on the hull
+  // - Cyan glowing cockpit canopy glass (+Z nose, baked in texture_emissive.png)
+  // - 4 steady blue-cyan plasma exhaust plumes blasting aft (-Z) from the 4 circular rear nozzle rings
   attachGlbToRig(
     group,
     group,
@@ -11596,19 +11715,89 @@ export function buildOrbitalCargoShuttleRig(accentHex: number, scale = 1): THREE
     {
       targetLength: 16.5 * scale,
       centerY: true,
-      emissiveIntensity: 3.0,
+      emissiveIntensity: 3.4,
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
       shareMaterials: true,
-      onPlaced: ({ modelRoot }) => {
+      onPlaced: ({ minY, maxY, minZ, maxZ, modelRoot }) => {
         tuneLunarGlbLighting(modelRoot, {
           roughness: 0.34,
           metalness: 0.68,
           envMapIntensity: 0.78,
-          emissiveIntensity: 3.0,
+          emissiveIntensity: 3.4,
         });
-        navPort.position.copy(snapPointToModelExtreme(modelRoot, group, 'minX', { band: 0.035 }));
-        navStarboard.position.copy(snapPointToModelExtreme(modelRoot, group, 'maxX', { band: 0.035 }));
+
+        const plumeTex = getShuttleThrusterPlumeTexture();
+        const haloTex = getSoftGlowHaloTexture();
+        const outerPlumeMat = new THREE.MeshBasicMaterial({
+          map: plumeTex,
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.86,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          toneMapped: false,
+        });
+        const corePlumeMat = new THREE.MeshBasicMaterial({
+          map: plumeTex,
+          color: 0xe0f7ff,
+          transparent: true,
+          opacity: 0.94,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          toneMapped: false,
+        });
+        const nozzleHaloMat = new THREE.SpriteMaterial({
+          map: haloTex,
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.68,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        });
+
+        const nozzles = findShuttleRearNozzles(modelRoot, group);
+        nozzles.forEach((nozzle, idx) => {
+          const anchor = new THREE.Group();
+          anchor.name = `shuttle_nozzle_${idx}`;
+          anchor.position.copy(nozzle.center);
+          anchor.userData.lightAnchor = { color: 0x38bdf8, label: 'thruster' };
+
+          const outerLen = nozzle.radius * 7.8;
+          const outerGeo = new THREE.ConeGeometry(nozzle.radius * 0.95, outerLen, 14, 1, true);
+          outerGeo.rotateX(-Math.PI / 2);
+          const outerCone = new THREE.Mesh(outerGeo, outerPlumeMat);
+          outerCone.position.z = -outerLen * 0.5 + nozzle.radius * 0.16;
+          outerCone.renderOrder = 11;
+
+          const coreLen = nozzle.radius * 4.4;
+          const coreGeo = new THREE.ConeGeometry(nozzle.radius * 0.54, coreLen, 12, 1, true);
+          coreGeo.rotateX(-Math.PI / 2);
+          const coreCone = new THREE.Mesh(coreGeo, corePlumeMat);
+          coreCone.position.z = -coreLen * 0.5 + nozzle.radius * 0.18;
+          coreCone.renderOrder = 12;
+
+          const glowSprite = new THREE.Sprite(nozzleHaloMat);
+          const glowSz = nozzle.radius * 4.2;
+          glowSprite.scale.set(glowSz, glowSz, 1);
+          glowSprite.position.z = -nozzle.radius * 0.12;
+          glowSprite.renderOrder = 13;
+
+          anchor.add(outerCone, coreCone, glowSprite);
+          thrusterGroup.add(anchor);
+        });
+
+        // Subtle cyan anchor marker on the illuminated cockpit canopy (baked in texture_emissive.png at z ≈ +0.711 / +0.856)
+        const cockpitZ = minZ + (maxZ - minZ) * 0.916;
+        const cockpitY = minY + (maxY - minY) * 0.522;
+        const cockpitAnchor = new THREE.Group();
+        cockpitAnchor.name = 'shuttle_cockpit_glass';
+        cockpitAnchor.position.set(0, cockpitY, cockpitZ);
+        cockpitAnchor.userData.lightAnchor = { color: 0x38bdf8, label: 'cockpit' };
+        thrusterGroup.add(cockpitAnchor);
       },
     },
   );
