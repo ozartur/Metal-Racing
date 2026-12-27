@@ -10882,8 +10882,45 @@ export function buildForestLanternRig(colorHex: number): THREE.Group {
   return group;
 }
 
+const sharedBiodomeInnerGlowGeo = markSharedGeometry(
+  new THREE.SphereGeometry(8.5, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+)!;
+const sharedBiodomeCollarRingGeo = markSharedGeometry(
+  new THREE.TorusGeometry(9.35, 0.11, 6, 40, Math.PI * 2 - 0.62),
+)!;
+const sharedBiodomeAirlockLedGeo = markSharedGeometry(new THREE.BoxGeometry(1.55, 0.24, 0.14))!;
+const sharedBiodomeRampPoolGeo = markSharedGeometry(new THREE.PlaneGeometry(7.2, 8.6))!;
+const sharedBiodomeInnerGlowMat = markSharedMaterial(
+  new THREE.MeshBasicMaterial({
+    color: 0xffe4a0,
+    transparent: true,
+    opacity: 0.11,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  }),
+)!;
+const sharedBiodomeCyanRingMat = markSharedMaterial(
+  new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  }),
+)!;
+const sharedBiodomeAmberRingMat = markSharedMaterial(
+  new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    transparent: true,
+    opacity: 0.82,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  }),
+)!;
+
 export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72, metalness: 0.45 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, metalness: 0.5 });
   const domeMat = new THREE.MeshStandardMaterial({
@@ -10910,7 +10947,7 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
   craterRim.rotation.x = Math.PI / 2;
   craterRim.scale.set(1, 1, 0.55);
   craterRim.position.y = 0.5 * scale;
-  group.add(craterRim);
+  fallbackGroup.add(craterRim);
 
   // Pressurized habitat ring & glowing amber geodesic dome
   const plinth = new THREE.Mesh(new THREE.CylinderGeometry(baseR * 0.86, baseR * 0.95, 2.2 * scale, 12), darkMat);
@@ -10925,7 +10962,7 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
     new THREE.MeshBasicMaterial({ color: 0xfde68a, wireframe: true, transparent: true, opacity: 0.32 }),
   );
   cage.position.y = 2.0 * scale;
-  group.add(plinth, dome, cage);
+  fallbackGroup.add(plinth, dome, cage);
 
   // Pressurized golden conduit pipeline extending sideways with twin sub-pods
   const pipeLen = baseR * 1.65;
@@ -10939,12 +10976,127 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
   sidePod.position.set(baseR * 1.72, 0.9 * scale, 0);
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * scale, 0.28 * scale, 14 * scale, 6), hullMat);
   mast.position.set(-baseR * 0.72, 7.2 * scale, -baseR * 0.42);
+  fallbackGroup.add(pipe, sidePod, mast);
+
   const beacon = createOpticalBeaconRig(accentHex, 0.36 * scale, {
     cadence: 'aviation',
     phaseOffset: (seed * 0.23) % 1,
   });
   beacon.position.set(-baseR * 0.72, 14.3 * scale, -baseR * 0.42);
-  group.add(pipe, sidePod, mast, beacon);
+  group.add(fallbackGroup, beacon);
+
+  // Dedicated GLB lighting rig (hidden until GLB loads; scaled uniformly to match dome scale)
+  const glbFxGroup = new THREE.Group();
+  glbFxGroup.visible = false;
+  glbFxGroup.scale.setScalar(scale);
+
+  // 1. Soft warm interior greenhouse dome glow + upper apex bloom (zero PointLights!)
+  const haloTex = getSoftGlowHaloTexture();
+  const innerGlow = new THREE.Mesh(sharedBiodomeInnerGlowGeo, sharedBiodomeInnerGlowMat);
+  innerGlow.position.set(0, 2.55, 0);
+  innerGlow.userData.sharedGeometry = true;
+  innerGlow.userData.sharedMaterial = true;
+
+  const apexHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: haloTex,
+      color: 0xfde68a,
+      transparent: true,
+      opacity: 0.24,
+      depthTest: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  apexHalo.position.set(0, 6.2, 0);
+  apexHalo.scale.set(14.5, 9.2, 1);
+
+  // 2. Dual cyan + amber perimeter collar rings hugging the measured habitat collar (r≈9.35m, gap frames +Z airlock)
+  const cyanRing = new THREE.Mesh(sharedBiodomeCollarRingGeo, sharedBiodomeCyanRingMat);
+  cyanRing.rotation.set(Math.PI / 2, 0, Math.PI / 2 + 0.31);
+  cyanRing.position.set(0, 3.25, 0);
+  cyanRing.userData.sharedGeometry = true;
+  cyanRing.userData.sharedMaterial = true;
+
+  const amberRing = new THREE.Mesh(sharedBiodomeCollarRingGeo, sharedBiodomeAmberRingMat);
+  amberRing.rotation.set(Math.PI / 2, 0, Math.PI / 2 + 0.31);
+  amberRing.position.set(0, 2.7, 0);
+  amberRing.userData.sharedGeometry = true;
+  amberRing.userData.sharedMaterial = true;
+
+  // 3. Airlock entry cyan status strip, soft door halo & ramp ground spill on +Z tunnel
+  const airlockLed = new THREE.Mesh(sharedBiodomeAirlockLedGeo, sharedBiodomeCyanRingMat);
+  airlockLed.position.set(0, 4.38, 10.2);
+  airlockLed.userData.sharedGeometry = true;
+  airlockLed.userData.sharedMaterial = true;
+
+  const airlockHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: haloTex,
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.56,
+      depthTest: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  airlockHalo.position.set(0, 4.38, 10.45);
+  airlockHalo.scale.set(4.2, 2.6, 1);
+
+  const rampPool = new THREE.Mesh(
+    sharedBiodomeRampPoolGeo,
+    new THREE.MeshBasicMaterial({
+      map: haloTex,
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    }),
+  );
+  rampPool.userData.sharedGeometry = true;
+  rampPool.rotation.x = -Math.PI / 2;
+  rampPool.position.set(0, 0.08, 11.4);
+
+  glbFxGroup.add(innerGlow, apexHalo, cyanRing, amberRing, airlockLed, airlockHalo, rampPool);
+  group.add(glbFxGroup);
+
+  // Bind real LUNAR BIODOME GLB (20k tris, 1 mesh, 5.89MB shaded + 824KB emissive local / 13.01MB PBR GitHub Raw)
+  const gfx = getActiveGraphicsSettings();
+  const glbUrl =
+    gfx.overpassMode === 'pbr_glb'
+      ? '/3d/lunar_biodome/base_basic_pbr.glb'
+      : '/3d/LUNAR BIODOME/base_basic_shaded.glb';
+  attachGlbToRig(group, group, glbUrl, ['/3d/LUNAR BIODOME/texture_emissive.png'], {
+    targetLength: 24.0 * scale,
+    yaw: 0,
+    emissiveIntensity: gfx.overpassMode === 'pbr_glb' ? 1.85 : 1.02,
+    disableReceiveShadow: true,
+    hideObjects: [fallbackGroup],
+    shareMaterials: true,
+    onPlaced: ({ modelRoot }) => {
+      glbFxGroup.visible = true;
+      // Snap top aviation beacon onto the measured comms antenna cluster peak
+      beacon.position.set(0.17 * scale, 13.05 * scale, -0.87 * scale);
+      modelRoot.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        if (gfx.maxGlbTextureSize < 2048) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) {
+            if (mat instanceof THREE.MeshStandardMaterial) {
+              downscaleMaterialTextures(mat, gfx.maxGlbTextureSize);
+            }
+          }
+        }
+      });
+    },
+  });
 
   return group;
 }

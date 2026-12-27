@@ -658,19 +658,21 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
   // ── LUNA-IX PROPS ─────────────────────────────────────────────────────────
   {
     id: 'lunar_biodome',
-    nameUk: 'Місячний біокупол',
-    nameEn: 'Lunar Biodome',
+    nameUk: 'Місячний біокупол (GLB)',
+    nameEn: 'Lunar Biodome (GLB)',
     category: 'luna',
-    status: 'procedural_only',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/LUNAR BIODOME/base_basic_shaded.glb',
     sourceFile: 'src/game/models.ts',
     builderName: 'buildLunarBiodomeRig',
-    suggestedGlbPath: 'public/3d/lunar_biodome/base_basic_pbr.glb',
+    suggestedGlbPath: 'public/3d/LUNAR BIODOME/base_basic_pbr.glb',
     whereUsedUk: 'Luna-IX (crater_colony, orbital_ring, helium_mines, polar_ice, mare_dunes).',
     whereUsedEn: 'Luna-IX (crater_colony, orbital_ring, helium_mines, polar_ice, mare_dunes).',
     descriptionUk:
-      'Геодезичний купол бази на Місяці з підсвіченими кільцями та шлюзами.',
-    descriptionEn: 'Pressurized geodesic lunar colony dome with glowing rings and airlocks.',
-    geometryHint: 'Sphere/Icosahedron dome + ring ribs',
+      'Підключено реальну GLB-модель біокупола (20k трикутників, 5.89MB shaded + 824KB emissive локально / 13.01MB PBR з GitHub Raw на ultra). Додано тепле світіння всередині купола, подвійні ціан/амбер кільця, підсвітку шлюзу й маячок на антені.',
+    descriptionEn:
+      'Bound to real LUNAR BIODOME GLB (20k tris, 5.89MB shaded + 824KB emissive local / 13.01MB remote PBR on ultra) with interior greenhouse glow, dual cyan/amber collar rings, airlock LED glow & ramp pool, and top antenna beacon.',
+    geometryHint: 'GLB: LUNAR BIODOME (shaded+emissive local / PBR remote)',
     buildPreview: () => gameModels.buildLunarBiodomeRig(0xa855f7, 0.7, 1),
   },
   {
