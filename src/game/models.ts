@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  getOptimalPbrAnisotropy,
   getRemoteAssetUrl,
   hasGlbAsset,
   loadFirstEmissiveTexture,
@@ -10551,13 +10552,21 @@ export function loadGrassTuftTemplates(): Promise<GrassTuftTemplate[] | null> {
       sharedMat.side = THREE.DoubleSide;
       sharedMat.roughness = 0.86;
       sharedMat.metalness = 0.0;
+      const grassAniso = getOptimalPbrAnisotropy(4);
       if (sharedMat.map) {
         sharedMat.map.colorSpace = THREE.SRGBColorSpace;
-        sharedMat.map.anisotropy = 4;
+        sharedMat.map.generateMipmaps = true;
+        sharedMat.map.minFilter = THREE.LinearMipmapLinearFilter;
+        sharedMat.map.magFilter = THREE.LinearFilter;
+        sharedMat.map.anisotropy = grassAniso;
         sharedMat.map.needsUpdate = true;
       }
       if (sharedMat.normalMap) {
-        sharedMat.normalMap.anisotropy = 4;
+        sharedMat.normalMap.colorSpace = THREE.NoColorSpace;
+        sharedMat.normalMap.generateMipmaps = true;
+        sharedMat.normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+        sharedMat.normalMap.magFilter = THREE.LinearFilter;
+        sharedMat.normalMap.anisotropy = grassAniso;
         sharedMat.normalMap.needsUpdate = true;
       }
 
@@ -11276,7 +11285,10 @@ function filterLunarEmissiveTexture(
   filtered.colorSpace = THREE.SRGBColorSpace;
   filtered.wrapS = srcTex.wrapS;
   filtered.wrapT = srcTex.wrapT;
-  filtered.anisotropy = Math.max(srcTex.anisotropy || 1, 4);
+  filtered.generateMipmaps = true;
+  filtered.minFilter = THREE.LinearMipmapLinearFilter;
+  filtered.magFilter = THREE.LinearFilter;
+  filtered.anisotropy = getOptimalPbrAnisotropy(Math.max(srcTex.anisotropy || 1, 4));
   markSharedTexture(filtered);
   filtered.needsUpdate = true;
   filteredLunarEmissiveCache.set(cacheKey, filtered);
@@ -11300,9 +11312,13 @@ function tuneLunarGlbLighting(modelRoot: THREE.Object3D, opts: LunarGlbLightingO
       mat.envMapIntensity = opts.envMapIntensity;
       mat.fog = true;
       mat.side = THREE.DoubleSide;
+      const lunarAniso = getOptimalPbrAnisotropy(4);
       if (mat.map) {
         mat.map.colorSpace = THREE.SRGBColorSpace;
-        mat.map.anisotropy = Math.max(mat.map.anisotropy || 1, 4);
+        mat.map.generateMipmaps = true;
+        mat.map.minFilter = THREE.LinearMipmapLinearFilter;
+        mat.map.magFilter = THREE.LinearFilter;
+        mat.map.anisotropy = lunarAniso;
         mat.map.needsUpdate = true;
       }
       if (mat.emissiveMap) {
@@ -11310,6 +11326,10 @@ function tuneLunarGlbLighting(modelRoot: THREE.Object3D, opts: LunarGlbLightingO
           mat.emissiveMap = filterLunarEmissiveTexture(mat.emissiveMap, opts.emissiveMaskFilter);
         }
         mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+        mat.emissiveMap.generateMipmaps = true;
+        mat.emissiveMap.minFilter = THREE.LinearMipmapLinearFilter;
+        mat.emissiveMap.magFilter = THREE.LinearFilter;
+        mat.emissiveMap.anisotropy = lunarAniso;
         mat.emissive.setHex(opts.emissiveColor ?? 0xffffff);
         mat.emissiveIntensity = opts.emissiveIntensity;
         mat.emissiveMap.needsUpdate = true;

@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { loadCachedPbrTextureClone, loadPbrTexturePromise } from './glbLoader';
+import {
+  getOptimalPbrAnisotropy,
+  loadCachedPbrTextureClone,
+  loadPbrTexturePromise,
+} from './glbLoader';
 import { buildHazardBeaconLampAAA, buildTireBarrierStackAAA } from './realisticProps';
 import {
   buildBrakingMarkerSignAAA,
@@ -5774,7 +5778,10 @@ export class RaceTrack {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.repeat.set(repeatCount, repeatCount);
-      tex.anisotropy = 8;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = getOptimalPbrAnisotropy(4);
       tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       tex.needsUpdate = true;
       this.ownedTextures.push(tex);
@@ -5934,7 +5941,10 @@ export class RaceTrack {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.repeat.set(38, 38);
-      tex.anisotropy = 8;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = getOptimalPbrAnisotropy(4);
       tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       tex.needsUpdate = true;
       this.ownedTextures.push(tex);
@@ -6045,6 +6055,10 @@ export class RaceTrack {
     let rockFaceDiff: THREE.Texture | null = null;
     let rockFaceNor: THREE.Texture | null = null;
     let rockFaceRough: THREE.Texture | null = null;
+    let rockFaceDiffUrl = '';
+    let rockFaceNorUrl = '';
+    let rockFaceRoughUrl = '';
+    const pbrAniso = getOptimalPbrAnisotropy(4);
     if (isAegirRockGround || isMarsRockGround || isLunaRockGround || isTerraPbrGround) {
       const groundRepeat = isTerraSnowGround
         ? 52
@@ -6078,25 +6092,29 @@ export class RaceTrack {
         ? '/3d/textures/rocky_trail_02_rough_2k.jpg'
         : '/3d/textures/rock_face_04_rough_2k.jpg';
 
+      rockFaceDiffUrl = diffUrl;
+      rockFaceNorUrl = norUrl;
+      rockFaceRoughUrl = roughUrl;
+
       rockFaceDiff = loadCachedPbrTextureClone(diffUrl, {
         srgb: true,
         repeatX: groundRepeat,
         repeatY: groundRepeat,
-        anisotropy: 8,
+        anisotropy: pbrAniso,
       });
 
       rockFaceNor = loadCachedPbrTextureClone(norUrl, {
         srgb: false,
         repeatX: groundRepeat,
         repeatY: groundRepeat,
-        anisotropy: 8,
+        anisotropy: pbrAniso,
       });
 
       rockFaceRough = loadCachedPbrTextureClone(roughUrl, {
         srgb: false,
         repeatX: groundRepeat,
         repeatY: groundRepeat,
-        anisotropy: 8,
+        anisotropy: pbrAniso,
       });
 
       this.ownedTextures.push(rockFaceDiff, rockFaceNor, rockFaceRough);
@@ -6303,56 +6321,36 @@ export class RaceTrack {
       // Pair desert/industrial/snow ground with rock_face_04 outcrops for realistic Earth geology
       const useExternalRockBoulders =
         isTerraDesertGround || isTerraIndustrialGround || isTerraSnowGround;
-      const boulderDiff = useExternalRockBoulders
-        ? loadCachedPbrTextureClone('/3d/textures/rock_face_04_diff_2k.jpg', {
-            srgb: true,
-            repeatX: 2,
-            repeatY: 2,
-            anisotropy: 8,
-          })
-        : rockFaceDiff.clone();
-      if (!useExternalRockBoulders) {
-        boulderDiff.colorSpace = THREE.SRGBColorSpace;
-        boulderDiff.wrapS = THREE.RepeatWrapping;
-        boulderDiff.wrapT = THREE.RepeatWrapping;
-        boulderDiff.repeat.set(2, 2);
-        boulderDiff.anisotropy = 8;
-        boulderDiff.needsUpdate = true;
-      }
+      const boulderDiffUrl = useExternalRockBoulders
+        ? '/3d/textures/rock_face_04_diff_2k.jpg'
+        : rockFaceDiffUrl;
+      const boulderNorUrl = useExternalRockBoulders
+        ? '/3d/textures/rock_face_04_nor_gl_2k.jpg'
+        : rockFaceNorUrl;
+      const boulderRoughUrl = useExternalRockBoulders
+        ? '/3d/textures/rock_face_04_rough_2k.jpg'
+        : rockFaceRoughUrl;
 
-      const boulderNor = useExternalRockBoulders
-        ? loadCachedPbrTextureClone('/3d/textures/rock_face_04_nor_gl_2k.jpg', {
+      const boulderDiff = loadCachedPbrTextureClone(boulderDiffUrl, {
+        srgb: true,
+        repeatX: 2,
+        repeatY: 2,
+        anisotropy: pbrAniso,
+      });
+      const boulderNor = loadCachedPbrTextureClone(boulderNorUrl, {
+        srgb: false,
+        repeatX: 2,
+        repeatY: 2,
+        anisotropy: pbrAniso,
+      });
+      const boulderRough = boulderRoughUrl
+        ? loadCachedPbrTextureClone(boulderRoughUrl, {
             srgb: false,
             repeatX: 2,
             repeatY: 2,
-            anisotropy: 8,
+            anisotropy: pbrAniso,
           })
-        : rockFaceNor.clone();
-      if (!useExternalRockBoulders) {
-        boulderNor.wrapS = THREE.RepeatWrapping;
-        boulderNor.wrapT = THREE.RepeatWrapping;
-        boulderNor.repeat.set(2, 2);
-        boulderNor.anisotropy = 8;
-        boulderNor.needsUpdate = true;
-      }
-
-      const boulderRough = useExternalRockBoulders
-        ? loadCachedPbrTextureClone('/3d/textures/rock_face_04_rough_2k.jpg', {
-            srgb: false,
-            repeatX: 2,
-            repeatY: 2,
-            anisotropy: 8,
-          })
-        : rockFaceRough
-        ? rockFaceRough.clone()
         : null;
-      if (boulderRough && !useExternalRockBoulders) {
-        boulderRough.wrapS = THREE.RepeatWrapping;
-        boulderRough.wrapT = THREE.RepeatWrapping;
-        boulderRough.repeat.set(2, 2);
-        boulderRough.anisotropy = 8;
-        boulderRough.needsUpdate = true;
-      }
 
       this.ownedTextures.push(boulderDiff, boulderNor);
       if (boulderRough) this.ownedTextures.push(boulderRough);
@@ -6565,21 +6563,19 @@ export class RaceTrack {
 
       // Sculpted lunar impact craters across the surface outside the roadbed (scaled for 2× worlds!)
       let rimMat: THREE.MeshStandardMaterial;
-      if (rockFaceDiff && rockFaceNor && !isPolarIce) {
-        const rimDiff = rockFaceDiff.clone();
-        rimDiff.colorSpace = THREE.SRGBColorSpace;
-        rimDiff.wrapS = THREE.RepeatWrapping;
-        rimDiff.wrapT = THREE.RepeatWrapping;
-        rimDiff.repeat.set(4, 2);
-        rimDiff.anisotropy = 8;
-        rimDiff.needsUpdate = true;
-
-        const rimNor = rockFaceNor.clone();
-        rimNor.wrapS = THREE.RepeatWrapping;
-        rimNor.wrapT = THREE.RepeatWrapping;
-        rimNor.repeat.set(4, 2);
-        rimNor.anisotropy = 8;
-        rimNor.needsUpdate = true;
+      if (rockFaceDiffUrl && rockFaceNorUrl && !isPolarIce) {
+        const rimDiff = loadCachedPbrTextureClone(rockFaceDiffUrl, {
+          srgb: true,
+          repeatX: 4,
+          repeatY: 2,
+          anisotropy: pbrAniso,
+        });
+        const rimNor = loadCachedPbrTextureClone(rockFaceNorUrl, {
+          srgb: false,
+          repeatX: 4,
+          repeatY: 2,
+          anisotropy: pbrAniso,
+        });
 
         this.ownedTextures.push(rimDiff, rimNor);
         rimMat = new THREE.MeshStandardMaterial({
@@ -7013,17 +7009,18 @@ export class RaceTrack {
     const roadRoughUrl = `${roadBasePath}_rough_2k.jpg`;
 
     const roadTileY = Math.max(40, Math.round(this.totalLength / 18));
+    const roadAniso = getOptimalPbrAnisotropy(4);
     const asphaltNor = loadCachedPbrTextureClone(roadNorUrl, {
       srgb: false,
       repeatX: 1,
       repeatY: roadTileY,
-      anisotropy: 8,
+      anisotropy: roadAniso,
     });
     const asphaltRough = loadCachedPbrTextureClone(roadRoughUrl, {
       srgb: false,
       repeatX: 1,
       repeatY: roadTileY,
-      anisotropy: 8,
+      anisotropy: roadAniso,
     });
     this.ownedTextures.push(asphaltNor, asphaltRough);
 
@@ -7045,7 +7042,7 @@ export class RaceTrack {
 
     // Composite the real 2K asphalt diffuse photo underneath weathered lane boundary markings (cached per URL + wetness).
     void loadPbrTexturePromise(roadDiffUrl).then((loaded) => {
-      if (!loaded || !loaded.image || this.ownedTextures.length === 0) return;
+      if (!loaded || !loaded.image || this.disposed) return;
       const cacheKey = `${roadDiffUrl}|${isWetTrack ? 'wet' : 'dry'}`;
       let canvas = compositedAsphaltCanvasCache.get(cacheKey);
       if (!canvas) {
@@ -7101,7 +7098,10 @@ export class RaceTrack {
       compTex.wrapS = THREE.ClampToEdgeWrapping;
       compTex.wrapT = THREE.RepeatWrapping;
       compTex.repeat.set(1, roadRepeatY);
-      compTex.anisotropy = 8;
+      compTex.generateMipmaps = true;
+      compTex.minFilter = THREE.LinearMipmapLinearFilter;
+      compTex.magFilter = THREE.LinearFilter;
+      compTex.anisotropy = roadAniso;
       compTex.needsUpdate = true;
       this.ownedTextures.push(compTex);
       roadMat.map = compTex;

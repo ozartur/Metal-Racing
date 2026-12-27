@@ -660,12 +660,28 @@ function isNearBlackColor(color: THREE.Color): boolean {
   return color.r <= 0.02 && color.g <= 0.02 && color.b <= 0.02;
 }
 
+let maxHardwareAnisotropy = 4;
+
+/**
+ * Registers the active WebGLRenderer's max anisotropy capability so cached 2K PBR
+ * textures stay safely clamped without exceeding GPU limits or hurting frame pacing.
+ */
+export function setRendererMaxAnisotropy(maxAnisotropy: number): void {
+  if (Number.isFinite(maxAnisotropy) && maxAnisotropy >= 1) {
+    maxHardwareAnisotropy = Math.floor(maxAnisotropy);
+  }
+}
+
+export function getOptimalPbrAnisotropy(requested = 4): number {
+  return Math.min(Math.max(1, requested), Math.max(1, maxHardwareAnisotropy), 4);
+}
+
 /**
  * Fixes colors and PBR channel wiring on imported GLB/GLTF materials:
  * - Promotes `base_basic_shaded.glb` albedo from `emissiveMap` (with black baseColorFactor) to `map` + white base color
  *   so lighting, shadows, paint recoloring, and separate `texture_emissive.png` glow maps all work accurately.
  * - Enforces SRGBColorSpace on color/albedo/emissive maps and linear NoColorSpace on normal/roughness/metalness/ao maps.
- * - Applies crisp anisotropic filtering for grazing camera angles.
+ * - Enforces trilinear mipmaps and clamped anisotropic filtering for grazing camera angles.
  */
 export function normalizeGlbSceneMaterials(
   scene: THREE.Object3D,
@@ -674,7 +690,7 @@ export function normalizeGlbSceneMaterials(
     maxTextureSize?: number;
   },
 ): void {
-  const maxAniso = options?.maxAnisotropy ?? 4;
+  const maxAniso = getOptimalPbrAnisotropy(options?.maxAnisotropy ?? 4);
   const maxTexSize = options?.maxTextureSize ?? getActiveGraphicsSettings().maxGlbTextureSize;
 
   scene.traverse((obj) => {
@@ -711,40 +727,64 @@ export function normalizeGlbSceneMaterials(
 
       if (rawMat.map) {
         rawMat.map.colorSpace = THREE.SRGBColorSpace;
-        rawMat.map.anisotropy = Math.max(rawMat.map.anisotropy || 1, maxAniso);
+        rawMat.map.generateMipmaps = true;
+        rawMat.map.minFilter = THREE.LinearMipmapLinearFilter;
+        rawMat.map.magFilter = THREE.LinearFilter;
+        rawMat.map.anisotropy = Math.min(Math.max(rawMat.map.anisotropy || 1, maxAniso), maxAniso);
         rawMat.map.needsUpdate = true;
         markSharedTexture(rawMat.map);
       }
       if (rawMat.emissiveMap) {
         rawMat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
-        rawMat.emissiveMap.anisotropy = Math.max(rawMat.emissiveMap.anisotropy || 1, maxAniso);
+        rawMat.emissiveMap.generateMipmaps = true;
+        rawMat.emissiveMap.minFilter = THREE.LinearMipmapLinearFilter;
+        rawMat.emissiveMap.magFilter = THREE.LinearFilter;
+        rawMat.emissiveMap.anisotropy = Math.min(Math.max(rawMat.emissiveMap.anisotropy || 1, maxAniso), maxAniso);
         rawMat.emissiveMap.needsUpdate = true;
         markSharedTexture(rawMat.emissiveMap);
       }
       if (rawMat.normalMap) {
         rawMat.normalMap.colorSpace = THREE.NoColorSpace;
-        rawMat.normalMap.anisotropy = Math.max(rawMat.normalMap.anisotropy || 1, Math.min(4, maxAniso));
+        rawMat.normalMap.generateMipmaps = true;
+        rawMat.normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+        rawMat.normalMap.magFilter = THREE.LinearFilter;
+        rawMat.normalMap.anisotropy = Math.min(Math.max(rawMat.normalMap.anisotropy || 1, maxAniso), maxAniso);
         rawMat.normalMap.needsUpdate = true;
         markSharedTexture(rawMat.normalMap);
       }
       if (rawMat.roughnessMap) {
         rawMat.roughnessMap.colorSpace = THREE.NoColorSpace;
+        rawMat.roughnessMap.generateMipmaps = true;
+        rawMat.roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+        rawMat.roughnessMap.magFilter = THREE.LinearFilter;
         rawMat.roughnessMap.needsUpdate = true;
         markSharedTexture(rawMat.roughnessMap);
       }
       if (rawMat.metalnessMap) {
         rawMat.metalnessMap.colorSpace = THREE.NoColorSpace;
+        rawMat.metalnessMap.generateMipmaps = true;
+        rawMat.metalnessMap.minFilter = THREE.LinearMipmapLinearFilter;
+        rawMat.metalnessMap.magFilter = THREE.LinearFilter;
         rawMat.metalnessMap.needsUpdate = true;
         markSharedTexture(rawMat.metalnessMap);
       }
       if (rawMat.aoMap) {
         rawMat.aoMap.colorSpace = THREE.NoColorSpace;
+        rawMat.aoMap.generateMipmaps = true;
+        rawMat.aoMap.minFilter = THREE.LinearMipmapLinearFilter;
+        rawMat.aoMap.magFilter = THREE.LinearFilter;
         rawMat.aoMap.needsUpdate = true;
         markSharedTexture(rawMat.aoMap);
       }
       if (rawMat.alphaMap) markSharedTexture(rawMat.alphaMap);
-      if (rawMat.bumpMap) markSharedTexture(rawMat.bumpMap);
-      if (rawMat.displacementMap) markSharedTexture(rawMat.displacementMap);
+      if (rawMat.bumpMap) {
+        rawMat.bumpMap.colorSpace = THREE.NoColorSpace;
+        markSharedTexture(rawMat.bumpMap);
+      }
+      if (rawMat.displacementMap) {
+        rawMat.displacementMap.colorSpace = THREE.NoColorSpace;
+        markSharedTexture(rawMat.displacementMap);
+      }
       if (rawMat.lightMap) markSharedTexture(rawMat.lightMap);
 
       if (maxTexSize < 2048) {
@@ -774,10 +814,52 @@ export const ASSETS_CACHE = {
   images: imagePreloadCache,
 };
 
+function ensureBasePbrTexture(url: string): THREE.Texture {
+  let baseTex = rawTextureCache.get(url);
+  if (baseTex) return baseTex;
+
+  activeTextureLoads += 1;
+  const loader = getSharedTextureLoader();
+  let resolvePromise!: (tex: THREE.Texture | null) => void;
+  const loadPromise = new Promise<THREE.Texture | null>((resolve) => {
+    resolvePromise = resolve;
+  });
+  textureLoadPromises.set(url, loadPromise);
+
+  baseTex = loader.load(
+    url,
+    (loaded) => {
+      activeTextureLoads = Math.max(0, activeTextureLoads - 1);
+      loaded.wrapS = THREE.RepeatWrapping;
+      loaded.wrapT = THREE.RepeatWrapping;
+      loaded.generateMipmaps = true;
+      loaded.minFilter = THREE.LinearMipmapLinearFilter;
+      loaded.magFilter = THREE.LinearFilter;
+      markSharedTexture(loaded);
+      loaded.needsUpdate = true;
+      resolvePromise(loaded);
+    },
+    undefined,
+    () => {
+      activeTextureLoads = Math.max(0, activeTextureLoads - 1);
+      resolvePromise(null);
+    },
+  );
+  baseTex.wrapS = THREE.RepeatWrapping;
+  baseTex.wrapT = THREE.RepeatWrapping;
+  baseTex.generateMipmaps = true;
+  baseTex.minFilter = THREE.LinearMipmapLinearFilter;
+  baseTex.magFilter = THREE.LinearFilter;
+  markSharedTexture(baseTex);
+  rawTextureCache.set(url, baseTex);
+  return baseTex;
+}
+
 /**
  * Loads a 2K PBR texture ONCE over globalLoadingManager and returns an independent clone
- * configured with the caller's colorSpace/repeat/anisotropy. Safe to dispose on track unload
- * without discarding the cached base texture in ASSETS_CACHE.
+ * sharing the cached THREE.Source, configured with explicit colorSpace, trilinear mipmaps,
+ * repeat, and GPU-clamped anisotropy. Safe to dispose on track unload without discarding
+ * the cached base texture in ASSETS_CACHE.
  */
 export function loadCachedPbrTextureClone(
   url: string,
@@ -791,54 +873,36 @@ export function loadCachedPbrTextureClone(
   const srgb = options?.srgb ?? false;
   const repeatX = options?.repeatX ?? 1;
   const repeatY = options?.repeatY ?? 1;
-  const anisotropy = options?.anisotropy ?? 8;
+  const anisotropy = getOptimalPbrAnisotropy(options?.anisotropy ?? 4);
 
-  let baseTex = rawTextureCache.get(url);
-  if (!baseTex) {
-    activeTextureLoads += 1;
-    const loader = getSharedTextureLoader();
-    let resolvePromise!: (tex: THREE.Texture | null) => void;
-    const loadPromise = new Promise<THREE.Texture | null>((resolve) => {
-      resolvePromise = resolve;
-    });
-    textureLoadPromises.set(url, loadPromise);
-
-    baseTex = loader.load(
-      url,
-      (loaded) => {
-        activeTextureLoads = Math.max(0, activeTextureLoads - 1);
-        markSharedTexture(loaded);
-        loaded.needsUpdate = true;
-        resolvePromise(loaded);
-      },
-      undefined,
-      () => {
-        activeTextureLoads = Math.max(0, activeTextureLoads - 1);
-        resolvePromise(null);
-      },
-    );
-    markSharedTexture(baseTex);
-    rawTextureCache.set(url, baseTex);
-  }
+  const baseTex = ensureBasePbrTexture(url);
 
   const clone = baseTex.clone();
-  if (srgb) {
-    clone.colorSpace = THREE.SRGBColorSpace;
-  }
+  clone.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   clone.wrapS = THREE.RepeatWrapping;
   clone.wrapT = THREE.RepeatWrapping;
   clone.repeat.set(repeatX, repeatY);
+  clone.generateMipmaps = true;
+  clone.minFilter = THREE.LinearMipmapLinearFilter;
+  clone.magFilter = THREE.LinearFilter;
   clone.anisotropy = anisotropy;
 
   const existingPromise = textureLoadPromises.get(url);
   if (existingPromise && !baseTex.image) {
+    let cloneDisposed = false;
+    const onDispose = () => {
+      cloneDisposed = true;
+      clone.removeEventListener('dispose', onDispose);
+    };
+    clone.addEventListener('dispose', onDispose);
     existingPromise.then((loaded) => {
-      if (loaded && loaded.image) {
+      clone.removeEventListener('dispose', onDispose);
+      if (!cloneDisposed && loaded && loaded.image) {
         clone.image = loaded.image;
         clone.needsUpdate = true;
       }
     });
-  } else {
+  } else if (baseTex.image) {
     clone.needsUpdate = true;
   }
 
@@ -852,7 +916,7 @@ export function loadPbrTexturePromise(url: string): Promise<THREE.Texture | null
   }
   const existingPromise = textureLoadPromises.get(url);
   if (existingPromise) return existingPromise;
-  loadCachedPbrTextureClone(url, { srgb: true });
+  ensureBasePbrTexture(url);
   return textureLoadPromises.get(url) ?? Promise.resolve(null);
 }
 
@@ -1062,7 +1126,10 @@ export function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture 
           (loaded) => {
             loaded.flipY = false;
             loaded.colorSpace = THREE.SRGBColorSpace;
-            loaded.anisotropy = 4;
+            loaded.generateMipmaps = true;
+            loaded.minFilter = THREE.LinearMipmapLinearFilter;
+            loaded.magFilter = THREE.LinearFilter;
+            loaded.anisotropy = getOptimalPbrAnisotropy(4);
             markSharedTexture(loaded);
             loaded.needsUpdate = true;
             resolve(loaded);

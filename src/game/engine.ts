@@ -30,6 +30,7 @@ import {
   loadGlbSceneOnce,
   preloadUiImages,
   resetAssetLoadCounters,
+  setRendererMaxAnisotropy,
   whenAllPendingLoadsSettled,
 } from './glbLoader';
 import { ActiveCameraView, HighwayOverpassSystem } from './highwayOverpass';
@@ -1296,6 +1297,7 @@ export class RockRacingEngine {
     this.policeEdgeBottomEl = peBottom;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    setRendererMaxAnisotropy(maxAniso);
     this.textures = createProceduralTextures(maxAniso);
 
     for (let i = 0; i < MAX_PARTICLES; i++) {
