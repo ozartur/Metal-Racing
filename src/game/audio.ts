@@ -84,6 +84,38 @@ export const RACE_MUSIC_TRACKS: MusicTrackInfo[] = [
     src: '/assets/aistudio/___________________ee6cabf9.mp3',
   },
   {
+    name: 'Архітектори швидкості',
+    src: '/assets/aistudio/______________________b882d111.mp3',
+  },
+  {
+    name: 'Асфальт плавиться',
+    src: '/assets/aistudio/__________________41438714.mp3',
+  },
+  {
+    name: 'Вище богів',
+    src: '/assets/aistudio/___________12d6f550.mp3',
+  },
+  {
+    name: 'Метал і плоть',
+    src: '/assets/aistudio/______________677b4914.mp3',
+  },
+  {
+    name: 'На межі зламу',
+    src: '/assets/aistudio/______________1c1c3e8d.mp3',
+  },
+  {
+    name: 'Палкий океан',
+    src: '/assets/aistudio/_____________2592ca0b.mp3',
+  },
+  {
+    name: 'Tear Down the Artificial Gods',
+    src: '/assets/aistudio/Tear_Down_the_Artificial_Gods_f1ccba77.mp3',
+  },
+  {
+    name: 'Where The Metal Ends',
+    src: '/assets/aistudio/Where_The_Metal_Ends_901815b4.mp3',
+  },
+  {
     name: 'Extreme Rock Inspiration',
     src: '/assets/aistudio/moodmode-extreme-rock-inspiration-165380_a16d5bcb.mp3',
   },

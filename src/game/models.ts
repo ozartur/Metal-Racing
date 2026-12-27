@@ -9911,6 +9911,120 @@ export function loadMagmaCanyonAresTemplate(preferPbr = false): Promise<MagmaCan
   return promise;
 }
 
+// Measured directly from /3d/MARS FLAT-TOP MESA/base_basic_pbr.glb bounds:
+// size = (1.8154, 0.4809, 1.7116), min.y = 0 -> natural H/W ≈ 0.2649 (W ≈ 3.78 * H)
+export const MARS_MESA_NAT_H_OVER_W = 0.2649;
+
+export interface MarsMesaProportionProfile {
+  archetype: number;
+  hMult: number;
+  wMult: number;
+  dMult: number;
+  yaw: number;
+  tiltX: number;
+  tiltZ: number;
+}
+
+const MARS_MESA_ARCHETYPES: ReadonlyArray<{ h: number; w: number; d: number }> = [
+  { h: 1.0, w: 1.0, d: 0.96 },   // 0: Classic stepped plateau
+  { h: 1.32, w: 0.88, d: 0.92 }, // 1: Tall citadel butte
+  { h: 0.82, w: 1.28, d: 1.06 }, // 2: Broad sweeping shelf
+  { h: 1.4, w: 1.18, d: 1.14 },  // 3: Monumental bastion
+  { h: 0.96, w: 1.36, d: 0.86 }, // 4: Elongated canyon ridge
+  { h: 0.74, w: 1.12, d: 1.22 }, // 5: Low wide talus outcrop
+];
+
+export function getMarsMesaProportionProfile(seed: number): MarsMesaProportionProfile {
+  const idx = Math.abs(Math.floor(seed));
+  const archetype = idx % MARS_MESA_ARCHETYPES.length;
+  const base = MARS_MESA_ARCHETYPES[archetype];
+  const j1 = Math.abs(Math.sin(idx * 12.9898 + 41.721) * 43758.5453) % 1;
+  const j2 = Math.abs(Math.sin(idx * 39.3468 + 19.137) * 24634.6345) % 1;
+  const j3 = Math.abs(Math.sin(idx * 73.156 + 7.419) * 19583.7131) % 1;
+  const j4 = Math.abs(Math.sin(idx * 91.773 + 53.219) * 31947.2713) % 1;
+  return {
+    archetype,
+    hMult: base.h * (0.93 + j1 * 0.14),
+    wMult: base.w * (0.93 + j2 * 0.14),
+    dMult: base.d * (0.93 + j3 * 0.14),
+    yaw: j4 * Math.PI * 2,
+    tiltX: (j1 - 0.5) * 0.055,
+    tiltZ: (j3 - 0.5) * 0.055,
+  };
+}
+
+let marsFlatTopMesaTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+let marsFlatTopMesaPbrPromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
+
+export function loadMarsFlatTopMesaTemplate(preferPbr = false): Promise<MagmaCanyonPartTemplate[] | null> {
+  if (preferPbr && marsFlatTopMesaPbrPromise) return marsFlatTopMesaPbrPromise;
+  if (!preferPbr && marsFlatTopMesaTemplatePromise) return marsFlatTopMesaTemplatePromise;
+  const glbUrl = preferPbr
+    ? '/3d/MARS FLAT-TOP MESA/base_basic_pbr.glb'
+    : '/3d/MARS FLAT-TOP MESA/base_basic_shaded.glb';
+  const promise = loadGlbSceneOnce(
+    glbUrl,
+    preferPbr ? { preferPbr: true, maxTextureSize: 2048 } : undefined,
+  ).then((sourceScene) => {
+    if (!sourceScene) return null;
+    sourceScene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sourceScene);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    // Uniformly normalize horizontally so natural W:D:H (≈3.78:3.56:1.0) is preserved
+    // and the flared scree apron sits strictly flat at y = 0.
+    const maxHoriz = Math.max(size.x, size.z, 0.001);
+    const s = 1.0 / maxHoriz;
+
+    const normRoot = new THREE.Matrix4().compose(
+      new THREE.Vector3(-center.x * s, -box.min.y * s, -center.z * s),
+      new THREE.Quaternion(),
+      new THREE.Vector3(s, s, s),
+    );
+
+    const parts: MagmaCanyonPartTemplate[] = [];
+    sourceScene.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      const mat = srcMat.clone();
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        // Pure dry Martian sandstone rock — zero artificial emissive or lights
+        mat.color.setHex(0xffffff);
+        mat.roughness = 0.91;
+        mat.metalness = 0.04;
+        mat.envMapIntensity = 0.34;
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+        mat.fog = true;
+        mat.side = THREE.DoubleSide;
+        if (mat.map) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+          mat.map.anisotropy = 4;
+          mat.map.needsUpdate = true;
+        }
+        mat.needsUpdate = true;
+      }
+      const localMatrix = new THREE.Matrix4().multiplyMatrices(normRoot, mesh.matrixWorld);
+      parts.push({
+        geometry: mesh.geometry,
+        material: mat,
+        localMatrix,
+      });
+    });
+    return parts.length > 0 ? parts : null;
+  });
+  if (preferPbr) {
+    marsFlatTopMesaPbrPromise = promise;
+  } else {
+    marsFlatTopMesaTemplatePromise = promise;
+  }
+  return promise;
+}
+
 let diamondOreAresTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 let diamondOreAresPbrPromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 
@@ -12540,23 +12654,62 @@ export function buildMarsElevatorSpireRig(
 
 export function buildMarsMesaRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
+  const profile = getMarsMesaProportionProfile(seed);
+
+  // Lean procedural fallback (hidden automatically once real GLB attaches)
   const baseMat = new THREE.MeshStandardMaterial({ color: 0x6b2c1d, roughness: 0.94, flatShading: true });
   const topMat = new THREE.MeshStandardMaterial({ color: 0x9c4529, roughness: 0.9, flatShading: true });
-  const h = (11 + (seed % 3) * 4.5) * scale;
-  const r = (8.2 + (seed % 3) * 2.2) * scale;
+  const h = (14.5 * profile.hMult) * scale;
+  const r = (24.0 * profile.wMult) * scale;
   const tier1 = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.72, r, h * 0.55, 7), baseMat);
   tier1.position.y = h * 0.27;
   const tier2 = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.56, r * 0.68, h * 0.45, 7), topMat);
   tier2.position.set(0.6 * scale, h * 0.72, -0.4 * scale);
-  group.add(tier1, tier2);
+  fallbackGroup.add(tier1, tier2);
   if (seed % 3 === 0) {
     const marker = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18 * scale, 0.26 * scale, 6.5 * scale, 5),
       new THREE.MeshBasicMaterial({ color: accentHex }),
     );
     marker.position.set(0.6 * scale, h + 2.8 * scale, -0.4 * scale);
-    group.add(marker);
+    fallbackGroup.add(marker);
   }
+
+  // Real MARS FLAT-TOP MESA PBR GLB (natural W:D:H ≈ 3.78:3.56:1.0, pure rock, zero lights)
+  const targetHeight = (15.5 + (Math.abs(Math.floor(seed)) % 3) * 3.0) * profile.hMult * scale;
+  const maxHorizWidth = 84.0 * Math.max(profile.wMult, profile.dMult) * scale;
+
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/mars_mesa/base_basic_pbr.glb',
+    [],
+    {
+      targetHeight,
+      maxHorizWidth,
+      offsetY: -1.4 * scale,
+      yaw: profile.yaw,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ modelRoot }) => {
+        // Gentle non-repeating horizontal asymmetry keeping real flat-top geological silhouette
+        const ratioDenom = Math.max(0.5, (profile.wMult + profile.dMult) * 0.5);
+        modelRoot.scale.set(profile.wMult / ratioDenom, 1.0, profile.dMult / ratioDenom);
+        modelRoot.rotation.set(profile.tiltX, 0, profile.tiltZ);
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.91,
+          metalness: 0.04,
+          envMapIntensity: 0.34,
+          emissiveIntensity: 0,
+        });
+      },
+    },
+  );
+
   return group;
 }
 

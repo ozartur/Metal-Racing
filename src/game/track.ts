@@ -39,6 +39,7 @@ import {
   buildMarsSatelliteRig,
   buildMarsSmelterRig,
   buildMarsVolcanoConeRig,
+  getMarsMesaProportionProfile,
   buildOrbitalCargoShuttleRig,
   buildOverheadTrussArch,
   buildPickupMesh,
@@ -57,6 +58,7 @@ import {
   loadGrassTuftTemplates,
   loadLunarCraterShardTemplate,
   loadMagmaCanyonAresTemplate,
+  loadMarsFlatTopMesaTemplate,
   loadPineTreeTemplate,
   loadSaguaroCactusTemplate,
   loadWhiteDayHouseTemplate,
@@ -64,6 +66,7 @@ import {
   updateOpticalBeacon,
 } from './models';
 import { CollapsingSegmentSpec } from './collapsingTrack';
+import { getActiveGraphicsSettings } from './graphicsSettings';
 import { ProceduralTextures } from './textures';
 import { updateGantryTime } from './realisticGantry';
 import { PlanetConfig, PlanetId } from './types';
@@ -8859,6 +8862,18 @@ export class RaceTrack {
       sz: number;
       variant: number;
     }> = [];
+    const flatTopMesaPlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotX: number;
+      rotY: number;
+      rotZ: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      variant: number;
+    }> = [];
     const diamondCanyonPlacements: Array<{
       x: number;
       y: number;
@@ -8973,6 +8988,10 @@ export class RaceTrack {
         return v - Math.floor(v);
       };
 
+      const canyonOccupied: Array<{ x: number; z: number; r: number }> = [];
+      let mesaPickCount = 0;
+      let mesaArchetypeCursor = 0;
+
       const tryAddInto = (
         list: typeof magmaCanyonPlacements,
         isDiamond: boolean,
@@ -8987,13 +9006,54 @@ export class RaceTrack {
         minClearRatio: number,
         minSepRatio: number,
         extraSink = 0,
+        allowMesaSplit = false,
+        tier: 'inner' | 'outer' | 'fill' = 'inner',
       ): boolean => {
-        const maxFootprintR = Math.max(sx, sz) * 0.5;
+        const useFlatTopMesa = allowMesaSplit && !isDiamond && mesaPickCount % 2 === 1;
+        let finalSx = sx;
+        let finalSy = sy;
+        let finalSz = sz;
+        let finalTiltRange = isDiamond ? 0.11 : 0.065;
+        let finalSink = extraSink;
+        if (useFlatTopMesa) {
+          const profile = getMarsMesaProportionProfile(mesaArchetypeCursor);
+          const isOuterHero =
+            tier === 'outer' &&
+            (isOlympusHybrid
+              ? mesaArchetypeCursor % 4 === 3
+              : mesaArchetypeCursor % 3 === 1);
+          const baseSpan = Math.max(sx, sz);
+          const heroW = isOuterHero ? (isOlympusHybrid ? 1.28 : 1.38) : 1.0;
+          const heroH = isOuterHero ? (isOlympusHybrid ? 1.24 : 1.46) : 1.0;
+          // Keep natural W:D:H (≈3.78:3.56:1.0) proportions with 6 non-repeating silhouettes
+          finalSx = baseSpan * profile.wMult * heroW;
+          finalSz = baseSpan * profile.dMult * heroW;
+          // Olympus Caldera keeps inner rim low/open for HDRI sky framing; Phobos Plains builds towering canyon walls
+          const biomeHScale = isOlympusHybrid
+            ? tier === 'inner'
+              ? 0.78
+              : tier === 'outer'
+              ? 1.04
+              : 0.88
+            : tier === 'inner'
+            ? 1.06
+            : tier === 'outer'
+            ? 1.24
+            : 1.02;
+          finalSy = baseSpan * profile.hMult * heroH * biomeHScale;
+          finalTiltRange = 0.032; // Flat-top geological mesas stay nearly level
+          finalSink = Math.max(extraSink, 3.0);
+        }
+
+        const maxFootprintR = Math.max(finalSx, finalSz) * 0.5;
         const clear = getMinEdgeClear(cx, cz);
         if (clear < maxFootprintR * minClearRatio + 1.5) return false;
-        for (let i = 0; i < list.length; i++) {
-          const prev = list[i];
-          const prevR = Math.max(prev.sx, prev.sz) * 0.5;
+        const occList = isDiamond ? list : canyonOccupied;
+        for (let i = 0; i < occList.length; i++) {
+          const prev = occList[i];
+          const prevR = isDiamond
+            ? Math.max((prev as typeof magmaCanyonPlacements[number]).sx, (prev as typeof magmaCanyonPlacements[number]).sz) * 0.5
+            : (prev as { x: number; z: number; r: number }).r;
           const minSep = (maxFootprintR + prevR) * minSepRatio;
           const dx = cx - prev.x;
           const dz = cz - prev.z;
@@ -9004,13 +9064,40 @@ export class RaceTrack {
         // Anchor deep below the lowest local basin/road floor so NO corner or plinth EVER floats in mid-air
         const minY = Math.min(floorY, baseRoadY - 3.0, sp.sample.y - 3.0);
         const baseSink = isDiamond
-          ? Math.max(isOlympusHybrid ? 6.0 : 12.0, maxFootprintR * 0.19, sy * 0.1)
+          ? Math.max(isOlympusHybrid ? 6.0 : 12.0, maxFootprintR * 0.19, finalSy * 0.1)
+          : useFlatTopMesa
+          ? Math.max(9.5, maxFootprintR * 0.16)
           : Math.max(8.0, maxFootprintR * 0.14);
-        const seatedY = minY - baseSink - extraSink;
-        const tiltRange = isDiamond ? 0.11 : 0.065;
-        const rotX = (hash01(variant * 19.3) - 0.5) * tiltRange;
-        const rotZ = (hash01(variant * 23.7) - 0.5) * tiltRange;
-        list.push({ x: cx, y: seatedY, z: cz, rotX, rotY, rotZ, sx, sy, sz, variant });
+        const seatedY = minY - baseSink - finalSink;
+        const rotX = (hash01(variant * 19.3) - 0.5) * finalTiltRange;
+        const rotZ = (hash01(variant * 23.7) - 0.5) * finalTiltRange;
+        const item = {
+          x: cx,
+          y: seatedY,
+          z: cz,
+          rotX,
+          rotY,
+          rotZ,
+          sx: finalSx,
+          sy: finalSy,
+          sz: finalSz,
+          variant: useFlatTopMesa ? mesaArchetypeCursor : variant,
+        };
+        if (allowMesaSplit && !isDiamond) {
+          canyonOccupied.push({ x: cx, z: cz, r: maxFootprintR });
+          mesaPickCount++;
+          if (useFlatTopMesa) {
+            mesaArchetypeCursor++;
+            flatTopMesaPlacements.push(item);
+          } else {
+            list.push(item);
+          }
+        } else {
+          if (!isDiamond) {
+            canyonOccupied.push({ x: cx, z: cz, r: maxFootprintR });
+          }
+          list.push(item);
+        }
         return true;
       };
 
@@ -9037,7 +9124,7 @@ export class RaceTrack {
             const cz = s.z + s.nz * side * offset;
             const towardRoad = Math.atan2(s.x - cx, s.z - cz);
             const rotY = towardRoad + (hash01(seedIdx * 7.7) - 0.5) * 1.6;
-            tryAddInto(magmaCanyonPlacements, false, cx, cz, sx, sy, sz, rotY, seedIdx, s.y, 0.72, 0.34, 4.0);
+            tryAddInto(magmaCanyonPlacements, false, cx, cz, sx, sy, sz, rotY, seedIdx, s.y, 0.72, 0.34, 4.0, true, 'inner');
           }
         }
         const stepMesaOuter = Math.max(9, Math.floor(this.samples.length / 22));
@@ -9059,7 +9146,7 @@ export class RaceTrack {
             const cz = s.z + s.nz * side * offset;
             const towardRoad = Math.atan2(s.x - cx, s.z - cz);
             const rotY = towardRoad + (hash01(seedIdx * 11.3) - 0.5) * 2.2;
-            tryAddInto(magmaCanyonPlacements, false, cx, cz, sx, sy, sz, rotY, seedIdx, s.y, 0.78, 0.38, 12.0);
+            tryAddInto(magmaCanyonPlacements, false, cx, cz, sx, sy, sz, rotY, seedIdx, s.y, 0.78, 0.38, 12.0, true, 'outer');
           }
         }
         for (let i = 0; i < 52; i++) {
@@ -9078,7 +9165,7 @@ export class RaceTrack {
           const sy = baseDiam * hTier;
           const sp = this.projectPointCoarse(cx, cz);
           const rotY = hash01(seedIdx * 17.9) * Math.PI * 2;
-          tryAddInto(magmaCanyonPlacements, false, cx, cz, sx, sy, sz, rotY, seedIdx, sp.sample.y, 0.76, 0.38, 8.0);
+          tryAddInto(magmaCanyonPlacements, false, cx, cz, sx, sy, sz, rotY, seedIdx, sp.sample.y, 0.76, 0.38, 8.0, true, 'fill');
         }
 
         // 20% glowing cyan Diamond_for_Ares IV contrast accents bursting from the red canyon floor near the road
@@ -9140,6 +9227,9 @@ export class RaceTrack {
               s.y,
               isDenseGlaciusCrystal ? 0.68 : 0.66,
               isDenseGlaciusCrystal ? 0.3 : 0.28,
+              0,
+              !isDenseGlaciusCrystal,
+              'inner',
             );
           }
         }
@@ -9178,6 +9268,8 @@ export class RaceTrack {
               0.72,
               0.32,
               isDenseGlaciusCrystal ? 18.0 : -16.0,
+              !isDenseGlaciusCrystal,
+              'outer',
             );
           }
         }
@@ -9214,6 +9306,8 @@ export class RaceTrack {
             0.74,
             0.34,
             isDenseGlaciusCrystal ? 10.0 : -4.0,
+            !isDenseGlaciusCrystal,
+            'fill',
           );
         }
       }
@@ -9255,10 +9349,18 @@ export class RaceTrack {
           isVolcano &&
           ((envBiome === 'mars_volcano' && placed % 3 === 0) ||
             (envBiome === 'mars_rift' && placed % 3 === 1));
+        const isMarsMesa =
+          isVolcano &&
+          (envBiome === 'mars_biodomes' ||
+            envBiome === 'mars_rift' ||
+            envBiome === 'mars_polar') &&
+          placed % 3 === 2;
         propRadius = isBiodomeBiome
           ? 38.0
           : isVolcanoCone
           ? 36.0
+          : isMarsMesa
+          ? 32.0
           : isForgeSpire
           ? 32.0
           : isLunaLargeProp
@@ -9271,6 +9373,8 @@ export class RaceTrack {
             ? 62.0
             : isVolcanoCone
             ? 34.0
+            : isMarsMesa
+            ? 22.0
             : isBiodomeBiome
             ? 38.0
             : isLunaLargeProp
@@ -9431,14 +9535,14 @@ export class RaceTrack {
               ? buildMarsGreenBiodomeRig(planet.accentHex, sc * 1.15, placed)
               : placed % 3 === 1
               ? buildMarsGreenBiodomeRig(0x84cc16, sc * 0.88, placed + 1)
-              : buildMarsMesaRig(planet.accentHex, sc * 0.92, placed);
+              : buildMarsMesaRig(planet.accentHex, sc * 0.92, Math.floor(placed / 3));
         } else if (envBiome === 'mars_rift') {
           prop =
             placed % 3 === 0
               ? buildMarsRiftPillarRig(planet.accentHex, sc * 1.15, placed)
               : placed % 3 === 1
               ? buildMarsVolcanoConeRig(planet.accentHex, sc * 0.88, placed)
-              : buildMarsMesaRig(planet.accentHex, sc * 0.95, placed);
+              : buildMarsMesaRig(planet.accentHex, sc * 0.95, Math.floor(placed / 3));
         } else if (envBiome === 'mars_forge') {
           if (placed % 3 === 1) {
             const spire = buildMarsElevatorSpireRig(planet.accentHex, sc * 0.78);
@@ -9464,7 +9568,7 @@ export class RaceTrack {
               ? buildMarsDryIceSpireRig(planet.accentHex, sc * 1.08, placed)
               : placed % 3 === 1
               ? buildMarsGreenBiodomeRig(0x38bdf8, sc * 0.76, placed)
-              : buildMarsMesaRig(planet.accentHex, sc * 0.88, placed);
+              : buildMarsMesaRig(planet.accentHex, sc * 0.88, Math.floor(placed / 3));
         } else {
           // mars_dustsea is populated by the dense 2-tier Magma_Canyon_Ares IV corridor builder above
           continue;
@@ -10141,6 +10245,61 @@ export class RaceTrack {
               Math.min(1.18, Math.max(0.76, 1.0 + shift)),
               Math.min(1.1, Math.max(0.68, 0.9 + shift * 0.85)),
               Math.min(1.06, Math.max(0.64, 0.85 + shift * 0.7)),
+            );
+            inst.setColorAt(i, tint);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.updateMatrix();
+          instGroup.add(inst);
+        }
+
+        this.group.add(instGroup);
+      });
+    }
+
+    if (flatTopMesaPlacements.length > 0) {
+      const preferMesaPbr = getActiveGraphicsSettings().overpassMode === 'pbr_glb';
+      void loadMarsFlatTopMesaTemplate(preferMesaPbr).then((parts) => {
+        if (!parts || this.disposed) return;
+        const count = flatTopMesaPlacements.length;
+        const instGroup = new THREE.Group();
+        instGroup.name = 'instanced_mars_flat_top_mesas';
+        const rockMat4 = new THREE.Matrix4();
+        const partMat = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
+        const tint = new THREE.Color();
+
+        for (const part of parts) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = true;
+          inst.matrixAutoUpdate = false;
+          inst.userData.sharedGeometry = true;
+          inst.userData.sharedMaterial = true;
+
+          for (let i = 0; i < count; i++) {
+            const p = flatTopMesaPlacements[i];
+            pos.set(p.x, p.y, p.z);
+            euler.set(p.rotX, p.rotY, p.rotZ);
+            quat.setFromEuler(euler);
+            scl.set(p.sx, p.sy, p.sz);
+            rockMat4.compose(pos, quat, scl);
+            partMat.multiplyMatrices(rockMat4, part.localMatrix);
+            inst.setMatrixAt(i, partMat);
+
+            // Subtle natural iron-oxide / sandstone strata shading so neighbors never look cloned
+            const tone = ((p.variant * 37 + 5) % 11) / 10;
+            const shift = (tone - 0.5) * 0.22;
+            tint.setRGB(
+              Math.min(1.14, Math.max(0.84, 1.0 + shift)),
+              Math.min(1.08, Math.max(0.78, 0.95 + shift * 0.85)),
+              Math.min(1.04, Math.max(0.74, 0.91 + shift * 0.72)),
             );
             inst.setColorAt(i, tint);
           }
