@@ -10887,7 +10887,7 @@ export function buildForestLanternRig(colorHex: number): THREE.Group {
   return group;
 }
 
-type LunarEmissiveFilterMode = 'lava_only' | 'cryo_only' | 'orbital_rings';
+type LunarEmissiveFilterMode = 'lava_only' | 'rift_lava_only' | 'cryo_only' | 'orbital_rings';
 
 interface LunarGlbLightingOpts {
   roughness: number;
@@ -10942,6 +10942,20 @@ function filterLunarEmissiveTexture(
         data[i] = Math.min(255, Math.round(r * (0.85 + 0.15 * w)));
         data[i + 1] = Math.round(g * w);
         data[i + 2] = Math.round(b * w * 0.45);
+      } else {
+        data[i] = 0;
+        data[i + 1] = 0;
+        data[i + 2] = 0;
+      }
+    } else if (mode === 'rift_lava_only') {
+      // Aggressive filter for MARS RIFT PILLAR where dusty red rock fills 48% of the raw emissive PNG.
+      // Only hyper-saturated incandescent orange/yellow fissures remain lit.
+      const rbDiff = r - b;
+      if (r > 135 && rbDiff > 72 && g < r * 0.92 && b < 110 && (r - b) > (r - g) * 1.05) {
+        const w = Math.min(1, (rbDiff - 72) / 68);
+        data[i] = Math.min(255, Math.round(r * (0.82 + 0.18 * w)));
+        data[i + 1] = Math.round(g * w * 0.92);
+        data[i + 2] = Math.round(b * w * 0.25);
       } else {
         data[i] = 0;
         data[i + 1] = 0;
@@ -11093,8 +11107,10 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
     '/3d/LUNAR BIODOME/base_basic_shaded.glb',
     ['/3d/LUNAR BIODOME/texture_emissive.png'],
     {
-      targetHeight: (12.0 + (seed % 3) * 2.2) * scale,
-      maxHorizWidth: 26 * scale,
+      // Realistic lunar colony biodome scale relative to ~5m cars & ~2.4m airlock bay:
+      // Raw GLB [1.657, 0.966, 1.786] -> height 28-37m, footprint 48-64m x 52-69m (~10-14 car lengths).
+      targetHeight: (28.0 + (seed % 3) * 4.5) * scale,
+      maxHorizWidth: (64.0 + (seed % 3) * 8.0) * scale,
       yaw: (seed * 0.9) % (Math.PI * 2),
       emissiveIntensity: 1.65,
       disableReceiveShadow: true,
@@ -11107,7 +11123,7 @@ export function buildLunarBiodomeRig(accentHex: number, scale = 1, seed = 0): TH
           envMapIntensity: 0.65,
           emissiveIntensity: 1.65,
         });
-        beacon.position.set(0, maxY + 0.45 * scale, 0);
+        beacon.position.set(0, maxY + 0.5 * scale, 0);
       },
     },
   );
@@ -11292,8 +11308,9 @@ export function buildLunarRadarDishRig(accentHex: number, scale = 1): { group: T
     '/3d/LUNAR RADAR DISH/base_basic_shaded.glb',
     ['/3d/LUNAR RADAR DISH/texture_emissive.png'],
     {
-      targetHeight: 24 * scale,
-      maxHorizWidth: 16 * scale,
+      // Realistic deep-space tracking dish scale vs ~5m cars: 32m tall, ~17.8m parabolic dish diameter.
+      targetHeight: 32 * scale,
+      maxHorizWidth: 24 * scale,
       emissiveIntensity: 3.0,
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
@@ -11305,7 +11322,7 @@ export function buildLunarRadarDishRig(accentHex: number, scale = 1): { group: T
           envMapIntensity: 0.7,
           emissiveIntensity: 3.0,
         });
-        beacon.position.set(0, maxY + 0.55 * scale, 0);
+        beacon.position.set(0, maxY + 0.6 * scale, 0);
       },
     },
   );
@@ -11352,14 +11369,18 @@ export function buildLunarCryoSpireRig(accentHex: number, scale = 1, seed = 0): 
     '/3d/LUNAR CRYO SPIRE/base_basic_shaded.glb',
     ['/3d/LUNAR CRYO SPIRE/texture_emissive.png'],
     {
-      targetHeight: (16.5 + (seed % 4) * 3.5) * scale,
-      maxHorizWidth: 18 * scale,
+      // Realistic glacial spire scale with organic width/depth asymmetry so clusters don't look cloned.
+      targetHeight: (21.0 + (seed % 4) * 5.2) * scale,
+      maxHorizWidth: (24.0 + (seed % 3) * 4.5) * scale,
       yaw: (seed * 1.35) % (Math.PI * 2),
       emissiveIntensity: 0.95,
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
       shareMaterials: true,
       onPlaced: ({ modelRoot }) => {
+        const sHash = Math.abs(Math.sin(seed * 12.9898 + 78.233) * 43758.5453) % 1;
+        const sHash2 = Math.abs(Math.sin(seed * 39.3468 + 11.135) * 24634.6345) % 1;
+        modelRoot.scale.set(0.84 + sHash * 0.34, 0.92 + sHash2 * 0.18, 0.84 + sHash2 * 0.32);
         tuneLunarGlbLighting(modelRoot, {
           colorTint: 0xf0f9ff,
           roughness: 0.3,
@@ -11419,8 +11440,9 @@ export function buildLunarSpaceportGantryRig(accentHex: number, scale = 1): THRE
     '/3d/LUNAR SPACEPORT GANTRY/base_basic_shaded.glb',
     ['/3d/LUNAR SPACEPORT GANTRY/texture_emissive.png'],
     {
-      targetHeight: 24 * scale,
-      maxHorizWidth: 22 * scale,
+      // Realistic lunar launch gantry tower scale vs ~5m cars: 46m tall (~28x38m pad footprint).
+      targetHeight: 46 * scale,
+      maxHorizWidth: 42 * scale,
       emissiveIntensity: 2.2,
       disableReceiveShadow: true,
       hideObjects: [fallbackGroup],
@@ -11432,7 +11454,7 @@ export function buildLunarSpaceportGantryRig(accentHex: number, scale = 1): THRE
           envMapIntensity: 0.68,
           emissiveIntensity: 2.2,
         });
-        beaconTop.position.set(0, maxY + 0.45 * scale, 0);
+        beaconTop.position.set(0, maxY + 0.6 * scale, 0);
       },
     },
   );
@@ -11596,6 +11618,9 @@ export function buildMarsVolcanoConeRig(accentHex: number, scale = 1, seed = 0):
 
 export function buildMarsGreenBiodomeRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
   const baseMat = new THREE.MeshStandardMaterial({ color: 0x3b2a26, roughness: 0.85, metalness: 0.4 });
   const domeMat = new THREE.MeshStandardMaterial({
     color: 0xd9f99d,
@@ -11620,6 +11645,8 @@ export function buildMarsGreenBiodomeRig(accentHex: number, scale = 1, seed = 0)
     metalness: 0.7,
   });
 
+  // Architectural-scale fallback (~54–70m wide complex matching real airlock doors vs ~5m cars)
+  const fbScale = scale * 2.4;
   const clusters: Array<[number, number, number]> = [
     [0, 0, 5.4],
     [7.8, -1.8, 3.6],
@@ -11628,50 +11655,103 @@ export function buildMarsGreenBiodomeRig(accentHex: number, scale = 1, seed = 0)
   if (seed % 2 === 0) clusters.push([4.2, 6.2, 2.6]);
 
   clusters.forEach(([ox, oz, rad]) => {
-    const r = rad * scale;
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.02, r * 1.12, 1.8 * scale, 12), baseMat);
-    plinth.position.set(ox * scale, 0.9 * scale, oz * scale);
+    const r = rad * fbScale;
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.02, r * 1.12, 1.8 * fbScale, 12), baseMat);
+    plinth.position.set(ox * fbScale, 0.9 * fbScale, oz * fbScale);
     const dome = new THREE.Mesh(
       new THREE.SphereGeometry(r * 0.92, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
       domeMat,
     );
-    dome.position.set(ox * scale, 1.6 * scale, oz * scale);
+    dome.position.set(ox * fbScale, 1.6 * fbScale, oz * fbScale);
     const cage = new THREE.Mesh(
       new THREE.SphereGeometry(r * 0.95, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.52),
       cageMat,
     );
-    cage.position.set(ox * scale, 1.6 * scale, oz * scale);
+    cage.position.set(ox * fbScale, 1.6 * fbScale, oz * fbScale);
     const core = new THREE.Mesh(
       new THREE.ConeGeometry(r * 0.42, r * 0.65, 6),
       new THREE.MeshBasicMaterial({ color: 0x166534 }),
     );
-    core.position.set(ox * scale, 2.1 * scale, oz * scale);
-    group.add(plinth, dome, cage, core);
+    core.position.set(ox * fbScale, 2.1 * fbScale, oz * fbScale);
+    fallbackGroup.add(plinth, dome, cage, core);
   });
 
-  const tube1 = new THREE.Mesh(new THREE.CylinderGeometry(0.65 * scale, 0.65 * scale, 8.2 * scale, 6), tubeMat);
+  const tube1 = new THREE.Mesh(new THREE.CylinderGeometry(0.65 * fbScale, 0.65 * fbScale, 8.2 * fbScale, 6), tubeMat);
   tube1.rotation.z = Math.PI / 2;
   tube1.rotation.y = 0.22;
-  tube1.position.set(3.9 * scale, 1.4 * scale, -0.9 * scale);
-  const tube2 = new THREE.Mesh(new THREE.CylinderGeometry(0.55 * scale, 0.55 * scale, 7.2 * scale, 6), tubeMat);
+  tube1.position.set(3.9 * fbScale, 1.4 * fbScale, -0.9 * fbScale);
+  const tube2 = new THREE.Mesh(new THREE.CylinderGeometry(0.55 * fbScale, 0.55 * fbScale, 7.2 * fbScale, 6), tubeMat);
   tube2.rotation.z = Math.PI / 2;
   tube2.rotation.y = -0.38;
-  tube2.position.set(-3.3 * scale, 1.3 * scale, 1.4 * scale);
-  group.add(tube1, tube2);
+  tube2.position.set(-3.3 * fbScale, 1.3 * fbScale, 1.4 * fbScale);
+  fallbackGroup.add(tube1, tube2);
+
+  const beacon = createOpticalBeaconRig(accentHex, 0.54 * scale, {
+    cadence: 'aviation',
+    phaseOffset: (seed * 0.27) % 1,
+  });
+  beacon.position.set(0, 32 * scale, 0);
+  group.add(beacon);
+
+  // Real-world architectural scale relative to ~5m cars & ~2.4m human airlock doors inside ~5.8-7.5m airlock bay:
+  // Raw GLB size [1.498, 0.853, 1.823] -> height 31-40m (dome crest 21-27m), footprint 54-70m x 66-85m (~11-17 car lengths).
+  // Calibrated emissive mask (12.4% bright: 11.4% emerald/cyan flora & glass, 1.25% dim gray metal spill filtered out).
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/MARS TERRAFORMING BIODOME/base_basic_shaded.glb',
+    ['/3d/MARS TERRAFORMING BIODOME/texture_emissive.png'],
+    {
+      targetHeight: (31.0 + (seed % 3) * 4.5) * scale,
+      maxHorizWidth: (68.0 + (seed % 3) * 9.0) * scale,
+      yaw: (seed * 1.1) % (Math.PI * 2),
+      emissiveIntensity: 1.35,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ maxY, modelRoot }) => {
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.36,
+          metalness: 0.38,
+          envMapIntensity: 0.68,
+          emissiveIntensity: 1.35,
+          emissiveMaskFilter: 'orbital_rings',
+        });
+        beacon.position.set(0, maxY + 0.55 * scale, 0);
+      },
+    },
+  );
+
   return group;
 }
 
 export function buildMarsRiftPillarRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
   const group = new THREE.Group();
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
+
+  // Deterministic per-instance organic variation so neighboring pillars never look 1:1 cloned
+  const h1 = Math.abs(Math.sin(seed * 12.9898 + 78.233) * 43758.5453) % 1;
+  const h2 = Math.abs(Math.sin(seed * 39.3468 + 11.135) * 24634.6345) % 1;
+  const h3 = Math.abs(Math.sin(seed * 73.156 + 4.719) * 19583.7131) % 1;
+
+  const heightMult = 0.72 + h1 * 0.78; // 0.72x .. 1.50x height spread (~17m .. ~43m)
+  const widthMultX = 0.78 + h2 * 0.50; // visible width asymmetry
+  const widthMultZ = 0.76 + h3 * 0.48;
+  const yaw = h2 * Math.PI * 2;
+  const tiltX = (h1 - 0.5) * 0.12;
+  const tiltZ = (h3 - 0.5) * 0.12;
+
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c2116, roughness: 0.93, flatShading: true });
   const strataMat = new THREE.MeshStandardMaterial({ color: 0x8a3824, roughness: 0.9, flatShading: true });
   const veinMat = new THREE.MeshBasicMaterial({ color: accentHex });
-  const h = (18 + (seed % 4) * 5.2) * scale;
+  const h = (24 * heightMult) * scale;
 
   const base = new THREE.Mesh(new THREE.DodecahedronGeometry(6.4 * scale, 0), rockMat);
-  base.scale.set(1.3, 0.65, 1.1);
+  base.scale.set(1.3 * widthMultX, 0.65, 1.1 * widthMultZ);
   base.position.y = 2.0 * scale;
   const col = new THREE.Mesh(new THREE.CylinderGeometry(3.6 * scale, 5.2 * scale, h, 7), strataMat);
+  col.scale.set(widthMultX, 1, widthMultZ);
   col.position.y = h * 0.5;
   const shelf = new THREE.Mesh(new THREE.CylinderGeometry(4.8 * scale, 4.1 * scale, 2.6 * scale, 7), rockMat);
   shelf.position.y = h * 0.66;
@@ -11679,7 +11759,38 @@ export function buildMarsRiftPillarRig(accentHex: number, scale = 1, seed = 0): 
   cap.position.y = h + 0.6 * scale;
   const seam = new THREE.Mesh(new THREE.BoxGeometry(8.8 * scale, 0.45 * scale, 0.6 * scale), veinMat);
   seam.position.set(0, 1.4 * scale, 4.4 * scale);
-  group.add(base, col, shelf, cap, seam);
+  fallbackGroup.add(base, col, shelf, cap, seam);
+
+  // Calibrated emissive mask (48% raw bright due to dusty red rock faces) -> strict rift_lava_only filter
+  // isolates incandescent orange/yellow magma cracks while basalt rock stays matte Martian stone.
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/MARS RIFT PILLAR/base_basic_shaded.glb',
+    ['/3d/MARS RIFT PILLAR/texture_emissive.png'],
+    {
+      targetHeight: 27.5 * heightMult * scale,
+      maxHorizWidth: 38.0 * scale,
+      offsetY: -0.9 * scale,
+      yaw,
+      emissiveIntensity: 2.35,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ modelRoot }) => {
+        modelRoot.scale.set(widthMultX, 1.0, widthMultZ);
+        modelRoot.rotation.set(tiltX, 0, tiltZ);
+        tuneLunarGlbLighting(modelRoot, {
+          roughness: 0.88,
+          metalness: 0.08,
+          envMapIntensity: 0.36,
+          emissiveIntensity: 2.35,
+          emissiveMaskFilter: 'rift_lava_only',
+        });
+      },
+    },
+  );
+
   return group;
 }
 

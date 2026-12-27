@@ -258,6 +258,16 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/ORBITAL CARGO SHUTTLE/base_basic_pbr.glb',
     '/3d/ORBITAL CARGO SHUTTLE/base_basic_shaded.glb',
   ],
+  '/3d/mars_biodome/base_basic_pbr.glb': [
+    '/3d/mars_biodome/base_basic_pbr.glb',
+    '/3d/MARS TERRAFORMING BIODOME/base_basic_pbr.glb',
+    '/3d/MARS TERRAFORMING BIODOME/base_basic_shaded.glb',
+  ],
+  '/3d/mars_rift_pillar/base_basic_pbr.glb': [
+    '/3d/mars_rift_pillar/base_basic_pbr.glb',
+    '/3d/MARS RIFT PILLAR/base_basic_pbr.glb',
+    '/3d/MARS RIFT PILLAR/base_basic_shaded.glb',
+  ],
   '/3d/base_basic_pbr.glb': [
     '/3d/base_basic_pbr.glb',
     '/3d/base_basic_shaded.glb',

@@ -9198,6 +9198,7 @@ export class RaceTrack {
         }
       }
     }
+    const marsBiodomePlaced: Array<{ x: number; z: number; r: number }> = [];
     while (!isDenseMagmaCanyon && !isDenseGlaciusCrystal && !isOlympusHybrid && placed < targetCount && attempts < maxAttempts) {
       attempts++;
       const angle = (attempts * 2.39996) % (Math.PI * 2);
@@ -9216,8 +9217,21 @@ export class RaceTrack {
       } else if (isCity) {
         propHeight = 42 + (placed % 5) * 14;
       } else if (isLuna || isVolcano) {
-        propRadius = 8.4;
-        propHeight = 22 + (placed % 5) * 5.0;
+        const isLunaLargeProp =
+          isLuna &&
+          (envBiome === 'crater_colony' ||
+            envBiome === 'orbital_ring' ||
+            envBiome === 'helium_mines' ||
+            envBiome === 'polar_ice' ||
+            envBiome === 'spaceport_dock' ||
+            envBiome === 'mare_dunes');
+        const isBiodomeBiome =
+          isVolcano &&
+          (envBiome === 'mars_biodomes' ||
+            envBiome === 'mars_elevator' ||
+            envBiome === 'mars_polar');
+        propRadius = isBiodomeBiome ? 38.0 : isLunaLargeProp ? 30.0 : 8.4;
+        propHeight = isBiodomeBiome ? 38.0 : isLunaLargeProp ? 36.0 : 22 + (placed % 5) * 5.0;
       } else {
         propHeight = 13 + (placed % 6) * 4.5;
       }
@@ -9231,6 +9245,28 @@ export class RaceTrack {
 
       if (isLuna) {
         const sc = 0.88 + (placed % 4) * 0.16;
+        const willPlaceLunaBiodome =
+          (envBiome === 'crater_colony' && placed % 3 === 0) ||
+          (envBiome === 'orbital_ring' && placed % 3 === 1) ||
+          (envBiome === 'helium_mines' && placed % 3 === 2) ||
+          (envBiome === 'polar_ice' && placed % 3 === 1) ||
+          (envBiome === 'mare_dunes' && placed % 4 === 0);
+        if (willPlaceLunaBiodome) {
+          const domeR = 34.0 * sc;
+          let overlaps = false;
+          for (let bi = 0; bi < marsBiodomePlaced.length; bi++) {
+            const b = marsBiodomePlaced[bi];
+            const minGap = b.r + domeR;
+            const dx = px - b.x;
+            const dz = pz - b.z;
+            if (dx * dx + dz * dz < minGap * minGap) {
+              overlaps = true;
+              break;
+            }
+          }
+          if (overlaps) continue;
+          marsBiodomePlaced.push({ x: px, z: pz, r: domeR });
+        }
         if (envBiome === 'crater_colony') {
           prop =
             placed % 3 === 0
@@ -9318,6 +9354,26 @@ export class RaceTrack {
         });
       } else if (isVolcano) {
         const sc = 0.92 + (placed % 4) * 0.18;
+        const willPlaceBiodome =
+          (envBiome === 'mars_biodomes' && (placed % 3 === 0 || placed % 3 === 1)) ||
+          (envBiome === 'mars_elevator' && placed % 2 !== 0) ||
+          (envBiome === 'mars_polar' && placed % 3 === 1);
+        if (willPlaceBiodome) {
+          const domeR = 42.0 * sc;
+          let overlaps = false;
+          for (let bi = 0; bi < marsBiodomePlaced.length; bi++) {
+            const b = marsBiodomePlaced[bi];
+            const minGap = b.r + domeR;
+            const dx = px - b.x;
+            const dz = pz - b.z;
+            if (dx * dx + dz * dz < minGap * minGap) {
+              overlaps = true;
+              break;
+            }
+          }
+          if (overlaps) continue;
+          marsBiodomePlaced.push({ x: px, z: pz, r: domeR });
+        }
         if (envBiome === 'mars_volcano') {
           prop =
             placed % 3 === 0
@@ -9348,9 +9404,7 @@ export class RaceTrack {
               : buildMarsRiftPillarRig(planet.accentHex, sc * 0.88, placed);
         } else if (envBiome === 'mars_elevator') {
           if (placed % 2 === 0) {
-            const sp = buildMarsElevatorSpireRig(planet.accentHex, sc * 0.95);
-            this.blinkingBeacons.push(sp.beacon);
-            prop = sp.group;
+            prop = buildMarsElevatorSpireRig(planet.accentHex, sc * 0.95).group;
           } else {
             prop = buildMarsGreenBiodomeRig(0x84cc16, sc * 0.9, placed);
           }
@@ -9365,6 +9419,11 @@ export class RaceTrack {
           // mars_dustsea is populated by the dense 2-tier Magma_Canyon_Ares IV corridor builder above
           continue;
         }
+        prop.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh && obj.userData.opticalBeacon) {
+            this.blinkingBeacons.push(obj as THREE.Mesh);
+          }
+        });
       } else if (isKronos) {
         const sc = 1.05 + (placed % 4) * 0.24;
         if (envBiome === 'kronos_citadel') {
