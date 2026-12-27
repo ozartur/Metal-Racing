@@ -4521,6 +4521,14 @@ export class RaceTrack {
             arcOuterMat: THREE.MeshBasicMaterial;
             coreSprite: THREE.Sprite;
             coreSpriteMat: THREE.SpriteMaterial;
+            baseFlareScale?: number;
+            baseFlareAspect?: number;
+            extraSprites?: Array<{
+              sprite: THREE.Sprite;
+              mat: THREE.SpriteMaterial;
+              baseScale: number;
+              baseAspect: number;
+            }>;
             ringMats: THREE.MeshBasicMaterial[];
             filamentMat: THREE.MeshBasicMaterial;
           }
@@ -4532,14 +4540,26 @@ export class RaceTrack {
           0.18 * Math.sin(elapsed * 19.5 + i * 2.7) +
           0.1 * Math.sin(elapsed * 43.0 + i * 5.1);
         const surge = Math.sin(elapsed * 3.4 + i * 1.9) > 0.88 ? 1.32 : 1.0;
+        const surgeScale = surge > 1 ? 1.18 : 1.0;
         fx.arcInnerMesh.rotation.y += dt * (2.6 + (i % 3) * 0.45);
         fx.arcOuterMesh.rotation.y -= dt * (1.85 + (i % 2) * 0.35);
         fx.innerAuraMat.opacity = Math.min(0.92, (0.46 + pulse * 0.1) * gain * surge);
         fx.arcInnerMat.opacity = Math.min(1.0, 0.88 * gain * crackle * surge);
         fx.arcOuterMat.opacity = Math.min(0.95, 0.72 * gain * (1.1 - crackle * 0.28) * surge);
         fx.coreSpriteMat.opacity = Math.min(1.0, (0.82 + pulse * 0.12) * gain * surge);
-        const flareScale = (3.85 + pulse * 0.45) * (surge > 1 ? 1.18 : 1.0);
-        fx.coreSprite.scale.set(flareScale, flareScale * 1.08, 1);
+        const baseScale = fx.baseFlareScale ?? 3.85;
+        const baseAspect = fx.baseFlareAspect ?? 1.08;
+        const flareScale = (baseScale + pulse * (baseScale * 0.117)) * surgeScale;
+        fx.coreSprite.scale.set(flareScale, flareScale * baseAspect, 1);
+        if (fx.extraSprites) {
+          for (let s = 0; s < fx.extraSprites.length; s++) {
+            const es = fx.extraSprites[s];
+            const esPulse = Math.sin(elapsed * 5.2 + i + s * 1.7);
+            es.mat.opacity = Math.min(0.95, (0.68 + esPulse * 0.14) * gain * surge);
+            const esScale = (es.baseScale + esPulse * (es.baseScale * 0.1)) * surgeScale;
+            es.sprite.scale.set(esScale, esScale * es.baseAspect, 1);
+          }
+        }
         const ringOp = Math.min(0.95, (0.68 + crackle * 0.2) * gain * surge);
         for (let r = 0; r < fx.ringMats.length; r++) {
           fx.ringMats[r].opacity = ringOp;
@@ -9230,8 +9250,18 @@ export class RaceTrack {
           (envBiome === 'mars_biodomes' ||
             envBiome === 'mars_elevator' ||
             envBiome === 'mars_polar');
-        propRadius = isBiodomeBiome ? 38.0 : isLunaLargeProp ? 30.0 : 8.4;
-        propHeight = isBiodomeBiome ? 38.0 : isLunaLargeProp ? 36.0 : 22 + (placed % 5) * 5.0;
+        const isForgeSpire = isVolcano && envBiome === 'mars_forge' && placed % 3 === 1;
+        propRadius = isBiodomeBiome ? 38.0 : isForgeSpire ? 32.0 : isLunaLargeProp ? 30.0 : 8.4;
+        propHeight =
+          envBiome === 'mars_elevator'
+            ? 76.0
+            : isForgeSpire
+            ? 62.0
+            : isBiodomeBiome
+            ? 38.0
+            : isLunaLargeProp
+            ? 36.0
+            : 22 + (placed % 5) * 5.0;
       } else {
         propHeight = 13 + (placed % 6) * 4.5;
       }
@@ -9396,15 +9426,21 @@ export class RaceTrack {
               ? buildMarsVolcanoConeRig(planet.accentHex, sc * 0.88, placed)
               : buildMarsMesaRig(planet.accentHex, sc * 0.95, placed);
         } else if (envBiome === 'mars_forge') {
-          prop =
-            placed % 3 === 0
-              ? buildMarsSmelterRig(planet.accentHex, sc * 1.08, placed)
-              : placed % 3 === 1
-              ? buildMarsElevatorSpireRig(planet.accentHex, sc * 0.72).group
-              : buildMarsRiftPillarRig(planet.accentHex, sc * 0.88, placed);
+          if (placed % 3 === 1) {
+            const spire = buildMarsElevatorSpireRig(planet.accentHex, sc * 0.78);
+            this.generatorCores.push(spire.core);
+            prop = spire.group;
+          } else {
+            prop =
+              placed % 3 === 0
+                ? buildMarsSmelterRig(planet.accentHex, sc * 1.08, placed)
+                : buildMarsRiftPillarRig(planet.accentHex, sc * 0.88, placed);
+          }
         } else if (envBiome === 'mars_elevator') {
           if (placed % 2 === 0) {
-            prop = buildMarsElevatorSpireRig(planet.accentHex, sc * 0.95).group;
+            const spire = buildMarsElevatorSpireRig(planet.accentHex, sc * 0.96);
+            this.generatorCores.push(spire.core);
+            prop = spire.group;
           } else {
             prop = buildMarsGreenBiodomeRig(0x84cc16, sc * 0.9, placed);
           }

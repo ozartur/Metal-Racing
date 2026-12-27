@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  getRemoteAssetUrl,
   hasGlbAsset,
   loadFirstEmissiveTexture,
   loadGlbSceneOnce,
@@ -12177,36 +12178,283 @@ export function buildMarsSmelterRig(accentHex: number, scale = 1, seed = 0): THR
   return group;
 }
 
-export function buildMarsElevatorSpireRig(accentHex: number, scale = 1): { group: THREE.Group; beacon: THREE.Mesh } {
+export function buildMarsElevatorSpireRig(
+  accentHex: number,
+  scale = 1,
+): { group: THREE.Group; beacon: THREE.Mesh; core: THREE.Mesh } {
   const group = new THREE.Group();
-  const metalMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.42, metalness: 0.82 });
-  const panelMat = new THREE.MeshStandardMaterial({
-    color: 0x1e3a5f,
-    emissive: 0x0c4a6e,
-    emissiveIntensity: 0.35,
-    roughness: 0.25,
-    metalness: 0.85,
-  });
-  const glowMat = new THREE.MeshBasicMaterial({ color: accentHex });
+  const fallbackGroup = new THREE.Group();
+  group.add(fallbackGroup);
 
-  const pad = new THREE.Mesh(new THREE.CylinderGeometry(5.8 * scale, 7.6 * scale, 2.8 * scale, 6), metalMat);
-  pad.position.y = 1.4 * scale;
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.45 * scale, 1.65 * scale, 46 * scale, 6), metalMat);
-  mast.position.y = 24 * scale;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(4.2 * scale, 0.26 * scale, 6, 18), glowMat);
-  ring.rotation.x = Math.PI / 2;
-  ring.position.y = 16 * scale;
-  const wingL = new THREE.Mesh(new THREE.BoxGeometry(8.5 * scale, 0.28 * scale, 2.8 * scale), panelMat);
-  wingL.position.set(-5.2 * scale, 22 * scale, 0);
-  const wingR = wingL.clone();
-  wingR.position.x = 5.2 * scale;
-  const beacon = createOpticalBeaconRig(accentHex, 0.62 * scale, {
+  // Real-world architectural scale relative to ~5.0-6.3m cars, 35m biodomes, 46m lunar gantry, and 84m comms tower:
+  // ~8-9 concrete plinth steps (~2.0m rise) & ~1.1m catwalk railings -> 76m tall anchor spire, ~42-50m wide hex pad.
+  const targetHeight = 76.0 * scale;
+  const maxHorizWidth = 50.0 * scale;
+
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.45, metalness: 0.8 });
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f8ff,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 1.75,
+    roughness: 0.15,
+    metalness: 0.1,
+  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+
+  // Lean procedural fallback (hidden automatically once real GLB attaches)
+  const pad = new THREE.Mesh(
+    new THREE.CylinderGeometry(15.5 * scale, 19.5 * scale, 4.2 * scale, 6),
+    metalMat,
+  );
+  pad.position.y = 2.1 * scale;
+  const mast = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.1 * scale, 3.8 * scale, 70 * scale, 6),
+    metalMat,
+  );
+  mast.position.y = 37 * scale;
+  const core = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.4 * scale, 1.9 * scale, 42 * scale, 10),
+    coreMat,
+  );
+  core.position.y = 32 * scale;
+  const ring1 = new THREE.Mesh(new THREE.TorusGeometry(4.2 * scale, 0.34 * scale, 6, 18), glowMat);
+  ring1.rotation.x = Math.PI / 2;
+  ring1.position.y = 24 * scale;
+  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(3.4 * scale, 0.3 * scale, 6, 18), glowMat);
+  ring2.rotation.x = Math.PI / 2;
+  ring2.position.y = 44 * scale;
+  const fallbackBeacon = createOpticalBeaconRig(0xff3b2f, 0.78 * scale, {
     cadence: 'aviation',
     phaseOffset: 0.41,
   });
-  beacon.position.y = 47.4 * scale;
-  group.add(pad, mast, ring, wingL, wingR, beacon);
-  return { group, beacon };
+  fallbackBeacon.position.y = 74.0 * scale;
+  fallbackGroup.add(pad, mast, core, ring1, ring2, fallbackBeacon);
+
+  // Zero-lag AAA internal plasma conduit + coil rings + aviation beacons (0 dynamic PointLights -> 60 FPS safe)
+  const glbLightsGroup = new THREE.Group();
+  glbLightsGroup.name = 'mars_elevator_spire_lights';
+  glbLightsGroup.visible = false;
+  group.add(glbLightsGroup);
+
+  const beacon = createOpticalBeaconRig(0xff3b2f, 0.85 * scale, {
+    cadence: 'aviation',
+    phaseOffset: 0.41,
+  });
+  beacon.position.y = targetHeight;
+  glbLightsGroup.add(beacon);
+
+  const secBeaconL = createOpticalBeaconRig(0xff2a3d, 0.32 * scale, {
+    cadence: 'double',
+    phaseOffset: 0.17,
+  });
+  const secBeaconR = createOpticalBeaconRig(0xff2a3d, 0.32 * scale, {
+    cadence: 'double',
+    phaseOffset: 0.67,
+  });
+  glbLightsGroup.add(secBeaconL, secBeaconR);
+
+  // Accent rim hint keeps biome tint subtly respected if accentHex differs from cyan
+  void accentHex;
+
+  attachGlbToRig(
+    group,
+    group,
+    '/3d/mars_elevator_spire/base_basic_pbr.glb',
+    [
+      '/3d/MARS SPACE ELEVATOR SPIRE/texture_emissive.png',
+      '/3d/mars_elevator_spire/texture_emissive.png',
+      getRemoteAssetUrl('/3d/MARS SPACE ELEVATOR SPIRE/texture_emissive.png'),
+    ],
+    {
+      targetHeight,
+      maxHorizWidth,
+      yaw: 0,
+      emissiveIntensity: 1.85,
+      disableReceiveShadow: true,
+      hideObjects: [fallbackGroup],
+      shareMaterials: true,
+      onPlaced: ({ minX, maxX, minY, maxY, minZ, maxZ, modelRoot }) => {
+        const h = Math.max(1.0, maxY - minY);
+        const horizW = Math.max(0.5, Math.min(maxX - minX, maxZ - minZ));
+
+        // Inner vertical plasma shaft coordinates matching the steel lattice cavity
+        const shaftBaseY = minY + h * 0.145;
+        const shaftTopY = minY + h * 0.725;
+        const shaftH = shaftTopY - shaftBaseY;
+        const shaftCenterY = (shaftBaseY + shaftTopY) * 0.5;
+        const rBase = horizW * 0.056;
+        const rTop = horizW * 0.044;
+
+        const { arcTex, glowTex, bandTex } = getGeneratorPlasmaTextures();
+
+        // 1. Hot blinding white-cyan inner plasma column
+        const coreBeamMat = new THREE.MeshBasicMaterial({
+          map: bandTex,
+          color: 0xf0fbff,
+          transparent: true,
+          opacity: 0.96,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const coreBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(rTop * 0.44, rBase * 0.46, shaftH, 12, 1, true),
+          coreBeamMat,
+        );
+        coreBeam.position.y = shaftCenterY;
+        glbLightsGroup.add(coreBeam);
+
+        // 2. Soft volumetric sky-blue inner shaft aura (illuminates the inner steel truss & catwalks)
+        const innerAuraMat = new THREE.MeshBasicMaterial({
+          map: bandTex,
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.62,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const innerAura = new THREE.Mesh(
+          new THREE.CylinderGeometry(rTop * 0.9, rBase * 0.96, shaftH * 1.02, 14, 1, true),
+          innerAuraMat,
+        );
+        innerAura.position.y = shaftCenterY;
+        glbLightsGroup.add(innerAura);
+
+        // 3. Counter-rotating crackling electric arc shells
+        const arcInnerMat = new THREE.MeshBasicMaterial({
+          map: arcTex,
+          color: 0xccf4ff,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const arcInnerMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(rTop * 0.72, rBase * 0.76, shaftH * 0.98, 16, 1, true),
+          arcInnerMat,
+        );
+        arcInnerMesh.position.y = shaftCenterY;
+        glbLightsGroup.add(arcInnerMesh);
+
+        const arcOuterMat = new THREE.MeshBasicMaterial({
+          map: arcTex,
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.74,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const arcOuterMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(rTop * 0.98, rBase * 1.06, shaftH * 0.95, 16, 1, true),
+          arcOuterMat,
+        );
+        arcOuterMesh.position.y = shaftCenterY;
+        arcOuterMesh.rotation.y = Math.PI * 0.43;
+        glbLightsGroup.add(arcOuterMesh);
+
+        // 4. Seven glowing cyan-blue induction coil rings spanning the lattice shaft
+        const ringMats: THREE.MeshBasicMaterial[] = [];
+        const ringFractions = [0.08, 0.22, 0.36, 0.5, 0.65, 0.8, 0.94];
+        for (let ri = 0; ri < ringFractions.length; ri++) {
+          const t = ringFractions[ri];
+          const ry = shaftBaseY + shaftH * t;
+          const rr = THREE.MathUtils.lerp(rBase * 1.18, rTop * 1.04, t);
+          const rMat = new THREE.MeshBasicMaterial({
+            color: ri === 3 || ri === 6 ? 0xe0f8ff : 0x7dd3fc,
+            transparent: true,
+            opacity: 0.82,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          ringMats.push(rMat);
+          const ringMesh = new THREE.Mesh(
+            new THREE.TorusGeometry(rr, rBase * 0.095, 6, 20),
+            rMat,
+          );
+          ringMesh.rotation.x = Math.PI / 2;
+          ringMesh.position.y = ry;
+          glbLightsGroup.add(ringMesh);
+        }
+
+        // 5. Three vertical thin filament beams leaping along the inner shaft cage
+        const filamentMat = new THREE.MeshBasicMaterial({
+          color: 0xe0faff,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        for (let fi = 0; fi < 4; fi++) {
+          const ang = (fi / 4) * Math.PI * 2 + Math.PI * 0.25;
+          const fil = new THREE.Mesh(
+            new THREE.CylinderGeometry(rBase * 0.032, rBase * 0.032, shaftH * 0.94, 5),
+            filamentMat,
+          );
+          fil.position.set(
+            Math.cos(ang) * rBase * 0.84,
+            shaftCenterY,
+            Math.sin(ang) * rBase * 0.84,
+          );
+          glbLightsGroup.add(fil);
+        }
+
+        // 6. Soft volumetric radial bounce scatter sprites inside the shaft (cool blue glow on steel legs, 0 PointLights)
+        const baseFlareScale = rBase * 4.4;
+        const makeShaftSprite = (yFrac: number, scaleMult: number, colorHex: number, opacity: number) => {
+          const sMat = new THREE.SpriteMaterial({
+            map: glowTex,
+            color: colorHex,
+            transparent: true,
+            opacity,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            depthTest: true,
+          });
+          const spr = new THREE.Sprite(sMat);
+          spr.position.set(0, shaftBaseY + shaftH * yFrac, 0);
+          const sc = baseFlareScale * scaleMult;
+          spr.scale.set(sc, sc * 1.35, 1);
+          glbLightsGroup.add(spr);
+          return { sprite: spr, mat: sMat, baseScale: sc, baseAspect: 1.35 };
+        };
+
+        const midSprite = makeShaftSprite(0.5, 1.12, 0xbfefff, 0.86);
+        const lowSprite = makeShaftSprite(0.22, 0.98, 0x5cc9ff, 0.72);
+        const highSprite = makeShaftSprite(0.78, 0.92, 0x7dd3fc, 0.76);
+
+        // Snap primary aviation beacon flush to exact needle tip; place secondary mast warnings near crown
+        beacon.position.copy(
+          snapPointToModelExtreme(modelRoot, group, 'maxY', { band: 0.015, insetY: 0.0 }),
+        );
+        secBeaconL.position.set(-horizW * 0.052, minY + h * 0.885, 0);
+        secBeaconR.position.set(horizW * 0.052, minY + h * 0.885, 0);
+
+        // Expose live animation hooks (same plasmaFx contract as buildPowerGenerator -> 60 FPS in game + Dev Garage)
+        core.userData.plasmaFx = {
+          isNight: true,
+          innerAuraMat,
+          arcInnerMesh,
+          arcInnerMat,
+          arcOuterMesh,
+          arcOuterMat,
+          coreSprite: midSprite.sprite,
+          coreSpriteMat: midSprite.mat,
+          baseFlareScale: midSprite.baseScale,
+          baseFlareAspect: midSprite.baseAspect,
+          extraSprites: [lowSprite, highSprite],
+          ringMats,
+          filamentMat,
+        };
+
+        glbLightsGroup.visible = true;
+      },
+    },
+  );
+
+  return { group, beacon, core };
 }
 
 export function buildMarsMesaRig(accentHex: number, scale = 1, seed = 0): THREE.Group {

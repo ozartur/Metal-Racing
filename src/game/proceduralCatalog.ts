@@ -885,20 +885,25 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
   },
   {
     id: 'mars_elevator_spire',
-    nameUk: 'Вежа космічного ліфта',
-    nameEn: 'Mars Space Elevator Spire',
+    nameUk: 'Вежа космічного ліфта (GLB)',
+    nameEn: 'Mars Space Elevator Spire (GLB)',
     category: 'mars',
-    status: 'procedural_only',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb',
     sourceFile: 'src/game/models.ts',
     builderName: 'buildMarsElevatorSpireRig',
-    suggestedGlbPath: 'public/3d/mars_elevator_spire/base_basic_pbr.glb',
+    suggestedGlbPath: 'public/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb',
     whereUsedUk: 'Ares IV (mars_forge, mars_elevator).',
     whereUsedEn: 'Ares IV (mars_forge, mars_elevator).',
     descriptionUk:
-      'Надвисока вертикальна щогла орбітального ліфта з маячком на вершині.',
-    descriptionEn: 'Ultra-tall orbital elevator tether spire topped with a warning beacon.',
-    geometryHint: 'Tapered mast + collars + beacon',
-    buildPreview: () => gameModels.buildMarsElevatorSpireRig(0xf59e0b, 0.6).group,
+      'Прив’язана до реального PBR GLB (76 м у реалістичному масштабі до ~5–6 м авто, база ~42–50 м). Додано внутрішнє блакитне плазмове ядро, 7 індукційних кілець, дуги та верхні авіаційні маячки без PointLight.',
+    descriptionEn:
+      'Bound to real PBR GLB (76 m realistic scale vs ~5–6 m cars, ~42–50 m hex base). Features zero-lag blue plasma core shaft, 7 induction rings, electric arcs, and aviation beacons.',
+    geometryHint: 'GLB: public/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb',
+    buildPreview: () => {
+      const built = gameModels.buildMarsElevatorSpireRig(0xff3b2f, 1.0);
+      return attachPreviewAnim(built.group, { generatorCores: [built.core] });
+    },
   },
   {
     id: 'mars_mesa',

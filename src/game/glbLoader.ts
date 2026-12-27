@@ -268,6 +268,18 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/MARS RIFT PILLAR/base_basic_pbr.glb',
     '/3d/MARS RIFT PILLAR/base_basic_shaded.glb',
   ],
+  '/3d/mars_elevator_spire/base_basic_pbr.glb': [
+    '/3d/mars_elevator_spire/base_basic_pbr.glb',
+    '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb',
+    '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_shaded.glb',
+    '/3d/mars_elevator_spire/base_basic_shaded.glb',
+  ],
+  '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb': [
+    '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb',
+    '/3d/mars_elevator_spire/base_basic_pbr.glb',
+    '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_shaded.glb',
+    '/3d/mars_elevator_spire/base_basic_shaded.glb',
+  ],
   '/3d/base_basic_pbr.glb': [
     '/3d/base_basic_pbr.glb',
     '/3d/base_basic_shaded.glb',
@@ -275,6 +287,11 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
 };
 
 const REMOTE_GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/ozartur/Metal-Racing/clean/public';
+
+export function getRemoteAssetUrl(publicRelPath: string): string {
+  const clean = publicRelPath.startsWith('/') ? publicRelPath : `/${publicRelPath}`;
+  return `${REMOTE_GITHUB_RAW_BASE}${clean}`;
+}
 
 // Exact paths verified in ozartur/Metal-Racing/main (skipped by importer because each is >10 MB)
 const REMOTE_PBR_MAP: Record<string, string> = {
@@ -304,6 +321,8 @@ const REMOTE_PBR_MAP: Record<string, string> = {
   '/3d/comms_tower/base_basic_pbr.glb': '/3d/COMMS TOWER/base_basic_pbr.glb',
   '/3d/vent_shaft/base_basic_pbr.glb': '/3d/VENTILATION SHAFT/base_basic_pbr.glb',
   '/3d/power_generator/base_basic_pbr.glb': '/3d/POWER GENERATOR/base_basic_pbr.glb',
+  '/3d/mars_elevator_spire/base_basic_pbr.glb': '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb',
+  '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb': '/3d/MARS SPACE ELEVATOR SPIRE/base_basic_pbr.glb',
   '/3d/\u0421actus/base_basic_pbr.glb': '/3d/\u0421actus/base_basic_pbr.glb',
   '/3d/base_basic_pbr.glb': '/3d/base_basic_pbr.glb',
 };
