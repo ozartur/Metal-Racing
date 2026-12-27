@@ -771,6 +771,17 @@ export function loadCachedPbrTextureClone(
   return clone;
 }
 
+export function loadPbrTexturePromise(url: string): Promise<THREE.Texture | null> {
+  const existing = rawTextureCache.get(url);
+  if (existing && existing.image) {
+    return Promise.resolve(existing);
+  }
+  const existingPromise = textureLoadPromises.get(url);
+  if (existingPromise) return existingPromise;
+  loadCachedPbrTextureClone(url, { srgb: true });
+  return textureLoadPromises.get(url) ?? Promise.resolve(null);
+}
+
 export async function preloadUiImages(urls: readonly string[]): Promise<void> {
   // Load sequentially so UI images never cause a burst of 429 requests during race preload
   for (const url of urls) {
