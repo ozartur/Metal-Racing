@@ -1,4 +1,5 @@
 import React from 'react';
+import { PoliceStrobeOverlay } from './PoliceStrobeOverlay';
 
 export interface BlackTransitionScreenProps {
   visible: boolean;
@@ -62,6 +63,7 @@ export const BlackTransitionScreen: React.FC<BlackTransitionScreenProps> = ({
           </p>
         )}
       </div>
+      <PoliceStrobeOverlay />
     </div>
   );
 };

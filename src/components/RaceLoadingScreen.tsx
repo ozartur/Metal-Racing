@@ -3,6 +3,7 @@ import { Crosshair } from 'lucide-react';
 import type { RaceLoadProgress } from '../game/engine';
 import { getPlanetInfo } from '../game/i18n';
 import { Language, PlanetId } from '../game/types';
+import { PoliceStrobeOverlay } from './PoliceStrobeOverlay';
 
 export const LOADING_SPLASH_IMAGES = [
   '/assets/aistudio/1_98fcbf88.jpg',
@@ -242,6 +243,9 @@ export const RaceLoadingScreen: React.FC<RaceLoadingScreenProps> = ({
             </div>
           </div>
         </div>
+      </div>
+      <div className="fixed inset-0 z-20 pointer-events-none" aria-hidden="true">
+        <PoliceStrobeOverlay />
       </div>
     </div>
   );
