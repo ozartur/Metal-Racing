@@ -1737,12 +1737,17 @@ export class RockRacingEngine {
     reportStats();
     const pollTimer = window.setInterval(reportStats, 80);
     try {
-      await whenAllPendingLoadsSettled(30000);
-      while (this.hdrPromises.size > 0 && !this.disposed) {
+      await whenAllPendingLoadsSettled(20000);
+      const hdrDeadline = performance.now() + 10000;
+      while (this.hdrPromises.size > 0 && !this.disposed && performance.now() < hdrDeadline) {
         reportStats();
-        await Promise.allSettled(Array.from(this.hdrPromises.values()));
+        const remaining = Math.max(250, hdrDeadline - performance.now());
+        await Promise.race([
+          Promise.allSettled(Array.from(this.hdrPromises.values())),
+          new Promise<void>((resolve) => window.setTimeout(resolve, remaining)),
+        ]);
       }
-      await whenAllPendingLoadsSettled(8000);
+      await whenAllPendingLoadsSettled(4000);
     } finally {
       polling = false;
       window.clearInterval(pollTimer);
@@ -1930,9 +1935,14 @@ export class RockRacingEngine {
     this.titleShowcase?.setEnvironment(this.scene.environment);
     this.titleShowcase?.resetEntrance(true);
 
-    await whenAllPendingLoadsSettled(20000);
-    while (this.hdrPromises.size > 0 && !this.disposed) {
-      await Promise.allSettled(Array.from(this.hdrPromises.values()));
+    await whenAllPendingLoadsSettled(16000);
+    const hdrDeadline = performance.now() + 10000;
+    while (this.hdrPromises.size > 0 && !this.disposed && performance.now() < hdrDeadline) {
+      const remaining = Math.max(250, hdrDeadline - performance.now());
+      await Promise.race([
+        Promise.allSettled(Array.from(this.hdrPromises.values())),
+        new Promise<void>((resolve) => window.setTimeout(resolve, remaining)),
+      ]);
     }
     if (this.disposed) return;
 
@@ -2800,28 +2810,41 @@ export class RockRacingEngine {
     });
     this.hdrPromises.set(url, hdrPromise);
 
+    let hdrDone = false;
+    let hdrTimeoutId = 0;
     const finishHdr = () => {
+      if (hdrDone) return;
+      hdrDone = true;
+      window.clearTimeout(hdrTimeoutId);
       this.hdrLoading.delete(url);
       this.hdrPromises.delete(url);
       resolveHdr();
     };
+    hdrTimeoutId = window.setTimeout(() => {
+      console.warn(`[Metal Racing] HDRI load timed out: ${url}`);
+      finishHdr();
+    }, 15000);
 
     const onLoaded = (tex: THREE.Texture, isLdrColor: boolean) => {
-      if (this.disposed) {
+      if (this.disposed || hdrDone) {
         tex.dispose();
         finishHdr();
         return;
       }
-      if (isLdrColor) {
-        tex.colorSpace = THREE.SRGBColorSpace;
+      try {
+        if (isLdrColor) {
+          tex.colorSpace = THREE.SRGBColorSpace;
+        }
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        pmrem.compileEquirectangularShader();
+        const envRT = pmrem.fromEquirectangular(tex);
+        pmrem.dispose();
+        this.hdrCache.set(url, { bgTex: tex, envRT });
+        applyLoaded(tex, envRT);
+      } catch (err) {
+        console.warn(`[Metal Racing] Failed to process HDRI ${url}:`, err);
       }
-      tex.mapping = THREE.EquirectangularReflectionMapping;
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      pmrem.compileEquirectangularShader();
-      const envRT = pmrem.fromEquirectangular(tex);
-      pmrem.dispose();
-      this.hdrCache.set(url, { bgTex: tex, envRT });
-      applyLoaded(tex, envRT);
       finishHdr();
     };
     const onError = (err: unknown) => {
@@ -3807,12 +3830,17 @@ export class RockRacingEngine {
         whenAllPendingLoadsSettled(35000),
       ]);
       // Ensure any HDRI + PMREM environment compilation triggered during load also settles
-      while (this.hdrPromises.size > 0 && !this.disposed) {
+      const hdrDeadline = performance.now() + 10000;
+      while (this.hdrPromises.size > 0 && !this.disposed && performance.now() < hdrDeadline) {
         emitStats();
-        await Promise.allSettled(Array.from(this.hdrPromises.values()));
+        const remaining = Math.max(250, hdrDeadline - performance.now());
+        await Promise.race([
+          Promise.allSettled(Array.from(this.hdrPromises.values())),
+          new Promise<void>((resolve) => window.setTimeout(resolve, remaining)),
+        ]);
       }
       // Second quick quiet check in case a GLB callback queued another asset
-      await whenAllPendingLoadsSettled(10000);
+      await whenAllPendingLoadsSettled(4000);
     } finally {
       polling = false;
       window.clearInterval(pollTimer);

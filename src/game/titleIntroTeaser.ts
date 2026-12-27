@@ -803,7 +803,10 @@ export class TitleIntroTeaser {
   ): Promise<void> {
     if (this.disposed) return;
     this.buildAllScenesForPreload();
-    await whenGlbAssetsReady(INTRO_GLB_URLS);
+    await Promise.race([
+      whenGlbAssetsReady(INTRO_GLB_URLS),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 12000)),
+    ]);
     if (this.disposed) return;
     this.assetsReady = true;
 

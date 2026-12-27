@@ -580,14 +580,19 @@ export default function App() {
     // Phase 2: Full preload & shader compilation behind black screen
     let introActive = false;
     if (engine) {
-      introActive = await engine.prepareColdBootIntroAsync((info) => {
-        setTransition({
-          visible: true,
-          fadingOut: false,
-          progress: info.progress,
-          statusText: info.statusText,
+      try {
+        introActive = await engine.prepareColdBootIntroAsync((info) => {
+          setTransition({
+            visible: true,
+            fadingOut: false,
+            progress: info.progress,
+            statusText: info.statusText,
+          });
         });
-      });
+      } catch (err) {
+        console.error('[Metal Racing] Cold boot preload failed, continuing to menu:', err);
+        introActive = false;
+      }
       await yieldFrame();
     }
 

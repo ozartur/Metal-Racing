@@ -223,6 +223,48 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/LUNAR BIODOME/base_basic_shaded.glb',
     '/3d/lunar_biodome/base_basic_shaded.glb',
   ],
+  '/3d/lunar_he3_silo/base_basic_pbr.glb': [
+    '/3d/lunar_he3_silo/base_basic_pbr.glb',
+    '/3d/HELIUM-3 SILO/base_basic_pbr.glb',
+    '/3d/HELIUM-3 SILO/base_basic_shaded.glb',
+    '/3d/lunar_he3_silo/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_cryo_spire/base_basic_pbr.glb': [
+    '/3d/lunar_cryo_spire/base_basic_pbr.glb',
+    '/3d/LUNAR CRYO SPIRE/base_basic_pbr.glb',
+    '/3d/LUNAR CRYO SPIRE/base_basic_shaded.glb',
+    '/3d/lunar_cryo_spire/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_lava_arch/base_basic_pbr.glb': [
+    '/3d/lunar_lava_arch/base_basic_pbr.glb',
+    '/3d/LUNAR LAVA ARCH/base_basic_pbr.glb',
+    '/3d/LUNAR LAVA ARCH/base_basic_shaded.glb',
+    '/3d/lunar_lava_arch/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_orbital_arch/base_basic_pbr.glb': [
+    '/3d/lunar_orbital_arch/base_basic_pbr.glb',
+    '/3d/LUNAR ORBITAL ARCH/base_basic_pbr.glb',
+    '/3d/LUNAR ORBITAL ARCH/base_basic_shaded.glb',
+    '/3d/lunar_orbital_arch/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_radar_dish/base_basic_pbr.glb': [
+    '/3d/lunar_radar_dish/base_basic_pbr.glb',
+    '/3d/LUNAR RADAR DISH/base_basic_pbr.glb',
+    '/3d/LUNAR RADAR DISH/base_basic_shaded.glb',
+    '/3d/lunar_radar_dish/base_basic_shaded.glb',
+  ],
+  '/3d/lunar_spaceport_gantry/base_basic_pbr.glb': [
+    '/3d/lunar_spaceport_gantry/base_basic_pbr.glb',
+    '/3d/LUNAR SPACEPORT GANTRY/base_basic_pbr.glb',
+    '/3d/LUNAR SPACEPORT GANTRY/base_basic_shaded.glb',
+    '/3d/lunar_spaceport_gantry/base_basic_shaded.glb',
+  ],
+  '/3d/orbital_shuttle/base_basic_pbr.glb': [
+    '/3d/orbital_shuttle/base_basic_pbr.glb',
+    '/3d/ORBITAL CARGO SHUTTLE/base_basic_pbr.glb',
+    '/3d/ORBITAL CARGO SHUTTLE/base_basic_shaded.glb',
+    '/3d/orbital_shuttle/base_basic_shaded.glb',
+  ],
   '/3d/base_basic_pbr.glb': [
     '/3d/base_basic_pbr.glb',
     '/3d/base_basic_shaded.glb',
@@ -260,6 +302,13 @@ const REMOTE_PBR_MAP: Record<string, string> = {
   '/3d/vent_shaft/base_basic_pbr.glb': '/3d/VENTILATION SHAFT/base_basic_pbr.glb',
   '/3d/power_generator/base_basic_pbr.glb': '/3d/POWER GENERATOR/base_basic_pbr.glb',
   '/3d/lunar_biodome/base_basic_pbr.glb': '/3d/LUNAR BIODOME/base_basic_pbr.glb',
+  '/3d/lunar_he3_silo/base_basic_pbr.glb': '/3d/HELIUM-3 SILO/base_basic_pbr.glb',
+  '/3d/lunar_cryo_spire/base_basic_pbr.glb': '/3d/LUNAR CRYO SPIRE/base_basic_pbr.glb',
+  '/3d/lunar_lava_arch/base_basic_pbr.glb': '/3d/LUNAR LAVA ARCH/base_basic_pbr.glb',
+  '/3d/lunar_orbital_arch/base_basic_pbr.glb': '/3d/LUNAR ORBITAL ARCH/base_basic_pbr.glb',
+  '/3d/lunar_radar_dish/base_basic_pbr.glb': '/3d/LUNAR RADAR DISH/base_basic_pbr.glb',
+  '/3d/lunar_spaceport_gantry/base_basic_pbr.glb': '/3d/LUNAR SPACEPORT GANTRY/base_basic_pbr.glb',
+  '/3d/orbital_shuttle/base_basic_pbr.glb': '/3d/ORBITAL CARGO SHUTTLE/base_basic_pbr.glb',
   '/3d/\u0421actus/base_basic_pbr.glb': '/3d/\u0421actus/base_basic_pbr.glb',
   '/3d/base_basic_pbr.glb': '/3d/base_basic_pbr.glb',
 };
@@ -762,7 +811,9 @@ export async function preloadUiImages(urls: readonly string[]): Promise<void> {
 }
 
 let activeGlbLoads = 0;
-const MAX_CONCURRENT_GLB_LOADS = 1;
+const MAX_CONCURRENT_GLB_LOADS = 3;
+const GLB_SINGLE_TIMEOUT_MS = 18000;
+const EMISSIVE_SINGLE_TIMEOUT_MS = 8000;
 const glbLoadQueue: Array<() => void> = [];
 let glbPumpScheduled = false;
 
@@ -783,15 +834,36 @@ export function getAssetLoadStats(): AssetLoadStats {
   };
 }
 
+function waitWithTimeout<T>(promise: Promise<T>, ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, ms);
+    promise.then(finish, finish);
+  });
+}
+
 export async function whenAllPendingLoadsSettled(timeoutMs = 30000): Promise<void> {
   const deadline = performance.now() + timeoutMs;
   let quietTicks = 0;
   while (performance.now() < deadline) {
+    const remaining = Math.max(0, deadline - performance.now());
     const glbPromises = Array.from(glbSceneCache.values());
     const texPromises = Array.from(textureLoadPromises.values());
     const imgPromises = Array.from(imagePreloadCache.values());
     const emiPromises = Array.from(glbEmissiveCache.values());
-    await Promise.allSettled([...glbPromises, ...texPromises, ...imgPromises, ...emiPromises]);
+    const batch = [...glbPromises, ...texPromises, ...imgPromises, ...emiPromises];
+    if (batch.length > 0) {
+      await waitWithTimeout(Promise.allSettled(batch), Math.min(remaining, 1500));
+    }
+
+    if (performance.now() >= deadline) return;
 
     const busy =
       activeGlbLoads > 0 ||
@@ -843,29 +915,55 @@ function schedulePumpGlbQueue(): void {
 function loadSingleGlb(url: string, retried = false): Promise<THREE.Group | null> {
   return new Promise((resolve) => {
     const run = () => {
-      getSharedGltfLoader().load(
-        encodeURI(url),
-        (gltf) => {
-          normalizeGlbSceneMaterials(gltf.scene);
-          resolve(gltf.scene);
-          activeGlbLoads = Math.max(0, activeGlbLoads - 1);
-          schedulePumpGlbQueue();
-        },
-        undefined,
-        (err) => {
-          activeGlbLoads = Math.max(0, activeGlbLoads - 1);
-          if (!retried) {
-            // Back off once on transient HTTP 429 / network hiccup before giving up
-            window.setTimeout(() => {
-              loadSingleGlb(url, true).then(resolve);
-            }, 900);
-          } else {
-            console.warn(`[Metal Racing] Failed to load GLB ${url}:`, err);
-            resolve(null);
-          }
-          schedulePumpGlbQueue();
-        },
-      );
+      let settled = false;
+      let timeoutId = 0;
+
+      const finish = (scene: THREE.Group | null, shouldRetry = false) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeoutId);
+        activeGlbLoads = Math.max(0, activeGlbLoads - 1);
+        schedulePumpGlbQueue();
+
+        if (shouldRetry && !retried) {
+          window.setTimeout(() => {
+            loadSingleGlb(url, true).then(resolve);
+          }, 600);
+        } else {
+          resolve(scene);
+        }
+      };
+
+      timeoutId = window.setTimeout(() => {
+        console.warn(`[Metal Racing] GLB load timed out after ${GLB_SINGLE_TIMEOUT_MS}ms: ${url}`);
+        finish(null, false);
+      }, GLB_SINGLE_TIMEOUT_MS);
+
+      try {
+        getSharedGltfLoader().load(
+          encodeURI(url),
+          (gltf) => {
+            if (settled) return;
+            try {
+              normalizeGlbSceneMaterials(gltf.scene);
+              finish(gltf.scene, false);
+            } catch (err) {
+              console.warn(`[Metal Racing] Failed to normalize GLB ${url}:`, err);
+              finish(null, false);
+            }
+          },
+          undefined,
+          (err) => {
+            if (retried) {
+              console.warn(`[Metal Racing] Failed to load GLB ${url}:`, err);
+            }
+            finish(null, !retried);
+          },
+        );
+      } catch (err) {
+        console.warn(`[Metal Racing] GLTFLoader threw for ${url}:`, err);
+        finish(null, false);
+      }
     };
     glbLoadQueue.push(run);
     pumpGlbQueue();
@@ -912,19 +1010,32 @@ export function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture 
   const promise = (async () => {
     for (const url of candidates) {
       const tex = await new Promise<THREE.Texture | null>((resolve) => {
-        getSharedTextureLoader().load(
-          encodeURI(url),
-          (loaded) => {
-            loaded.flipY = false;
-            loaded.colorSpace = THREE.SRGBColorSpace;
-            loaded.anisotropy = 4;
-            markSharedTexture(loaded);
-            loaded.needsUpdate = true;
-            resolve(loaded);
-          },
-          undefined,
-          () => resolve(null),
-        );
+        let settled = false;
+        const done = (value: THREE.Texture | null) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(value);
+        };
+        const timer = window.setTimeout(() => done(null), EMISSIVE_SINGLE_TIMEOUT_MS);
+        try {
+          getSharedTextureLoader().load(
+            encodeURI(url),
+            (loaded) => {
+              if (settled) return;
+              loaded.flipY = false;
+              loaded.colorSpace = THREE.SRGBColorSpace;
+              loaded.anisotropy = 4;
+              markSharedTexture(loaded);
+              loaded.needsUpdate = true;
+              done(loaded);
+            },
+            undefined,
+            () => done(null),
+          );
+        } catch {
+          done(null);
+        }
       });
       if (tex) return tex;
     }
