@@ -8778,13 +8778,16 @@ export class RockRacingEngine {
     while (buf.length < racers.length) {
       buf.push({
         id: '',
+        carId: '',
         x: 0,
         y: 0,
         z: 0,
+        heading: 0,
+        pitch: 0,
+        roll: 0,
         respawnTimer: 0,
         finish: 'metallic',
-        bodyGroup: null as unknown as THREE.Object3D,
-        excludeObjects: [],
+        isHover: false,
       });
     }
     buf.length = racers.length;
@@ -8792,17 +8795,16 @@ export class RockRacingEngine {
       const r = racers[i];
       const slot = buf[i];
       slot.id = r.id;
-      slot.x = r.x;
-      slot.y = r.y;
-      slot.z = r.z;
+      slot.carId = r.spec.id;
+      slot.x = r.rig.root.position.x;
+      slot.y = r.rig.root.position.y + r.rig.bodyGroup.position.y;
+      slot.z = r.rig.root.position.z;
+      slot.heading = r.heading;
+      slot.pitch = r.rig.bodyGroup.rotation.x;
+      slot.roll = r.rig.bodyGroup.rotation.z;
       slot.respawnTimer = r.respawnTimer;
       slot.finish = r.finish;
-      slot.bodyGroup = r.rig.bodyGroup;
-      const ex = slot.excludeObjects;
-      ex.length = 0;
-      ex.push(r.rig.shieldBubble, r.rig.hpBarGroup, r.rig.nemesisMarker);
-      for (let j = 0; j < r.rig.nitroFlames.length; j++) ex.push(r.rig.nitroFlames[j]);
-      for (let j = 0; j < r.rig.jumpJets.length; j++) ex.push(r.rig.jumpJets[j]);
+      slot.isHover = r.spec.hoverHeight > 0;
     }
     return buf;
   }

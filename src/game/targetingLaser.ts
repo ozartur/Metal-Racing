@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getVehicleObbHalfExtents } from './collision';
 import type { HullFinish, PlanetConfig } from './types';
 import type { RaceTrack } from './track';
 
@@ -20,13 +21,16 @@ export interface LaserAtmosphereProfile {
 
 export interface LaserRacerTarget {
   id: string;
+  carId: string;
   x: number;
   y: number;
   z: number;
+  heading: number;
+  pitch: number;
+  roll: number;
   respawnTimer: number;
   finish: HullFinish;
-  bodyGroup: THREE.Object3D;
-  excludeObjects: THREE.Object3D[];
+  isHover: boolean;
 }
 
 export interface TargetingLaserUpdateParams {
@@ -44,7 +48,7 @@ export interface TargetingLaserUpdateParams {
   farRadius: number;
   /** Maximum cast distance beyond aim point */
   maxRange?: number;
-  /** Primary target racer id (optional, used as fallback finish hint if mesh lacks tags) */
+  /** Primary target racer id (optional, used as fallback finish hint) */
   targetRacerId?: string | null;
   racers: readonly LaserRacerTarget[];
   track: RaceTrack | null;
@@ -55,8 +59,221 @@ export interface TargetingLaserUpdateParams {
   intensityScale?: number;
 }
 
+interface ProxyHullProfile {
+  halfW: number;
+  halfLen: number;
+  bodyMinY: number;
+  beltY: number;
+  roofY: number;
+  cabinHalfW: number;
+  cabinHalfLen: number;
+  cabinZOffset: number;
+}
+
 const MAX_DUST_PARTICLES = 128;
-const GLASS_NAME_RE = /glass|window|canopy|visor|windshield|cockpit_glass/i;
+const PROXY_HULL_CACHE = new Map<string, ProxyHullProfile>();
+
+// Module-level static zero-allocation math scratch buffers
+const _vOrigin = new THREE.Vector3();
+const _vAim = new THREE.Vector3();
+const _vDir = new THREE.Vector3();
+const _vRayEnd = new THREE.Vector3();
+const _vHitPoint = new THREE.Vector3();
+const _vHitNormal = new THREE.Vector3();
+const _vReflectDir = new THREE.Vector3();
+const _vReflectTarget = new THREE.Vector3();
+const _vTanX = new THREE.Vector3();
+const _vTanY = new THREE.Vector3();
+const _vUpRef = new THREE.Vector3();
+const _vTmp1 = new THREE.Vector3();
+const _vLocalHitN = new THREE.Vector3();
+const _vCandHitN = new THREE.Vector3();
+const _vColor = new THREE.Color();
+const _mBasis = new THREE.Matrix4();
+
+function getProxyHullProfile(carId: string, isHover: boolean): ProxyHullProfile {
+  const key = isHover ? `${carId}|h` : carId;
+  const cached = PROXY_HULL_CACHE.get(key);
+  if (cached) return cached;
+
+  const dims = getVehicleObbHalfExtents(carId);
+  const halfW = dims.halfW * (isHover ? 1.04 : 0.98);
+  const halfLen = dims.halfLen * 0.98;
+  const isHeavy = carId === 'battle_trak' || carId === 'havoc_titan';
+  const profile: ProxyHullProfile = isHover
+    ? {
+        halfW,
+        halfLen,
+        bodyMinY: -0.05,
+        beltY: 0.72,
+        roofY: 1.32,
+        cabinHalfW: halfW * 0.62,
+        cabinHalfLen: halfLen * 0.44,
+        cabinZOffset: 0.08,
+      }
+    : isHeavy
+      ? {
+          halfW,
+          halfLen,
+          bodyMinY: 0.14,
+          beltY: 1.06,
+          roofY: 1.88,
+          cabinHalfW: halfW * 0.84,
+          cabinHalfLen: halfLen * 0.56,
+          cabinZOffset: -0.08,
+        }
+      : {
+          halfW,
+          halfLen,
+          bodyMinY: 0.14,
+          beltY: 0.86,
+          roofY: 1.48,
+          cabinHalfW: halfW * 0.78,
+          cabinHalfLen: halfLen * 0.46,
+          cabinZOffset: -0.14,
+        };
+  PROXY_HULL_CACHE.set(key, profile);
+  return profile;
+}
+
+/**
+ * Branchless slab ray-AABB intersection in local space.
+ * Returns entry distance along normalized ray (or -1 on miss) and writes outward face normal.
+ */
+function intersectLocalAABB(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+  maxDist: number,
+  outNormal: THREE.Vector3,
+): number {
+  let tMin = 0.0;
+  let tMax = maxDist;
+  let hitAxis = 0; // 0=X, 1=Y, 2=Z
+  let hitSign = -1;
+
+  // X slab
+  if (Math.abs(dx) < 1e-6) {
+    if (ox < minX || ox > maxX) return -1;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (minX - ox) * inv;
+    let t2 = (maxX - ox) * inv;
+    let sign = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      sign = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitAxis = 0;
+      hitSign = sign;
+    }
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return -1;
+  }
+
+  // Y slab
+  if (Math.abs(dy) < 1e-6) {
+    if (oy < minY || oy > maxY) return -1;
+  } else {
+    const inv = 1 / dy;
+    let t1 = (minY - oy) * inv;
+    let t2 = (maxY - oy) * inv;
+    let sign = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      sign = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitAxis = 1;
+      hitSign = sign;
+    }
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return -1;
+  }
+
+  // Z slab
+  if (Math.abs(dz) < 1e-6) {
+    if (oz < minZ || oz > maxZ) return -1;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (minZ - oz) * inv;
+    let t2 = (maxZ - oz) * inv;
+    let sign = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      sign = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitAxis = 2;
+      hitSign = sign;
+    }
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return -1;
+  }
+
+  if (tMin <= 0.001 || tMin > maxDist) return -1;
+  if (hitAxis === 0) outNormal.set(hitSign, 0, 0);
+  else if (hitAxis === 1) outNormal.set(0, hitSign, 0);
+  else outNormal.set(0, 0, hitSign);
+  return tMin;
+}
+
+/**
+ * Fast analytical ray vs vertical cylinder (used for track occluder pillars/arches).
+ */
+function intersectVerticalCylinder(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  cx: number,
+  cz: number,
+  minY: number,
+  maxY: number,
+  radius: number,
+  maxDist: number,
+  outNormal: THREE.Vector3,
+): number {
+  const rx = ox - cx;
+  const rz = oz - cz;
+  const a = dx * dx + dz * dz;
+  if (a < 1e-6) return -1;
+  const b = 2 * (rx * dx + rz * dz);
+  const c = rx * rx + rz * rz - radius * radius;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return -1;
+  const sqrtDisc = Math.sqrt(disc);
+  const t = (-b - sqrtDisc) / (2 * a);
+  if (t <= 0.25 || t >= maxDist) return -1;
+  const hy = oy + dy * t;
+  if (hy < minY || hy > maxY) return -1;
+  const hx = ox + dx * t - cx;
+  const hz = oz + dz * t - cz;
+  const invLen = 1 / Math.max(1e-4, Math.hypot(hx, hz));
+  outNormal.set(hx * invLen, 0, hz * invLen);
+  return t;
+}
 
 function createFlareCoreTexture(): THREE.CanvasTexture {
   const size = 128;
@@ -390,34 +607,17 @@ export class TargetingLaserSystem {
   private readonly pMaxLife = new Float32Array(MAX_DUST_PARTICLES);
   private pCursor = 0;
   private pActiveCount = 0;
+  private pColorDirty = false;
+  private pSizeDirty = false;
+  private pWasVisible = false;
   private readonly pPosAttr: THREE.BufferAttribute;
   private readonly pColorAttr: THREE.BufferAttribute;
   private readonly pAlphaAttr: THREE.BufferAttribute;
   private readonly pSizeAttr: THREE.BufferAttribute;
 
-  // Pre-allocated zero-GC math & raycasting scratch buffers
-  private readonly _raycaster = new THREE.Raycaster();
-  private readonly _hits: THREE.Intersection[] = [];
-  private readonly _candidateMeshes: THREE.Object3D[] = [];
-  private readonly _traverseStack: THREE.Object3D[] = [];
-  private readonly _excludeSet = new Set<THREE.Object3D>();
-  private readonly _racerFinishMap = new Map<THREE.Object3D, HullFinish>();
-  private readonly _origin = new THREE.Vector3();
-  private readonly _aimPos = new THREE.Vector3();
-  private readonly _dir = new THREE.Vector3();
-  private readonly _hitPoint = new THREE.Vector3();
-  private readonly _hitNormal = new THREE.Vector3();
-  private readonly _reflectDir = new THREE.Vector3();
-  private readonly _reflectTarget = new THREE.Vector3();
-  private readonly _tangentX = new THREE.Vector3();
-  private readonly _tangentY = new THREE.Vector3();
-  private readonly _upRef = new THREE.Vector3();
-  private readonly _tmpVec = new THREE.Vector3();
-  private readonly _tmpVec2 = new THREE.Vector3();
-  private readonly _tmpColor = new THREE.Color();
-  private readonly _normalMat = new THREE.Matrix3();
-  private readonly _basisMat = new THREE.Matrix4();
-  private readonly _roadNormalCache = new THREE.Vector3();
+  // Cached road finish per track instance (avoids inspecting material every frame)
+  private cachedTrackRef: RaceTrack | null = null;
+  private cachedRoadFinish: LaserSurfaceFinish = 'matte';
 
   constructor() {
     this.group.name = 'targeting_laser_system';
@@ -432,7 +632,7 @@ export class TargetingLaserSystem {
       drone: this.createChannel('drone'),
     };
 
-    // Pooled dust / spark micro-particles
+    // Pooled dust / spark micro-particles (hidden until first spark spawns)
     this.dustGeo = new THREE.BufferGeometry();
     this.pPosAttr = new THREE.BufferAttribute(this.pPos, 3);
     this.pPosAttr.setUsage(THREE.DynamicDrawUsage);
@@ -452,6 +652,7 @@ export class TargetingLaserSystem {
     this.dustPoints = new THREE.Points(this.dustGeo, this.dustMat);
     this.dustPoints.frustumCulled = false;
     this.dustPoints.renderOrder = 16;
+    this.dustPoints.visible = false;
     this.dustPoints.userData.excludeFromBounds = true;
     this.group.add(this.dustPoints);
   }
@@ -532,7 +733,7 @@ export class TargetingLaserSystem {
 
   /**
    * Returns the strongest active laser contact illumination request so the engine
-   * can reuse an existing pooled PointLight (ZERO extra lights in the scene graph!).
+   * can reuse an existing pre-warmed pooled PointLight (ZERO extra lights in the scene graph!).
    */
   public getDominantLightRequest(): LaserLightRequest | null {
     const c = this.channels.chopper.lightReq;
@@ -548,34 +749,19 @@ export class TargetingLaserSystem {
     this.hide('drone');
   }
 
-  private collectBodyMeshes(
-    root: THREE.Object3D,
-    finish: HullFinish,
-  ): void {
-    const stack = this._traverseStack;
-    stack.length = 0;
-    stack.push(root);
-    while (stack.length > 0) {
-      const node = stack.pop()!;
-      if (!node.visible || this._excludeSet.has(node) || node.userData.excludeFromBounds) {
-        continue;
-      }
-      const asMesh = node as THREE.Mesh;
-      if (asMesh.isMesh && asMesh.geometry) {
-        // Skip transparent glow/flame/shield overlays while keeping glass/windshields
-        const mat = Array.isArray(asMesh.material) ? asMesh.material[0] : asMesh.material;
-        const matName = mat && 'name' in mat ? String(mat.name) : '';
-        const isGlass = GLASS_NAME_RE.test(asMesh.name) || GLASS_NAME_RE.test(matName);
-        if (!mat || isGlass || !mat.transparent || mat.opacity >= 0.48) {
-          this._candidateMeshes.push(asMesh);
-          this._racerFinishMap.set(asMesh, finish);
-        }
-      }
-      const children = node.children;
-      for (let i = 0; i < children.length; i++) {
-        stack.push(children[i]);
+  private getRoadSurfaceFinish(track: RaceTrack): LaserSurfaceFinish {
+    if (this.cachedTrackRef === track) return this.cachedRoadFinish;
+    this.cachedTrackRef = track;
+    let finish: LaserSurfaceFinish = 'matte';
+    const m = track.roadMesh as THREE.Mesh | null;
+    if (m) {
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (mat && mat instanceof THREE.MeshPhysicalMaterial && mat.clearcoat > 0.28) {
+        finish = 'standard';
       }
     }
+    this.cachedRoadFinish = finish;
+    return finish;
   }
 
   private distSqPointToSegment(
@@ -605,50 +791,12 @@ export class TargetingLaserSystem {
     return cx * cx + cy * cy + cz * cz;
   }
 
-  private classifyHitSurface(
-    hitObj: THREE.Object3D,
-    isRoadOrTerrain: boolean,
-  ): LaserSurfaceFinish {
-    if (isRoadOrTerrain) {
-      const m = hitObj as THREE.Mesh;
-      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-      if (mat && mat instanceof THREE.MeshPhysicalMaterial && mat.clearcoat > 0.28) {
-        // Wet night asphalt gives a crisp wet sheen response
-        return 'standard';
-      }
-      return 'matte';
-    }
-
-    const asMesh = hitObj as THREE.Mesh;
-    const mat = Array.isArray(asMesh.material) ? asMesh.material[0] : asMesh.material;
-    const matName = mat && 'name' in mat ? String(mat.name) : '';
-    if (GLASS_NAME_RE.test(asMesh.name) || GLASS_NAME_RE.test(matName)) {
-      return 'glossy';
-    }
-
-    const finishTag = this._racerFinishMap.get(hitObj) ?? (hitObj.userData.hullFinish as HullFinish | undefined);
-    if (finishTag === 'gloss') return 'glossy';
-    if (finishTag === 'matte') return 'matte';
-    if (finishTag === 'metallic') return 'standard';
-
-    if (mat && (mat instanceof THREE.MeshPhysicalMaterial || mat instanceof THREE.MeshStandardMaterial)) {
-      if (mat instanceof THREE.MeshPhysicalMaterial && mat.clearcoat >= 0.42 && mat.clearcoatRoughness <= 0.45) {
-        return 'glossy';
-      }
-      if (mat.roughness >= 0.72) return 'matte';
-      if (mat.roughness <= 0.32 && (!mat.roughnessMap || mat.metalness >= 0.35)) return 'glossy';
-      return 'standard';
-    }
-    return 'standard';
-  }
-
   private sampleFloorY(track: RaceTrack, x: number, z: number): number {
     const proj = track.projectDrivingSurface(x, z);
     const roadHalfW = proj.sample.halfWidth + 1.2;
-    const onRoad = proj.distSq <= roadHalfW * roadHalfW;
-    if (onRoad) {
-      const bank = Math.sin(proj.sample.bankAngle) * Math.max(-roadHalfW, Math.min(roadHalfW, proj.lateral));
-      return proj.sample.y + bank;
+    if (proj.distSq <= roadHalfW * roadHalfW) {
+      const lat = proj.lateral < -roadHalfW ? -roadHalfW : proj.lateral > roadHalfW ? roadHalfW : proj.lateral;
+      return proj.sample.y + Math.sin(proj.sample.bankAngle) * lat;
     }
     return track.getTerrainHeightAt(x, z);
   }
@@ -698,7 +846,13 @@ export class TargetingLaserSystem {
     this.pSize[idx] = size;
     this.pLife[idx] = life;
     this.pMaxLife[idx] = life;
+    this.pColorDirty = true;
+    this.pSizeDirty = true;
     if (this.pActiveCount < MAX_DUST_PARTICLES) this.pActiveCount++;
+    if (!this.pWasVisible) {
+      this.pWasVisible = true;
+      this.dustPoints.visible = true;
+    }
   }
 
   public updateChannel(params: TargetingLaserUpdateParams): void {
@@ -712,7 +866,7 @@ export class TargetingLaserSystem {
     const intensityScale = params.intensityScale ?? 1.0;
 
     // 1. True world-space emitter origin (immune to parent root scale 1.48x–1.95x!)
-    params.emitter.getWorldPosition(this._origin);
+    params.emitter.getWorldPosition(_vOrigin);
 
     // 2. Aim direction with subtle turret gyro-stabilization micro-drift before lock
     const lock = Math.max(0, Math.min(1, params.lockFactor));
@@ -720,177 +874,259 @@ export class TargetingLaserSystem {
     const t = params.elapsed;
     const phaseOff = params.channelId === 'drone' ? 2.13 : 0.0;
 
-    this._aimPos.set(params.aimX, params.aimY, params.aimZ);
-    this._dir.subVectors(this._aimPos, this._origin);
-    const aimDist = this._dir.length();
+    _vAim.set(params.aimX, params.aimY, params.aimZ);
+    _vDir.subVectors(_vAim, _vOrigin);
+    const aimDist = _vDir.length();
     if (aimDist < 0.25) {
       this.hide(params.channelId);
       return;
     }
-    this._dir.multiplyScalar(1 / aimDist);
+    _vDir.multiplyScalar(1 / aimDist);
 
     // Apply subtle gyro jitter perpendicular to ray before full lock
     if (driftAmp > 0.0005) {
       const rx = Math.sin(t * 2.9 + phaseOff) * 0.65 + Math.cos(t * 7.3 + phaseOff) * 0.35;
       const ry = Math.cos(t * 3.4 + phaseOff) * 0.65 + Math.sin(t * 8.1 + phaseOff) * 0.35;
-      if (Math.abs(this._dir.y) < 0.92) this._upRef.set(0, 1, 0);
-      else this._upRef.set(1, 0, 0);
-      this._tangentX.crossVectors(this._upRef, this._dir).normalize();
-      this._tangentY.crossVectors(this._dir, this._tangentX).normalize();
-      this._dir.addScaledVector(this._tangentX, rx * driftAmp);
-      this._dir.addScaledVector(this._tangentY, ry * driftAmp);
-      this._dir.normalize();
+      if (Math.abs(_vDir.y) < 0.92) _vUpRef.set(0, 1, 0);
+      else _vUpRef.set(1, 0, 0);
+      _vTanX.crossVectors(_vUpRef, _vDir).normalize();
+      _vTanY.crossVectors(_vDir, _vTanX).normalize();
+      _vDir.addScaledVector(_vTanX, rx * driftAmp);
+      _vDir.addScaledVector(_vTanY, ry * driftAmp);
+      _vDir.normalize();
     }
 
     const maxRange = params.maxRange ?? Math.min(180, aimDist + 26);
-    this._tmpVec2.copy(this._origin).addScaledVector(this._dir, maxRange);
+    _vRayEnd.copy(_vOrigin).addScaledVector(_vDir, maxRange);
 
-    // 3. Collect broadphase-filtered solid raycast candidates (zero allocations!)
-    this._candidateMeshes.length = 0;
-    this._excludeSet.clear();
-    this._racerFinishMap.clear();
+    const ox = _vOrigin.x;
+    const oy = _vOrigin.y;
+    const oz = _vOrigin.z;
+    const dx = _vDir.x;
+    const dy = _vDir.y;
+    const dz = _vDir.z;
 
+    // 3. Instant analytical ray intersection (ZERO Three.js Raycaster, ZERO high-poly mesh traversal!)
+    let hasHit = false;
+    let bestDist = maxRange;
+    let surfaceFinish: LaserSurfaceFinish = 'standard';
+
+    // 3a. Multi-zone Oriented Proxy Hull test per racer (lower chassis + sloped glossy cabin/windshield)
     const racers = params.racers;
     for (let i = 0; i < racers.length; i++) {
       const r = racers[i];
       if (r.respawnTimer > 0) continue;
-      const dSq = this.distSqPointToSegment(
-        r.x,
-        r.y + 0.9,
-        r.z,
-        this._origin.x,
-        this._origin.y,
-        this._origin.z,
-        this._tmpVec2.x,
-        this._tmpVec2.y,
-        this._tmpVec2.z,
+      const dSq = this.distSqPointToSegment(r.x, r.y + 0.9, r.z, ox, oy, oz, _vRayEnd.x, _vRayEnd.y, _vRayEnd.z);
+      if (dSq > 30.25) continue; // > 5.5m from ray segment
+
+      const hull = getProxyHullProfile(r.carId, r.isHover);
+      const cosH = Math.cos(r.heading);
+      const sinH = Math.sin(r.heading);
+      const cosP = Math.cos(r.pitch);
+      const sinP = Math.sin(r.pitch);
+      const cosR = Math.cos(r.roll);
+      const sinR = Math.sin(r.roll);
+
+      // Translate relative to racer root
+      const tx = ox - r.x;
+      const ty = oy - r.y;
+      const tz = oz - r.z;
+
+      // Inverse root Yaw (Ry(-h))
+      const rx1 = tx * cosH - tz * sinH;
+      const ry1 = ty;
+      const rz1 = tx * sinH + tz * cosH;
+
+      const rdx1 = dx * cosH - dz * sinH;
+      const rdy1 = dy;
+      const rdz1 = dx * sinH + dz * cosH;
+
+      // Inverse body Pitch (Rx(-p))
+      const rx2 = rx1;
+      const ry2 = ry1 * cosP + rz1 * sinP;
+      const rz2 = -ry1 * sinP + rz1 * cosP;
+
+      const rdx2 = rdx1;
+      const rdy2 = rdy1 * cosP + rdz1 * sinP;
+      const rdz2 = -rdy1 * sinP + rdz1 * cosP;
+
+      // Inverse body Roll (Rz(-r))
+      const lox = rx2 * cosR + ry2 * sinR;
+      const loy = -rx2 * sinR + ry2 * cosR;
+      const loz = rz2;
+
+      const ldx = rdx2 * cosR + rdy2 * sinR;
+      const ldy = -rdx2 * sinR + rdy2 * cosR;
+      const ldz = rdz2;
+
+      const hullFinish: LaserSurfaceFinish =
+        r.finish === 'gloss' ? 'glossy' : r.finish === 'matte' ? 'matte' : 'standard';
+
+      let hitLocalT = -1;
+      let hitFinish: LaserSurfaceFinish = hullFinish;
+
+      // Zone 1: Lower chassis hull box (hood, fenders, doors, trunk, rear diffuser)
+      const tLow = intersectLocalAABB(
+        lox, loy, loz, ldx, ldy, ldz,
+        -hull.halfW, hull.halfW,
+        hull.bodyMinY, hull.beltY,
+        -hull.halfLen, hull.halfLen,
+        bestDist,
+        _vCandHitN,
       );
-      if (dSq > 36) continue; // > 6m from ray line
-      r.bodyGroup.parent?.updateMatrixWorld(true);
-      for (let e = 0; e < r.excludeObjects.length; e++) {
-        this._excludeSet.add(r.excludeObjects[e]);
+      if (tLow > 0 && tLow < bestDist) {
+        hitLocalT = tLow;
+        hitFinish = hullFinish;
+        _vLocalHitN.copy(_vCandHitN);
       }
-      this.collectBodyMeshes(r.bodyGroup, r.finish);
+
+      // Zone 2: Upper cabin / windshield greenhouse (glass faces respond as glossy with sloped reflection normal!)
+      const capMax = hitLocalT > 0 ? hitLocalT : bestDist;
+      const tCab = intersectLocalAABB(
+        lox, loy, loz, ldx, ldy, ldz,
+        -hull.cabinHalfW, hull.cabinHalfW,
+        hull.beltY - 0.04, hull.roofY,
+        hull.cabinZOffset - hull.cabinHalfLen, hull.cabinZOffset + hull.cabinHalfLen,
+        capMax,
+        _vCandHitN,
+      );
+      if (tCab > 0 && tCab < capMax) {
+        hitLocalT = tCab;
+        _vLocalHitN.copy(_vCandHitN);
+        // Side/front/rear faces of greenhouse are glass -> crisp glossy Fresnel reflection
+        if (Math.abs(_vCandHitN.y) < 0.5) {
+          hitFinish = 'glossy';
+          // Slightly slope front/rear windshield normal upward so reflection shoots realistically off the glass
+          if (Math.abs(_vCandHitN.z) > 0.5) {
+            _vLocalHitN.y = 0.46;
+            _vLocalHitN.normalize();
+          }
+        } else {
+          hitFinish = hullFinish;
+        }
+      }
+
+      if (hitLocalT > 0 && hitLocalT < bestDist) {
+        bestDist = hitLocalT;
+        hasHit = true;
+        surfaceFinish = hitFinish;
+
+        // Rotate outward local normal back to world space: Ry(h) * Rx(p) * Rz(r)
+        const nx1 = _vLocalHitN.x * cosR - _vLocalHitN.y * sinR;
+        const ny1 = _vLocalHitN.x * sinR + _vLocalHitN.y * cosR;
+        const nz1 = _vLocalHitN.z;
+
+        const nx2 = nx1;
+        const ny2 = ny1 * cosP - nz1 * sinP;
+        const nz2 = ny1 * sinP + nz1 * cosP;
+
+        const wx = nx2 * cosH + nz2 * sinH;
+        const wy = ny2;
+        const wz = -nx2 * sinH + nz2 * cosH;
+
+        _vHitNormal.set(wx, wy, wz).normalize();
+        if (_vHitNormal.dot(_vDir) > 0) _vHitNormal.negate();
+      }
     }
 
+    // 3b. Analytical occluder pillars/arches (zero mesh raycasting!)
     const track = params.track;
-    let roadRef: THREE.Object3D | null = null;
-    let curbRef: THREE.Object3D | null = null;
-    let terrainRef: THREE.Object3D | null = null;
     if (track) {
-      if (track.roadMesh) {
-        roadRef = track.roadMesh;
-        this._candidateMeshes.push(track.roadMesh);
-      }
-      if (track.curbMesh) {
-        curbRef = track.curbMesh;
-        this._candidateMeshes.push(track.curbMesh);
-      }
-      if (track.terrainMesh && this._dir.y < 0.08) {
-        terrainRef = track.terrainMesh;
-        this._candidateMeshes.push(track.terrainMesh);
-      }
-      // Broadphase-filtered track occluders (bridges, gantries, pillars, arches)
       const occluders = track.occluders;
       for (let i = 0; i < occluders.length; i++) {
         const occ = occluders[i];
         const midY = (occ.baseY + occ.topY) * 0.5;
-        const maxR = occ.radius + (occ.topY - occ.baseY) * 0.5 + 3.0;
+        const cullR = occ.radius + (occ.topY - occ.baseY) * 0.5 + 2.0;
         const dSq = this.distSqPointToSegment(
-          occ.x,
-          midY,
-          occ.z,
-          this._origin.x,
-          this._origin.y,
-          this._origin.z,
-          this._tmpVec2.x,
-          this._tmpVec2.y,
-          this._tmpVec2.z,
+          occ.x, midY, occ.z,
+          ox, oy, oz,
+          ox + dx * bestDist, oy + dy * bestDist, oz + dz * bestDist,
         );
-        if (dSq <= maxR * maxR) {
-          for (let m = 0; m < occ.entries.length; m++) {
-            const om = occ.entries[m].mesh;
-            if (om.visible && !om.userData.excludeFromBounds) {
-              this._candidateMeshes.push(om);
-            }
+        if (dSq > cullR * cullR) continue;
+        const occT = intersectVerticalCylinder(
+          ox, oy, oz, dx, dy, dz,
+          occ.x, occ.z,
+          occ.baseY, occ.topY,
+          Math.max(0.6, occ.radius * 0.55),
+          bestDist,
+          _vCandHitN,
+        );
+        if (occT > 0 && occT < bestDist) {
+          bestDist = occT;
+          hasHit = true;
+          surfaceFinish = 'matte';
+          _vHitNormal.copy(_vCandHitN);
+        }
+      }
+
+      // 3c. Analytic asphalt / curb / terrain raymarch + binary refinement (zero triangle tests!)
+      if (dy < 0.08) {
+        const steps = 10;
+        const stepLen = bestDist / steps;
+        let prevT = 0.25;
+        let hitGround = false;
+        let hiT = bestDist;
+
+        for (let s = 1; s <= steps; s++) {
+          const curT = s * stepLen;
+          if (curT <= 0.25) continue;
+          const sx = ox + dx * curT;
+          const sy = oy + dy * curT;
+          const sz = oz + dz * curT;
+          const fy = this.sampleFloorY(track, sx, sz);
+          if (sy <= fy) {
+            hitGround = true;
+            hiT = curT;
+            break;
+          }
+          prevT = curT;
+        }
+
+        if (hitGround) {
+          let lo = prevT;
+          let hi = hiT;
+          for (let iter = 0; iter < 6; iter++) {
+            const mid = (lo + hi) * 0.5;
+            const mx = ox + dx * mid;
+            const my = oy + dy * mid;
+            const mz = oz + dz * mid;
+            if (my <= this.sampleFloorY(track, mx, mz)) hi = mid;
+            else lo = mid;
+          }
+          if (hi < bestDist) {
+            bestDist = Math.max(0.25, hi);
+            hasHit = true;
+            const hx = ox + dx * bestDist;
+            const hz = oz + dz * bestDist;
+            // Central finite-difference normal so spot hugs banked road & sloped hills
+            const eps = 0.3;
+            const hL = this.sampleFloorY(track, hx - eps, hz);
+            const hR = this.sampleFloorY(track, hx + eps, hz);
+            const hD = this.sampleFloorY(track, hx, hz - eps);
+            const hU = this.sampleFloorY(track, hx, hz + eps);
+            _vHitNormal.set(hL - hR, eps * 2, hD - hU).normalize();
+            surfaceFinish = this.getRoadSurfaceFinish(track);
           }
         }
       }
     }
 
-    // 4. Exact physical Raycast (strictly clip beam at FIRST hit point!)
-    this._raycaster.set(this._origin, this._dir);
-    this._raycaster.near = 0.25;
-    this._raycaster.far = maxRange;
-    this._hits.length = 0;
-    if (this._candidateMeshes.length > 0) {
-      this._raycaster.intersectObjects(this._candidateMeshes, false, this._hits);
+    const beamLen = hasHit ? Math.max(0.25, bestDist) : aimDist;
+    _vHitPoint.copy(_vOrigin).addScaledVector(_vDir, beamLen);
+    if (!hasHit) {
+      _vHitNormal.copy(_vDir).negate();
     }
 
-    let hasHit = false;
-    let beamLen = Math.min(maxRange, aimDist);
-    let surfaceFinish: LaserSurfaceFinish = 'standard';
-
-    if (this._hits.length > 0) {
-      const hit = this._hits[0];
-      hasHit = true;
-      beamLen = Math.max(0.25, hit.distance);
-      this._hitPoint.copy(hit.point);
-
-      if (hit.face) {
-        this._normalMat.getNormalMatrix(hit.object.matrixWorld);
-        this._hitNormal.copy(hit.face.normal).applyMatrix3(this._normalMat).normalize();
-      } else {
-        this._hitNormal.copy(this._dir).negate();
-      }
-      // Guarantee outward normal facing back toward emitter (handles thin single-sided GLB doors)
-      if (this._hitNormal.dot(this._dir) > 0) {
-        this._hitNormal.negate();
-      }
-
-      const isRoadOrTerrain =
-        hit.object === roadRef || hit.object === curbRef || hit.object === terrainRef;
-      surfaceFinish = this.classifyHitSurface(hit.object, isRoadOrTerrain);
-    } else {
-      // No mesh hit: extend up to aim point (or maxRange if aiming into open sky)
-      beamLen = aimDist;
-      this._hitPoint.copy(this._origin).addScaledVector(this._dir, beamLen);
-      this._hitNormal.copy(this._dir).negate();
-    }
-
-    // 5. Analytic asphalt/terrain safety clamp so the beam can NEVER dip below road/ground on seams
-    if (track && this._dir.y < -0.01) {
-      const endFloorY = this.sampleFloorY(track, this._hitPoint.x, this._hitPoint.z);
-      if (this._hitPoint.y < endFloorY) {
-        let lo = 0.25;
-        let hi = beamLen;
-        for (let iter = 0; iter < 6; iter++) {
-          const mid = (lo + hi) * 0.5;
-          const mx = this._origin.x + this._dir.x * mid;
-          const my = this._origin.y + this._dir.y * mid;
-          const mz = this._origin.z + this._dir.z * mid;
-          if (my <= this.sampleFloorY(track, mx, mz)) hi = mid;
-          else lo = mid;
-        }
-        beamLen = Math.max(0.25, hi);
-        this._hitPoint.copy(this._origin).addScaledVector(this._dir, beamLen);
-        this._roadNormalCache.set(0, 1, 0);
-        this._hitNormal.copy(this._roadNormalCache);
-        hasHit = true;
-        surfaceFinish = 'matte';
-      }
-    }
-
-    // 6. Update primary volumetric beam (world space, zero parent-scale distortion!)
-    this._tmpColor.setHex(params.colorHex);
+    // 4. Update primary volumetric beam (world space, zero parent-scale distortion!)
+    _vColor.setHex(params.colorHex);
     ch.visible = true;
     ch.primaryBeam.visible = true;
-    ch.primaryBeam.position.copy(this._origin);
-    ch.primaryBeam.lookAt(this._hitPoint);
+    ch.primaryBeam.position.copy(_vOrigin);
+    ch.primaryBeam.lookAt(_vHitPoint);
     ch.primaryBeam.scale.set(1, 1, beamLen);
 
     const pUni = ch.primaryMat.uniforms;
-    pUni.uColor.value.copy(this._tmpColor);
+    pUni.uColor.value.copy(_vColor);
     pUni.uTime.value = t;
     pUni.uScatter.value = atmo.scatter;
     pUni.uCoreSharpness.value = atmo.coreSharpness;
@@ -908,25 +1144,25 @@ export class TargetingLaserSystem {
       return;
     }
 
-    // 7. Compute incidence angle & reflection vector R = I - 2(N·I)N
-    const nDotI = this._hitNormal.dot(this._dir);
+    // 5. Compute incidence angle & reflection vector R = I - 2(N·I)N
+    const nDotI = _vHitNormal.dot(_vDir);
     const incidenceCos = Math.max(0.05, Math.min(1.0, -nDotI));
     const finishModeNum = surfaceFinish === 'glossy' ? 2.0 : surfaceFinish === 'matte' ? 0.0 : 1.0;
 
-    // 8. Secondary reflected beam strictly on GLOSSY surfaces (paint / clearcoat / glass)
+    // 6. Secondary reflected beam strictly on GLOSSY surfaces (paint / clearcoat / glass)
     if (surfaceFinish === 'glossy') {
-      this._reflectDir.copy(this._dir).addScaledVector(this._hitNormal, -2 * nDotI).normalize();
+      _vReflectDir.copy(_vDir).addScaledVector(_vHitNormal, -2 * nDotI).normalize();
       const fresnelReflect = Math.pow(1 - incidenceCos, 2.2) * 0.65 + 0.35;
       const reflectLen = (3.4 + (1 - incidenceCos) * 4.2) * (0.78 + atmo.scatter * 0.25);
-      this._reflectTarget.copy(this._hitPoint).addScaledVector(this._reflectDir, reflectLen);
+      _vReflectTarget.copy(_vHitPoint).addScaledVector(_vReflectDir, reflectLen);
 
       ch.reflectBeam.visible = true;
-      ch.reflectBeam.position.copy(this._hitPoint).addScaledVector(this._hitNormal, 0.025);
-      ch.reflectBeam.lookAt(this._reflectTarget);
+      ch.reflectBeam.position.copy(_vHitPoint).addScaledVector(_vHitNormal, 0.025);
+      ch.reflectBeam.lookAt(_vReflectTarget);
       ch.reflectBeam.scale.set(1, 1, reflectLen);
 
       const rUni = ch.reflectMat.uniforms;
-      rUni.uColor.value.copy(this._tmpColor);
+      rUni.uColor.value.copy(_vColor);
       rUni.uTime.value = t;
       rUni.uScatter.value = Math.max(0.32, atmo.scatter);
       rUni.uCoreSharpness.value = atmo.coreSharpness * 0.78;
@@ -938,17 +1174,17 @@ export class TargetingLaserSystem {
       ch.reflectBeam.visible = false;
     }
 
-    // 9. Normal-oriented contact spot decal with anisotropic tangent alignment
-    this._tmpVec.copy(this._dir).addScaledVector(this._hitNormal, -nDotI);
-    if (this._tmpVec.lengthSq() > 1e-4) {
-      this._tangentY.copy(this._tmpVec).normalize();
+    // 7. Normal-oriented contact spot decal with anisotropic tangent alignment
+    _vTmp1.copy(_vDir).addScaledVector(_vHitNormal, -nDotI);
+    if (_vTmp1.lengthSq() > 1e-4) {
+      _vTanY.copy(_vTmp1).normalize();
     } else {
-      if (Math.abs(this._hitNormal.y) < 0.92) this._upRef.set(0, 1, 0);
-      else this._upRef.set(1, 0, 0);
-      this._tangentY.crossVectors(this._hitNormal, this._upRef).normalize();
+      if (Math.abs(_vHitNormal.y) < 0.92) _vUpRef.set(0, 1, 0);
+      else _vUpRef.set(1, 0, 0);
+      _vTanY.crossVectors(_vHitNormal, _vUpRef).normalize();
     }
-    this._tangentX.crossVectors(this._tangentY, this._hitNormal).normalize();
-    this._basisMat.makeBasis(this._tangentX, this._tangentY, this._hitNormal);
+    _vTanX.crossVectors(_vTanY, _vHitNormal).normalize();
+    _mBasis.makeBasis(_vTanX, _vTanY, _vHitNormal);
 
     const spotSize =
       surfaceFinish === 'glossy'
@@ -957,19 +1193,19 @@ export class TargetingLaserSystem {
         ? 1.08
         : 0.78;
     ch.contactSpot.visible = true;
-    ch.contactSpot.position.copy(this._hitPoint).addScaledVector(this._hitNormal, 0.032);
-    ch.contactSpot.quaternion.setFromRotationMatrix(this._basisMat);
+    ch.contactSpot.position.copy(_vHitPoint).addScaledVector(_vHitNormal, 0.032);
+    ch.contactSpot.quaternion.setFromRotationMatrix(_mBasis);
     ch.contactSpot.scale.set(spotSize, spotSize, 1);
 
     const sUni = ch.contactSpotMat.uniforms;
-    sUni.uColor.value.copy(this._tmpColor);
+    sUni.uColor.value.copy(_vColor);
     sUni.uTime.value = t;
     sUni.uFinishMode.value = finishModeNum;
     sUni.uIncidenceCos.value = incidenceCos;
     sUni.uStrength.value = (surfaceFinish === 'glossy' ? 1.2 : surfaceFinish === 'matte' ? 0.72 : 1.0) * intensityScale;
     sUni.uScatter.value = atmo.scatter;
 
-    // 10. Physical optical contact flare sprite
+    // 8. Physical optical contact flare sprite
     const flareScale =
       surfaceFinish === 'glossy'
         ? 1.15 + (1 - incidenceCos) * 0.65
@@ -977,26 +1213,26 @@ export class TargetingLaserSystem {
         ? 0.72
         : 0.92;
     ch.contactFlare.visible = true;
-    ch.contactFlare.position.copy(this._hitPoint).addScaledVector(this._hitNormal, 0.08);
+    ch.contactFlare.position.copy(_vHitPoint).addScaledVector(_vHitNormal, 0.08);
     ch.contactFlare.scale.set(flareScale, flareScale, 1);
-    ch.contactFlareMat.color.copy(this._tmpColor);
+    ch.contactFlareMat.color.copy(_vColor);
     ch.contactFlareMat.opacity =
       (surfaceFinish === 'glossy' ? 0.95 : surfaceFinish === 'matte' ? 0.48 : 0.78) * intensityScale;
 
-    // 11. Expose zero-GC pooled light request (engine reuses existing policeAirLight slot!)
+    // 9. Expose zero-GC pooled light request (engine reuses existing pre-warmed policeAirLight slot!)
     const flicker = 0.88 + 0.12 * Math.sin(t * 44.0);
     ch.lightReq.active = true;
     ch.lightReq.colorHex = params.colorHex;
-    ch.lightReq.x = this._hitPoint.x + this._hitNormal.x * 0.35;
-    ch.lightReq.y = this._hitPoint.y + this._hitNormal.y * 0.35;
-    ch.lightReq.z = this._hitPoint.z + this._hitNormal.z * 0.35;
+    ch.lightReq.x = _vHitPoint.x + _vHitNormal.x * 0.35;
+    ch.lightReq.y = _vHitPoint.y + _vHitNormal.y * 0.35;
+    ch.lightReq.z = _vHitPoint.z + _vHitNormal.z * 0.35;
     ch.lightReq.distance = 8.0;
     ch.lightReq.intensity =
       (surfaceFinish === 'glossy' ? 5.2 : surfaceFinish === 'matte' ? 2.4 : 3.8) *
       flicker *
       intensityScale;
 
-    // 12. Pooled incandescent dust / spark micro-particles scattering along hit normal
+    // 10. Pooled incandescent dust / spark micro-particles scattering along hit normal
     const spawnRate =
       (surfaceFinish === 'glossy' ? 32 : surfaceFinish === 'matte' ? 20 : 28) * atmo.dustGain;
     ch.spawnAccum += Math.min(0.05, Math.max(0, params.dt)) * spawnRate;
@@ -1006,13 +1242,13 @@ export class TargetingLaserSystem {
       const sz = surfaceFinish === 'matte' ? 0.16 + Math.random() * 0.16 : 0.1 + Math.random() * 0.12;
       const life = 0.12 + Math.random() * 0.2;
       this.spawnDustParticle(
-        this._hitPoint.x,
-        this._hitPoint.y,
-        this._hitPoint.z,
-        this._hitNormal.x,
-        this._hitNormal.y,
-        this._hitNormal.z,
-        this._tmpColor,
+        _vHitPoint.x,
+        _vHitPoint.y,
+        _vHitPoint.z,
+        _vHitNormal.x,
+        _vHitNormal.y,
+        _vHitNormal.z,
+        _vColor,
         spd,
         sz,
         life,
@@ -1021,7 +1257,13 @@ export class TargetingLaserSystem {
   }
 
   public tickParticles(dt: number): void {
-    if (this.pActiveCount <= 0) return;
+    if (this.pActiveCount <= 0) {
+      if (this.pWasVisible) {
+        this.pWasVisible = false;
+        this.dustPoints.visible = false;
+      }
+      return;
+    }
     const stepDt = Math.min(0.05, Math.max(0, dt));
     let alive = 0;
 
@@ -1052,14 +1294,25 @@ export class TargetingLaserSystem {
 
     this.pActiveCount = alive;
     this.pPosAttr.needsUpdate = true;
-    this.pColorAttr.needsUpdate = true;
     this.pAlphaAttr.needsUpdate = true;
-    this.pSizeAttr.needsUpdate = true;
+    if (this.pColorDirty) {
+      this.pColorAttr.needsUpdate = true;
+      this.pColorDirty = false;
+    }
+    if (this.pSizeDirty) {
+      this.pSizeAttr.needsUpdate = true;
+      this.pSizeDirty = false;
+    }
+    if (alive === 0) {
+      this.pWasVisible = false;
+      this.dustPoints.visible = false;
+    }
   }
 
   public dispose(): void {
     this.hideAll();
     this.group.parent?.remove(this.group);
+    this.cachedTrackRef = null;
     this.beamGeo.dispose();
     this.spotGeo.dispose();
     this.flareTex.dispose();
