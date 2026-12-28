@@ -280,6 +280,31 @@ const CAR_PASSBY_RACE_SFX_SRC = '/assets/aistudio/soundreality-race-care-151963_
 const NITRO_ACTIVATION_SFX_SRC = '/assets/aistudio/freesound_community-nitro-activation-48077_411910c0.mp3';
 const DRIFT_ENTRY_SFX_SRC = '/assets/aistudio/poorartistt-car-drift-sound-effect-type-1-406997_7ff0ac25.mp3';
 const DRIFT_SQUEAL_SFX_SRC = '/assets/aistudio/olenchic--110063_41f8ab1b.mp3';
+const GRAVEL_SLOW_DRIVE_SFX_SRC =
+  '/assets/aistudio/VEHCar_Various_Driving_at_Slow_Speed_15_06_SNDBTS_CRS-MMM_01665a3a.ogg';
+const GRAVEL_SKID_LEFT_SFX_SRC =
+  '/assets/aistudio/VEHSkid_Tire_Skids_on_Gravel_15_06_SNDBTS_CRS-MMM_Mono_Left_29428cc8.wav';
+const GRAVEL_SKID_RIGHT_SFX_SRC =
+  '/assets/aistudio/VEHSkid_Tire_Skids_on_Gravel_15_06_SNDBTS_CRS-MMM_Mono_Right_ff4370a0.ogg';
+const GRAVEL_SKID_STEREO_SFX_SRC =
+  '/assets/aistudio/VEHSkid_Tire_Skids_on_Gravel_15_06_SNDBTS_CRS-MMM_Stereo_052d9b6c.ogg';
+
+interface GravelSkidTake {
+  offset: number;
+  dur: number;
+  gain: number;
+  rateMin: number;
+  rateMax: number;
+}
+
+// 5 distinct rhythmic takes sliced from the 7.38s gravel skid recording
+const GRAVEL_SKID_TAKES: readonly GravelSkidTake[] = [
+  { offset: 0.06, dur: 1.15, gain: 0.86, rateMin: 0.96, rateMax: 1.08 }, // soft gravel slide-in
+  { offset: 1.24, dur: 1.25, gain: 1.02, rateMin: 0.94, rateMax: 1.06 }, // punchy burst + rev peak
+  { offset: 2.50, dur: 1.26, gain: 0.92, rateMin: 0.92, rateMax: 1.08 }, // gritty steady gravel skid
+  { offset: 3.78, dur: 1.64, gain: 0.96, rateMin: 0.93, rateMax: 1.06 }, // sustained mid drift
+  { offset: 5.48, dur: 1.82, gain: 1.08, rateMin: 0.91, rateMax: 1.04 }, // aggressive heavy gravel climax
+];
 const LANDING_SLAM_SFX_SRC = '/assets/aistudio/universfield-heavy-object-falling-291096_138f1f71.mp3';
 const CAR_COLLISION_SFX_SRC = '/assets/aistudio/u_mgq59j5ayf-sound-effect-car-crash-394903_d028500d.mp3';
 const WALL_CRASH_SFX_SRC = '/assets/aistudio/rsf_studios-car-crash-swerving-and-crash-592672_3818bbb7.mp3';
@@ -591,6 +616,12 @@ class RockAudioEngine {
   private driftGain: GainNode | null = null;
   private driftSampleSrc: AudioBufferSourceNode | null = null;
   private driftSampleGain: GainNode | null = null;
+  private gravelDriveSampleSrc: AudioBufferSourceNode | null = null;
+  private gravelDriveFilter: BiquadFilterNode | null = null;
+  private gravelDriveSampleGain: GainNode | null = null;
+  private gravelDriftSampleSrc: AudioBufferSourceNode | null = null;
+  private gravelDriftFilter: BiquadFilterNode | null = null;
+  private gravelDriftSampleGain: GainNode | null = null;
   private scrapeSampleSrc: AudioBufferSourceNode | null = null;
   private scrapeSampleGain: GainNode | null = null;
   private nitroSrc: AudioBufferSourceNode | null = null;
@@ -666,6 +697,11 @@ class RockAudioEngine {
   private nitroLoopBuffer: AudioBuffer | null = null;
   private driftEntryBuffer: AudioBuffer | null = null;
   private driftSquealLoopBuffer: AudioBuffer | null = null;
+  private gravelSkidLeftBuffer: AudioBuffer | null = null;
+  private gravelSkidRightBuffer: AudioBuffer | null = null;
+  private gravelSkidStereoBuffer: AudioBuffer | null = null;
+  private gravelSkidLoopBuffer: AudioBuffer | null = null;
+  private gravelSlowDriveLoopBuffer: AudioBuffer | null = null;
   private landingSlamBuffer: AudioBuffer | null = null;
   private carCollisionBuffer: AudioBuffer | null = null;
   private wallCrashBuffer: AudioBuffer | null = null;
@@ -718,6 +754,11 @@ class RockAudioEngine {
   private lastEngineRoarAt = 0;
   private lastBoostAt = 0;
   private lastDriftEntryAt = 0;
+  private lastGravelTakeIdx = -1;
+  private lastPlayerGravelSkidAt = -10;
+  private lastRivalGravelLeftAt = -10;
+  private lastRivalGravelRightAt = -10;
+  private lastRivalGravelCenterAt = -10;
   private lastLandAt = 0;
   private lastPoliceVoiceAt: Record<'car' | 'heli', number> = { car: -60, heli: -60 };
 
@@ -1468,6 +1509,31 @@ class RockAudioEngine {
     driftSampleGain.connect(revSend);
     this.driftSampleGain = driftSampleGain;
 
+    // Continuous low-speed gravel driving bed (VEHCar_Various_Driving_at_Slow_Speed)
+    const gravelDriveFilter = ctx.createBiquadFilter();
+    gravelDriveFilter.type = 'lowpass';
+    gravelDriveFilter.frequency.value = 1850;
+    gravelDriveFilter.Q.value = 0.7;
+    const gravelDriveSampleGain = ctx.createGain();
+    gravelDriveSampleGain.gain.value = 0;
+    gravelDriveFilter.connect(gravelDriveSampleGain);
+    gravelDriveSampleGain.connect(sfx);
+    this.gravelDriveFilter = gravelDriveFilter;
+    this.gravelDriveSampleGain = gravelDriveSampleGain;
+
+    // Continuous player center gravel drift bed (VEHSkid Stereo)
+    const gravelDriftFilter = ctx.createBiquadFilter();
+    gravelDriftFilter.type = 'lowpass';
+    gravelDriftFilter.frequency.value = 3900;
+    gravelDriftFilter.Q.value = 0.7;
+    const gravelDriftSampleGain = ctx.createGain();
+    gravelDriftSampleGain.gain.value = 0;
+    gravelDriftFilter.connect(gravelDriftSampleGain);
+    gravelDriftSampleGain.connect(sfx);
+    gravelDriftSampleGain.connect(revSend);
+    this.gravelDriftFilter = gravelDriftFilter;
+    this.gravelDriftSampleGain = gravelDriftSampleGain;
+
     const scrapeSampleGain = ctx.createGain();
     scrapeSampleGain.gain.value = 0;
     scrapeSampleGain.connect(sfx);
@@ -1808,6 +1874,10 @@ class RockAudioEngine {
       NITRO_ACTIVATION_SFX_SRC,
       DRIFT_ENTRY_SFX_SRC,
       DRIFT_SQUEAL_SFX_SRC,
+      GRAVEL_SLOW_DRIVE_SFX_SRC,
+      GRAVEL_SKID_LEFT_SFX_SRC,
+      GRAVEL_SKID_RIGHT_SFX_SRC,
+      GRAVEL_SKID_STEREO_SFX_SRC,
       LANDING_SLAM_SFX_SRC,
       TRAP_DROP_SFX_SRC,
       POWER_UP_SFX_SRC,
@@ -1833,6 +1903,10 @@ class RockAudioEngine {
       nitroBuf,
       driftEntryBuf,
       driftSquealBuf,
+      gravelSlowDriveBuf,
+      gravelSkidLeftBuf,
+      gravelSkidRightBuf,
+      gravelSkidStereoBuf,
       landingBuf,
       trapDropBuf,
       powerUpBuf,
@@ -1909,6 +1983,42 @@ class RockAudioEngine {
           dLp.connect(this.driftSampleGain);
           dSrc.start(ctx.currentTime);
           this.driftSampleSrc = dSrc;
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    this.gravelSkidLeftBuffer = gravelSkidLeftBuf;
+    this.gravelSkidRightBuffer = gravelSkidRightBuf;
+    this.gravelSkidStereoBuffer = gravelSkidStereoBuf;
+
+    if (gravelSlowDriveBuf) {
+      this.gravelSlowDriveLoopBuffer = this.makeSeamlessLoopBuffer(ctx, gravelSlowDriveBuf, 0.35, 9.15, 0.14);
+      if (this.gravelDriveFilter && !this.gravelDriveSampleSrc) {
+        try {
+          const gSrc = ctx.createBufferSource();
+          gSrc.buffer = this.gravelSlowDriveLoopBuffer;
+          gSrc.loop = true;
+          gSrc.connect(this.gravelDriveFilter);
+          gSrc.start(ctx.currentTime);
+          this.gravelDriveSampleSrc = gSrc;
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (gravelSkidStereoBuf) {
+      this.gravelSkidLoopBuffer = this.makeSeamlessLoopBuffer(ctx, gravelSkidStereoBuf, 3.78, 7.20, 0.12);
+      if (this.gravelDriftFilter && !this.gravelDriftSampleSrc) {
+        try {
+          const gdSrc = ctx.createBufferSource();
+          gdSrc.buffer = this.gravelSkidLoopBuffer;
+          gdSrc.loop = true;
+          gdSrc.connect(this.gravelDriftFilter);
+          gdSrc.start(ctx.currentTime);
+          this.gravelDriftSampleSrc = gdSrc;
         } catch {
           // ignore
         }
@@ -2720,11 +2830,16 @@ class RockAudioEngine {
     }
   }
 
-  public playDriftEntry(): void {
+  public playDriftEntry(gravelWeight = 0): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.driftEntryBuffer) return;
     const now = this.ctx.currentTime;
     if (now - this.lastDriftEntryAt < 1.6) return;
     this.lastDriftEntryAt = now;
+
+    const gWeight = Math.max(0, Math.min(1, this.safeFinite(gravelWeight, 0)));
+    const hasGravel = Boolean(this.gravelSkidStereoBuffer || this.gravelSkidLeftBuffer || this.gravelSkidRightBuffer);
+    const asphaltGain = hasGravel ? Math.max(0.08, 0.45 * (1 - gWeight * 0.78)) : 0.45;
+    if (asphaltGain <= 0.09 && hasGravel) return;
 
     const src = this.ctx.createBufferSource();
     src.buffer = this.driftEntryBuffer;
@@ -2732,8 +2847,8 @@ class RockAudioEngine {
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.45, now + 0.08);
-    g.gain.setValueAtTime(0.42, now + 0.9);
+    g.gain.linearRampToValueAtTime(asphaltGain, now + 0.08);
+    g.gain.setValueAtTime(asphaltGain * 0.93, now + 0.9);
     g.gain.exponentialRampToValueAtTime(0.001, now + 1.85);
 
     let rs: GainNode | null = null;
@@ -2748,6 +2863,135 @@ class RockAudioEngine {
     this.attachAutoDisconnect(src, [g, rs], true, undefined, 2500);
     try {
       src.start(now, 0.06, 1.9);
+    } catch {
+      // ignore
+    }
+  }
+
+  public playGravelSkid(options?: {
+    pan?: number;
+    distance?: number;
+    intensity?: number;
+    isPlayer?: boolean;
+    surfaceFactor?: number;
+    takeIdx?: number;
+  }): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const isPlayer = Boolean(options?.isPlayer);
+    const surfaceFactor = Math.max(0, Math.min(1, this.safeFinite(options?.surfaceFactor ?? 1, 1)));
+    if (surfaceFactor < 0.12) return;
+
+    const maxDist = 68;
+    const distance = isPlayer ? 0 : Math.max(0, this.safeFinite(options?.distance ?? 0, 0));
+    if (!isPlayer && distance >= maxDist) return;
+
+    const rawPan = isPlayer ? 0 : Math.max(-0.95, Math.min(0.95, this.safeFinite(options?.pan ?? 0, 0)));
+    const intensity = Math.max(0.2, Math.min(1.35, this.safeFinite(options?.intensity ?? 1, 1)));
+    const now = this.ctx.currentTime;
+
+    // Independent cooldowns so left, right, and center skids can coexist naturally without spam
+    if (isPlayer) {
+      if (now - this.lastPlayerGravelSkidAt < 1.15) return;
+      this.lastPlayerGravelSkidAt = now;
+    } else if (rawPan < -0.08) {
+      if (now - this.lastRivalGravelLeftAt < 0.95) return;
+      this.lastRivalGravelLeftAt = now;
+    } else if (rawPan > 0.08) {
+      if (now - this.lastRivalGravelRightAt < 0.95) return;
+      this.lastRivalGravelRightAt = now;
+    } else {
+      if (now - this.lastRivalGravelCenterAt < 0.95) return;
+      this.lastRivalGravelCenterAt = now;
+    }
+
+    // Select channel buffer: Player -> Stereo center, Rival Left -> Mono Left, Rival Right -> Mono Right
+    const buf = isPlayer
+      ? (this.gravelSkidStereoBuffer ?? this.gravelSkidLeftBuffer ?? this.gravelSkidRightBuffer)
+      : rawPan < -0.08
+        ? (this.gravelSkidLeftBuffer ?? this.gravelSkidStereoBuffer)
+        : rawPan > 0.08
+          ? (this.gravelSkidRightBuffer ?? this.gravelSkidStereoBuffer)
+          : (this.gravelSkidStereoBuffer ?? this.gravelSkidLeftBuffer ?? this.gravelSkidRightBuffer);
+    if (!buf) return;
+
+    // Pick a distinct take ("різний такт") without repeating the previous one
+    let takeIndex: number;
+    if (options?.takeIdx !== undefined && Number.isInteger(options.takeIdx)) {
+      takeIndex = ((options.takeIdx % GRAVEL_SKID_TAKES.length) + GRAVEL_SKID_TAKES.length) % GRAVEL_SKID_TAKES.length;
+    } else {
+      const count = GRAVEL_SKID_TAKES.length;
+      takeIndex = Math.floor(Math.random() * count);
+      if (takeIndex === this.lastGravelTakeIdx) {
+        takeIndex = (takeIndex + 1 + Math.floor(Math.random() * (count - 1))) % count;
+      }
+    }
+    this.lastGravelTakeIdx = takeIndex;
+    const take = GRAVEL_SKID_TAKES[takeIndex];
+
+    const safeOffset = Math.max(0, Math.min(take.offset, Math.max(0, buf.duration - 0.3)));
+    const safeDur = Math.max(0.28, Math.min(take.dur, buf.duration - safeOffset));
+
+    // Distance attenuation & acoustic low-pass roll-off
+    const distAtt = isPlayer
+      ? 1.0
+      : distance <= 6
+        ? 1.0
+        : Math.pow(Math.max(0, 1 - (distance - 6) / (maxDist - 6)), 1.55);
+    const level = Math.max(
+      0.015,
+      Math.min(0.82, (isPlayer ? 0.56 : 0.68) * take.gain * intensity * surfaceFactor * distAtt),
+    );
+    if (level < 0.02) return;
+
+    const rate =
+      take.rateMin +
+      Math.random() * (take.rateMax - take.rateMin) +
+      (isPlayer ? (intensity - 0.8) * 0.05 : 0);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(Math.max(0.75, Math.min(1.28, rate)), now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(isPlayer ? 5600 : 1050 + distAtt * 4200, now);
+    lp.Q.value = 0.65;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(level, now + 0.04);
+    g.gain.setValueAtTime(level * 0.9, now + Math.max(0.08, safeDur - 0.22));
+    g.gain.exponentialRampToValueAtTime(0.001, now + safeDur);
+
+    let panner: StereoPannerNode | null = null;
+    src.connect(lp);
+    lp.connect(g);
+    if (!isPlayer && typeof this.ctx.createStereoPanner === 'function') {
+      panner = this.ctx.createStereoPanner();
+      const finalPan =
+        rawPan < -0.08
+          ? Math.max(-0.95, Math.min(-0.18, rawPan))
+          : rawPan > 0.08
+            ? Math.min(0.95, Math.max(0.18, rawPan))
+            : rawPan;
+      panner.pan.setValueAtTime(finalPan, now);
+      g.connect(panner);
+      panner.connect(this.sfxGain);
+    } else {
+      g.connect(this.sfxGain);
+    }
+
+    let rs: GainNode | null = null;
+    if (this.reverbSend) {
+      rs = this.ctx.createGain();
+      rs.gain.value = isPlayer ? 0.12 : 0.12 + (1 - distAtt) * 0.22;
+      (panner ?? g).connect(rs);
+      rs.connect(this.reverbSend);
+    }
+
+    this.attachAutoDisconnect(src, [lp, g, panner, rs], true, undefined, Math.ceil((safeDur + 0.4) * 1000));
+    try {
+      src.start(now, safeOffset, safeDur);
     } catch {
       // ignore
     }
@@ -2788,6 +3032,8 @@ class RockAudioEngine {
     nitroPct = 100,
     throttleLoad = 0.5,
     isRevLimiting = false,
+    gravelDriveAmount = 0,
+    gravelDriftAmount = 0,
   ): void {
     if (!this.initialized || !this.ctx || !this.engineGain || !this.engineSampleGain) return;
     if ((this.ctx.state as string) === 'closed') return;
@@ -2799,6 +3045,8 @@ class RockAudioEngine {
       this.engineTurboGain?.gain.setTargetAtTime(0, now, 0.08);
       this.driftGain?.gain.setTargetAtTime(0, now, 0.08);
       this.driftSampleGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.gravelDriveSampleGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.gravelDriftSampleGain?.gain.setTargetAtTime(0, now, 0.08);
       this.scrapeSampleGain?.gain.setTargetAtTime(0, now, 0.06);
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.08);
       this.nitroSampleGain?.gain.setTargetAtTime(0, now, 0.08);
@@ -2947,14 +3195,45 @@ class RockAudioEngine {
       this.engineTurboGain.gain.setTargetAtTime(turboLevel, now, 0.03);
     }
 
-    // Continuous tire screech / gravel skid layer (real MP3 squeal loop when loaded)
+    const safeGravelDrive = Math.max(0, Math.min(1, this.safeFinite(gravelDriveAmount, 0)));
+    const safeGravelDrift = Math.max(0, Math.min(1, this.safeFinite(gravelDriftAmount, 0)));
+
+    // Continuous tire screech / gravel skid layer (crossfades cleanly by surface gravel factor)
+    const hasGravelDriftLoop = Boolean(this.gravelDriftSampleSrc && this.gravelDriftSampleGain);
     if (this.driftSampleSrc && this.driftSampleGain) {
       this.driftGain?.gain.setTargetAtTime(0, now, 0.04);
       this.driftSampleSrc.playbackRate.setTargetAtTime(0.88 + safeRpm * 0.26, now, 0.06);
-      this.driftSampleGain.gain.setTargetAtTime(drifting && !airborne ? 0.34 : 0, now, 0.05);
+      const asphaltScale = hasGravelDriftLoop ? Math.max(0.18, 1 - safeGravelDrift * 0.72) : 1.0;
+      this.driftSampleGain.gain.setTargetAtTime(
+        drifting && !airborne ? 0.34 * asphaltScale : 0,
+        now,
+        0.05,
+      );
     } else {
       this.driftFilter?.frequency.setTargetAtTime(980 + safeRpm * 420, now, 0.06);
       this.driftGain?.gain.setTargetAtTime(drifting && !airborne ? 0.14 : 0, now, 0.05);
+    }
+
+    // Continuous player center gravel drift bed (VEHSkid Stereo)
+    if (this.gravelDriftSampleSrc && this.gravelDriftSampleGain) {
+      this.gravelDriftSampleSrc.playbackRate.setTargetAtTime(0.9 + safeRpm * 0.22, now, 0.06);
+      this.gravelDriftFilter?.frequency.setTargetAtTime(2400 + safeRpm * 2400, now, 0.06);
+      this.gravelDriftSampleGain.gain.setTargetAtTime(
+        drifting && !airborne ? 0.34 * safeGravelDrift : 0,
+        now,
+        0.055,
+      );
+    }
+
+    // Continuous low-speed gravel rolling bed (VEHCar_Various_Driving_at_Slow_Speed)
+    if (this.gravelDriveSampleSrc && this.gravelDriveSampleGain) {
+      this.gravelDriveSampleSrc.playbackRate.setTargetAtTime(0.76 + safeRpm * 0.42, now, 0.07);
+      this.gravelDriveFilter?.frequency.setTargetAtTime(1250 + safeGravelDrive * 1550, now, 0.08);
+      this.gravelDriveSampleGain.gain.setTargetAtTime(
+        !airborne && safeGravelDrive > 0.02 ? 0.18 * safeGravelDrive : 0,
+        now,
+        0.08,
+      );
     }
 
     // Continuous guardrail metal-scrape layer
@@ -4542,6 +4821,8 @@ class RockAudioEngine {
       this.engineNoiseSrc?.stop();
       this.driftSrc?.stop();
       this.driftSampleSrc?.stop();
+      this.gravelDriveSampleSrc?.stop();
+      this.gravelDriftSampleSrc?.stop();
       this.scrapeSampleSrc?.stop();
       this.nitroSrc?.stop();
       this.nitroSampleSrc?.stop();
@@ -4561,6 +4842,12 @@ class RockAudioEngine {
     this.engineNoiseFilter = null;
     this.engineNoiseGain = null;
     this.driftSampleSrc = null;
+    this.gravelDriveSampleSrc = null;
+    this.gravelDriveFilter = null;
+    this.gravelDriveSampleGain = null;
+    this.gravelDriftSampleSrc = null;
+    this.gravelDriftFilter = null;
+    this.gravelDriftSampleGain = null;
     this.scrapeSampleSrc = null;
     this.nitroSampleSrc = null;
     this.chopperRealSrc = null;
@@ -4582,6 +4869,11 @@ class RockAudioEngine {
     this.nitroLoopBuffer = null;
     this.driftEntryBuffer = null;
     this.driftSquealLoopBuffer = null;
+    this.gravelSkidLeftBuffer = null;
+    this.gravelSkidRightBuffer = null;
+    this.gravelSkidStereoBuffer = null;
+    this.gravelSkidLoopBuffer = null;
+    this.gravelSlowDriveLoopBuffer = null;
     this.landingSlamBuffer = null;
     this.carCollisionBuffer = null;
     this.wallCrashBuffer = null;

@@ -228,6 +228,7 @@ interface RacerState {
   ramHitCooldown: number;
   thermalCooldown: number;
   passByCooldown: number;
+  gravelSkidCooldown: number;
   airborne: boolean;
   rampCooldown: number;
   boostPadCooldown: number;
@@ -3480,6 +3481,7 @@ export class RockRacingEngine {
       ramHitCooldown: 0,
       thermalCooldown: 0,
       passByCooldown: 0,
+      gravelSkidCooldown: 0,
       airborne: false,
       rampCooldown: 0,
       boostPadCooldown: 0,
@@ -3608,6 +3610,7 @@ export class RockRacingEngine {
         ramHitCooldown: 0,
         thermalCooldown: 0,
         passByCooldown: 1.5,
+        gravelSkidCooldown: 0.4 + idx * 0.15,
         airborne: false,
         rampCooldown: 0,
         boostPadCooldown: 0,
@@ -4891,6 +4894,7 @@ export class RockRacingEngine {
     if (r.ramHitCooldown > 0) r.ramHitCooldown -= dt;
     if (r.thermalCooldown > 0) r.thermalCooldown -= dt;
     if (r.passByCooldown > 0) r.passByCooldown -= dt;
+    if (r.gravelSkidCooldown > 0) r.gravelSkidCooldown -= dt;
     if (r.damageFlashTimer > 0) r.damageFlashTimer = Math.max(0, r.damageFlashTimer - dt);
 
     let accelIn = 0;
@@ -5529,7 +5533,18 @@ export class RockRacingEngine {
     // Banking & Drift Grip + Drift-Boost Charge & Slingshot Release
     if (isDrifting) {
       if (r.isPlayer && !r.wasDrifting) {
-        soundEngine.playDriftEntry();
+        const entryGravel = this.getGravelSurfaceFactor(projBefore.lateral, projBefore.sample.halfWidth);
+        soundEngine.playDriftEntry(entryGravel);
+        const hoverScale = r.spec.hoverHeight > 0 ? 0.35 : 1.0;
+        const speedIntensity = THREE.MathUtils.clamp(0.65 + (speed / Math.max(25, maxSpeed)) * 0.65, 0.5, 1.3);
+        soundEngine.playGravelSkid({
+          isPlayer: true,
+          pan: 0,
+          distance: 0,
+          intensity: speedIntensity * hoverScale,
+          surfaceFactor: entryGravel,
+        });
+        r.gravelSkidCooldown = 1.45 + Math.random() * 0.45;
       }
       r.driftCharge = Math.min(2.2, r.driftCharge + dt);
       r.wasDrifting = true;
@@ -6612,11 +6627,39 @@ export class RockRacingEngine {
       );
     }
 
+    const gravelSurfaceFactor = this.getGravelSurfaceFactor(proj.lateral, proj.sample.halfWidth);
+    const hoverGravelScale = r.spec.hoverHeight > 0 ? 0.3 : 1.0;
+    const speedIntensity = THREE.MathUtils.clamp(0.58 + (speed / Math.max(25, maxSpeed)) * 0.72, 0.45, 1.32);
+
     if (r.isPlayer) {
       if (isDrifting) {
         this.addStrikePoints(14 * dt);
+        if (!r.airborne && r.gravelSkidCooldown <= 0) {
+          soundEngine.playGravelSkid({
+            isPlayer: true,
+            pan: 0,
+            distance: 0,
+            intensity: speedIntensity * hoverGravelScale,
+            surfaceFactor: gravelSurfaceFactor,
+          });
+          r.gravelSkidCooldown = 1.35 + Math.random() * 0.55;
+        }
       }
       const audioNitroPct = miniTurboActive ? Math.max(r.nitro, 100) : r.nitro;
+      // Low-to-mid speed gravel rolling layer peaks in slow corners, starts & shoulders, easing at top speed
+      const lowSpeedEnv =
+        speed <= 2.5
+          ? 0
+          : speed < 10
+            ? (speed - 2.5) / 7.5
+            : speed <= 34
+              ? 1.0
+              : Math.max(0.18, 1.0 - (speed - 34) / 48);
+      const gravelDriveAmount =
+        r.airborne || r.respawnTimer > 0
+          ? 0
+          : Math.min(1, gravelSurfaceFactor * hoverGravelScale * Math.max(lowSpeedEnv, isDrifting ? 0.58 : 0));
+      const gravelDriftAmount = r.airborne ? 0 : gravelSurfaceFactor * hoverGravelScale;
       soundEngine.updateEngine(
         true,
         tx.rpmRatio,
@@ -6627,12 +6670,39 @@ export class RockRacingEngine {
         audioNitroPct,
         tx.throttleLoad,
         r.lastRevLimitFlag,
+        gravelDriveAmount,
+        gravelDriftAmount,
       );
-    } else if (player && r.passByCooldown <= 0 && r.respawnTimer <= 0 && player.respawnTimer <= 0) {
+    } else if (player && r.respawnTimer <= 0 && player.respawnTimer <= 0) {
       const dx = r.x - player.x;
       const dz = r.z - player.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq < 121 && distSq > 4) {
+      // Spatial rival gravel skids (Mono Left / Mono Right / Stereo center by screen-relative side)
+      if (isDrifting && !r.airborne && r.gravelSkidCooldown <= 0 && distSq < 68 * 68) {
+        const dist = Math.sqrt(distSq);
+        const camEls = this.camera.matrixWorld.elements;
+        let rightX = camEls[0];
+        let rightZ = camEls[2];
+        const rLen = Math.hypot(rightX, rightZ);
+        if (rLen > 0.15) {
+          rightX /= rLen;
+          rightZ /= rLen;
+        } else {
+          // Camera right vector fallback when viewing near straight top-down
+          rightX = -Math.cos(player.heading);
+          rightZ = Math.sin(player.heading);
+        }
+        const pan = THREE.MathUtils.clamp((dx * rightX + dz * rightZ) / Math.max(dist, 6), -0.95, 0.95);
+        soundEngine.playGravelSkid({
+          isPlayer: false,
+          pan,
+          distance: dist,
+          intensity: speedIntensity * hoverGravelScale,
+          surfaceFactor: gravelSurfaceFactor,
+        });
+        r.gravelSkidCooldown = 1.25 + Math.random() * 0.6;
+      }
+      if (r.passByCooldown <= 0 && distSq < 121 && distSq > 4) {
         const relVx = r.vx - player.vx;
         const relVz = r.vz - player.vz;
         const relSpeed = Math.hypot(relVx, relVz);
@@ -6646,6 +6716,31 @@ export class RockRacingEngine {
         }
       }
     }
+  }
+
+  private getGravelSurfaceFactor(lateral: number, halfWidth: number): number {
+    const p = this.planet;
+    const env = p.envBiome;
+    let base = 0.45;
+    if (p.biomeTheme === 'mars') {
+      base = 1.0;
+    } else if (env === 'desert' || env === 'cliffs') {
+      base = 0.95;
+    } else if (p.biomeTheme === 'luna' && env !== 'polar_ice') {
+      base = 0.92;
+    } else if (p.id === 'chem_vi' || p.id === 'rust_gorge') {
+      base = 0.86;
+    } else if (env === 'forest') {
+      base = 0.68;
+    } else if (env === 'snow' || env === 'polar_ice' || p.biomeTheme === 'kronos' || env === 'city') {
+      base = 0.18;
+    }
+    const latRatio = Math.abs(lateral) / Math.max(4, halfWidth);
+    if (latRatio > 0.68 && env !== 'snow' && env !== 'polar_ice') {
+      const shoulderT = Math.min(1, (latRatio - 0.68) / 0.28);
+      return Math.max(base, 0.45 + shoulderT * 0.52);
+    }
+    return base;
   }
 
   private computeGearRpm(speed: number, capSpeed: number): { gear: number; rpmRatio: number } {
