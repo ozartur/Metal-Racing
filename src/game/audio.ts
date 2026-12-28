@@ -283,11 +283,11 @@ const DRIFT_SQUEAL_SFX_SRC = '/assets/aistudio/olenchic--110063_41f8ab1b.mp3';
 const GRAVEL_SLOW_DRIVE_SFX_SRC =
   '/assets/aistudio/VEHCar_Various_Driving_at_Slow_Speed_15_06_SNDBTS_CRS-MMM_01665a3a.ogg';
 const GRAVEL_SKID_LEFT_SFX_SRC =
-  '/assets/aistudio/VEHSkid_Tire_Skids_on_Gravel_15_06_SNDBTS_CRS-MMM_Mono_Left_29428cc8.wav';
+  '/assets/aistudio/VEHSkid_Tire_Skids_on_Gravel_15_06_SNDBTS_CRS-MMM_Mono_Left_8443bc46.ogg';
 const GRAVEL_SKID_RIGHT_SFX_SRC =
-  '/assets/aistudio/VEHSkid_Tire_Skids_on_Gravel_15_06_SNDBTS_CRS-MMM_Mono_Right_ff4370a0.ogg';
+  '/assets/aistudio/VEHSkid_Tire_Skids_on_Gravel_15_06_SNDBTS_CRS-MMM_Mono_Right_711a3300.ogg';
 const GRAVEL_SKID_STEREO_SFX_SRC =
-  '/assets/aistudio/VEHSkid_Tire_Skids_on_Gravel_15_06_SNDBTS_CRS-MMM_Stereo_052d9b6c.ogg';
+  '/assets/aistudio/VEHSkid_Tire_Skids_on_Gravel_15_06_SNDBTS_CRS-MMM_Stereo_8e1636be.ogg';
 
 interface GravelSkidTake {
   offset: number;
@@ -297,13 +297,13 @@ interface GravelSkidTake {
   rateMax: number;
 }
 
-// 5 distinct rhythmic takes sliced from the 7.38s gravel skid recording
+// 5 distinct rhythmic takes sliced from the trimmed 5.69s gravel skid recording
 const GRAVEL_SKID_TAKES: readonly GravelSkidTake[] = [
-  { offset: 0.06, dur: 1.15, gain: 0.86, rateMin: 0.96, rateMax: 1.08 }, // soft gravel slide-in
-  { offset: 1.24, dur: 1.25, gain: 1.02, rateMin: 0.94, rateMax: 1.06 }, // punchy burst + rev peak
-  { offset: 2.50, dur: 1.26, gain: 0.92, rateMin: 0.92, rateMax: 1.08 }, // gritty steady gravel skid
-  { offset: 3.78, dur: 1.64, gain: 0.96, rateMin: 0.93, rateMax: 1.06 }, // sustained mid drift
-  { offset: 5.48, dur: 1.82, gain: 1.08, rateMin: 0.91, rateMax: 1.04 }, // aggressive heavy gravel climax
+  { offset: 0.02, dur: 0.72, gain: 0.96, rateMin: 0.95, rateMax: 1.06 }, // punchy opening burst
+  { offset: 0.56, dur: 1.32, gain: 0.90, rateMin: 0.94, rateMax: 1.08 }, // gritty slide-in
+  { offset: 1.98, dur: 1.24, gain: 0.94, rateMin: 0.92, rateMax: 1.06 }, // steady mid gravel drift
+  { offset: 3.12, dur: 1.18, gain: 0.98, rateMin: 0.93, rateMax: 1.07 }, // rising gravel grind
+  { offset: 4.02, dur: 1.60, gain: 1.08, rateMin: 0.91, rateMax: 1.04 }, // heavy aggressive climax
 ];
 const LANDING_SLAM_SFX_SRC = '/assets/aistudio/universfield-heavy-object-falling-291096_138f1f71.mp3';
 const CAR_COLLISION_SFX_SRC = '/assets/aistudio/u_mgq59j5ayf-sound-effect-car-crash-394903_d028500d.mp3';
@@ -323,6 +323,8 @@ const POLICE_SIREN_SFX_SRC = '/assets/aistudio/soundreality-police-operation-sir
 const TRUCK_REVERSE_BEEP_SFX_SRC = '/assets/aistudio/pwlpl-truck-reversing-beep-sound-effect-359232_00a63ec7.mp3';
 const TRUCK_HORN_SFX_SRC = '/assets/aistudio/universfield-truck-horn-153263_5096511a.mp3';
 const HELICOPTER_AMBIENCE_SFX_SRC = '/assets/aistudio/gd_salman-helicopter-ambience-353004_d208d09f.mp3';
+const QUADCOPTER_AMBIENCE_SFX_SRC =
+  '/assets/aistudio/AERORadio_Quadcopter__Toy__Flying_Sustained_Close_to_Mic_KSL_KS013_0849eddc.ogg';
 const ROCKET_LAUNCH_SFX_SRC = '/assets/aistudio/freesound_community-rocket-launch-collage-34311_787678c1.mp3';
 const POLICE_VOICE_SRCS: Record<'car' | 'heli', Record<Language, string>> = {
   car: {
@@ -636,6 +638,12 @@ class RockAudioEngine {
   private chopperRealSrc: AudioBufferSourceNode | null = null;
   private chopperRealGain: GainNode | null = null;
 
+  // Continuous Pursuing Quadcopter / Strike Drone Rotor Loop (auto-normalized from quiet raw OGG)
+  private quadcopterSrc: AudioBufferSourceNode | null = null;
+  private quadcopterFilter: BiquadFilterNode | null = null;
+  private quadcopterPanner: StereoPannerNode | null = null;
+  private quadcopterGain: GainNode | null = null;
+
   // Music Player (single reusable element + automatic Web Audio fallback)
   private musicEl: HTMLAudioElement | null = null;
   private activeAudio: HTMLAudioElement | null = null;
@@ -720,6 +728,7 @@ class RockAudioEngine {
   private truckReverseBeepBuffer: AudioBuffer | null = null;
   private truckHornBuffer: AudioBuffer | null = null;
   private chopperRealBuffer: AudioBuffer | null = null;
+  private quadcopterBuffer: AudioBuffer | null = null;
   private rocketLaunchBuffer: AudioBuffer | null = null;
   private policeVoiceBuffers: Partial<Record<'car' | 'heli', { lang: Language; buffer: AudioBuffer; normGain: number }>> = {};
   private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
@@ -1608,6 +1617,25 @@ class RockAudioEngine {
     chRealRevSend.connect(revSend);
     this.chopperRealGain = chRealGain;
 
+    const qcGain = ctx.createGain();
+    qcGain.gain.value = 0;
+    const qcFilter = ctx.createBiquadFilter();
+    qcFilter.type = 'lowpass';
+    qcFilter.frequency.value = 8000;
+    qcFilter.Q.value = 0.7;
+    const qcPanner = ctx.createStereoPanner();
+    qcPanner.pan.value = 0;
+    const qcRevSend = ctx.createGain();
+    qcRevSend.gain.value = 0.12;
+    qcGain.connect(qcFilter);
+    qcFilter.connect(qcPanner);
+    qcPanner.connect(sfx);
+    qcPanner.connect(qcRevSend);
+    qcRevSend.connect(revSend);
+    this.quadcopterGain = qcGain;
+    this.quadcopterFilter = qcFilter;
+    this.quadcopterPanner = qcPanner;
+
     this.initialized = true;
     // Start decoding the active player car engine MP3 immediately so cars never fall back to synth buzz
     void this.ensureCarEngineLoaded(this.activeCarId);
@@ -1813,6 +1841,43 @@ class RockAudioEngine {
         }
       }
     });
+    void this.loadAudioBuffer(ctx, QUADCOPTER_AMBIENCE_SFX_SRC).then((buf) => {
+      if (buf && this.ctx === ctx && (ctx.state as string) !== 'closed') {
+        const trimStart = buf.duration > 3.0 ? 0.2 : 0.0;
+        const trimEnd = buf.duration > 12.6 ? 12.0 : Math.max(1.5, buf.duration - 0.35);
+        const loopBuf = this.makeSeamlessLoopBuffer(ctx, buf, trimStart, trimEnd, 0.28);
+        // Raw quadcopter OGG is very quiet (-32.9 dB mean / -15.0 dB peak) — peak-normalize + warm soft saturation
+        let maxAbs = 0;
+        for (let ch = 0; ch < loopBuf.numberOfChannels; ch++) {
+          const data = loopBuf.getChannelData(ch);
+          for (let i = 0; i < data.length; i++) {
+            const a = Math.abs(data[i]);
+            if (a > maxAbs) maxAbs = a;
+          }
+        }
+        const boost = maxAbs > 0.0001 ? Math.min(9.0, 0.96 / maxAbs) : 5.5;
+        const normDiv = Math.tanh(1.65);
+        for (let ch = 0; ch < loopBuf.numberOfChannels; ch++) {
+          const data = loopBuf.getChannelData(ch);
+          for (let i = 0; i < data.length; i++) {
+            data[i] = Math.tanh(data[i] * boost * 1.65) / normDiv;
+          }
+        }
+        this.quadcopterBuffer = loopBuf;
+        if (this.quadcopterGain && !this.quadcopterSrc) {
+          try {
+            const qSrc = ctx.createBufferSource();
+            qSrc.buffer = this.quadcopterBuffer;
+            qSrc.loop = true;
+            qSrc.connect(this.quadcopterGain);
+            qSrc.start(ctx.currentTime);
+            this.quadcopterSrc = qSrc;
+          } catch {
+            // ignore
+          }
+        }
+      }
+    });
     void this.loadAudioBuffer(ctx, ROCKET_LAUNCH_SFX_SRC).then((buf) => {
       if (buf && this.ctx === ctx) {
         this.rocketLaunchBuffer = buf;
@@ -2010,7 +2075,7 @@ class RockAudioEngine {
     }
 
     if (gravelSkidStereoBuf) {
-      this.gravelSkidLoopBuffer = this.makeSeamlessLoopBuffer(ctx, gravelSkidStereoBuf, 3.78, 7.20, 0.12);
+      this.gravelSkidLoopBuffer = this.makeSeamlessLoopBuffer(ctx, gravelSkidStereoBuf, 1.95, 5.45, 0.14);
       if (this.gravelDriftFilter && !this.gravelDriftSampleSrc) {
         try {
           const gdSrc = ctx.createBufferSource();
@@ -4258,6 +4323,57 @@ class RockAudioEngine {
     }
   }
 
+  public updateQuadcopterAudio(
+    active: boolean,
+    distance = 999,
+    pan = 0,
+    phase: 'approach' | 'lock' | 'dive' = 'approach',
+  ): void {
+    if (!this.initialized || !this.ctx || !this.quadcopterGain || (this.ctx.state as string) === 'closed') return;
+    const now = this.ctx.currentTime;
+    if (!active) {
+      this.quadcopterGain.gain.setTargetAtTime(0, now, 0.07);
+      return;
+    }
+
+    // Safety guard: start decoded quadcopter loop once ready
+    if (this.quadcopterBuffer && !this.quadcopterSrc) {
+      try {
+        const qSrc = this.ctx.createBufferSource();
+        qSrc.buffer = this.quadcopterBuffer;
+        qSrc.loop = true;
+        qSrc.connect(this.quadcopterGain);
+        qSrc.start(now);
+        this.quadcopterSrc = qSrc;
+      } catch {
+        // ignore
+      }
+    }
+    if (!this.quadcopterSrc) return;
+
+    const rawProx = Math.max(0, Math.min(1, 1 - distance / 130));
+    const shapedProx = Math.pow(rawProx, 0.85);
+    const phaseGain = phase === 'dive' ? 1.55 : phase === 'lock' ? 1.25 : 1.0;
+    const phaseRate =
+      phase === 'dive'
+        ? 1.32 + shapedProx * 0.14
+        : phase === 'lock'
+          ? 1.15 + shapedProx * 0.08
+          : 1.0 + shapedProx * 0.08;
+    const voiceDuck = this.activePoliceVoiceSrc ? 0.68 : 1.0;
+    const level = (0.38 + shapedProx * 1.55) * phaseGain * voiceDuck;
+
+    this.quadcopterGain.gain.setTargetAtTime(level, now, 0.05);
+    this.quadcopterSrc.playbackRate.setTargetAtTime(phaseRate, now, 0.06);
+    if (this.quadcopterFilter) {
+      this.quadcopterFilter.frequency.setTargetAtTime(2600 + shapedProx * 13000, now, 0.06);
+    }
+    if (this.quadcopterPanner) {
+      const clampedPan = Math.max(-0.92, Math.min(0.92, pan));
+      this.quadcopterPanner.pan.setTargetAtTime(clampedPan, now, 0.05);
+    }
+  }
+
   public playLockOnWarning(kind: 'chopper' | 'missile' = 'missile'): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
@@ -4829,6 +4945,7 @@ class RockAudioEngine {
       this.chopperSrc?.stop();
       this.chopperLfo?.stop();
       this.chopperRealSrc?.stop();
+      this.quadcopterSrc?.stop();
       void this.ctx?.close();
     } catch {
       // ignore
@@ -4852,6 +4969,10 @@ class RockAudioEngine {
     this.nitroSampleSrc = null;
     this.chopperRealSrc = null;
     this.chopperRealGain = null;
+    this.quadcopterSrc = null;
+    this.quadcopterFilter = null;
+    this.quadcopterPanner = null;
+    this.quadcopterGain = null;
     this.chopperCutsceneDuck = 1.0;
     this.policeVoiceDuck = 1.0;
     if (this.policeVoicePreloadTimer !== null && typeof window !== 'undefined') {
@@ -4913,6 +5034,7 @@ class RockAudioEngine {
     this.truckReverseBeepBuffer = null;
     this.truckHornBuffer = null;
     this.chopperRealBuffer = null;
+    this.quadcopterBuffer = null;
     this.rocketLaunchBuffer = null;
     this.policeVoiceBuffers = {};
     this.carEngineLoopBuffers = {};

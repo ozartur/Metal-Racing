@@ -238,11 +238,13 @@ function addRoadwayAndShoulders(
     compTex.needsUpdate = true;
     ownedTextures.push(compTex);
     roadMat.map = compTex;
-    roadMat.needsUpdate = true;
+    // Skip roadMat.needsUpdate to avoid a mid-cutscene shader recompile (both maps are non-null sRGB textures)
   });
 
   const road = new THREE.Mesh(new THREE.PlaneGeometry(width, length), roadMat);
   road.rotation.x = -Math.PI / 2;
+  road.updateMatrix();
+  road.matrixAutoUpdate = false;
   parent.add(road);
 
   const halfW = width * 0.5;
@@ -262,8 +264,12 @@ function addRoadwayAndShoulders(
   });
   const leftSidewalk = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.34, length), sidewalkMat);
   leftSidewalk.position.set(-(halfW + 5.75), 0.16, 0);
+  leftSidewalk.updateMatrix();
+  leftSidewalk.matrixAutoUpdate = false;
   const rightSidewalk = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.34, length), sidewalkMat);
   rightSidewalk.position.set(halfW + 5.75, 0.16, 0);
+  rightSidewalk.updateMatrix();
+  rightSidewalk.matrixAutoUpdate = false;
   parent.add(leftSidewalk, rightSidewalk);
 
   // Real cached 2K ground_grey PBR aprons tinted to Terra Prime city groundHex (0x171124)
@@ -301,9 +307,13 @@ function addRoadwayAndShoulders(
   const leftApron = new THREE.Mesh(new THREE.PlaneGeometry(88, length), apronMat);
   leftApron.rotation.x = -Math.PI / 2;
   leftApron.position.set(-(halfW + 55), -0.02, 0);
+  leftApron.updateMatrix();
+  leftApron.matrixAutoUpdate = false;
   const rightApron = new THREE.Mesh(new THREE.PlaneGeometry(88, length), apronMat);
   rightApron.rotation.x = -Math.PI / 2;
   rightApron.position.set(halfW + 55, -0.02, 0);
+  rightApron.updateMatrix();
+  rightApron.matrixAutoUpdate = false;
   parent.add(leftApron, rightApron);
 
   // Wet curbs matched verbatim to track.ts
@@ -317,8 +327,12 @@ function addRoadwayAndShoulders(
   });
   const leftCurb = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.44, length), curbMat);
   leftCurb.position.set(-halfW, 0.22, 0);
+  leftCurb.updateMatrix();
+  leftCurb.matrixAutoUpdate = false;
   const rightCurb = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.44, length), curbMat);
   rightCurb.position.set(halfW, 0.22, 0);
+  rightCurb.updateMatrix();
+  rightCurb.matrixAutoUpdate = false;
   parent.add(leftCurb, rightCurb);
 
   // Armco metallic guardrails matched verbatim to track.ts
@@ -334,8 +348,12 @@ function addRoadwayAndShoulders(
   });
   const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, length), railMat);
   leftRail.position.set(-(halfW + 0.42), 0.86, 0);
+  leftRail.updateMatrix();
+  leftRail.matrixAutoUpdate = false;
   const rightRail = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, length), railMat);
   rightRail.position.set(halfW + 0.42, 0.86, 0);
+  rightRail.updateMatrix();
+  rightRail.matrixAutoUpdate = false;
   parent.add(leftRail, rightRail);
 
   // Live retro-reflective highway guardrail accent strips (exact track.ts shader)
@@ -353,9 +371,13 @@ function addRoadwayAndShoulders(
   const leftAccent = new THREE.Mesh(accentStripGeo, railAccentMat);
   leftAccent.position.set(-(halfW + 0.28), 0.88, 0);
   leftAccent.rotation.y = Math.PI / 2;
+  leftAccent.updateMatrix();
+  leftAccent.matrixAutoUpdate = false;
   const rightAccent = new THREE.Mesh(accentStripGeo, railAccentMat);
   rightAccent.position.set(halfW + 0.28, 0.88, 0);
   rightAccent.rotation.y = -Math.PI / 2;
+  rightAccent.updateMatrix();
+  rightAccent.matrixAutoUpdate = false;
   parent.add(leftAccent, rightAccent);
 
   // Subtle recessed amber highway edge studs aligned beside the curbs
@@ -392,6 +414,8 @@ function addRoadwayAndShoulders(
       const lamp = buildStreetLampRig(lampColor, true, !isSoftwareGl);
       lamp.position.set(side * (halfW + 1.8), -0.05, z);
       lamp.lookAt(0, -0.05, z);
+      lamp.updateMatrix();
+      lamp.matrixAutoUpdate = false;
       parent.add(lamp);
     }
   }
@@ -642,6 +666,10 @@ export class TitleIntroTeaser {
   private ownedCityHdrBg: THREE.Texture | null = null;
   private ownedCityHdrEnvRT: THREE.WebGLRenderTarget | null = null;
   private cityHdrFallbackRequested = false;
+  private hdrAppliedScenes = new WeakMap<THREE.Scene, SharedHdrEntry>();
+  private scene0Frames = 0;
+  private lastCameraFov = -1;
+  private pendingDisposeTimers: number[] = [];
 
   private getActiveCityHdr(): SharedHdrEntry | null {
     const shared = this.getSharedCityHdr?.() ?? null;
@@ -655,12 +683,19 @@ export class TitleIntroTeaser {
   private applyNightCityHdr(scene: THREE.Scene): void {
     const entry = this.getActiveCityHdr();
     if (!entry) return;
+    if (this.hdrAppliedScenes.get(scene) === entry) return;
+    this.hdrAppliedScenes.set(scene, entry);
     scene.background = entry.bgTex;
     scene.backgroundIntensity = TERRA_CITY_BG_INTENSITY;
     scene.backgroundBlurriness = TERRA_CITY_BG_BLUR;
     scene.environment = entry.envRT.texture;
     scene.environmentIntensity = TERRA_CITY_ENV_INTENSITY;
-    scene.fog = new THREE.FogExp2(TERRA_CITY_SKY_HEX, TERRA_CITY_FOG_DENSITY);
+    if (!(scene.fog instanceof THREE.FogExp2)) {
+      scene.fog = new THREE.FogExp2(TERRA_CITY_SKY_HEX, TERRA_CITY_FOG_DENSITY);
+    } else {
+      scene.fog.color.setHex(TERRA_CITY_SKY_HEX);
+      scene.fog.density = TERRA_CITY_FOG_DENSITY;
+    }
     scene.traverse((obj) => {
       if (obj.userData?.isFallbackSkyBackdrop) {
         obj.visible = false;
@@ -697,6 +732,26 @@ export class TitleIntroTeaser {
     );
   }
 
+  private scheduleDispose(fn: () => void, delayMs = 160): void {
+    if (typeof window === 'undefined') {
+      fn();
+      return;
+    }
+    const id = window.setTimeout(() => {
+      const i = this.pendingDisposeTimers.indexOf(id);
+      if (i >= 0) this.pendingDisposeTimers.splice(i, 1);
+      if (!this.disposed) fn();
+    }, delayMs);
+    this.pendingDisposeTimers.push(id);
+  }
+
+  private syncCameraFov(fov: number): void {
+    if (this.lastCameraFov === fov) return;
+    this.lastCameraFov = fov;
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+  }
+
   constructor(
     environmentTex: THREE.Texture | null,
     textures: ProceduralTextures,
@@ -709,17 +764,17 @@ export class TitleIntroTeaser {
     this.isSoftwareGl = isSoftwareGl;
     this.getSharedCityHdr = getSharedCityHdr;
     this.camera = new THREE.PerspectiveCamera(38, Math.max(0.8, aspect), 0.5, 420);
+    this.lastCameraFov = 38;
+    // Start preloading Scene 1 GLBs immediately in parallel (zero main-thread stall)
+    const scene1Urls = INTRO_GLB_URLS.filter((u) => u !== '/3d/base_basic_pbr.glb');
+    void whenGlbAssetsReady(scene1Urls).then(() => {
+      if (!this.disposed) this.assetsReady = true;
+    });
   }
 
   private ensureChaseScene(): void {
     if (this.chaseBuilt || this.chaseDisposed || this.disposed) return;
     this.chaseBuilt = true;
-
-    // Track only Scene 1 GLB decode completion so Scene 1 never cuts in before its cars/buildings appear
-    const scene1Urls = INTRO_GLB_URLS.filter((u) => u !== '/3d/base_basic_pbr.glb');
-    void whenGlbAssetsReady(scene1Urls).then(() => {
-      if (!this.disposed) this.assetsReady = true;
-    });
 
     // ─── SCENE 1: Street Pursuit (3-plane real GLB skyscraper canyon highway chase) ───
     const chaseScene = new THREE.Scene();
@@ -744,8 +799,10 @@ export class TitleIntroTeaser {
 
     // Pooled dynamic streetlamp bounce lights matching engine.ts (distance=42, decay=1.55)
     const chaseLampBlue = new THREE.PointLight(0x38bdf8, 46, 42, 1.55);
+    chaseLampBlue.castShadow = false;
     chaseLampBlue.position.set(8.2, 8.6, 8.5);
     const chaseLampAmber = new THREE.PointLight(0xffa040, 38, 42, 1.55);
+    chaseLampAmber.castShadow = false;
     chaseLampAmber.position.set(-8.2, 8.6, -5.0);
     chaseScene.add(chaseLampBlue, chaseLampAmber);
 
@@ -809,10 +866,9 @@ export class TitleIntroTeaser {
     this.chaseV8.root.rotation.y = 0.04;
     chaseScene.add(this.chaseV8.root);
 
-    // Pursuing Police Interceptor (real GLB, left-rear midground flank, clean internal strobes)
-    this.chaseCop = buildPursuitInterceptorRig(false);
+    // Pursuing Police Interceptor (real GLB, left-rear midground flank, clean optical strobes without unused PointLight)
+    this.chaseCop = buildPursuitInterceptorRig(false, null);
     this.chaseCop.hpBarGroup.visible = false;
-    if (this.chaseCop.strobeLight) this.chaseCop.strobeLight.visible = false;
     this.chaseCop.root.position.set(-2.5, 0.24, -4.8);
     this.chaseCop.root.rotation.y = 0.07;
     chaseScene.add(this.chaseCop.root);
@@ -839,14 +895,13 @@ export class TitleIntroTeaser {
     spawnCityBuilding(this.aerialScene, '13', 28, -32, -66, 92, 24, -0.1, 1.4);
     spawnCityBuilding(this.aerialScene, '7', -38, -32, -70, 78, 24, 0.22, 1.35);
 
-    this.aerialPolice = buildAttackChopper(false, true);
+    this.aerialPolice = buildAttackChopper(false, true, false, undefined, 'metallic', null);
     this.aerialPolice.laserBeam.visible = false;
     this.aerialPolice.muzzleFlash.visible = false;
     if (this.aerialPolice.searchCone) this.aerialPolice.searchCone.visible = false;
-    if (this.aerialPolice.policeLight) this.aerialPolice.policeLight.visible = false;
     this.aerialScene.add(this.aerialPolice.root);
 
-    this.aerialGunship = buildAttackChopper(false, false);
+    this.aerialGunship = buildAttackChopper(false, false, false, undefined, 'metallic', null);
     this.aerialGunship.laserBeam.visible = false;
     this.aerialGunship.muzzleFlash.visible = false;
     this.aerialGunship.root.scale.multiplyScalar(0.85);
@@ -928,8 +983,10 @@ export class TitleIntroTeaser {
 
     // Subtle pooled streetlamp bounce lights illuminating Omega-Archon's hull & wet 2K asphalt
     const omegaKeyLamp = new THREE.PointLight(0x38bdf8, 52, 42, 1.55);
+    omegaKeyLamp.castShadow = false;
     omegaKeyLamp.position.set(7.5, 8.2, 6.2);
     const omegaRimLamp = new THREE.PointLight(0xffa040, 34, 42, 1.55);
+    omegaRimLamp.castShadow = false;
     omegaRimLamp.position.set(-7.5, 7.8, -6.5);
     this.omegaScene.add(omegaKeyLamp, omegaRimLamp);
 
@@ -967,11 +1024,10 @@ export class TitleIntroTeaser {
     this.omegaHero.root.scale.setScalar(1.22);
     this.omegaScene.add(this.omegaHero.root);
 
-    this.omegaBgChopper = buildAttackChopper(false, true);
+    this.omegaBgChopper = buildAttackChopper(false, true, false, undefined, 'metallic', null);
     this.omegaBgChopper.laserBeam.visible = false;
     this.omegaBgChopper.muzzleFlash.visible = false;
     if (this.omegaBgChopper.searchCone) this.omegaBgChopper.searchCone.visible = false;
-    if (this.omegaBgChopper.policeLight) this.omegaBgChopper.policeLight.visible = false;
     this.omegaBgChopper.root.scale.multiplyScalar(0.75);
     this.omegaScene.add(this.omegaBgChopper.root);
   }
@@ -1000,6 +1056,7 @@ export class TitleIntroTeaser {
     this.lastSceneIdx = -1;
     this.soundTriggers.clear();
     this.chaseVoiceTriggered = false;
+    this.scene0Frames = 0;
     this.active = true;
     soundEngine.setIntroMusicFade(1.0);
   }
@@ -1097,40 +1154,56 @@ export class TitleIntroTeaser {
 
     const { idx, localT, localDur, u } = this.getSceneTiming(this.elapsed);
 
-    // Pre-warm upcoming scene right before transition, free finished scenes immediately
-    if (idx === 0) this.ensureChaseScene();
-    if (idx === 1) this.ensureAerialScene();
-    if (idx === 2) this.ensureOmegaScene();
+    // Pre-warm upcoming scene cleanly without blocking frame 0 or colliding with scene disposal
+    if (idx === 0) {
+      this.scene0Frames += 1;
+      if (this.scene0Frames >= 3) this.ensureChaseScene();
+    }
+    if (idx === 1 && localT > 0.25) this.ensureAerialScene();
+    if (idx === 2 && localT > 0.25) this.ensureOmegaScene();
 
     if (idx >= 2 && !this.chaseDisposed) {
       this.chaseDisposed = true;
-      if (this.chaseScene) this.disposeSubScene(this.chaseScene);
-      this.chaseOwnedTextures.forEach((t) => t.dispose());
+      const oldScene = this.chaseScene;
+      const oldTex = this.chaseOwnedTextures;
       this.chaseOwnedTextures = [];
       this.chaseScene = null;
       this.chaseRoad = null;
       this.chaseRailUniforms = null;
       this.chaseV8 = null;
       this.chaseCop = null;
+      this.chaseBuildings = [];
+      this.scheduleDispose(() => {
+        if (oldScene) this.disposeSubScene(oldScene);
+        oldTex.forEach((t) => t.dispose());
+      });
     }
     if (idx >= 3 && !this.aerialDisposed) {
       this.aerialDisposed = true;
-      if (this.aerialScene) this.disposeSubScene(this.aerialScene);
+      const oldScene = this.aerialScene;
       this.aerialScene = null;
       this.aerialPolice = null;
       this.aerialGunship = null;
+      this.scheduleDispose(() => {
+        if (oldScene) this.disposeSubScene(oldScene);
+      });
     }
     if (idx >= 4 && !this.omegaDisposed) {
       this.omegaDisposed = true;
-      this.omegaBoostChevron?.dispose();
+      const oldChevron = this.omegaBoostChevron;
+      const oldScene = this.omegaScene;
+      const oldTex = this.omegaOwnedTextures;
       this.omegaBoostChevron = null;
-      if (this.omegaScene) this.disposeSubScene(this.omegaScene);
-      this.omegaOwnedTextures.forEach((t) => t.dispose());
       this.omegaOwnedTextures = [];
       this.omegaScene = null;
       this.omegaRailUniforms = null;
       this.omegaHero = null;
       this.omegaBgChopper = null;
+      this.scheduleDispose(() => {
+        oldChevron?.dispose();
+        if (oldScene) this.disposeSubScene(oldScene);
+        oldTex.forEach((t) => t.dispose());
+      });
     }
 
     // One-shot sound cues per scene (fires cleanly if AudioContext is unlocked)
@@ -1162,7 +1235,6 @@ export class TitleIntroTeaser {
       const y = THREE.MathUtils.lerp(34, 62, u);
       liveCamera.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
       liveCamera.lookAt(0, THREE.MathUtils.lerp(34, 24, u), 0);
-      liveCamera.updateProjectionMatrix();
     } else if (idx === 1) {
       // Scene 1: High-Speed Street Pursuit (low tracking camera + evenly wrapped real GLB skyscrapers)
       if (!this.chaseVoiceTriggered && localT >= 0.72 && soundEngine.isUnlocked()) {
@@ -1207,7 +1279,7 @@ export class TitleIntroTeaser {
       }
 
       // Dramatic front-3/4 low rolling camera (3-plane: Police car -> V8 -> Towering GLB city)
-      this.camera.fov = 38;
+      this.syncCameraFov(38);
       this.camera.position.set(
         THREE.MathUtils.lerp(5.6, 3.4, u),
         THREE.MathUtils.lerp(1.8, 2.4, u),
@@ -1218,7 +1290,6 @@ export class TitleIntroTeaser {
         1.15,
         THREE.MathUtils.lerp(1.5, -1.5, u),
       );
-      this.camera.updateProjectionMatrix();
     } else if (idx === 2) {
       // Scene 2: Aerial Lockdown — 3-plane real GLB skyscraper canyon flyby
       this.ensureAerialScene();
@@ -1255,7 +1326,7 @@ export class TitleIntroTeaser {
       }
 
       // Sweeping low-angle upward crane camera
-      this.camera.fov = 38;
+      this.syncCameraFov(38);
       this.camera.position.set(
         THREE.MathUtils.lerp(-2.5, 4.2, u),
         THREE.MathUtils.lerp(-1.8, 0.8, u),
@@ -1266,7 +1337,6 @@ export class TitleIntroTeaser {
         THREE.MathUtils.lerp(3.0, 2.2, u),
         -4.5,
       );
-      this.camera.updateProjectionMatrix();
     } else if (idx === 3) {
       // Scene 3: Enter Omega-Archon — heroic low-angle orbit + distant circling chopper
       this.ensureOmegaScene();
@@ -1307,14 +1377,13 @@ export class TitleIntroTeaser {
         }
       }
 
-      this.camera.fov = 34;
+      this.syncCameraFov(34);
       this.camera.position.set(
         THREE.MathUtils.lerp(-4.8, -1.8, u),
         THREE.MathUtils.lerp(1.45, 2.15, u),
         THREE.MathUtils.lerp(11.5, 13.8, u),
       );
       this.camera.lookAt(0.85, 1.12, -1.2);
-      this.camera.updateProjectionMatrix();
     } else {
       // Scene 4: Smooth settle onto the live Terra Prime skyline and gently breathe while awaiting Enter
       const holdDrift = this.holdElapsed > 0 ? Math.sin(this.holdElapsed * 0.28) * 0.055 : 0;
@@ -1323,7 +1392,6 @@ export class TitleIntroTeaser {
       const y = THREE.MathUtils.lerp(68, 92, u) + (this.holdElapsed > 0 ? Math.sin(this.holdElapsed * 0.22) * 1.6 : 0);
       liveCamera.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
       liveCamera.lookAt(0, 18, 0);
-      liveCamera.updateProjectionMatrix();
     }
 
     const cap = SCENE_CAPTIONS[language][idx] ?? { title: '', sub: '' };
@@ -1388,6 +1456,10 @@ export class TitleIntroTeaser {
     if (this.disposed) return;
     this.disposed = true;
     this.active = false;
+    for (const id of this.pendingDisposeTimers) {
+      if (typeof window !== 'undefined') window.clearTimeout(id);
+    }
+    this.pendingDisposeTimers = [];
     soundEngine.setIntroMusicFade(1.0);
     soundEngine.stopPoliceVoice('car');
     this.omegaShadowTex?.dispose();

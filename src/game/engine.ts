@@ -1845,6 +1845,7 @@ export class RockRacingEngine {
     this.virtualNitro = false;
     soundEngine.updateEngine(false, 0, false, false);
     soundEngine.updateChopperAudio(false, 999);
+    soundEngine.updateQuadcopterAudio(false, 999);
     soundEngine.stopCountdownBeeps();
     soundEngine.stopPoliceVoice();
     soundEngine.stopBombCountdowns();
@@ -2659,6 +2660,7 @@ export class RockRacingEngine {
       this.activeChopper = null;
     }
     soundEngine.updateChopperAudio(false, 999);
+    soundEngine.updateQuadcopterAudio(false, 999);
   }
 
   private clearStage2Threats(): void {
@@ -2689,6 +2691,7 @@ export class RockRacingEngine {
       this.scene.remove(this.activeDrone.rig.root);
       disposeObject3D(this.activeDrone.rig.root);
       this.activeDrone = null;
+      soundEngine.updateQuadcopterAudio(false, 999);
     }
 
     this.roadblocks.forEach((rb) => {
@@ -3989,6 +3992,7 @@ export class RockRacingEngine {
     if (phase !== 'playing') {
       soundEngine.updateEngine(false, 0, false, false);
       soundEngine.updateChopperAudio(false, 999);
+      soundEngine.updateQuadcopterAudio(false, 999);
       soundEngine.stopCountdownBeeps();
       soundEngine.stopPoliceVoice();
     }
@@ -4708,6 +4712,7 @@ export class RockRacingEngine {
         this.cinematic.cancel();
         soundEngine.updateEngine(false, 0, false, false);
         soundEngine.updateChopperAudio(false, 999);
+        soundEngine.updateQuadcopterAudio(false, 999);
         this.setPhase('raceFinish');
         this.onPhaseRequest('raceFinish');
         return;
@@ -8813,6 +8818,7 @@ export class RockRacingEngine {
     const drone = this.activeDrone;
     if (!drone) {
       this.targetingLasers?.hide('drone');
+      soundEngine.updateQuadcopterAudio(false, 999);
       return;
     }
 
@@ -8942,6 +8948,20 @@ export class RockRacingEngine {
       this.targetingLasers.hide('drone');
     }
 
+    const listenerCar = this.racers[0];
+    if (listenerCar) {
+      const dx = drone.x - listenerCar.x;
+      const dy = drone.y - listenerCar.y;
+      const dz = drone.z - listenerCar.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const camEl = this.camera.matrixWorld.elements;
+      const rx = camEl[0];
+      const rz = camEl[2];
+      const rLen = Math.hypot(rx, rz) || 1;
+      const pan = THREE.MathUtils.clamp(((dx * rx + dz * rz) / rLen) / Math.max(8, dist), -0.92, 0.92);
+      soundEngine.updateQuadcopterAudio(true, dist, pan, drone.phase);
+    }
+
     const groundProj = this.track.projectDrivingSurface(drone.x, drone.z);
     const groundY =
       groundProj.sample.y +
@@ -8975,6 +8995,7 @@ export class RockRacingEngine {
         }
       }
       this.targetingLasers?.hide('drone');
+      soundEngine.updateQuadcopterAudio(false, 999);
       this.scene.remove(drone.rig.root);
       disposeObject3D(drone.rig.root);
       this.activeDrone = null;
@@ -11911,6 +11932,7 @@ export class RockRacingEngine {
   public enterDevMode(planetId?: PlanetId): void {
     soundEngine.updateEngine(false, 0, false, false);
     soundEngine.updateChopperAudio(false, 999);
+    soundEngine.updateQuadcopterAudio(false, 999);
     soundEngine.stopCountdownBeeps();
     soundEngine.stopPoliceVoice();
     this.cinematic?.cancel();

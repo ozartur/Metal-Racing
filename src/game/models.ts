@@ -6557,6 +6557,7 @@ export function buildShoulderProp(
 
 
 const sharedBuildingMatCache = new Map<string, (THREE.Material | THREE.Material[])[]>();
+const sharedGlbRawBoxCache = new Map<string, THREE.Box3>();
 
 export function attachGlbToRig(
   root: THREE.Object3D,
@@ -6748,8 +6749,12 @@ export function attachGlbToRig(
       sharedBuildingMatCache.set(matCacheKey, builtMats);
     }
 
-    cloned.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(cloned);
+    let box = sharedGlbRawBoxCache.get(glbUrl);
+    if (!box) {
+      cloned.updateMatrixWorld(true);
+      box = new THREE.Box3().setFromObject(cloned);
+      sharedGlbRawBoxCache.set(glbUrl, box);
+    }
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
@@ -11006,11 +11011,109 @@ const sharedLampCurtainGeo = markSharedGeometry(new THREE.PlaneGeometry(11.0, 9.
 const sharedLampPoolGeo = markSharedGeometry(new THREE.PlaneGeometry(16.5, 22.0))!;
 const sharedLampStreakGeo = markSharedGeometry(new THREE.PlaneGeometry(4.8, 28.0))!;
 
+interface StreetLampMatBundle {
+  bulbMat: THREE.MeshBasicMaterial;
+  coreHaloMat: THREE.SpriteMaterial | null;
+  outerHaloMat: THREE.SpriteMaterial | null;
+  mistMat: THREE.MeshBasicMaterial | null;
+  poolMat: THREE.MeshBasicMaterial | null;
+  streakMat: THREE.MeshBasicMaterial | null;
+}
+const sharedStreetLampMatCache = new Map<string, StreetLampMatBundle>();
+
+function getSharedStreetLampMats(
+  colorHex: number,
+  isNight: boolean,
+  isFoggy: boolean,
+): StreetLampMatBundle {
+  const key = `${colorHex}_${isNight ? 1 : 0}_${isFoggy ? 1 : 0}`;
+  const cached = sharedStreetLampMatCache.get(key);
+  if (cached) return cached;
+
+  const lensColor = new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.55);
+  const bulbMat = markSharedMaterial(new THREE.MeshBasicMaterial({ color: lensColor }))!;
+  let coreHaloMat: THREE.SpriteMaterial | null = null;
+  let outerHaloMat: THREE.SpriteMaterial | null = null;
+  let mistMat: THREE.MeshBasicMaterial | null = null;
+  let poolMat: THREE.MeshBasicMaterial | null = null;
+  let streakMat: THREE.MeshBasicMaterial | null = null;
+
+  if (isNight || isFoggy) {
+    const haloTex = getSoftGlowHaloTexture();
+    const downwardGlowTex = getDownwardLampGlowTexture();
+    const mistTex = getLampMistCurtainTexture();
+
+    coreHaloMat = markSharedMaterial(
+      new THREE.SpriteMaterial({
+        map: downwardGlowTex,
+        color: lensColor,
+        transparent: true,
+        opacity: isFoggy ? 0.9 : 0.78,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )!;
+    outerHaloMat = markSharedMaterial(
+      new THREE.SpriteMaterial({
+        map: downwardGlowTex,
+        color: colorHex,
+        transparent: true,
+        opacity: isFoggy ? 0.6 : 0.45,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )!;
+    mistMat = markSharedMaterial(
+      new THREE.MeshBasicMaterial({
+        map: mistTex,
+        color: colorHex,
+        transparent: true,
+        opacity: isFoggy ? 0.22 : 0.13,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      }),
+    )!;
+    poolMat = markSharedMaterial(
+      new THREE.MeshBasicMaterial({
+        map: haloTex,
+        color: colorHex,
+        transparent: true,
+        opacity: isFoggy ? 0.36 : 0.30,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+    )!;
+    streakMat = markSharedMaterial(
+      new THREE.MeshBasicMaterial({
+        map: haloTex,
+        color: lensColor,
+        transparent: true,
+        opacity: isFoggy ? 0.26 : 0.22,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      }),
+    )!;
+  }
+
+  const bundle: StreetLampMatBundle = { bulbMat, coreHaloMat, outerHaloMat, mistMat, poolMat, streakMat };
+  sharedStreetLampMatCache.set(key, bundle);
+  return bundle;
+}
+
 export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: boolean): THREE.Group {
   const group = new THREE.Group();
   const fallbackGroup = new THREE.Group();
   const headFxGroup = new THREE.Group();
   const groundFxGroup = new THREE.Group();
+
+  const lampMats = getSharedStreetLampMats(colorHex, isNight, isFoggy);
 
   // Architectural highway luminaire facing +Z (oriented toward track center using lookAt)
   const base = new THREE.Mesh(sharedLampBaseGeo, sharedLampPlinthMat);
@@ -11027,24 +11130,16 @@ export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: 
   const rim = new THREE.Mesh(sharedLampRimGeo, sharedLampPoleMat);
   rim.position.set(0, 9.58, 4.05);
 
-  const lensColor = new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.55);
-  const bulb = new THREE.Mesh(
-    sharedLampLensGeo,
-    new THREE.MeshBasicMaterial({ color: lensColor }),
-  );
+  const bulb = new THREE.Mesh(sharedLampLensGeo, lampMats.bulbMat);
   bulb.position.set(0, 9.54, 4.05);
-  [base, collar, mast, arm, head, rim].forEach((m) => {
+  [base, collar, mast, arm, head, rim, bulb].forEach((m) => {
     m.userData.sharedGeometry = true;
     m.userData.sharedMaterial = true;
   });
-  bulb.userData.sharedGeometry = true;
   fallbackGroup.add(base, collar, mast, arm, head, rim);
   headFxGroup.add(bulb);
   group.add(fallbackGroup, headFxGroup, groundFxGroup);
 
-  const haloTex = getSoftGlowHaloTexture();
-  const downwardGlowTex = getDownwardLampGlowTexture();
-  const mistTex = getLampMistCurtainTexture();
   let coreHalo: THREE.Sprite | null = null;
   let outerHalo: THREE.Sprite | null = null;
   let curtainA: THREE.Mesh | null = null;
@@ -11052,86 +11147,33 @@ export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: 
   let pool: THREE.Mesh | null = null;
   let streak: THREE.Mesh | null = null;
 
-  if (isNight || isFoggy) {
+  if ((isNight || isFoggy) && lampMats.coreHaloMat && lampMats.outerHaloMat && lampMats.mistMat && lampMats.poolMat && lampMats.streakMat) {
     // Inner bright downward optical core + wide soft downward atmospheric bloom (zero bleed through hood top)
-    coreHalo = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: downwardGlowTex,
-        color: lensColor,
-        transparent: true,
-        opacity: isFoggy ? 0.9 : 0.78,
-        depthTest: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
+    coreHalo = new THREE.Sprite(lampMats.coreHaloMat);
     coreHalo.center.set(0.5, 1.0);
     coreHalo.position.set(0, 9.54, 4.05);
     coreHalo.scale.set(isFoggy ? 5.6 : 4.2, isFoggy ? 3.8 : 2.9, 1);
 
-    outerHalo = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: downwardGlowTex,
-        color: colorHex,
-        transparent: true,
-        opacity: isFoggy ? 0.6 : 0.45,
-        depthTest: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
+    outerHalo = new THREE.Sprite(lampMats.outerHaloMat);
     outerHalo.center.set(0.5, 1.0);
     outerHalo.position.set(0, 9.53, 4.05);
     outerHalo.scale.set(isFoggy ? 13.5 : 10.6, isFoggy ? 8.2 : 6.4, 1);
     headFxGroup.add(coreHalo, outerHalo);
 
     // Crossed soft feathered volumetric mist curtains (zero harsh hard-edged cone!)
-    const mistMat = new THREE.MeshBasicMaterial({
-      map: mistTex,
-      color: colorHex,
-      transparent: true,
-      opacity: isFoggy ? 0.22 : 0.13,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    });
-    curtainA = new THREE.Mesh(sharedLampCurtainGeo, mistMat);
+    curtainA = new THREE.Mesh(sharedLampCurtainGeo, lampMats.mistMat);
     curtainA.position.set(0, 4.72, 4.05);
-    curtainB = new THREE.Mesh(sharedLampCurtainGeo, mistMat);
+    curtainB = new THREE.Mesh(sharedLampCurtainGeo, lampMats.mistMat);
     curtainB.position.set(0, 4.72, 4.05);
     curtainB.rotation.y = Math.PI * 0.5;
     groundFxGroup.add(curtainA, curtainB);
 
     // Wide soft asphalt spill pool + elongated wet-road specular streak along the lane
-    pool = new THREE.Mesh(
-      sharedLampPoolGeo,
-      new THREE.MeshBasicMaterial({
-        map: haloTex,
-        color: colorHex,
-        transparent: true,
-        opacity: isFoggy ? 0.36 : 0.30,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-      }),
-    );
+    pool = new THREE.Mesh(sharedLampPoolGeo, lampMats.poolMat);
     pool.rotation.x = -Math.PI / 2;
     pool.position.set(0, 0.07, 5.2);
 
-    streak = new THREE.Mesh(
-      sharedLampStreakGeo,
-      new THREE.MeshBasicMaterial({
-        map: haloTex,
-        color: lensColor,
-        transparent: true,
-        opacity: isFoggy ? 0.26 : 0.22,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-      }),
-    );
+    streak = new THREE.Mesh(sharedLampStreakGeo, lampMats.streakMat);
     streak.rotation.x = -Math.PI / 2;
     streak.rotation.z = Math.PI / 2;
     streak.position.set(0, 0.08, 6.0);
@@ -11176,7 +11218,8 @@ export function buildStreetLampRig(colorHex: number, isNight: boolean, isFoggy: 
         if (gfx.maxGlbTextureSize < 2048) {
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           for (const mat of mats) {
-            if (mat instanceof THREE.MeshStandardMaterial) {
+            if (mat instanceof THREE.MeshStandardMaterial && mat.userData.__downscaledFor !== gfx.maxGlbTextureSize) {
+              mat.userData.__downscaledFor = gfx.maxGlbTextureSize;
               downscaleMaterialTextures(mat, gfx.maxGlbTextureSize);
             }
           }
