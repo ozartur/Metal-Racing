@@ -1212,13 +1212,18 @@ export class TitleIntroTeaser {
       if (soundEngine.isUnlocked() && !this.soundTriggers.has(idx)) {
         this.soundTriggers.add(idx);
         if (idx === 1) {
+          soundEngine.playRichGlitch('cutscene', 0.85);
           soundEngine.playEngineRoar('marauder', 0.55);
           soundEngine.playPoliceSiren();
         } else if (idx === 2) {
+          soundEngine.playRichGlitch('cutscene', 1.0);
           soundEngine.playChopperLock(false);
         } else if (idx === 3) {
+          soundEngine.playRichGlitch('cutscene', 0.8);
           soundEngine.playCarPassBy('omega_archon', 55, 0.2);
           soundEngine.playEngineIgnition('omega_archon');
+        } else if (idx === 4) {
+          soundEngine.playBassDowner('cutscene', 0.92);
         }
       }
     }

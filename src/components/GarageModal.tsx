@@ -297,7 +297,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   const switchTab = (next: GarageTab) => {
     if (activeTab !== next) {
       soundEngine.unlock();
-      soundEngine.playUiClick();
+      soundEngine.playUiClick('latch');
       setActiveTab(next);
       setSubModal(null);
       if (next !== 'arsenal') {
@@ -957,7 +957,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                           type="button"
                           onClick={() => {
                             soundEngine.unlock();
-                            soundEngine.playUiClick();
+                            soundEngine.playUiClick('dial');
                             setHullFinish(mode);
                             onSelectHullFinish?.(mode);
                           }}
@@ -1006,7 +1006,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                           title={owned ? pName : `${pName} ($${opt.price})`}
                           onClick={() => {
                             soundEngine.unlock();
-                            soundEngine.playUiClick();
+                            soundEngine.playUiClick('dial');
                             setPreviewPaintId(opt.id);
                             if (owned) {
                               onSelectOrBuyPaint(opt.id);

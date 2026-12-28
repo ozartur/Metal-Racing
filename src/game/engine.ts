@@ -2527,6 +2527,7 @@ export class RockRacingEngine {
           };
 
           if (!isMajor && framedChopperPos) {
+            soundEngine.playBassDowner('boss_fall', 1.0);
             this.cinematic.playChopperTakedown(
               new THREE.Vector3(rc.blastX, rc.blastY, rc.blastZ),
               framedChopperPos,
@@ -3214,8 +3215,11 @@ export class RockRacingEngine {
       stopPoliceSiren: () => soundEngine.stopPoliceSiren(),
       playPoliceCarVoice: () => soundEngine.playPoliceVoice('car', this.saveState.language),
       stopPoliceVoice: () => soundEngine.stopPoliceVoice('car'),
-      playMetalCrash: (heavy) => soundEngine.playCarCollision(heavy ? 48 : 22),
-      playConeHit: () => soundEngine.playCarCollision(12),
+      playMetalCrash: (heavy) => {
+        soundEngine.playMetalPropHit(heavy);
+        soundEngine.playCarCollision(heavy ? 1.0 : 0.72);
+      },
+      playConeHit: () => soundEngine.playMetalPropHit(false),
       hasRoadblockNearT: (t) =>
         this.roadblocks.some((rb) => {
           const rbProj = this.track.projectPoint(rb.centerX, rb.centerZ);
@@ -3278,6 +3282,7 @@ export class RockRacingEngine {
           p.policeBlackoutTimer = Math.max(p.policeBlackoutTimer, empKnockoutDur);
           p.vx *= 0.35;
           p.vz *= 0.35;
+          soundEngine.playRichGlitch('blackout', 1.0);
         }
       },
       onSquadCallout: (title, sub, tone) => {
@@ -3951,6 +3956,9 @@ export class RockRacingEngine {
       uk ? `${this.planet.name}. Пілоти, заводьте двигуни!` : `${this.planet.name}. Drivers, start your engines!`,
       true,
     );
+    if (this.planet.isBossDuel) {
+      soundEngine.playBassDowner('boss_spawn', 0.95);
+    }
     this.onPhaseRequest('playing');
     this.emitHud();
   }
@@ -4075,6 +4083,9 @@ export class RockRacingEngine {
   ): void {
     this.callout = { id: this.calloutId++, text, subtext, tone };
     this.calloutTimer = 2.2;
+    if (tone === 'red' || tone === 'gold') {
+      soundEngine.playRichGlitch('hud', tone === 'red' ? 1.0 : 0.72);
+    }
     if (voiceLine) {
       soundEngine.announce(voiceLine, priorityVoice, this.saveState.language);
     }
@@ -4779,6 +4790,7 @@ export class RockRacingEngine {
       }
       this.finishCamTimer = 5.85;
       this.victoryLightDamp = 1.0;
+      soundEngine.playBassDowner('cutscene', 0.85);
       this.cinematic.playVictoryMontage(
         [
           place === 1 ? tHud.victoryLap1Win : tHud.victoryLap1Finish,
@@ -7894,6 +7906,9 @@ export class RockRacingEngine {
       } else {
         this.cinematic.playClassicThreatLetterbox(caption, tone, onPart1Done, introDuration, introTimeScale);
       }
+      if (!friendly) {
+        soundEngine.playBassDowner('boss_spawn', isPolice ? 0.78 : 0.9);
+      }
       soundEngine.updateChopperAudio(true, 28, rig.isHelicopter !== false, true);
     }
   }
@@ -9531,6 +9546,9 @@ export class RockRacingEngine {
     if (target.hp <= 0) {
       target.respawnTimer = 3.2; // significant time penalty on track!
       this.spawnExplosion(target.x, target.y, target.z, 44, 1.5, 'car');
+      if (this.planet.isBossDuel && !target.isPlayer) {
+        soundEngine.playBassDowner('boss_fall', 1.0);
+      }
       this.triggerSlowMo(0.38, 0.28);
 
       if (attackerId === 'player' && !target.isPlayer) {
