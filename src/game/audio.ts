@@ -325,6 +325,10 @@ const TRUCK_HORN_SFX_SRC = '/assets/aistudio/universfield-truck-horn-153263_5096
 const HELICOPTER_AMBIENCE_SFX_SRC = '/assets/aistudio/gd_salman-helicopter-ambience-353004_d208d09f.mp3';
 const QUADCOPTER_AMBIENCE_SFX_SRC =
   '/assets/aistudio/AERORadio_Quadcopter__Toy__Flying_Sustained_Close_to_Mic_KSL_KS013_0849eddc.ogg';
+const BRIDGE_TRUCK_MONO_SFX_SRC =
+  '/assets/aistudio/VEHFrght_Freight_Truck_Pass_By_22_SNDBTS_PB-TTC2_mono_b89e943b.ogg';
+const BRIDGE_TRUCK_RTL_SFX_SRC =
+  '/assets/aistudio/VEHFrght_Freight_Truck_Pass_By_22_SNDBTS_PB-TTC2_stereo_right_to_left_4ff61c06.ogg';
 const ROCKET_LAUNCH_SFX_SRC = '/assets/aistudio/freesound_community-rocket-launch-collage-34311_787678c1.mp3';
 const POLICE_VOICE_SRCS: Record<'car' | 'heli', Record<Language, string>> = {
   car: {
@@ -727,6 +731,9 @@ class RockAudioEngine {
   private policeSirenBuffer: AudioBuffer | null = null;
   private truckReverseBeepBuffer: AudioBuffer | null = null;
   private truckHornBuffer: AudioBuffer | null = null;
+  private bridgeTruckMonoBuffer: AudioBuffer | null = null;
+  private bridgeTruckRtlBuffer: AudioBuffer | null = null;
+  private bridgeTruckLtrBuffer: AudioBuffer | null = null;
   private chopperRealBuffer: AudioBuffer | null = null;
   private quadcopterBuffer: AudioBuffer | null = null;
   private rocketLaunchBuffer: AudioBuffer | null = null;
@@ -768,6 +775,7 @@ class RockAudioEngine {
   private lastRivalGravelLeftAt = -10;
   private lastRivalGravelRightAt = -10;
   private lastRivalGravelCenterAt = -10;
+  private lastBridgeTruckPassAt = -10;
   private lastLandAt = 0;
   private lastPoliceVoiceAt: Record<'car' | 'heli', number> = { car: -60, heli: -60 };
 
@@ -1878,6 +1886,22 @@ class RockAudioEngine {
         }
       }
     });
+    void this.loadAudioBuffer(ctx, BRIDGE_TRUCK_MONO_SFX_SRC).then((buf) => {
+      if (buf && this.ctx === ctx && (ctx.state as string) !== 'closed') {
+        this.bridgeTruckMonoBuffer = buf;
+      }
+    });
+    void this.loadAudioBuffer(ctx, BRIDGE_TRUCK_RTL_SFX_SRC).then((buf) => {
+      if (buf && this.ctx === ctx && (ctx.state as string) !== 'closed') {
+        this.bridgeTruckRtlBuffer = buf;
+        if (buf.numberOfChannels >= 2) {
+          const ltr = ctx.createBuffer(2, buf.length, buf.sampleRate);
+          ltr.copyToChannel(buf.getChannelData(1), 0);
+          ltr.copyToChannel(buf.getChannelData(0), 1);
+          this.bridgeTruckLtrBuffer = ltr;
+        }
+      }
+    });
     void this.loadAudioBuffer(ctx, ROCKET_LAUNCH_SFX_SRC).then((buf) => {
       if (buf && this.ctx === ctx) {
         this.rocketLaunchBuffer = buf;
@@ -2059,7 +2083,8 @@ class RockAudioEngine {
     this.gravelSkidStereoBuffer = gravelSkidStereoBuf;
 
     if (gravelSlowDriveBuf) {
-      this.gravelSlowDriveLoopBuffer = this.makeSeamlessLoopBuffer(ctx, gravelSlowDriveBuf, 0.35, 9.15, 0.14);
+      // Trim to the clean steady rolling section (0.35–4.15s) so baked-in wheelspin bursts don't double-trigger on turns
+      this.gravelSlowDriveLoopBuffer = this.makeSeamlessLoopBuffer(ctx, gravelSlowDriveBuf, 0.35, 4.15, 0.14);
       if (this.gravelDriveFilter && !this.gravelDriveSampleSrc) {
         try {
           const gSrc = ctx.createBufferSource();
@@ -2956,7 +2981,7 @@ class RockAudioEngine {
 
     // Independent cooldowns so left, right, and center skids can coexist naturally without spam
     if (isPlayer) {
-      if (now - this.lastPlayerGravelSkidAt < 1.15) return;
+      if (now - this.lastPlayerGravelSkidAt < 0.42) return;
       this.lastPlayerGravelSkidAt = now;
     } else if (rawPan < -0.08) {
       if (now - this.lastRivalGravelLeftAt < 0.95) return;
@@ -3281,23 +3306,23 @@ class RockAudioEngine {
 
     // Continuous player center gravel drift bed (VEHSkid Stereo)
     if (this.gravelDriftSampleSrc && this.gravelDriftSampleGain) {
-      this.gravelDriftSampleSrc.playbackRate.setTargetAtTime(0.9 + safeRpm * 0.22, now, 0.06);
-      this.gravelDriftFilter?.frequency.setTargetAtTime(2400 + safeRpm * 2400, now, 0.06);
+      this.gravelDriftSampleSrc.playbackRate.setTargetAtTime(0.9 + safeRpm * 0.22, now, 0.04);
+      this.gravelDriftFilter?.frequency.setTargetAtTime(2400 + safeRpm * 2400, now, 0.04);
       this.gravelDriftSampleGain.gain.setTargetAtTime(
         drifting && !airborne ? 0.34 * safeGravelDrift : 0,
         now,
-        0.055,
+        0.025,
       );
     }
 
-    // Continuous low-speed gravel rolling bed (VEHCar_Various_Driving_at_Slow_Speed)
+    // Continuous low-speed gravel rolling bed (VEHCar_Various_Driving_at_Slow_Speed, +15% volume)
     if (this.gravelDriveSampleSrc && this.gravelDriveSampleGain) {
-      this.gravelDriveSampleSrc.playbackRate.setTargetAtTime(0.76 + safeRpm * 0.42, now, 0.07);
-      this.gravelDriveFilter?.frequency.setTargetAtTime(1250 + safeGravelDrive * 1550, now, 0.08);
+      this.gravelDriveSampleSrc.playbackRate.setTargetAtTime(0.76 + safeRpm * 0.42, now, 0.05);
+      this.gravelDriveFilter?.frequency.setTargetAtTime(1250 + safeGravelDrive * 1550, now, 0.045);
       this.gravelDriveSampleGain.gain.setTargetAtTime(
-        !airborne && safeGravelDrive > 0.02 ? 0.18 * safeGravelDrive : 0,
+        !airborne && safeGravelDrive > 0.02 ? 0.207 * safeGravelDrive : 0,
         now,
-        0.08,
+        0.035,
       );
     }
 
@@ -4374,6 +4399,69 @@ class RockAudioEngine {
     }
   }
 
+  public playBridgeTruckPassBy(options: {
+    direction: 'rtl' | 'ltr' | 'center';
+    distance: number;
+    heightDiff?: number;
+    speed?: number;
+  }): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || (this.ctx.state as string) === 'closed') return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBridgeTruckPassAt < 1.5) return;
+
+    const maxDist = 115;
+    const distance = Math.max(0, this.safeFinite(options.distance, 0));
+    if (distance >= maxDist) return;
+
+    const buf =
+      options.direction === 'rtl'
+        ? (this.bridgeTruckRtlBuffer ?? this.bridgeTruckMonoBuffer)
+        : options.direction === 'ltr'
+          ? (this.bridgeTruckLtrBuffer ?? this.bridgeTruckRtlBuffer ?? this.bridgeTruckMonoBuffer)
+          : (this.bridgeTruckMonoBuffer ?? this.bridgeTruckRtlBuffer);
+    if (!buf) return;
+
+    this.lastBridgeTruckPassAt = now;
+    const rawAtt = Math.max(0, Math.min(1, 1 - Math.max(0, distance - 10) / (maxDist - 10)));
+    const shaped = Math.pow(rawAtt, 1.15);
+    const level = Math.max(0.14, Math.min(1.05, 0.26 + shaped * 0.85));
+    const speed = this.safeFinite(options.speed ?? 18, 18);
+    const rate = Math.max(0.88, Math.min(1.12, 0.94 + ((speed - 16) / 14) * 0.12 + (Math.random() - 0.5) * 0.04));
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1500 + shaped * 11000, now);
+    lp.Q.value = 0.65;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(level, now + 0.16);
+    g.gain.setValueAtTime(level, now + Math.max(0.4, buf.duration * 0.72));
+    g.gain.exponentialRampToValueAtTime(0.001, now + buf.duration);
+
+    let rs: GainNode | null = null;
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxGain);
+    if (this.reverbSend) {
+      rs = this.ctx.createGain();
+      rs.gain.value = 0.24;
+      g.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+
+    this.attachAutoDisconnect(src, [lp, g, rs], true, undefined, Math.ceil((buf.duration / rate) * 1000) + 450);
+    try {
+      src.start(now);
+    } catch {
+      // ignore
+    }
+  }
+
   public playLockOnWarning(kind: 'chopper' | 'missile' = 'missile'): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
@@ -5033,6 +5121,9 @@ class RockAudioEngine {
     this.policeSirenBuffer = null;
     this.truckReverseBeepBuffer = null;
     this.truckHornBuffer = null;
+    this.bridgeTruckMonoBuffer = null;
+    this.bridgeTruckRtlBuffer = null;
+    this.bridgeTruckLtrBuffer = null;
     this.chopperRealBuffer = null;
     this.quadcopterBuffer = null;
     this.rocketLaunchBuffer = null;

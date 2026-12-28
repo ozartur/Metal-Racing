@@ -4670,12 +4670,18 @@ export class RockRacingEngine {
       this.activeCameraViews[0].mode = mappedMode;
       this.activeCameraViews[0].isJumpCamActive =
         this.fpAirCamBlend > 0.05 || player.airborne || this.cinematic.isActive;
+      const camEl = this.camera.matrixWorld.elements;
       this.highwayOverpass.update(
         simDt,
         player.x,
         player.y,
         player.z,
         this.activeCameraViews,
+        camEl[0],
+        camEl[2],
+        (direction, distance, heightDiff, speed) => {
+          soundEngine.playBridgeTruckPassBy({ direction, distance, heightDiff, speed });
+        },
       );
     }
     if (this.overpassBoostCooldown > 0) {
@@ -5549,11 +5555,12 @@ export class RockRacingEngine {
           intensity: speedIntensity * hoverScale,
           surfaceFactor: entryGravel,
         });
-        r.gravelSkidCooldown = 1.45 + Math.random() * 0.45;
+        r.gravelSkidCooldown = 0.65 + Math.random() * 0.25;
       }
       r.driftCharge = Math.min(2.2, r.driftCharge + dt);
       r.wasDrifting = true;
     } else if (r.wasDrifting) {
+      if (r.isPlayer) r.gravelSkidCooldown = Math.min(r.gravelSkidCooldown, 0.12);
       if (r.driftCharge >= 0.75 && !r.airborne && r.empSlowTimer <= 0) {
         const tier = r.driftCharge >= 1.45 ? 2 : 1;
         r.miniTurboTimer = tier === 2 ? 1.25 : 0.8;
@@ -6647,11 +6654,11 @@ export class RockRacingEngine {
             intensity: speedIntensity * hoverGravelScale,
             surfaceFactor: gravelSurfaceFactor,
           });
-          r.gravelSkidCooldown = 1.35 + Math.random() * 0.55;
+          r.gravelSkidCooldown = 0.68 + Math.random() * 0.32;
         }
       }
       const audioNitroPct = miniTurboActive ? Math.max(r.nitro, 100) : r.nitro;
-      // Low-to-mid speed gravel rolling layer peaks in slow corners, starts & shoulders, easing at top speed
+      // Low-to-mid speed gravel rolling layer peaks in slow corners, starts, shoulders & sharp steering bites
       const lowSpeedEnv =
         speed <= 2.5
           ? 0
@@ -6660,10 +6667,11 @@ export class RockRacingEngine {
             : speed <= 34
               ? 1.0
               : Math.max(0.18, 1.0 - (speed - 34) / 48);
+      const turnBite = speed > 6 ? Math.min(1, Math.abs(steerIn) * 1.15) * 0.58 : 0;
       const gravelDriveAmount =
         r.airborne || r.respawnTimer > 0
           ? 0
-          : Math.min(1, gravelSurfaceFactor * hoverGravelScale * Math.max(lowSpeedEnv, isDrifting ? 0.58 : 0));
+          : Math.min(1, gravelSurfaceFactor * hoverGravelScale * Math.max(lowSpeedEnv, isDrifting ? 0.65 : turnBite));
       const gravelDriftAmount = r.airborne ? 0 : gravelSurfaceFactor * hoverGravelScale;
       soundEngine.updateEngine(
         true,

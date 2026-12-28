@@ -188,6 +188,7 @@ interface BridgeSemiTruck {
   speed: number;
   phase: number;
   wheelSpin: number;
+  passByCooldown: number;
 }
 
 interface TrackOverpassQuota {
@@ -2183,6 +2184,7 @@ export class HighwayOverpassSystem {
             speed: cfg.speed,
             phase: cfg.phase % 1,
             wheelSpin: 0,
+            passByCooldown: 0,
           });
         }
       }
@@ -3278,10 +3280,13 @@ export class HighwayOverpassSystem {
    */
   public update(
     dt: number,
-    _playerX: number,
-    _playerY: number,
-    _playerZ: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
     activeCameraViews?: ActiveCameraView[],
+    camRightX?: number,
+    camRightZ?: number,
+    onTruckPassBy?: (direction: 'rtl' | 'ltr' | 'center', distance: number, heightDiff: number, speed: number) => void,
   ): void {
     // Scroll boost pad chevrons along the elevated sky-deck
     if (this.boostTex) {
@@ -3305,19 +3310,39 @@ export class HighwayOverpassSystem {
       this.trafficBatch.update(this.trafficTime);
     }
 
+    const rLen = camRightX !== undefined && camRightZ !== undefined ? Math.hypot(camRightX, camRightZ) : 0;
+    const rx = rLen > 0.1 ? camRightX! / rLen : 1;
+    const rz = rLen > 0.1 ? camRightZ! / rLen : 0;
+
     for (let i = 0; i < this.bridgeTrucks.length; i++) {
       const bt = this.bridgeTrucks[i];
+      if (bt.passByCooldown > 0) bt.passByCooldown -= dt;
       const travelLen = Math.max(16, bt.maxDist - bt.minDist);
       const u = (bt.phase + (this.trafficTime * bt.speed) / travelLen) % 1;
-      const dist = bt.minDist + u * travelLen;
-      bt.rig.root.position.set(
-        bt.originX + bt.dirX * dist + bt.normX * bt.laneOffset,
-        bt.originY,
-        bt.originZ + bt.dirZ * dist + bt.normZ * bt.laneOffset,
-      );
+      const distAlong = bt.minDist + u * travelLen;
+      const tx = bt.originX + bt.dirX * distAlong + bt.normX * bt.laneOffset;
+      const tz = bt.originZ + bt.dirZ * distAlong + bt.normZ * bt.laneOffset;
+      bt.rig.root.position.set(tx, bt.originY, tz);
       bt.wheelSpin += bt.speed * dt * 1.1;
       for (let w = 0; w < bt.rig.wheels.length; w++) {
         bt.rig.wheels[w].rotation.x = bt.wheelSpin;
+      }
+
+      if (onTruckPassBy && bt.passByCooldown <= 0) {
+        const dx = tx - playerX;
+        const dy = bt.originY - playerY;
+        const dz = tz - playerZ;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < 88) {
+          const approachDot = -(dx * bt.dirX + dz * bt.dirZ);
+          if (approachDot > -18 || dist < 44) {
+            const crossRight = bt.dirX * rx + bt.dirZ * rz;
+            const direction: 'rtl' | 'ltr' | 'center' =
+              crossRight < -0.18 ? 'rtl' : crossRight > 0.18 ? 'ltr' : 'center';
+            onTruckPassBy(direction, dist, Math.max(0, dy), bt.speed);
+            bt.passByCooldown = 6.2;
+          }
+        }
       }
     }
   }
