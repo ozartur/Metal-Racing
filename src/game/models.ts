@@ -9673,7 +9673,10 @@ export function buildSkyscraperRig(
         emissiveIntensity: isNight ? 1.55 : 0.85,
         hideObjects: hideOnGlb,
         shareMaterials: true,
-        onPlaced: ({ minY, maxY }) => {
+        onPlaced: ({ minY, maxY, modelRoot }) => {
+          if (isNight && glbUrl === '/3d/home_15_office/base_basic_pbr.glb') {
+            applyHome15NightGrading(modelRoot);
+          }
           // Anchor antenna directly onto the true flat roof slab (not floating above tiny roof vents/parapets)
           const roofY = minY + (maxY - minY) * roofNorm;
           if (spire) {
@@ -9692,6 +9695,60 @@ export function buildSkyscraperRig(
   }
 
   return { group, height: totalH + upperH + 10, beacon };
+}
+
+const home15NightMatCache = new Map<string, THREE.Material>();
+
+/**
+ * Aligns the bright daytime Home 15 office GLB material into the same dark moody
+ * slate-indigo night-city palette as Home 13 Night and Home 7 Night.
+ * Cached per source material UUID so daytime Terra cities stay untouched with zero VRAM leak.
+ */
+export function applyHome15NightGrading(modelRoot: THREE.Object3D): void {
+  const getGradedMat = (srcMat: THREE.Material): THREE.Material => {
+    if (!(srcMat instanceof THREE.MeshStandardMaterial)) return srcMat;
+    const cached = home15NightMatCache.get(srcMat.uuid);
+    if (cached) return cached;
+
+    const cloned = srcMat.clone();
+    // Pull white/light-grey concrete & pale daytime glass down into dark night slate-charcoal
+    cloned.color.setHex(0x3b4459);
+    cloned.roughness = 0.62;
+    cloned.metalness = 0.26;
+    cloned.envMapIntensity = 0.24;
+    cloned.emissive.setHex(0x000000);
+    cloned.emissiveIntensity = 0;
+    cloned.fog = true;
+    cloned.side = THREE.DoubleSide;
+    if (cloned.map) {
+      const targetAniso = getOptimalPbrAnisotropy(4);
+      let texChanged = false;
+      if (cloned.map.colorSpace !== THREE.SRGBColorSpace) {
+        cloned.map.colorSpace = THREE.SRGBColorSpace;
+        texChanged = true;
+      }
+      if (cloned.map.anisotropy !== targetAniso) {
+        cloned.map.anisotropy = targetAniso;
+        texChanged = true;
+      }
+      if (texChanged) cloned.map.needsUpdate = true;
+    }
+    cloned.needsUpdate = true;
+    cloned.userData.sharedMaterial = true;
+    home15NightMatCache.set(srcMat.uuid, cloned);
+    return cloned;
+  };
+
+  modelRoot.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map(getGradedMat);
+    } else if (mesh.material) {
+      mesh.material = getGradedMat(mesh.material);
+    }
+    mesh.userData.sharedMaterial = true;
+  });
 }
 
 export interface PineTreePartTemplate {

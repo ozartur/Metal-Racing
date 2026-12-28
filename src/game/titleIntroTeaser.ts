@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import {
+  applyHome15NightGrading,
   attachGlbToRig,
   buildAttackChopper,
   buildCombatCar,
@@ -148,6 +149,7 @@ function spawnCityBuilding(
     yaw: 0,
     emissiveIntensity: emissive,
     shareMaterials: true,
+    onPlaced: kind === '15' ? ({ modelRoot }) => applyHome15NightGrading(modelRoot) : undefined,
   });
 }
 
