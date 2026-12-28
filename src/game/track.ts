@@ -63,6 +63,7 @@ import {
   loadLunarCraterShardTemplate,
   loadMagmaCanyonAresTemplate,
   loadMarsFlatTopMesaTemplate,
+  computeMarsMesaTint,
   loadPineTreeTemplate,
   loadSaguaroCactusTemplate,
   loadWhiteDayHouseTemplate,
@@ -3704,6 +3705,9 @@ export class RaceTrack {
   public totalLength = 0;
 
   public minimapPath = '';
+  public roadMesh: THREE.Mesh | null = null;
+  public curbMesh: THREE.Mesh | null = null;
+  public terrainMesh: THREE.Mesh | null = null;
   public streetLampLights: StreetLampLightData[] = [];
   public lensLightNodes: LensLightNode[] = [];
   private disposed = false;
@@ -4437,17 +4441,7 @@ export class RaceTrack {
 
     // 1b. Sequential 3D chevron LED wave pulses (directions mathematically verified):
     // - Boost pads: idx 0 -> 3 (-Z -> +Z FORWARD, matching forward acceleration)
-    for (let i = 0; i < this.boostPhaseMats.length; i++) {
-      const wave = 0.5 + 0.5 * Math.sin(elapsed * 8.2 - i * 1.18);
-      const peak = wave * wave * wave;
-      const mat = this.boostPhaseMats[i];
-      mat.emissiveIntensity = 0.36 + peak * 2.45;
-      mat.emissive.setRGB(
-        0.04 + peak * 0.72,
-        0.48 + peak * 0.48,
-        0.82 + peak * 0.18,
-      );
-    }
+    updateBoostChevronWave(this.boostPhaseMats, this.boostGlowMat, elapsed);
     // - Repulsor strips: idx 3 -> 0 (+Z -> -Z BACKWARD, matching backward knockback)
     for (let i = 0; i < this.repulsorPhaseMats.length; i++) {
       const wave = 0.5 + 0.5 * Math.sin(elapsed * 8.8 + i * 1.25);
@@ -4471,9 +4465,6 @@ export class RaceTrack {
         0.44 + peak * 0.46,
         0.04 + peak * 0.42,
       );
-    }
-    if (this.boostGlowMat) {
-      this.boostGlowMat.opacity = 0.30 + Math.sin(elapsed * 4.6) * 0.06;
     }
     if (this.repulsorGlowMat) {
       this.repulsorGlowMat.opacity = 0.34 + Math.sin(elapsed * 6.8) * 0.08;
@@ -6303,6 +6294,8 @@ export class RaceTrack {
           });
     const terrain = new THREE.Mesh(geo, terrMat);
     terrain.receiveShadow = planet.biomeTheme !== 'kronos';
+    terrain.userData.laserSurface = 'terrain';
+    this.terrainMesh = terrain;
     this.group.add(terrain);
 
     // Single-draw-call InstancedMesh seam-stitching boulders along road shoulders & GLB cliff/crystal bases
@@ -7043,55 +7036,12 @@ export class RaceTrack {
     // Composite the real 2K asphalt diffuse photo underneath weathered lane boundary markings (cached per URL + wetness).
     void loadPbrTexturePromise(roadDiffUrl).then((loaded) => {
       if (!loaded || !loaded.image || this.disposed) return;
-      const cacheKey = `${roadDiffUrl}|${isWetTrack ? 'wet' : 'dry'}`;
-      let canvas = compositedAsphaltCanvasCache.get(cacheKey);
-      if (!canvas) {
-        const c = document.createElement('canvas');
-        c.width = 1024;
-        c.height = 1024;
-        const ctx = c.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(loaded.image as CanvasImageSource, 0, 0, 1024, 1024);
-
-        if (isWetTrack) {
-          ctx.fillStyle = 'rgba(10, 14, 22, 0.28)';
-          ctx.fillRect(0, 0, 1024, 1024);
-        }
-
-        // Subtle tire-wear rubber tracks down both lanes
-        for (const laneX of [245, 365, 659, 779]) {
-          const wear = ctx.createLinearGradient(laneX - 48, 0, laneX + 48, 0);
-          wear.addColorStop(0.0, 'rgba(10, 12, 16, 0.0)');
-          wear.addColorStop(0.5, isWetTrack ? 'rgba(6, 8, 12, 0.30)' : 'rgba(12, 14, 18, 0.22)');
-          wear.addColorStop(1.0, 'rgba(10, 12, 16, 0.0)');
-          ctx.fillStyle = wear;
-          ctx.fillRect(laneX - 48, 0, 96, 1024);
-        }
-
-        // Soft weathered dashed centerline
-        ctx.fillStyle = isWetTrack ? 'rgba(218, 226, 238, 0.52)' : 'rgba(226, 232, 240, 0.62)';
-        for (let y = 32; y < 1024; y += 256) {
-          ctx.fillRect(507, y, 10, 128);
-        }
-
-        // Crisp weathered racing shoulder edge stripes aligned to curbs
-        ctx.fillStyle = isWetTrack ? 'rgba(222, 228, 238, 0.72)' : 'rgba(228, 232, 238, 0.80)';
-        ctx.fillRect(28, 0, 14, 1024);
-        ctx.fillRect(1024 - 42, 0, 14, 1024);
-        ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
-        ctx.fillRect(50, 0, 5, 1024);
-        ctx.fillRect(1024 - 55, 0, 5, 1024);
-
-        // Micro grime scuffs so stripes integrate naturally into the photo asphalt
-        ctx.fillStyle = 'rgba(18, 22, 28, 0.38)';
-        for (let i = 0; i < 84; i++) {
-          const sy = (i * 113) % 1024;
-          ctx.fillRect(26, sy, 18, 4 + (i % 7));
-          ctx.fillRect(1024 - 44, (sy + 41) % 1024, 18, 4 + (i % 6));
-        }
-        canvas = c;
-        compositedAsphaltCanvasCache.set(cacheKey, canvas);
-      }
+      const canvas = createCompositedAsphaltCanvas(
+        loaded.image as CanvasImageSource,
+        roadDiffUrl,
+        isWetTrack,
+      );
+      if (!canvas) return;
 
       const compTex = new THREE.CanvasTexture(canvas);
       compTex.colorSpace = THREE.SRGBColorSpace;
@@ -7112,6 +7062,8 @@ export class RaceTrack {
     roadMesh.receiveShadow = true;
     roadMesh.matrixAutoUpdate = false;
     roadMesh.updateMatrix();
+    roadMesh.userData.laserSurface = 'road';
+    this.roadMesh = roadMesh;
     this.group.add(roadMesh);
 
     const curbGeo = new THREE.BufferGeometry();
@@ -7132,6 +7084,8 @@ export class RaceTrack {
     curbMesh.receiveShadow = true;
     curbMesh.matrixAutoUpdate = false;
     curbMesh.updateMatrix();
+    curbMesh.userData.laserSurface = 'curb';
+    this.curbMesh = curbMesh;
     this.group.add(curbMesh);
 
     const railGeo = new THREE.BufferGeometry();
@@ -7173,67 +7127,12 @@ export class RaceTrack {
     neonGeo.setAttribute('position', new THREE.Float32BufferAttribute(neonVerts, 3));
     neonGeo.setIndex(neonIndices);
     neonGeo.computeVertexNormals();
-    const guardrailAccentMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uPlayerPos: railReflectorUniforms.uPlayerPos,
-        uPlayerFwd: railReflectorUniforms.uPlayerFwd,
-        uAccentColor: { value: new THREE.Color(planet.accentHex) },
-        uLowVis: { value: isLowVisTrack ? 1.0 : 0.0 },
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vWorldPos;
-        varying vec3 vWorldNormal;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = wp.xyz;
-          vWorldNormal = normalize(mat3(modelMatrix) * normal);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uPlayerPos;
-        uniform vec2 uPlayerFwd;
-        uniform vec3 uAccentColor;
-        uniform float uLowVis;
-        varying vec3 vWorldPos;
-        varying vec3 vWorldNormal;
-        void main() {
-          vec3 toFrag = vWorldPos - uPlayerPos;
-          float dist = length(toFrag);
-          vec2 fwd = normalize(uPlayerFwd + vec2(0.0001));
-          vec2 rightXZ = vec2(-fwd.y, fwd.x);
-          vec2 dirXZ = normalize(toFrag.xz + vec2(0.0001));
-          float forwardDot = dot(dirXZ, fwd);
-          float rightSide = dot(dirXZ, rightXZ);
-
-          // Real ECE R112 asymmetric highway reach: right guardrail reflects slightly farther than left,
-          // and rails behind the front axle drop cleanly into dark shadow.
-          float maxReach = mix(66.0, 82.0, smoothstep(-0.25, 0.25, rightSide));
-          float inCone = smoothstep(0.04, 0.56, forwardDot);
-          float distFall = 1.0 - smoothstep(8.0, maxReach, dist);
-          float closeSweep = 1.0 - smoothstep(2.0, 28.0, dist);
-          float beam = inCone * distFall;
-
-          // Subtle architectural shadow modulation from passing canyon walls / overhead gantries
-          float shadowBand = 0.72 + 0.28 * smoothstep(-0.35, 0.55, sin(vWorldPos.x * 0.085 + vWorldPos.z * 0.085));
-          // Grazing-angle retro-reflection boost (glass-bead highway tape bounces light back to the driver)
-          vec3 viewDir = normalize(cameraPosition - vWorldPos);
-          float grazing = pow(1.0 - abs(dot(normalize(vWorldNormal), viewDir)), 1.6);
-
-          float dayBase = 0.86 * shadowBand;
-          float nightBase = 0.16 * shadowBand;
-          float baseLevel = mix(dayBase, nightBase, uLowVis);
-
-          float headlightBounce = beam * (0.98 + closeSweep * 0.78 + grazing * 0.42) * uLowVis;
-          vec3 col = uAccentColor * (baseLevel + headlightBounce);
-          // Subtle crisp white-gold specular glint strictly inside the brightest headlight sweep
-          col += vec3(1.0, 0.94, 0.84) * (pow(max(beam, 0.0), 2.1) * (0.18 + grazing * 0.22) * uLowVis);
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-      side: THREE.DoubleSide,
-      toneMapped: true,
-    });
+    const guardrailAccentMat = createGuardrailAccentMaterial(
+      railReflectorUniforms.uPlayerPos,
+      railReflectorUniforms.uPlayerFwd,
+      planet.accentHex,
+      isLowVisTrack,
+    );
     const neonMesh = new THREE.Mesh(neonGeo, guardrailAccentMat);
     this.sharedDisposableMats.push(guardrailAccentMat);
     this.group.add(neonMesh);
@@ -9535,14 +9434,14 @@ export class RaceTrack {
               ? buildMarsGreenBiodomeRig(planet.accentHex, sc * 1.15, placed)
               : placed % 3 === 1
               ? buildMarsGreenBiodomeRig(0x84cc16, sc * 0.88, placed + 1)
-              : buildMarsMesaRig(planet.accentHex, sc * 0.92, Math.floor(placed / 3));
+              : buildMarsMesaRig(planet.accentHex, sc * 0.92, Math.floor(placed / 3), planet.groundHex, planet.cliffHex, planet.timeOfDay);
         } else if (envBiome === 'mars_rift') {
           prop =
             placed % 3 === 0
               ? buildMarsRiftPillarRig(planet.accentHex, sc * 1.15, placed)
               : placed % 3 === 1
               ? buildMarsVolcanoConeRig(planet.accentHex, sc * 0.88, placed)
-              : buildMarsMesaRig(planet.accentHex, sc * 0.95, Math.floor(placed / 3));
+              : buildMarsMesaRig(planet.accentHex, sc * 0.95, Math.floor(placed / 3), planet.groundHex, planet.cliffHex, planet.timeOfDay);
         } else if (envBiome === 'mars_forge') {
           if (placed % 3 === 1) {
             const spire = buildMarsElevatorSpireRig(planet.accentHex, sc * 0.78);
@@ -9568,7 +9467,7 @@ export class RaceTrack {
               ? buildMarsDryIceSpireRig(planet.accentHex, sc * 1.08, placed)
               : placed % 3 === 1
               ? buildMarsGreenBiodomeRig(0x38bdf8, sc * 0.76, placed)
-              : buildMarsMesaRig(planet.accentHex, sc * 0.88, Math.floor(placed / 3));
+              : buildMarsMesaRig(planet.accentHex, sc * 0.88, Math.floor(placed / 3), planet.groundHex, planet.cliffHex, planet.timeOfDay);
         } else {
           // mars_dustsea is populated by the dense 2-tier Magma_Canyon_Ares IV corridor builder above
           continue;
@@ -10274,6 +10173,7 @@ export class RaceTrack {
         const scl = new THREE.Vector3();
         const tint = new THREE.Color();
 
+        const mesaBaseTint = computeMarsMesaTint(planet.groundHex, planet.cliffHex, planet.timeOfDay);
         for (const part of parts) {
           const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
           inst.castShadow = false;
@@ -10293,14 +10193,16 @@ export class RaceTrack {
             partMat.multiplyMatrices(rockMat4, part.localMatrix);
             inst.setMatrixAt(i, partMat);
 
-            // Subtle natural iron-oxide / sandstone strata shading so neighbors never look cloned
+            // Harmonize each mesa to this planet's canyon palette with subtle strata variation
             const tone = ((p.variant * 37 + 5) % 11) / 10;
-            const shift = (tone - 0.5) * 0.22;
+            const shift = (tone - 0.5) * 0.24;
             tint.setRGB(
-              Math.min(1.14, Math.max(0.84, 1.0 + shift)),
-              Math.min(1.08, Math.max(0.78, 0.95 + shift * 0.85)),
-              Math.min(1.04, Math.max(0.74, 0.91 + shift * 0.72)),
+              Math.min(1.16, Math.max(0.76, 1.0 + shift)),
+              Math.min(1.08, Math.max(0.7, 0.94 + shift * 0.85)),
+              Math.min(1.04, Math.max(0.66, 0.9 + shift * 0.72)),
+              THREE.SRGBColorSpace,
             );
+            tint.multiply(mesaBaseTint);
             inst.setColorAt(i, tint);
           }
           inst.instanceMatrix.needsUpdate = true;
@@ -11204,4 +11106,278 @@ export class RaceTrack {
     this.ownedTextures.forEach((tex) => tex.dispose());
     this.ownedTextures = [];
   }
+}
+
+export function createCompositedAsphaltCanvas(
+  image: CanvasImageSource,
+  roadDiffUrl: string,
+  isWetTrack: boolean,
+): HTMLCanvasElement | null {
+  const cacheKey = `${roadDiffUrl}|${isWetTrack ? 'wet' : 'dry'}`;
+  const cached = compositedAsphaltCanvasCache.get(cacheKey);
+  if (cached) return cached;
+
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 1024;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(image, 0, 0, 1024, 1024);
+
+  if (isWetTrack) {
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.28)';
+    ctx.fillRect(0, 0, 1024, 1024);
+  }
+
+  // Subtle tire-wear rubber tracks down both lanes
+  for (const laneX of [245, 365, 659, 779]) {
+    const wear = ctx.createLinearGradient(laneX - 48, 0, laneX + 48, 0);
+    wear.addColorStop(0.0, 'rgba(10, 12, 16, 0.0)');
+    wear.addColorStop(0.5, isWetTrack ? 'rgba(6, 8, 12, 0.30)' : 'rgba(12, 14, 18, 0.22)');
+    wear.addColorStop(1.0, 'rgba(10, 12, 16, 0.0)');
+    ctx.fillStyle = wear;
+    ctx.fillRect(laneX - 48, 0, 96, 1024);
+  }
+
+  // Soft weathered dashed centerline
+  ctx.fillStyle = isWetTrack ? 'rgba(218, 226, 238, 0.52)' : 'rgba(226, 232, 240, 0.62)';
+  for (let y = 32; y < 1024; y += 256) {
+    ctx.fillRect(507, y, 10, 128);
+  }
+
+  // Crisp weathered racing shoulder edge stripes aligned to curbs
+  ctx.fillStyle = isWetTrack ? 'rgba(222, 228, 238, 0.72)' : 'rgba(228, 232, 238, 0.80)';
+  ctx.fillRect(28, 0, 14, 1024);
+  ctx.fillRect(1024 - 42, 0, 14, 1024);
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+  ctx.fillRect(50, 0, 5, 1024);
+  ctx.fillRect(1024 - 55, 0, 5, 1024);
+
+  // Micro grime scuffs so stripes integrate naturally into the photo asphalt
+  ctx.fillStyle = 'rgba(18, 22, 28, 0.38)';
+  for (let i = 0; i < 84; i++) {
+    const sy = (i * 113) % 1024;
+    ctx.fillRect(26, sy, 18, 4 + (i % 7));
+    ctx.fillRect(1024 - 44, (sy + 41) % 1024, 18, 4 + (i % 6));
+  }
+
+  compositedAsphaltCanvasCache.set(cacheKey, c);
+  return c;
+}
+
+export function createGuardrailAccentMaterial(
+  uPlayerPos: { value: THREE.Vector3 },
+  uPlayerFwd: { value: THREE.Vector2 },
+  accentHex: number,
+  isLowVisTrack: boolean,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uPlayerPos,
+      uPlayerFwd,
+      uAccentColor: { value: new THREE.Color(accentHex) },
+      uLowVis: { value: isLowVisTrack ? 1.0 : 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uPlayerPos;
+      uniform vec2 uPlayerFwd;
+      uniform vec3 uAccentColor;
+      uniform float uLowVis;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec3 toFrag = vWorldPos - uPlayerPos;
+        float dist = length(toFrag);
+        vec2 fwd = normalize(uPlayerFwd + vec2(0.0001));
+        vec2 rightXZ = vec2(-fwd.y, fwd.x);
+        vec2 dirXZ = normalize(toFrag.xz + vec2(0.0001));
+        float forwardDot = dot(dirXZ, fwd);
+        float rightSide = dot(dirXZ, rightXZ);
+
+        // Real ECE R112 asymmetric highway reach: right guardrail reflects slightly farther than left,
+        // and rails behind the front axle drop cleanly into dark shadow.
+        float maxReach = mix(66.0, 82.0, smoothstep(-0.25, 0.25, rightSide));
+        float inCone = smoothstep(0.04, 0.56, forwardDot);
+        float distFall = 1.0 - smoothstep(8.0, maxReach, dist);
+        float closeSweep = 1.0 - smoothstep(2.0, 28.0, dist);
+        float beam = inCone * distFall;
+
+        // Subtle architectural shadow modulation from passing canyon walls / overhead gantries
+        float shadowBand = 0.72 + 0.28 * smoothstep(-0.35, 0.55, sin(vWorldPos.x * 0.085 + vWorldPos.z * 0.085));
+        // Grazing-angle retro-reflection boost (glass-bead highway tape bounces light back to the driver)
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        float grazing = pow(1.0 - abs(dot(normalize(vWorldNormal), viewDir)), 1.6);
+
+        float dayBase = 0.86 * shadowBand;
+        float nightBase = 0.16 * shadowBand;
+        float baseLevel = mix(dayBase, nightBase, uLowVis);
+
+        float headlightBounce = beam * (0.98 + closeSweep * 0.78 + grazing * 0.42) * uLowVis;
+        vec3 col = uAccentColor * (baseLevel + headlightBounce);
+        // Subtle crisp white-gold specular glint strictly inside the brightest headlight sweep
+        col += vec3(1.0, 0.94, 0.84) * (pow(max(beam, 0.0), 2.1) * (0.18 + grazing * 0.22) * uLowVis);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+    side: THREE.DoubleSide,
+    toneMapped: true,
+  });
+}
+
+export interface StandaloneBoostChevronRig {
+  group: THREE.Group;
+  phaseMats: THREE.MeshStandardMaterial[];
+  glowMat: THREE.MeshBasicMaterial;
+  dispose: () => void;
+}
+
+export function updateBoostChevronWave(
+  phaseMats: THREE.MeshStandardMaterial[],
+  glowMat: THREE.MeshBasicMaterial | null,
+  elapsed: number,
+): void {
+  for (let i = 0; i < phaseMats.length; i++) {
+    const wave = 0.5 + 0.5 * Math.sin(elapsed * 8.2 - i * 1.18);
+    const peak = wave * wave * wave;
+    const mat = phaseMats[i];
+    mat.emissiveIntensity = 0.36 + peak * 2.45;
+    mat.emissive.setRGB(
+      0.04 + peak * 0.72,
+      0.48 + peak * 0.48,
+      0.82 + peak * 0.18,
+    );
+  }
+  if (glowMat) {
+    glowMat.opacity = 0.30 + Math.sin(elapsed * 4.6) * 0.06;
+  }
+}
+
+/**
+ * Builds the exact sculpted 3D beveled boost chevron pad used on live race tracks
+ * (pointing strictly toward +Z FORWARD) with animated 4-phase LED wave materials
+ * and a feathered additive ground glow pool.
+ */
+export function createStandaloneBoostChevronRig(
+  scaleX = 1,
+  scaleZ = 1,
+): StandaloneBoostChevronRig {
+  const g = new THREE.Group();
+  const buildChevronGeo = (RaceTrack as unknown as {
+    makeSculptedChevronGeometry: (w: number, l: number, t: number, h: number) => THREE.ExtrudeGeometry;
+  }).makeSculptedChevronGeometry;
+  const buildGlowTex = (RaceTrack as unknown as {
+    makeFeatheredGlowTexture: (a: string, b: string, c: string) => THREE.CanvasTexture;
+  }).makeFeatheredGlowTexture;
+
+  const boostBladeGeo = buildChevronGeo(3.25, 1.48, 0.44, 0.02);
+  const boostCradleGeo = buildChevronGeo(3.48, 1.66, 0.58, 0.013);
+  const boostGlowGeo = new THREE.PlaneGeometry(5.6, 10.6);
+  boostGlowGeo.rotateX(-Math.PI / 2);
+  const tabGeo = new THREE.BoxGeometry(0.14, 0.028, 0.86);
+  const tabPipBoostGeo = new THREE.BoxGeometry(0.055, 0.016, 0.56);
+
+  const housingMat = new THREE.MeshStandardMaterial({
+    color: 0x0d131d,
+    roughness: 0.34,
+    metalness: 0.86,
+    envMapIntensity: 1.25,
+  });
+  const tabMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.38,
+    metalness: 0.82,
+    envMapIntensity: 1.2,
+  });
+  const phaseMats = [0, 1, 2, 3].map(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: 0x0c4a6e,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 1.4,
+        roughness: 0.16,
+        metalness: 0.35,
+        envMapIntensity: 1.3,
+      }),
+  );
+  const boostGlowTex = buildGlowTex(
+    'rgba(56, 189, 248, 0.72)',
+    'rgba(14, 165, 233, 0.34)',
+    'rgba(2, 132, 199, 0.08)',
+  );
+  const glowMat = new THREE.MeshBasicMaterial({
+    map: boostGlowTex,
+    transparent: true,
+    opacity: 0.36,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const tabPipBoostMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+  const markShared = (m: THREE.Mesh) => {
+    m.userData.sharedGeometry = true;
+    m.userData.sharedMaterial = true;
+    return m;
+  };
+
+  const glow = markShared(new THREE.Mesh(boostGlowGeo, glowMat));
+  glow.position.set(0, 0.015, 0);
+  glow.scale.set(scaleX, 1, scaleZ);
+  g.add(glow);
+
+  // 4 sculpted beveled chevrons pointing strictly toward +Z (FORWARD)
+  const zPositions = [-2.85, -0.95, 0.95, 2.85];
+  for (let i = 0; i < 4; i++) {
+    const z = zPositions[i] * scaleZ;
+    const cradle = markShared(new THREE.Mesh(boostCradleGeo, housingMat));
+    cradle.position.set(0, 0.008, z);
+    cradle.scale.set(scaleX, 1, scaleZ);
+    const blade = markShared(new THREE.Mesh(boostBladeGeo, phaseMats[i]));
+    blade.position.set(0, 0.021, z);
+    blade.scale.set(scaleX, 1, scaleZ);
+    g.add(cradle, blade);
+  }
+
+  // Ultra-low-profile brushed titanium corner anchor tabs
+  const xTab = 2.08 * scaleX;
+  const zEnds = [-3.05 * scaleZ, 3.05 * scaleZ];
+  for (const sx of [-xTab, xTab]) {
+    for (const sz of zEnds) {
+      const tab = markShared(new THREE.Mesh(tabGeo, tabMat));
+      tab.position.set(sx, 0.014, sz);
+      const pip = markShared(new THREE.Mesh(tabPipBoostGeo, tabPipBoostMat));
+      pip.position.set(sx, 0.028, sz);
+      g.add(tab, pip);
+    }
+  }
+
+  return {
+    group: g,
+    phaseMats,
+    glowMat,
+    dispose: () => {
+      boostBladeGeo.dispose();
+      boostCradleGeo.dispose();
+      boostGlowGeo.dispose();
+      tabGeo.dispose();
+      tabPipBoostGeo.dispose();
+      housingMat.dispose();
+      tabMat.dispose();
+      tabPipBoostMat.dispose();
+      glowMat.dispose();
+      phaseMats.forEach((m) => m.dispose());
+      boostGlowTex.dispose();
+    },
+  };
 }

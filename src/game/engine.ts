@@ -73,6 +73,7 @@ import {
 import { ThreatAttackMode, ThreatDirector } from './threatDirector';
 import { RouteChangerCallbacks, RouteChangerSystem } from './routeChanger';
 import { TrafficEventsDirector } from './trafficEvents';
+import { LaserRacerTarget, TargetingLaserSystem } from './targetingLaser';
 import { createProceduralTextures, ProceduralTextures } from './textures';
 import {
   disposeLensDirtTextures,
@@ -678,6 +679,7 @@ export class RockRacingEngine {
   private onIntroComplete?: () => void;
   private camera: THREE.PerspectiveCamera;
   private speedBlurComposer: EffectComposer | null = null;
+  private mainRenderPass: RenderPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private radialBlurPass: ShaderPass | null = null;
   private radialBlurIntensity = 0;
@@ -833,6 +835,8 @@ export class RockRacingEngine {
 
   private empWaves: EmpWave[] = [];
   private laserBeams: LaserBeamEffect[] = [];
+  private targetingLasers!: TargetingLaserSystem;
+  private laserTargetsBuf: LaserRacerTarget[] = [];
 
   private siegeMissiles: SiegeMissileStrike[] = [];
   private clusterDrops: ClusterDropHazard[] = [];
@@ -1105,7 +1109,8 @@ export class RockRacingEngine {
     this.speedBlurComposer = new EffectComposer(this.renderer);
     this.speedBlurComposer.setPixelRatio(initialPixelRatio);
     this.speedBlurComposer.setSize(w, h);
-    this.speedBlurComposer.addPass(new RenderPass(this.scene, this.camera));
+    this.mainRenderPass = new RenderPass(this.scene, this.camera);
+    this.speedBlurComposer.addPass(this.mainRenderPass);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
       0.5,  // softened cinematic strength (0.45–0.6)
@@ -1181,6 +1186,9 @@ export class RockRacingEngine {
     this.policeAirLight.position.set(0, -500, 0);
     this.policeAirLight.castShadow = false;
     this.scene.add(this.policeAirLight);
+
+    this.targetingLasers = new TargetingLaserSystem();
+    this.scene.add(this.targetingLasers.group);
 
     // Photorealistic cinematic-grade atmospheric airflow wisps (single InstancedMesh, 1 draw call, zero cartoon blue arrows)
     const streakCanvas = document.createElement('canvas');
@@ -1524,6 +1532,7 @@ export class RockRacingEngine {
             this.textures,
             this.isSoftwareGl,
             w / h,
+            () => this.hdrCache.get('/3d/massive_dark_industrial_cyber-metropoli.hdr') ?? null,
           );
           this.titleIntroSnap = {
             active: true,
@@ -1680,6 +1689,7 @@ export class RockRacingEngine {
           this.textures,
           this.isSoftwareGl,
           w / Math.max(1, h),
+          () => this.hdrCache.get('/3d/massive_dark_industrial_cyber-metropoli.hdr') ?? null,
         );
         this.titleIntroSnap = {
           active: true,
@@ -2636,6 +2646,7 @@ export class RockRacingEngine {
 
   private clearActiveChopper(): void {
     this.doomedChopper = null;
+    this.targetingLasers?.hide('chopper');
     if (this.activeChopper) {
       if (this.activeChopper.isPolice) {
         soundEngine.stopPoliceVoice('heli');
@@ -2673,6 +2684,7 @@ export class RockRacingEngine {
     }
 
     if (this.activeDrone) {
+      this.targetingLasers?.hide('drone');
       this.scene.remove(this.activeDrone.rig.root);
       disposeObject3D(this.activeDrone.rig.root);
       this.activeDrone = null;
@@ -2700,6 +2712,7 @@ export class RockRacingEngine {
   }
 
   private clearTrackEntities(): void {
+    this.targetingLasers?.hideAll();
     this.clearActiveChopper();
     this.clearStage2Threats();
     this.racers.forEach((r) => {
@@ -3654,7 +3667,8 @@ export class RockRacingEngine {
       const rearSpec = REAR_WEAPONS.find((w) => w.id === save.selectedRearWeapon) ?? REAR_WEAPONS[0];
       if (player) {
         player.rig.updatePaint(paint);
-        player.rig.setFinish?.(save.hullFinish ?? 'metallic');
+        player.finish = save.hullFinish ?? 'metallic';
+        player.rig.setFinish?.(player.finish);
         player.frontWeapon = frontSpec.id;
         player.rearWeapon = rearSpec.id;
         player.maxHp = player.spec.maxHp + (save.upgrades.armor - 1) * 24;
@@ -4273,9 +4287,21 @@ export class RockRacingEngine {
           } else {
             const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
             if (introActive && this.titleIntro) {
-              const renderedIntro = this.titleIntro.render(this.renderer);
+              const useComposer =
+                !this.isSoftwareGl &&
+                Boolean(this.speedBlurComposer) &&
+                Boolean(this.bloomPass?.enabled);
+              const renderedIntro = this.titleIntro.render(
+                this.renderer,
+                useComposer ? this.speedBlurComposer : null,
+                useComposer ? this.mainRenderPass : null,
+              );
               if (!renderedIntro) {
-                this.renderer.render(this.scene, this.camera);
+                if (useComposer && this.speedBlurComposer) {
+                  this.speedBlurComposer.render();
+                } else {
+                  this.renderer.render(this.scene, this.camera);
+                }
               }
             } else {
             const showHeroTrio =
@@ -4407,6 +4433,7 @@ export class RockRacingEngine {
     this.updateDebris(fxDt);
     this.updateEmpWaves(fxDt);
     this.updateLaserBeams(fxDt);
+    this.targetingLasers?.tickParticles(fxDt);
     const pCar = this.racers[0];
     this.track.updateEnvironment(
       dt,
@@ -7787,6 +7814,7 @@ export class RockRacingEngine {
 
     const ch = this.activeChopper;
     if (!ch) {
+      this.targetingLasers?.hide('chopper');
       soundEngine.updateChopperAudio(false, 999);
       return;
     }
@@ -7828,6 +7856,7 @@ export class RockRacingEngine {
       ch.rig.bodyGroup.rotation.x = 0.22 + Math.sin(this.elapsed * 14) * 0.12;
       ch.rig.bodyGroup.rotation.z = Math.cos(this.elapsed * 17) * 0.34;
       ch.rig.laserBeam.visible = false;
+      this.targetingLasers?.hide('chopper');
       ch.rig.root.position.set(ch.x, ch.y, ch.z);
       ch.rig.root.rotation.y = ch.yaw;
       soundEngine.updateChopperAudio(true, 32, ch.rig.isHelicopter !== false, true);
@@ -7876,6 +7905,7 @@ export class RockRacingEngine {
     }
 
     const target = this.racers.find((r) => r.id === ch.targetId);
+    let chopperLaserActive = false;
     ch.phaseTimer -= dt;
 
     if (ch.phase === 'approach') {
@@ -7898,7 +7928,8 @@ export class RockRacingEngine {
         ch.yaw = desiredYaw;
         ch.rig.bodyGroup.rotation.x = 0.18;
         ch.rig.bodyGroup.rotation.z = 0;
-        ch.rig.laserBeam.visible =
+        ch.rig.laserBeam.visible = false;
+        chopperLaserActive =
           this.cinematic.isActive &&
           (this.cinematic.mode === 'threat_intro' || this.cinematic.mode === 'threat_chase');
 
@@ -7928,7 +7959,8 @@ export class RockRacingEngine {
         ch.yaw = Math.atan2(target.x - ch.x, target.z - ch.z);
         ch.rig.bodyGroup.rotation.x = 0.1;
         ch.rig.bodyGroup.rotation.z = -0.2;
-        ch.rig.laserBeam.visible = ch.phaseTimer > 0.35 || Math.sin(this.elapsed * 32) > 0;
+        ch.rig.laserBeam.visible = false;
+        chopperLaserActive = ch.phaseTimer > 0.35 || Math.sin(this.elapsed * 32) > 0;
 
         if (ch.phaseTimer <= 0) {
           ch.phase = 'strafe';
@@ -7954,7 +7986,8 @@ export class RockRacingEngine {
         ch.y = THREE.MathUtils.lerp(ch.y, destY, lerpK);
         ch.z = THREE.MathUtils.lerp(ch.z, destZ, lerpK);
         ch.yaw = Math.atan2(target.x - ch.x, target.z - ch.z);
-        ch.rig.laserBeam.visible = Math.sin(this.elapsed * 36) > 0;
+        ch.rig.laserBeam.visible = false;
+        chopperLaserActive = Math.sin(this.elapsed * 36) > 0;
 
         ch.shotTimer -= dt;
         if (ch.shotTimer <= 0 && ch.shotsRemaining > 0) {
@@ -8066,6 +8099,7 @@ export class RockRacingEngine {
         }
       }
       ch.rig.laserBeam.visible = false;
+      chopperLaserActive = false;
       ch.x += ch.retreatDirX * 48 * dt;
       ch.z += ch.retreatDirZ * 48 * dt;
       ch.y += 28 * dt;
@@ -8084,11 +8118,36 @@ export class RockRacingEngine {
     if (ch.rig.isPolice && ch.rig.policeLight === this.policeAirLight) {
       this.policeAirLight.position.set(ch.x, ch.y - 0.9, ch.z);
     }
-    if (ch.rig.laserBeam.visible && target) {
+    ch.rig.laserBeam.visible = false;
+    if (chopperLaserActive && target) {
       ch.rig.root.updateMatrixWorld(true);
-      const distToTarget = Math.hypot(target.x - ch.x, target.y + 0.8 - (ch.y - 0.35), target.z - ch.z);
-      ch.rig.laserBeam.scale.set(1, 1, Math.max(2, distToTarget - 2.2));
-      ch.rig.laserBeam.lookAt(target.x, target.y + 0.8, target.z);
+      const lockFactor =
+        ch.phase === 'strafe'
+          ? 1.0
+          : ch.phase === 'orbit'
+          ? THREE.MathUtils.clamp(1 - ch.phaseTimer / 2.6, 0.32, 0.96)
+          : 0.22;
+      this.targetingLasers.updateChannel({
+        channelId: 'chopper',
+        active: true,
+        emitter: ch.rig.laserBeam,
+        aimX: target.x,
+        aimY: target.y + 0.85,
+        aimZ: target.z,
+        lockFactor,
+        colorHex:
+          ch.rig.laserColor ?? (ch.isPolice ? 0x3b82f6 : ch.friendly ? 0x38bdf8 : 0xff1e3a),
+        nearRadius: ch.rig.isHelicopter === false ? 0.085 : 0.075,
+        farRadius: ch.rig.isHelicopter === false ? 0.16 : 0.14,
+        targetRacerId: target.id,
+        racers: this.syncLaserTargets(),
+        track: this.track,
+        planet: this.planet,
+        elapsed: this.elapsed,
+        dt,
+      });
+    } else {
+      this.targetingLasers.hide('chopper');
     }
 
     if (ch.rig.isPolice) {
@@ -8108,7 +8167,8 @@ export class RockRacingEngine {
         ch.rig.searchCone.visible = ch.phase !== 'retreat' && !!target;
         if (target && ch.rig.searchCone.visible) {
           const beamDist = Math.hypot(target.x - ch.x, target.y - ch.y, target.z - ch.z);
-          ch.rig.searchCone.scale.set(1, 1, Math.max(3, beamDist));
+          const invParentScale = 1 / Math.max(0.1, ch.rig.root.scale.z);
+          ch.rig.searchCone.scale.set(1, 1, Math.max(3, beamDist * invParentScale));
           ch.rig.searchCone.lookAt(target.x, target.y + 0.4, target.z);
         }
       }
@@ -8617,9 +8677,47 @@ export class RockRacingEngine {
     );
   }
 
+  private syncLaserTargets(): readonly LaserRacerTarget[] {
+    const racers = this.racers;
+    const buf = this.laserTargetsBuf;
+    while (buf.length < racers.length) {
+      buf.push({
+        id: '',
+        x: 0,
+        y: 0,
+        z: 0,
+        respawnTimer: 0,
+        finish: 'metallic',
+        bodyGroup: null as unknown as THREE.Object3D,
+        excludeObjects: [],
+      });
+    }
+    buf.length = racers.length;
+    for (let i = 0; i < racers.length; i++) {
+      const r = racers[i];
+      const slot = buf[i];
+      slot.id = r.id;
+      slot.x = r.x;
+      slot.y = r.y;
+      slot.z = r.z;
+      slot.respawnTimer = r.respawnTimer;
+      slot.finish = r.finish;
+      slot.bodyGroup = r.rig.bodyGroup;
+      const ex = slot.excludeObjects;
+      ex.length = 0;
+      ex.push(r.rig.shieldBubble, r.rig.hpBarGroup, r.rig.nemesisMarker);
+      for (let j = 0; j < r.rig.nitroFlames.length; j++) ex.push(r.rig.nitroFlames[j]);
+      for (let j = 0; j < r.rig.jumpJets.length; j++) ex.push(r.rig.jumpJets[j]);
+    }
+    return buf;
+  }
+
   private updateDrone(dt: number): void {
     const drone = this.activeDrone;
-    if (!drone) return;
+    if (!drone) {
+      this.targetingLasers?.hide('drone');
+      return;
+    }
 
     drone.rig.rotors.forEach((rot, idx) => {
       rot.rotation.y += dt * (idx % 2 === 0 ? 44 : -44);
@@ -8718,14 +8816,33 @@ export class RockRacingEngine {
     } else {
       drone.rig.root.lookAt(drone.x + drone.vx, drone.y + drone.vy, drone.z + drone.vz);
     }
-    drone.rig.laserBeam.visible = drone.phase !== 'dive' || ledBlink;
-    if (drone.rig.laserBeam.visible) {
+    const droneLaserActive = drone.phase !== 'dive' || ledBlink;
+    drone.rig.laserBeam.visible = false;
+    if (droneLaserActive) {
+      drone.rig.root.updateMatrixWorld(true);
       const lx = target && drone.phase !== 'dive' ? target.x : drone.lockX;
-      const ly = target && drone.phase !== 'dive' ? target.y + 0.7 : drone.lockY;
+      const ly = target && drone.phase !== 'dive' ? target.y + 0.78 : drone.lockY;
       const lz = target && drone.phase !== 'dive' ? target.z : drone.lockZ;
-      const beamLen = Math.hypot(lx - drone.x, ly - drone.y, lz - drone.z);
-      drone.rig.laserBeam.scale.set(1, 1, Math.max(1.5, beamLen));
-      drone.rig.laserBeam.lookAt(lx, ly, lz);
+      this.targetingLasers.updateChannel({
+        channelId: 'drone',
+        active: true,
+        emitter: drone.rig.laserBeam,
+        aimX: lx,
+        aimY: ly,
+        aimZ: lz,
+        lockFactor: drone.phase === 'dive' ? 1.0 : drone.phase === 'lock' ? 0.85 : 0.3,
+        colorHex: 0xff1e3a,
+        nearRadius: 0.06,
+        farRadius: 0.115,
+        targetRacerId: target?.id ?? null,
+        racers: this.syncLaserTargets(),
+        track: this.track,
+        planet: this.planet,
+        elapsed: this.elapsed,
+        dt,
+      });
+    } else {
+      this.targetingLasers.hide('drone');
     }
 
     const groundProj = this.track.projectDrivingSurface(drone.x, drone.z);
@@ -8760,6 +8877,7 @@ export class RockRacingEngine {
           this.applyDamage(r, Math.round(34 * (1 - (d / 5.5) * 0.45)), 'kamikaze_drone', nx * 16, nz * 16, true);
         }
       }
+      this.targetingLasers?.hide('drone');
       this.scene.remove(drone.rig.root);
       disposeObject3D(drone.rig.root);
       this.activeDrone = null;
@@ -10906,6 +11024,30 @@ export class RockRacingEngine {
       }
       this.sirenBorrowedLamps = false;
     }
+
+    // 4. Reuse existing policeAirLight slot for laser contact rim highlight (ZERO extra PointLights in scene -> 60+ FPS!)
+    const policeOwnsAirLight =
+      activeCh !== null &&
+      activeCh.isPolice &&
+      activeCh.rig.policeLight === this.policeAirLight &&
+      activeCh.phase !== 'retreat';
+    if (!policeOwnsAirLight) {
+      const allowLaserLight =
+        !this.isSoftwareGl && getActiveGraphicsSettings().preset !== 'low';
+      const laserReq = allowLaserLight
+        ? this.targetingLasers?.getDominantLightRequest() ?? null
+        : null;
+      if (laserReq) {
+        this.policeAirLight.color.setHex(laserReq.colorHex);
+        this.policeAirLight.position.set(laserReq.x, laserReq.y, laserReq.z);
+        this.policeAirLight.distance = laserReq.distance;
+        this.policeAirLight.decay = 1.85;
+        this.policeAirLight.intensity = laserReq.intensity;
+      } else if (this.policeAirLight.intensity > 0 || this.policeAirLight.position.y > -400) {
+        this.policeAirLight.intensity = 0;
+        this.policeAirLight.position.set(0, -500, 0);
+      }
+    }
   }
 
   public setRearMirrorCanvas(canvas: HTMLCanvasElement | null): void {
@@ -12363,6 +12505,7 @@ export class RockRacingEngine {
     this.particleGeo.dispose();
     this.sparkGeo.dispose();
     this.sparkMat.dispose();
+    this.targetingLasers?.dispose();
 
     disposeSceneResources(this.scene, { clearChildren: true });
 

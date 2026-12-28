@@ -99,6 +99,7 @@ export interface ChopperRig {
   mainRotor: THREE.Group;
   tailRotor: THREE.Group;
   laserBeam: THREE.Mesh;
+  laserColor?: number;
   muzzleFlash: THREE.Mesh;
   isPolice?: boolean;
   isHelicopter?: boolean;
@@ -3811,6 +3812,7 @@ export function buildCombatCar(
   let currentFinish: HullFinish = 'metallic';
   const applyProceduralFinish = (finish: HullFinish) => {
     currentFinish = finish;
+    bodyGroup.userData.hullFinish = finish;
     if (finish === 'gloss') {
       primaryMat.roughness = 0.42;
       primaryMat.metalness = 0.18;
@@ -4366,6 +4368,7 @@ export function attachCustomGlbCarModel(
   let desiredFinish: HullFinish = rig.getFinish?.() ?? 'metallic';
   rig.setFinish = (finish: HullFinish) => {
     desiredFinish = finish;
+    rig.bodyGroup.userData.hullFinish = finish;
     origSetFinish?.(finish);
     finishUniform.value = finishToModeNumber(finish);
     for (const mat of glbPhysicalMats) {
@@ -7453,6 +7456,7 @@ export function buildAttackChopper(
     mainRotor,
     tailRotor,
     laserBeam,
+    laserColor,
     muzzleFlash,
     isPolice,
     isHelicopter: true,
@@ -7701,6 +7705,7 @@ function buildLunarDropship(
     mainRotor,
     tailRotor,
     laserBeam,
+    laserColor,
     muzzleFlash,
     isPolice,
     isHelicopter: false,
@@ -9957,6 +9962,48 @@ export function getMarsMesaProportionProfile(seed: number): MarsMesaProportionPr
 let marsFlatTopMesaTemplatePromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 let marsFlatTopMesaPbrPromise: Promise<MagmaCanyonPartTemplate[] | null> | null = null;
 
+/**
+ * Compute an sRGB-calibrated rock multiplier tint that shifts the pale sandy-peach
+ * MARS FLAT-TOP MESA albedo texture into the exact hue, saturation, and value of
+ * each planet's neighboring canyon cliffs and terrain (without crushing shadows).
+ */
+export function computeMarsMesaTint(
+  groundHex = 0x6b2c1d,
+  cliffHex = 0x3b1712,
+  timeOfDay = 'dusk',
+  out?: THREE.Color,
+): THREE.Color {
+  const gR = ((groundHex >> 16) & 255) / 255;
+  const gG = ((groundHex >> 8) & 255) / 255;
+  const gB = (groundHex & 255) / 255;
+  const cR = ((cliffHex >> 16) & 255) / 255;
+  const cG = ((cliffHex >> 8) & 255) / 255;
+  const cB = (cliffHex & 255) / 255;
+
+  const bR = gR * 0.72 + cR * 0.28;
+  const bG = gG * 0.72 + cG * 0.28;
+  const bB = gB * 0.72 + cB * 0.28;
+  const maxC = Math.max(bR, bG, bB, 0.001);
+
+  // Pull 82% toward the planet's rock hue while preserving readable sedimentary strata
+  const hueMix = 0.82;
+  const hR = 1.0 * (1 - hueMix) + (bR / maxC) * hueMix;
+  const hG = 1.0 * (1 - hueMix) + (bG / maxC) * hueMix;
+  const hB = 1.0 * (1 - hueMix) + (bB / maxC) * hueMix;
+
+  const val = timeOfDay === 'night' ? 0.36 : timeOfDay === 'day' ? 0.74 : 0.60;
+  const target = out ?? new THREE.Color();
+  target.setRGB(
+    Math.min(1.0, hR * val),
+    Math.min(1.0, hG * val),
+    Math.min(1.0, hB * val),
+    THREE.SRGBColorSpace,
+  );
+  return target;
+}
+
+const marsMesaTintedMatCache = new Map<string, THREE.Material>();
+
 export function loadMarsFlatTopMesaTemplate(preferPbr = false): Promise<MagmaCanyonPartTemplate[] | null> {
   if (preferPbr && marsFlatTopMesaPbrPromise) return marsFlatTopMesaPbrPromise;
   if (!preferPbr && marsFlatTopMesaTemplatePromise) return marsFlatTopMesaTemplatePromise;
@@ -9993,11 +10040,12 @@ export function loadMarsFlatTopMesaTemplate(preferPbr = false): Promise<MagmaCan
       const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       const mat = srcMat.clone();
       if (mat instanceof THREE.MeshStandardMaterial) {
-        // Pure dry Martian sandstone rock — zero artificial emissive or lights
+        // Pure dry Martian sandstone rock — per-planet color arrives via instanceColor
+        // Low envMapIntensity prevents pale sky glare from washing the flat top out to beige-pink
         mat.color.setHex(0xffffff);
-        mat.roughness = 0.91;
-        mat.metalness = 0.04;
-        mat.envMapIntensity = 0.34;
+        mat.roughness = 0.96;
+        mat.metalness = 0.03;
+        mat.envMapIntensity = 0.16;
         mat.emissive.setHex(0x000000);
         mat.emissiveIntensity = 0;
         mat.fog = true;
@@ -12672,16 +12720,24 @@ export function buildMarsElevatorSpireRig(
   return { group, beacon, core };
 }
 
-export function buildMarsMesaRig(accentHex: number, scale = 1, seed = 0): THREE.Group {
+export function buildMarsMesaRig(
+  accentHex: number,
+  scale = 1,
+  seed = 0,
+  groundHex = 0x6b2c1d,
+  cliffHex = 0x3b1712,
+  timeOfDay = 'dusk',
+): THREE.Group {
   const group = new THREE.Group();
   const fallbackGroup = new THREE.Group();
   group.add(fallbackGroup);
 
   const profile = getMarsMesaProportionProfile(seed);
+  const planetTint = computeMarsMesaTint(groundHex, cliffHex, timeOfDay);
 
-  // Lean procedural fallback (hidden automatically once real GLB attaches)
-  const baseMat = new THREE.MeshStandardMaterial({ color: 0x6b2c1d, roughness: 0.94, flatShading: true });
-  const topMat = new THREE.MeshStandardMaterial({ color: 0x9c4529, roughness: 0.9, flatShading: true });
+  // Lean procedural fallback matching the planet's rock palette (hidden once real GLB attaches)
+  const baseMat = new THREE.MeshStandardMaterial({ color: cliffHex, roughness: 0.96, flatShading: true });
+  const topMat = new THREE.MeshStandardMaterial({ color: groundHex, roughness: 0.94, flatShading: true });
   const h = (14.5 * profile.hMult) * scale;
   const r = (24.0 * profile.wMult) * scale;
   const tier1 = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.72, r, h * 0.55, 7), baseMat);
@@ -12720,11 +12776,37 @@ export function buildMarsMesaRig(accentHex: number, scale = 1, seed = 0): THREE.
         const ratioDenom = Math.max(0.5, (profile.wMult + profile.dMult) * 0.5);
         modelRoot.scale.set(profile.wMult / ratioDenom, 1.0, profile.dMult / ratioDenom);
         modelRoot.rotation.set(profile.tiltX, 0, profile.tiltZ);
-        tuneLunarGlbLighting(modelRoot, {
-          roughness: 0.91,
-          metalness: 0.04,
-          envMapIntensity: 0.34,
-          emissiveIntensity: 0,
+        // Apply per-planet cached tinted material so every Mars biome matches its canyon palette
+        const tintKey = `${groundHex.toString(16)}_${cliffHex.toString(16)}_${timeOfDay}`;
+        modelRoot.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+          if (!(srcMat instanceof THREE.MeshStandardMaterial)) return;
+          const cacheKey = `${tintKey}_${srcMat.uuid}`;
+          let cached = marsMesaTintedMatCache.get(cacheKey);
+          if (!cached) {
+            const cloned = srcMat.clone();
+            cloned.color.copy(planetTint);
+            cloned.roughness = 0.96;
+            cloned.metalness = 0.03;
+            cloned.envMapIntensity = 0.16;
+            cloned.emissive.setHex(0x000000);
+            cloned.emissiveIntensity = 0;
+            cloned.fog = true;
+            cloned.side = THREE.DoubleSide;
+            if (cloned.map) {
+              cloned.map.colorSpace = THREE.SRGBColorSpace;
+              cloned.map.anisotropy = getOptimalPbrAnisotropy(4);
+              cloned.map.needsUpdate = true;
+            }
+            cloned.needsUpdate = true;
+            cloned.userData.sharedMaterial = true;
+            cached = cloned;
+            marsMesaTintedMatCache.set(cacheKey, cloned);
+          }
+          mesh.material = cached;
+          mesh.userData.sharedMaterial = true;
         });
       },
     },

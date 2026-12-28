@@ -1,20 +1,54 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import {
   attachGlbToRig,
   buildAttackChopper,
   buildCombatCar,
+  buildOverheadTrussArch,
   buildPursuitInterceptorRig,
+  buildStreetLampRig,
   ChopperRig,
   CombatCarRig,
   PursuitInterceptorRig,
   updatePoliceStrobe,
   whenGlbAssetsReady,
 } from './models';
-import { getSharedRgbeLoader } from './glbLoader';
+import {
+  getOptimalPbrAnisotropy,
+  getSharedRgbeLoader,
+  loadCachedPbrTextureClone,
+  loadPbrTexturePromise,
+} from './glbLoader';
+import { updateGantryTime } from './realisticGantry';
 import { ProceduralTextures } from './textures';
 import { soundEngine } from './audio';
-import { disposeSceneResources, prewarmSceneAsync } from './sceneLifecycle';
+import { disposeSceneResources } from './sceneLifecycle';
+import {
+  createCompositedAsphaltCanvas,
+  createGuardrailAccentMaterial,
+  createStandaloneBoostChevronRig,
+  StandaloneBoostChevronRig,
+  updateBoostChevronWave,
+} from './track';
 import { Language, PaintOption } from './types';
+
+export interface SharedHdrEntry {
+  bgTex: THREE.Texture;
+  envRT: THREE.WebGLRenderTarget;
+}
+
+// Exact Terra Prime night city (`terra_apex_boss`) visual palette from types.ts & engine.ts
+const TERRA_CITY_HDR_URL = '/3d/massive_dark_industrial_cyber-metropoli.hdr';
+const TERRA_CITY_SKY_HEX = 0x0c0716;
+const TERRA_CITY_FOG_DENSITY = 0.0074;
+const TERRA_CITY_GROUND_HEX = 0x171124;
+const TERRA_CITY_ACCENT_HEX = 0xf43f5e;
+const TERRA_CITY_EXPOSURE = 0.94;
+const TERRA_CITY_BG_INTENSITY = 0.36;
+const TERRA_CITY_ENV_INTENSITY = 0.26;
+const TERRA_CITY_BG_BLUR = 0.08;
+const ASPHALT_BASE_PATH = '/3d/textures/asphalt_pit_lane';
 
 export interface TitleIntroSnapshot {
   active: boolean;
@@ -127,6 +161,11 @@ function cloneRepeatTex(src: THREE.Texture, rx: number, ry: number): THREE.Textu
   return tex;
 }
 
+interface RoadwayRailUniforms {
+  uPlayerPos: { value: THREE.Vector3 };
+  uPlayerFwd: { value: THREE.Vector2 };
+}
+
 function addRoadwayAndShoulders(
   parent: THREE.Group,
   length: number,
@@ -134,30 +173,90 @@ function addRoadwayAndShoulders(
   textures: ProceduralTextures,
   repeatY: number,
   withGantries: boolean,
-): void {
-  // Rain-slicked wet asphalt main roadway with micro-bump & puddle roughness
-  const roadMat = new THREE.MeshStandardMaterial({
-    map: cloneRepeatTex(textures.trackRoad, 1, repeatY),
-    bumpMap: cloneRepeatTex(textures.trackRoadBump, 1, repeatY),
-    bumpScale: 0.08,
-    roughnessMap: cloneRepeatTex(textures.trackRoadRoughness, 1, repeatY),
-    roughness: 0.72,
-    metalness: 0.28,
+  isSoftwareGl: boolean,
+  ownedTextures: THREE.Texture[],
+  isDisposed: () => boolean,
+): RoadwayRailUniforms {
+  const aniso = getOptimalPbrAnisotropy(4);
+  const roadDiffUrl = `${ASPHALT_BASE_PATH}_diff_2k.jpg`;
+  const roadNorUrl = `${ASPHALT_BASE_PATH}_nor_gl_2k.jpg`;
+  const roadRoughUrl = `${ASPHALT_BASE_PATH}_rough_2k.jpg`;
+
+  // Exact live game 2K wet PBR asphalt setup from track.ts
+  const fallbackRoadTex = cloneRepeatTex(textures.trackRoad, 1, repeatY);
+  const fallbackBumpTex = cloneRepeatTex(textures.trackRoadBump, 1, repeatY);
+  const asphaltNor = loadCachedPbrTextureClone(roadNorUrl, {
+    srgb: false,
+    repeatX: 1,
+    repeatY,
+    anisotropy: aniso,
   });
+  const asphaltRough = loadCachedPbrTextureClone(roadRoughUrl, {
+    srgb: false,
+    repeatX: 1,
+    repeatY,
+    anisotropy: aniso,
+  });
+  ownedTextures.push(fallbackRoadTex, fallbackBumpTex, asphaltNor, asphaltRough);
+
+  const roadMat = new THREE.MeshPhysicalMaterial({
+    map: fallbackRoadTex,
+    normalMap: asphaltNor,
+    normalScale: new THREE.Vector2(0.72, 0.72),
+    bumpMap: fallbackBumpTex,
+    bumpScale: 0.018,
+    roughnessMap: asphaltRough,
+    clearcoatRoughnessMap: asphaltRough,
+    color: 0x6d7480,
+    roughness: 0.68,
+    metalness: 0.06,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.54,
+    envMapIntensity: 0.36,
+  });
+
+  // Composite real 2K asphalt diffuse photo underneath weathered tire tracks & lane stripes
+  void loadPbrTexturePromise(roadDiffUrl).then((loaded) => {
+    if (!loaded || !loaded.image || isDisposed()) return;
+    const canvas = createCompositedAsphaltCanvas(
+      loaded.image as CanvasImageSource,
+      roadDiffUrl,
+      true,
+    );
+    if (!canvas) return;
+    const compTex = new THREE.CanvasTexture(canvas);
+    compTex.colorSpace = THREE.SRGBColorSpace;
+    compTex.wrapS = THREE.ClampToEdgeWrapping;
+    compTex.wrapT = THREE.RepeatWrapping;
+    compTex.repeat.set(1, repeatY);
+    compTex.generateMipmaps = true;
+    compTex.minFilter = THREE.LinearMipmapLinearFilter;
+    compTex.magFilter = THREE.LinearFilter;
+    compTex.anisotropy = aniso;
+    compTex.needsUpdate = true;
+    ownedTextures.push(compTex);
+    roadMat.map = compTex;
+    roadMat.needsUpdate = true;
+  });
+
   const road = new THREE.Mesh(new THREE.PlaneGeometry(width, length), roadMat);
   road.rotation.x = -Math.PI / 2;
   parent.add(road);
 
   const halfW = width * 0.5;
 
-  // Wide textured urban sidewalks & ground aprons on both sides so blue void never shows
+  // Dark wet concrete sidewalks matched to Terra Prime night city
+  const sidewalkTex = cloneRepeatTex(textures.metalPanel, 2, repeatY);
+  const sidewalkBump = cloneRepeatTex(textures.metalBump, 2, repeatY);
+  ownedTextures.push(sidewalkTex, sidewalkBump);
   const sidewalkMat = new THREE.MeshStandardMaterial({
-    map: cloneRepeatTex(textures.metalPanel, 2, repeatY),
-    bumpMap: cloneRepeatTex(textures.metalBump, 2, repeatY),
+    map: sidewalkTex,
+    bumpMap: sidewalkBump,
     bumpScale: 0.04,
-    color: 0x334155,
-    roughness: 0.65,
-    metalness: 0.35,
+    color: 0x1a2230,
+    roughness: 0.56,
+    metalness: 0.22,
+    envMapIntensity: 0.32,
   });
   const leftSidewalk = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.34, length), sidewalkMat);
   leftSidewalk.position.set(-(halfW + 5.75), 0.16, 0);
@@ -165,13 +264,37 @@ function addRoadwayAndShoulders(
   rightSidewalk.position.set(halfW + 5.75, 0.16, 0);
   parent.add(leftSidewalk, rightSidewalk);
 
+  // Real cached 2K ground_grey PBR aprons tinted to Terra Prime city groundHex (0x171124)
+  const apronDiff = loadCachedPbrTextureClone('/3d/textures/ground_grey_disp_2k.jpg', {
+    srgb: true,
+    repeatX: 8,
+    repeatY: Math.max(8, repeatY * 1.5),
+    anisotropy: aniso,
+  });
+  const apronNor = loadCachedPbrTextureClone('/3d/textures/ground_grey_nor_gl_2k.jpg', {
+    srgb: false,
+    repeatX: 8,
+    repeatY: Math.max(8, repeatY * 1.5),
+    anisotropy: aniso,
+  });
+  const apronRough = loadCachedPbrTextureClone('/3d/textures/ground_grey_rough_ao_2k.jpg', {
+    srgb: false,
+    repeatX: 8,
+    repeatY: Math.max(8, repeatY * 1.5),
+    anisotropy: aniso,
+  });
+  ownedTextures.push(apronDiff, apronNor, apronRough);
   const apronMat = new THREE.MeshStandardMaterial({
-    map: cloneRepeatTex(textures.terrainGrit, 6, repeatY),
-    bumpMap: cloneRepeatTex(textures.terrainBump, 6, repeatY),
-    bumpScale: 0.05,
-    color: 0x161f30,
-    roughness: 0.85,
-    metalness: 0.12,
+    map: apronDiff,
+    normalMap: apronNor,
+    normalScale: new THREE.Vector2(1.8, 1.8),
+    roughnessMap: apronRough,
+    color: new THREE.Color(TERRA_CITY_GROUND_HEX).multiplyScalar(1.15),
+    emissive: 0x0c0716,
+    emissiveIntensity: 0.12,
+    roughness: 1.0,
+    metalness: 0.1,
+    envMapIntensity: 0.3,
   });
   const leftApron = new THREE.Mesh(new THREE.PlaneGeometry(88, length), apronMat);
   leftApron.rotation.x = -Math.PI / 2;
@@ -181,11 +304,14 @@ function addRoadwayAndShoulders(
   rightApron.position.set(halfW + 55, -0.02, 0);
   parent.add(leftApron, rightApron);
 
-  // Hazard-painted curbs along both highway edges
+  // Wet curbs matched verbatim to track.ts
+  const curbTex = cloneRepeatTex(textures.curbStripe, 1, repeatY * 2);
+  ownedTextures.push(curbTex);
   const curbMat = new THREE.MeshStandardMaterial({
-    map: cloneRepeatTex(textures.curbStripe, 1, repeatY * 2),
-    roughness: 0.52,
-    metalness: 0.25,
+    map: curbTex,
+    color: 0xb8c4d4,
+    roughness: 0.42,
+    metalness: 0.22,
   });
   const leftCurb = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.44, length), curbMat);
   leftCurb.position.set(-halfW, 0.22, 0);
@@ -193,12 +319,15 @@ function addRoadwayAndShoulders(
   rightCurb.position.set(halfW, 0.22, 0);
   parent.add(leftCurb, rightCurb);
 
-  // Metallic side guardrails
+  // Armco metallic guardrails matched verbatim to track.ts
+  const railTex = cloneRepeatTex(textures.barrierSide, 1, repeatY * 2);
+  ownedTextures.push(railTex);
   const railMat = new THREE.MeshStandardMaterial({
-    map: cloneRepeatTex(textures.barrierSide, 1, repeatY * 2),
-    color: 0x94a3b8,
+    map: railTex,
+    bumpMap: textures.metalBump,
+    bumpScale: 0.045,
     roughness: 0.65,
-    metalness: 0.7,
+    metalness: 0.86,
     envMapIntensity: 0.3,
   });
   const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.42, length), railMat);
@@ -207,35 +336,42 @@ function addRoadwayAndShoulders(
   rightRail.position.set(halfW + 0.42, 0.86, 0);
   parent.add(leftRail, rightRail);
 
-  // Center lane dashes + glowing edge studs (instanced, 2 draw calls)
+  // Live retro-reflective highway guardrail accent strips (exact track.ts shader)
+  const railUniforms: RoadwayRailUniforms = {
+    uPlayerPos: { value: new THREE.Vector3(0, 0, 0) },
+    uPlayerFwd: { value: new THREE.Vector2(0, 1) },
+  };
+  const railAccentMat = createGuardrailAccentMaterial(
+    railUniforms.uPlayerPos,
+    railUniforms.uPlayerFwd,
+    TERRA_CITY_ACCENT_HEX,
+    true,
+  );
+  const accentStripGeo = new THREE.PlaneGeometry(length, 0.13);
+  const leftAccent = new THREE.Mesh(accentStripGeo, railAccentMat);
+  leftAccent.position.set(-(halfW + 0.28), 0.88, 0);
+  leftAccent.rotation.y = Math.PI / 2;
+  const rightAccent = new THREE.Mesh(accentStripGeo, railAccentMat);
+  rightAccent.position.set(halfW + 0.28, 0.88, 0);
+  rightAccent.rotation.y = -Math.PI / 2;
+  parent.add(leftAccent, rightAccent);
+
+  // Subtle recessed amber highway edge studs aligned beside the curbs
   const stepZ = 8.5;
   const dashCount = Math.floor(length / stepZ);
-  const dashGeo = new THREE.PlaneGeometry(0.32, 3.8);
-  dashGeo.rotateX(-Math.PI / 2);
-  const dashMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1 });
-  const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashCount);
   const dummy = new THREE.Object3D();
-  for (let i = 0; i < dashCount; i++) {
-    dummy.position.set(0, 0.03, -length * 0.5 + i * stepZ + 2.0);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    dashes.setMatrixAt(i, dummy.matrix);
-  }
-  dashes.instanceMatrix.needsUpdate = true;
-  dashes.frustumCulled = false;
-  parent.add(dashes);
-
-  const markerGeo = new THREE.BoxGeometry(0.22, 0.14, 0.85);
-  const markerMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  const markerGeo = new THREE.BoxGeometry(0.22, 0.12, 0.78);
+  const markerMat = new THREE.MeshBasicMaterial({ color: 0xffa040 });
   const markers = new THREE.InstancedMesh(markerGeo, markerMat, dashCount * 2);
   let idx = 0;
   for (let i = 0; i < dashCount; i++) {
     const z = -length * 0.5 + i * stepZ + 2.0;
-    dummy.position.set(-(halfW - 1.15), 0.08, z);
+    dummy.position.set(-(halfW - 1.15), 0.06, z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     markers.setMatrixAt(idx++, dummy.matrix);
-    dummy.position.set(halfW - 1.15, 0.08, z);
+    dummy.position.set(halfW - 1.15, 0.06, z);
     dummy.updateMatrix();
     markers.setMatrixAt(idx++, dummy.matrix);
   }
@@ -243,88 +379,59 @@ function addRoadwayAndShoulders(
   markers.frustumCulled = false;
   parent.add(markers);
 
-  // Rhythmic highway streetlamp poles + warm-amber heads (3 InstancedMesh draw calls, 0 dynamic lights)
+  // Real architectural highway streetlamps (buildStreetLampRig from models.ts — zero blocky sticks!)
   const lampStep = 17.0;
   const lampCount = Math.floor(length / lampStep);
-  const poleGeo = new THREE.CylinderGeometry(0.11, 0.15, 7.6, 6);
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.35 });
-  const armGeo = new THREE.BoxGeometry(2.6, 0.14, 0.18);
-  const headGeo = new THREE.BoxGeometry(1.05, 0.16, 0.42);
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
-
-  const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampCount * 2);
-  const arms = new THREE.InstancedMesh(armGeo, poleMat, lampCount * 2);
-  const heads = new THREE.InstancedMesh(headGeo, headMat, lampCount * 2);
-  let li = 0;
   for (let i = 0; i < lampCount; i++) {
     const z = -length * 0.5 + i * lampStep + 4.25;
     for (const side of [-1, 1]) {
-      dummy.position.set(side * (halfW + 1.05), 3.8, z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      poles.setMatrixAt(li, dummy.matrix);
-
-      dummy.position.set(side * (halfW - 0.15), 7.55, z);
-      dummy.updateMatrix();
-      arms.setMatrixAt(li, dummy.matrix);
-
-      dummy.position.set(side * (halfW - 1.15), 7.45, z);
-      dummy.updateMatrix();
-      heads.setMatrixAt(li, dummy.matrix);
-      li++;
+      // Exact night-city palette from track.ts (cobalt & sodium amber)
+      const lampColor = side === 1 ? 0x38bdf8 : 0xffa040;
+      const lamp = buildStreetLampRig(lampColor, true, !isSoftwareGl);
+      lamp.position.set(side * (halfW + 1.8), -0.05, z);
+      lamp.lookAt(0, -0.05, z);
+      parent.add(lamp);
     }
   }
-  poles.instanceMatrix.needsUpdate = true;
-  arms.instanceMatrix.needsUpdate = true;
-  heads.instanceMatrix.needsUpdate = true;
-  poles.frustumCulled = false;
-  arms.frustumCulled = false;
-  heads.frustumCulled = false;
-  parent.add(poles, arms, heads);
 
   if (withGantries) {
     for (const gz of [-51, 51]) {
-      const gantry = buildHighwayGantry(width, textures);
+      const gantry = buildOverheadTrussArch(
+        width,
+        TERRA_CITY_ACCENT_HEX,
+        'terra_apex_boss',
+        textures,
+        false,
+      );
       gantry.position.set(0, 0, gz);
       parent.add(gantry);
     }
   }
+
+  return railUniforms;
 }
 
-function buildHighwayGantry(width: number, textures: ProceduralTextures): THREE.Group {
-  const halfW = width * 0.5;
-  const trussMat = new THREE.MeshStandardMaterial({
-    map: cloneRepeatTex(textures.metalPanel, 4, 1),
-    color: 0x1e293b,
-    metalness: 0.78,
-    roughness: 0.35,
-  });
-  const bannerMat = new THREE.MeshBasicMaterial({ map: textures.scoreboardBanner });
-  const glowTrimMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-  const pillarH = 9.4;
-  const spanW = width + 3.2;
-
-  const gantry = new THREE.Group();
-  const pL = new THREE.Mesh(new THREE.BoxGeometry(0.95, pillarH, 0.95), trussMat);
-  pL.position.set(-(halfW + 1.3), pillarH * 0.5, 0);
-  const pR = new THREE.Mesh(new THREE.BoxGeometry(0.95, pillarH, 0.95), trussMat);
-  pR.position.set(halfW + 1.3, pillarH * 0.5, 0);
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(spanW, 1.35, 1.1), trussMat);
-  beam.position.set(0, pillarH - 0.55, 0);
-  const signFace = new THREE.Mesh(new THREE.PlaneGeometry(spanW * 0.56, 1.45), bannerMat);
-  signFace.position.set(0, pillarH - 0.55, 0.58);
-  const trim = new THREE.Mesh(new THREE.BoxGeometry(spanW * 0.9, 0.14, 1.18), glowTrimMat);
-  trim.position.set(0, pillarH - 1.26, 0);
-
-  gantry.add(pL, pR, beam, signFace, trim);
-  return gantry;
-}
-
-function createRoadDashStrip(length: number, textures: ProceduralTextures): THREE.Group {
+function createRoadDashStrip(
+  length: number,
+  textures: ProceduralTextures,
+  isSoftwareGl: boolean,
+  ownedTextures: THREE.Texture[],
+  isDisposed: () => boolean,
+): { group: THREE.Group; railUniforms: RoadwayRailUniforms } {
   const g = new THREE.Group();
-  // length = 221m (= 13 * 17m) so asphalt repeat(1,13), dashes(8.5m), and lamps(17m) loop seamlessly
-  addRoadwayAndShoulders(g, length, 24, textures, 13, false);
-  return g;
+  // length = 221m (= 13 * 17m) so asphalt repeat(1,13), edge studs(8.5m), and lamps(17m) loop seamlessly
+  const railUniforms = addRoadwayAndShoulders(
+    g,
+    length,
+    24,
+    textures,
+    13,
+    false,
+    isSoftwareGl,
+    ownedTextures,
+    isDisposed,
+  );
+  return { group: g, railUniforms };
 }
 
 function addSkylineSilhouetteRing(
@@ -413,16 +520,16 @@ function addCleanNightLighting(
   skylineBaseY = -4,
   withSkylineRing = true,
 ): void {
-  scene.background = new THREE.Color(0x0a1020);
-  scene.fog = new THREE.FogExp2(0x0a1020, withSkylineRing ? 0.0048 : 0.0062);
+  scene.background = new THREE.Color(TERRA_CITY_SKY_HEX);
+  scene.fog = new THREE.FogExp2(TERRA_CITY_SKY_HEX, TERRA_CITY_FOG_DENSITY);
 
   if (withSkylineRing) {
-    // Rich night gradient skyDome + subtle starfield so there is never an empty solid-blue sky void
+    // Rich night gradient skyDome + subtle starfield fallback while HDRi loads
     const skyDome = new THREE.Mesh(
       new THREE.SphereGeometry(280, 20, 12),
       new THREE.MeshBasicMaterial({
         map: textures.skyDome,
-        color: 0x2a3b5f,
+        color: 0x1b1630,
         side: THREE.BackSide,
         depthWrite: false,
         fog: false,
@@ -454,23 +561,25 @@ function addCleanNightLighting(
     addSkylineSilhouetteRing(scene, textures, skylineRadius, skylineBaseY, 34);
   }
 
-  const hemi = new THREE.HemisphereLight(0xa8c8ff, 0x151e34, 1.15);
+  // Exact Terra Prime foggy night lighting rig mirrored verbatim from engine.ts
+  const hemi = new THREE.HemisphereLight(0x4b5c78, 0x060910, 0.25);
   scene.add(hemi);
 
-  const key = new THREE.DirectionalLight(0xf1f5f9, 2.1);
-  key.position.set(-14, 24, 22);
+  const key = new THREE.DirectionalLight(0xc7d2fe, 0.88);
+  key.position.set(58, 54, 38);
   key.castShadow = false;
   scene.add(key);
 
-  const rim = new THREE.DirectionalLight(0x60a5fa, 1.45);
-  rim.position.set(18, 14, -18);
+  const rim = new THREE.DirectionalLight(TERRA_CITY_ACCENT_HEX, 1.05);
+  rim.position.set(-60, 28, -56);
   rim.castShadow = false;
   scene.add(rim);
 
-  const warm = new THREE.DirectionalLight(0xfde68a, 0.6);
-  warm.position.set(-20, 6, -12);
-  warm.castShadow = false;
-  scene.add(warm);
+  // Subtle cool-cyan urban bounce matching district streetlamps on dark metallic silhouettes
+  const cityFill = new THREE.DirectionalLight(0x38bdf8, 0.34);
+  cityFill.position.set(22, 10, 26);
+  cityFill.castShadow = false;
+  scene.add(cityFill);
 }
 
 /**
@@ -508,9 +617,11 @@ export class TitleIntroTeaser {
 
   // Chase actors (Scene 1 — built lazily during Scene 0)
   private chaseRoad: THREE.Group | null = null;
+  private chaseRailUniforms: RoadwayRailUniforms | null = null;
   private chaseV8: CombatCarRig | null = null;
   private chaseCop: PursuitInterceptorRig | null = null;
   private chaseBuildings: THREE.Group[] = [];
+  private chaseOwnedTextures: THREE.Texture[] = [];
 
   // Aerial actors (Scene 2 — built lazily during Scene 1)
   private aerialPolice: ChopperRig | null = null;
@@ -519,16 +630,35 @@ export class TitleIntroTeaser {
   // Omega reveal actors (Scene 3 — built lazily during Scene 2)
   private omegaHero: CombatCarRig | null = null;
   private omegaBgChopper: ChopperRig | null = null;
+  private omegaBoostChevron: StandaloneBoostChevronRig | null = null;
+  private omegaRailUniforms: RoadwayRailUniforms | null = null;
   private omegaShadowTex: THREE.CanvasTexture | null = null;
-  private nightCityHdrTex: THREE.Texture | null = null;
+  private omegaOwnedTextures: THREE.Texture[] = [];
 
-  private applyNightCityHdr(scene: THREE.Scene, intensity = 0.56, blurriness = 0.015): void {
-    const tex = this.nightCityHdrTex;
-    if (!tex) return;
-    scene.background = tex;
-    scene.backgroundIntensity = intensity;
-    scene.backgroundBlurriness = blurriness;
-    scene.fog = new THREE.FogExp2(0x070c18, 0.0036);
+  // Shared HDRI / PMREM environment matching live Terra Prime night city
+  private getSharedCityHdr?: () => SharedHdrEntry | null;
+  private ownedCityHdrBg: THREE.Texture | null = null;
+  private ownedCityHdrEnvRT: THREE.WebGLRenderTarget | null = null;
+  private cityHdrFallbackRequested = false;
+
+  private getActiveCityHdr(): SharedHdrEntry | null {
+    const shared = this.getSharedCityHdr?.() ?? null;
+    if (shared) return shared;
+    if (this.ownedCityHdrBg && this.ownedCityHdrEnvRT) {
+      return { bgTex: this.ownedCityHdrBg, envRT: this.ownedCityHdrEnvRT };
+    }
+    return null;
+  }
+
+  private applyNightCityHdr(scene: THREE.Scene): void {
+    const entry = this.getActiveCityHdr();
+    if (!entry) return;
+    scene.background = entry.bgTex;
+    scene.backgroundIntensity = TERRA_CITY_BG_INTENSITY;
+    scene.backgroundBlurriness = TERRA_CITY_BG_BLUR;
+    scene.environment = entry.envRT.texture;
+    scene.environmentIntensity = TERRA_CITY_ENV_INTENSITY;
+    scene.fog = new THREE.FogExp2(TERRA_CITY_SKY_HEX, TERRA_CITY_FOG_DENSITY);
     scene.traverse((obj) => {
       if (obj.userData?.isFallbackSkyBackdrop) {
         obj.visible = false;
@@ -536,19 +666,27 @@ export class TitleIntroTeaser {
     });
   }
 
-  private loadNightCityHdr(): void {
+  private ensureCityHdrFallback(renderer?: THREE.WebGLRenderer): void {
+    if (this.getActiveCityHdr() || this.cityHdrFallbackRequested || this.disposed) return;
+    if (!renderer) return;
+    this.cityHdrFallbackRequested = true;
     getSharedRgbeLoader().load(
-      '/3d/massive_dark_industrial_cyber-metropoli.hdr',
+      TERRA_CITY_HDR_URL,
       (hdrTex) => {
-        if (this.disposed) {
+        if (this.disposed || this.getSharedCityHdr?.()) {
           hdrTex.dispose();
           return;
         }
         hdrTex.mapping = THREE.EquirectangularReflectionMapping;
-        this.nightCityHdrTex = hdrTex;
-        if (!this.chaseDisposed && this.chaseScene) this.applyNightCityHdr(this.chaseScene, 0.56, 0.015);
-        if (!this.aerialDisposed && this.aerialScene) this.applyNightCityHdr(this.aerialScene, 0.54, 0.015);
-        if (!this.omegaDisposed && this.omegaScene) this.applyNightCityHdr(this.omegaScene, 0.5, 0.02);
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        pmrem.compileEquirectangularShader();
+        const envRT = pmrem.fromEquirectangular(hdrTex);
+        pmrem.dispose();
+        this.ownedCityHdrBg = hdrTex;
+        this.ownedCityHdrEnvRT = envRT;
+        if (!this.chaseDisposed && this.chaseScene) this.applyNightCityHdr(this.chaseScene);
+        if (!this.aerialDisposed && this.aerialScene) this.applyNightCityHdr(this.aerialScene);
+        if (!this.omegaDisposed && this.omegaScene) this.applyNightCityHdr(this.omegaScene);
       },
       undefined,
       () => {
@@ -562,10 +700,12 @@ export class TitleIntroTeaser {
     textures: ProceduralTextures,
     isSoftwareGl: boolean,
     aspect: number,
+    getSharedCityHdr?: () => SharedHdrEntry | null,
   ) {
     this.environmentTex = environmentTex;
     this.textures = textures;
     this.isSoftwareGl = isSoftwareGl;
+    this.getSharedCityHdr = getSharedCityHdr;
     this.camera = new THREE.PerspectiveCamera(38, Math.max(0.8, aspect), 0.5, 420);
   }
 
@@ -582,22 +722,43 @@ export class TitleIntroTeaser {
     // ─── SCENE 1: Street Pursuit (3-plane real GLB skyscraper canyon highway chase) ───
     const chaseScene = new THREE.Scene();
     this.chaseScene = chaseScene;
-    if (this.environmentTex) chaseScene.environment = this.environmentTex;
+    if (this.environmentTex) {
+      chaseScene.environment = this.environmentTex;
+      chaseScene.environmentIntensity = TERRA_CITY_ENV_INTENSITY;
+    }
     addCleanNightLighting(chaseScene, this.textures, 148, -4);
-    this.applyNightCityHdr(chaseScene, 0.56, 0.015);
+    this.applyNightCityHdr(chaseScene);
 
-    this.chaseRoad = createRoadDashStrip(221, this.textures);
+    const chaseRoadBuilt = createRoadDashStrip(
+      221,
+      this.textures,
+      this.isSoftwareGl,
+      this.chaseOwnedTextures,
+      () => this.chaseDisposed || this.disposed,
+    );
+    this.chaseRoad = chaseRoadBuilt.group;
+    this.chaseRailUniforms = chaseRoadBuilt.railUniforms;
     chaseScene.add(this.chaseRoad);
 
+    // Pooled dynamic streetlamp bounce lights matching engine.ts (distance=42, decay=1.55)
+    const chaseLampBlue = new THREE.PointLight(0x38bdf8, 46, 42, 1.55);
+    chaseLampBlue.position.set(8.2, 8.6, 8.5);
+    const chaseLampAmber = new THREE.PointLight(0xffa040, 38, 42, 1.55);
+    chaseLampAmber.position.set(-8.2, 8.6, -5.0);
+    chaseScene.add(chaseLampBlue, chaseLampAmber);
+
     // 8 real GLB skyscrapers flanking the highway closely (4 left + 4 right, 36m spacing)
-    // plus mid-tier urban blocks behind them so no bare blue void appears between towers
+    // plus dark mid-tier urban blocks behind them so no bare sky void appears between towers
     const canyonRowZ = [-68, -32, 4, 40];
     const midBlockGeo = new THREE.BoxGeometry(1, 1, 1);
+    const midBlockTex = cloneRepeatTex(this.textures.metalPanel, 2, 4);
+    this.chaseOwnedTextures.push(midBlockTex);
     const midBlockMat = new THREE.MeshStandardMaterial({
-      map: cloneRepeatTex(this.textures.metalPanel, 2, 4),
-      color: 0x162033,
-      roughness: 0.62,
-      metalness: 0.35,
+      map: midBlockTex,
+      color: 0x0d1220,
+      roughness: 0.72,
+      metalness: 0.25,
+      envMapIntensity: 0.22,
     });
     for (let i = 0; i < canyonRowZ.length; i++) {
       const z = canyonRowZ[i];
@@ -622,9 +783,15 @@ export class TitleIntroTeaser {
       this.chaseBuildings.push(rightG);
     }
 
-    // Two scrolling overhead highway gantries gliding at full pursuit speed along the 144m corridor
+    // Two real AAA overhead highway gantries gliding at full pursuit speed along the corridor
     for (const gz of [-46, 26]) {
-      const gantry = buildHighwayGantry(24, this.textures);
+      const gantry = buildOverheadTrussArch(
+        24,
+        TERRA_CITY_ACCENT_HEX,
+        'terra_apex_boss',
+        this.textures,
+        false,
+      );
       gantry.position.set(0, 0, gz);
       chaseScene.add(gantry);
       this.chaseBuildings.push(gantry);
@@ -647,8 +814,6 @@ export class TitleIntroTeaser {
     this.chaseCop.root.position.set(-2.5, 0.24, -4.8);
     this.chaseCop.root.rotation.y = 0.07;
     chaseScene.add(this.chaseCop.root);
-
-    this.loadNightCityHdr();
   }
 
   private ensureAerialScene(): void {
@@ -656,9 +821,12 @@ export class TitleIntroTeaser {
     this.aerialBuilt = true;
 
     this.aerialScene = new THREE.Scene();
-    if (this.environmentTex) this.aerialScene.environment = this.environmentTex;
+    if (this.environmentTex) {
+      this.aerialScene.environment = this.environmentTex;
+      this.aerialScene.environmentIntensity = TERRA_CITY_ENV_INTENSITY;
+    }
     addCleanNightLighting(this.aerialScene, this.textures, 152, -26, false);
-    this.applyNightCityHdr(this.aerialScene, 0.54, 0.015);
+    this.applyNightCityHdr(this.aerialScene);
 
     // Foreground right framing tower (Plane 1)
     spawnCityBuilding(this.aerialScene, '13', 20, -24, 16, 68, 22, -0.25, 1.35);
@@ -688,20 +856,47 @@ export class TitleIntroTeaser {
     this.omegaBuilt = true;
 
     this.omegaScene = new THREE.Scene();
-    if (this.environmentTex) this.omegaScene.environment = this.environmentTex;
+    if (this.environmentTex) {
+      this.omegaScene.environment = this.environmentTex;
+      this.omegaScene.environmentIntensity = TERRA_CITY_ENV_INTENSITY;
+    }
     addCleanNightLighting(this.omegaScene, this.textures, 134, -4);
-    this.applyNightCityHdr(this.omegaScene, 0.5, 0.02);
+    this.applyNightCityHdr(this.omegaScene);
 
-    // Wide textured dark urban plaza + wet rain-slicked highway boulevard (replaces the flat blue plane!)
+    // Real cached 2K ground_grey PBR plaza tinted to Terra Prime city groundHex (0x171124)
+    const omegaAniso = getOptimalPbrAnisotropy(4);
+    const plazaDiff = loadCachedPbrTextureClone('/3d/textures/ground_grey_disp_2k.jpg', {
+      srgb: true,
+      repeatX: 22,
+      repeatY: 22,
+      anisotropy: omegaAniso,
+    });
+    const plazaNor = loadCachedPbrTextureClone('/3d/textures/ground_grey_nor_gl_2k.jpg', {
+      srgb: false,
+      repeatX: 22,
+      repeatY: 22,
+      anisotropy: omegaAniso,
+    });
+    const plazaRough = loadCachedPbrTextureClone('/3d/textures/ground_grey_rough_ao_2k.jpg', {
+      srgb: false,
+      repeatX: 22,
+      repeatY: 22,
+      anisotropy: omegaAniso,
+    });
+    this.omegaOwnedTextures.push(plazaDiff, plazaNor, plazaRough);
     const urbanGround = new THREE.Mesh(
       new THREE.PlaneGeometry(280, 280),
       new THREE.MeshStandardMaterial({
-        map: cloneRepeatTex(this.textures.terrainGrit, 18, 18),
-        bumpMap: cloneRepeatTex(this.textures.terrainBump, 18, 18),
-        bumpScale: 0.05,
-        color: 0x131b2b,
-        roughness: 0.85,
-        metalness: 0.14,
+        map: plazaDiff,
+        normalMap: plazaNor,
+        normalScale: new THREE.Vector2(1.8, 1.8),
+        roughnessMap: plazaRough,
+        color: new THREE.Color(TERRA_CITY_GROUND_HEX).multiplyScalar(1.15),
+        emissive: 0x0c0716,
+        emissiveIntensity: 0.12,
+        roughness: 1.0,
+        metalness: 0.1,
+        envMapIntensity: 0.3,
       }),
     );
     urbanGround.rotation.x = -Math.PI / 2;
@@ -711,22 +906,30 @@ export class TitleIntroTeaser {
     const heroRoadGroup = new THREE.Group();
     heroRoadGroup.position.set(1.3, 0.01, 0);
     heroRoadGroup.rotation.y = -0.52;
-    addRoadwayAndShoulders(heroRoadGroup, 204, 24, this.textures, 12, true);
-
-    // Subtle glowing boost chevrons behind Omega-Archon on the tarmac
-    const chevronStrip = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.4, 7.2),
-      new THREE.MeshBasicMaterial({
-        map: this.textures.boostChevron,
-        transparent: true,
-        opacity: 0.72,
-        depthWrite: false,
-      }),
+    this.omegaRailUniforms = addRoadwayAndShoulders(
+      heroRoadGroup,
+      204,
+      24,
+      this.textures,
+      12,
+      true,
+      this.isSoftwareGl,
+      this.omegaOwnedTextures,
+      () => this.omegaDisposed || this.disposed,
     );
-    chevronStrip.rotation.x = -Math.PI / 2;
-    chevronStrip.position.set(0, 0.025, -8.5);
-    heroRoadGroup.add(chevronStrip);
+
+    // Exact live sculpted 3D beveled boost chevrons (pointing strictly +Z FORWARD behind Omega-Archon)
+    this.omegaBoostChevron = createStandaloneBoostChevronRig(1, 1);
+    this.omegaBoostChevron.group.position.set(0, 0.012, -8.5);
+    heroRoadGroup.add(this.omegaBoostChevron.group);
     this.omegaScene.add(heroRoadGroup);
+
+    // Subtle pooled streetlamp bounce lights illuminating Omega-Archon's hull & wet 2K asphalt
+    const omegaKeyLamp = new THREE.PointLight(0x38bdf8, 52, 42, 1.55);
+    omegaKeyLamp.position.set(7.5, 8.2, 6.2);
+    const omegaRimLamp = new THREE.PointLight(0xffa040, 34, 42, 1.55);
+    omegaRimLamp.position.set(-7.5, 7.8, -6.5);
+    this.omegaScene.add(omegaKeyLamp, omegaRimLamp);
 
     // Soft feathered oval ground shadow directly on top of the wet road under Omega-Archon
     this.omegaShadowTex = createSoftOvalShadowTexture();
@@ -900,8 +1103,11 @@ export class TitleIntroTeaser {
     if (idx >= 2 && !this.chaseDisposed) {
       this.chaseDisposed = true;
       if (this.chaseScene) this.disposeSubScene(this.chaseScene);
+      this.chaseOwnedTextures.forEach((t) => t.dispose());
+      this.chaseOwnedTextures = [];
       this.chaseScene = null;
       this.chaseRoad = null;
+      this.chaseRailUniforms = null;
       this.chaseV8 = null;
       this.chaseCop = null;
     }
@@ -914,8 +1120,13 @@ export class TitleIntroTeaser {
     }
     if (idx >= 4 && !this.omegaDisposed) {
       this.omegaDisposed = true;
+      this.omegaBoostChevron?.dispose();
+      this.omegaBoostChevron = null;
       if (this.omegaScene) this.disposeSubScene(this.omegaScene);
+      this.omegaOwnedTextures.forEach((t) => t.dispose());
+      this.omegaOwnedTextures = [];
       this.omegaScene = null;
+      this.omegaRailUniforms = null;
       this.omegaHero = null;
       this.omegaBgChopper = null;
     }
@@ -938,6 +1149,8 @@ export class TitleIntroTeaser {
     }
 
     const strobeT = this.elapsed + this.waitElapsed;
+    // Drive real AAA overhead gantry LED shaders in sync with gameplay
+    updateGantryTime(strobeT);
 
     if (idx === 0) {
       // Scene 0: Live Terra Prime real GLB skyscrapers — low-angle rising crane through tower canyon
@@ -955,6 +1168,7 @@ export class TitleIntroTeaser {
         soundEngine.playPoliceVoice('car', language);
       }
       this.ensureChaseScene();
+      if (this.chaseScene) this.applyNightCityHdr(this.chaseScene);
       const speed = 38;
       // Scroll roadway in -Z to match buildings, overhead gantries & forward-spinning wheels
       if (this.chaseRoad) {
@@ -982,6 +1196,12 @@ export class TitleIntroTeaser {
         this.chaseV8.root.rotation.y = Math.cos(localT * 1.45) * 0.06;
         this.chaseCop.root.position.x = -2.2 + Math.sin(localT * 1.45 - 0.55) * 0.85;
         this.chaseCop.root.rotation.y = Math.cos(localT * 1.45 - 0.55) * 0.07;
+
+        // Drive live retro-reflective guardrail shader from fleeing car headlights
+        if (this.chaseRailUniforms) {
+          this.chaseRailUniforms.uPlayerPos.value.copy(this.chaseV8.root.position);
+          this.chaseRailUniforms.uPlayerFwd.value.set(0, 1);
+        }
       }
 
       // Dramatic front-3/4 low rolling camera (3-plane: Police car -> V8 -> Towering GLB city)
@@ -1000,6 +1220,7 @@ export class TitleIntroTeaser {
     } else if (idx === 2) {
       // Scene 2: Aerial Lockdown — 3-plane real GLB skyscraper canyon flyby
       this.ensureAerialScene();
+      if (this.aerialScene) this.applyNightCityHdr(this.aerialScene);
       if (this.aerialPolice && this.aerialGunship) {
         this.aerialPolice.mainRotor.rotation.y += dt * 26;
         this.aerialPolice.tailRotor.rotation.x += dt * 36;
@@ -1047,6 +1268,14 @@ export class TitleIntroTeaser {
     } else if (idx === 3) {
       // Scene 3: Enter Omega-Archon — heroic low-angle orbit + distant circling chopper
       this.ensureOmegaScene();
+      if (this.omegaScene) this.applyNightCityHdr(this.omegaScene);
+      if (this.omegaBoostChevron) {
+        updateBoostChevronWave(
+          this.omegaBoostChevron.phaseMats,
+          this.omegaBoostChevron.glowMat,
+          strobeT,
+        );
+      }
       if (this.omegaBgChopper) {
         this.omegaBgChopper.mainRotor.rotation.y += dt * 24;
         this.omegaBgChopper.tailRotor.rotation.x += dt * 34;
@@ -1070,6 +1299,10 @@ export class TitleIntroTeaser {
         this.omegaHero.root.rotation.z = Math.sin(localT * 1.8) * 0.018;
         this.omegaHero.root.rotation.x = Math.cos(localT * 1.5) * 0.012;
         this.omegaHero.onAnimate?.(dt, strobeT, 0);
+        if (this.omegaRailUniforms) {
+          this.omegaRailUniforms.uPlayerPos.value.copy(this.omegaHero.root.position);
+          this.omegaRailUniforms.uPlayerFwd.value.set(Math.sin(-0.52), Math.cos(-0.52));
+        }
       }
 
       this.camera.fov = 34;
@@ -1104,24 +1337,49 @@ export class TitleIntroTeaser {
     };
   }
 
-  /** Renders the active intro scene (returns true if it took over rendering for this frame). */
-  public render(renderer: THREE.WebGLRenderer): boolean {
+  /**
+   * Renders the active intro scene through the game's live EffectComposer
+   * (UnrealBloomPass + OutputPass + ACESFilmicToneMapping) for 1:1 visual parity.
+   */
+  public render(
+    renderer: THREE.WebGLRenderer,
+    composer?: EffectComposer | null,
+    renderPass?: RenderPass | null,
+  ): boolean {
     if (!this.active || this.disposed) return false;
+    this.ensureCityHdrFallback(renderer);
+    renderer.toneMappingExposure = TERRA_CITY_EXPOSURE;
+
     const { idx } = this.getSceneTiming(this.elapsed);
+    let activeScene: THREE.Scene | null = null;
     if (idx === 1 && !this.chaseDisposed && this.chaseScene) {
-      renderer.render(this.chaseScene, this.camera);
-      return true;
+      activeScene = this.chaseScene;
+    } else if (idx === 2 && !this.aerialDisposed && this.aerialScene) {
+      activeScene = this.aerialScene;
+    } else if (idx === 3 && !this.omegaDisposed && this.omegaScene) {
+      activeScene = this.omegaScene;
     }
-    if (idx === 2 && !this.aerialDisposed && this.aerialScene) {
-      renderer.render(this.aerialScene, this.camera);
-      return true;
+
+    if (!activeScene) {
+      // Scenes 0 & 4 render the live Terra Prime real GLB city directly via main scene/camera
+      return false;
     }
-    if (idx === 3 && !this.omegaDisposed && this.omegaScene) {
-      renderer.render(this.omegaScene, this.camera);
-      return true;
+
+    if (composer && renderPass) {
+      const prevScene = renderPass.scene;
+      const prevCamera = renderPass.camera;
+      renderPass.scene = activeScene;
+      renderPass.camera = this.camera;
+      try {
+        composer.render();
+      } finally {
+        renderPass.scene = prevScene;
+        renderPass.camera = prevCamera;
+      }
+    } else {
+      renderer.render(activeScene, this.camera);
     }
-    // Scenes 0 & 4 render the live Terra Prime real GLB city directly via main scene/camera
-    return false;
+    return true;
   }
 
   public dispose(): void {
@@ -1132,13 +1390,18 @@ export class TitleIntroTeaser {
     soundEngine.stopPoliceVoice('car');
     this.omegaShadowTex?.dispose();
     this.omegaShadowTex = null;
-    this.nightCityHdrTex?.dispose();
-    this.nightCityHdrTex = null;
+    this.ownedCityHdrBg?.dispose();
+    this.ownedCityHdrBg = null;
+    this.ownedCityHdrEnvRT?.dispose();
+    this.ownedCityHdrEnvRT = null;
     if (!this.chaseDisposed && this.chaseScene) {
       this.chaseDisposed = true;
       this.disposeSubScene(this.chaseScene);
+      this.chaseOwnedTextures.forEach((t) => t.dispose());
+      this.chaseOwnedTextures = [];
       this.chaseScene = null;
       this.chaseRoad = null;
+      this.chaseRailUniforms = null;
       this.chaseV8 = null;
       this.chaseCop = null;
     }
@@ -1151,8 +1414,13 @@ export class TitleIntroTeaser {
     }
     if (!this.omegaDisposed && this.omegaScene) {
       this.omegaDisposed = true;
+      this.omegaBoostChevron?.dispose();
+      this.omegaBoostChevron = null;
       this.disposeSubScene(this.omegaScene);
+      this.omegaOwnedTextures.forEach((t) => t.dispose());
+      this.omegaOwnedTextures = [];
       this.omegaScene = null;
+      this.omegaRailUniforms = null;
       this.omegaHero = null;
       this.omegaBgChopper = null;
     }
