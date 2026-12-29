@@ -356,7 +356,8 @@ const METAL_CLANG_SFX_SRC =
   '/assets/aistudio/sfx_metal_clang_opt.ogg';
 const ICE_CRACK_SFX_SRC =
   '/assets/aistudio/sfx_ice_crack_opt.ogg';
-const ROCKET_LAUNCH_SFX_SRC = '/assets/aistudio/freesound_community-rocket-launch-collage-34311_787678c1.mp3';
+const SPACE_TRAVEL_SFX_SRC = '/assets/aistudio/sfx_space_travel_opt.ogg';
+const SPACE_RADIO_SFX_SRC = '/assets/aistudio/sfx_space_radio_opt.ogg';
 const POLICE_VOICE_SRCS: Record<'car' | 'heli', Record<Language, string>> = {
   car: {
     uk: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__calm__deep_low_2026-12-22T00_27_46___________________________8bbaad9c.mp3',
@@ -781,6 +782,7 @@ class RockAudioEngine {
   private chopperRealBuffer: AudioBuffer | null = null;
   private quadcopterBuffer: AudioBuffer | null = null;
   private rocketLaunchBuffer: AudioBuffer | null = null;
+  private spaceRadioBuffer: AudioBuffer | null = null;
   private policeVoiceBuffers: Partial<Record<'car' | 'heli', { lang: Language; buffer: AudioBuffer; normGain: number }>> = {};
   private carEngineLoopBuffers: Partial<Record<CarId, AudioBuffer>> = {};
   private engineLoopBufferByKey = new Map<string, AudioBuffer>();
@@ -798,6 +800,7 @@ class RockAudioEngine {
   private activeTruckReverseSrc: AudioBufferSourceNode | null = null;
   private activeTruckHornSrc: AudioBufferSourceNode | null = null;
   private activeRocketLaunchSrc: AudioBufferSourceNode | null = null;
+  private activeSpaceRadioSrc: AudioBufferSourceNode | null = null;
   private rocketLaunchRequestToken = 0;
   private sfxPreloadStarted = false;
 
@@ -1997,11 +2000,7 @@ class RockAudioEngine {
         this.colossalImpactBuffer = buf;
       }
     });
-    void this.loadAudioBuffer(ctx, ROCKET_LAUNCH_SFX_SRC).then((buf) => {
-      if (buf && this.ctx === ctx) {
-        this.rocketLaunchBuffer = buf;
-      }
-    });
+    // Interplanetary warp & radio static are lazy-loaded strictly when entering the space cutscene
 
     const urlCache = new Map<string, Promise<AudioBuffer | null>>();
     const loadBatched = async (urls: string[], concurrency = 2): Promise<(AudioBuffer | null)[]> => {
@@ -5362,10 +5361,20 @@ class RockAudioEngine {
     if (this.activeRocketLaunchSrc) {
       try {
         this.activeRocketLaunchSrc.stop();
+        this.activeRocketLaunchSrc.disconnect();
       } catch {
         // already ended
       }
       this.activeRocketLaunchSrc = null;
+    }
+    if (this.activeSpaceRadioSrc) {
+      try {
+        this.activeSpaceRadioSrc.stop();
+        this.activeSpaceRadioSrc.disconnect();
+      } catch {
+        // already ended
+      }
+      this.activeSpaceRadioSrc = null;
     }
   }
 
@@ -5376,22 +5385,31 @@ class RockAudioEngine {
     const ctx = this.ctx;
     if (!ctx || this.sfxMuted) return;
 
-    const startPlayback = (buf: AudioBuffer): void => {
+    const startAstral = (buf: AudioBuffer): void => {
       if (token !== this.rocketLaunchRequestToken || this.ctx !== ctx || this.sfxMuted) return;
       const src = ctx.createBufferSource();
       src.buffer = buf;
       const g = ctx.createGain();
-      const level = Math.max(0.2, Math.min(1.0, 0.92 * this.sfxVolumeScale));
+      const level = Math.max(0.2, Math.min(1.0, 0.9 * this.sfxVolumeScale));
       const now = ctx.currentTime;
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(level, now + 0.18);
-      g.gain.setValueAtTime(level, now + Math.max(0.5, buf.duration - 0.8));
+      g.gain.linearRampToValueAtTime(level, now + 0.45);
+      g.gain.setValueAtTime(level, now + Math.max(0.8, buf.duration - 1.8));
       g.gain.exponentialRampToValueAtTime(0.001, now + buf.duration);
       src.connect(g);
       g.connect(ctx.destination);
       src.onended = () => {
         if (this.activeRocketLaunchSrc === src) {
           this.activeRocketLaunchSrc = null;
+          if (this.activeSpaceRadioSrc) {
+            try {
+              this.activeSpaceRadioSrc.stop();
+              this.activeSpaceRadioSrc.disconnect();
+            } catch {
+              // ignore
+            }
+            this.activeSpaceRadioSrc = null;
+          }
           onEnded?.();
         }
       };
@@ -5399,13 +5417,57 @@ class RockAudioEngine {
       src.start(now, 0, buf.duration);
     };
 
+    const startRadio = (buf: AudioBuffer): void => {
+      if (token !== this.rocketLaunchRequestToken || this.ctx !== ctx || this.sfxMuted) return;
+      if (this.activeSpaceRadioSrc) return;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2600;
+      const g = ctx.createGain();
+      // Subtle ~30% radio static bed underneath the astral travel flow
+      const level = Math.max(0.05, Math.min(0.4, 0.27 * this.sfxVolumeScale));
+      const now = ctx.currentTime;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(level, now + 0.8);
+      src.connect(lp);
+      lp.connect(g);
+      g.connect(ctx.destination);
+      src.onended = () => {
+        try {
+          lp.disconnect();
+          g.disconnect();
+        } catch {
+          // ignore
+        }
+        if (this.activeSpaceRadioSrc === src) {
+          this.activeSpaceRadioSrc = null;
+        }
+      };
+      this.activeSpaceRadioSrc = src;
+      src.start(now);
+    };
+
     if (this.rocketLaunchBuffer) {
-      startPlayback(this.rocketLaunchBuffer);
+      startAstral(this.rocketLaunchBuffer);
     } else {
-      void this.loadAudioBuffer(ctx, ROCKET_LAUNCH_SFX_SRC).then((buf) => {
+      void this.loadAudioBuffer(ctx, SPACE_TRAVEL_SFX_SRC).then((buf) => {
         if (buf && this.ctx === ctx) {
           this.rocketLaunchBuffer = buf;
-          startPlayback(buf);
+          startAstral(buf);
+        }
+      });
+    }
+
+    if (this.spaceRadioBuffer) {
+      startRadio(this.spaceRadioBuffer);
+    } else {
+      void this.loadAudioBuffer(ctx, SPACE_RADIO_SFX_SRC).then((buf) => {
+        if (buf && this.ctx === ctx) {
+          this.spaceRadioBuffer = buf;
+          startRadio(buf);
         }
       });
     }
@@ -5812,6 +5874,7 @@ class RockAudioEngine {
     this.chopperRealBuffer = null;
     this.quadcopterBuffer = null;
     this.rocketLaunchBuffer = null;
+    this.spaceRadioBuffer = null;
     this.policeVoiceBuffers = {};
     this.carEngineLoopBuffers = {};
     this.engineLoopBufferByKey.clear();
