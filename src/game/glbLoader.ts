@@ -738,13 +738,15 @@ export function normalizeGlbSceneMaterials(
         rawMat.clearcoatRoughness = 0.55;
       }
 
+      if (rawMat.userData?.__mrNormalizedFor === maxTexSize) continue;
+      rawMat.userData = { ...rawMat.userData, __mrNormalizedFor: maxTexSize };
+
       if (rawMat.map) {
         rawMat.map.colorSpace = THREE.SRGBColorSpace;
         rawMat.map.generateMipmaps = true;
         rawMat.map.minFilter = THREE.LinearMipmapLinearFilter;
         rawMat.map.magFilter = THREE.LinearFilter;
         rawMat.map.anisotropy = Math.min(Math.max(rawMat.map.anisotropy || 1, maxAniso), maxAniso);
-        rawMat.map.needsUpdate = true;
         markSharedTexture(rawMat.map);
       }
       if (rawMat.emissiveMap) {
@@ -753,7 +755,6 @@ export function normalizeGlbSceneMaterials(
         rawMat.emissiveMap.minFilter = THREE.LinearMipmapLinearFilter;
         rawMat.emissiveMap.magFilter = THREE.LinearFilter;
         rawMat.emissiveMap.anisotropy = Math.min(Math.max(rawMat.emissiveMap.anisotropy || 1, maxAniso), maxAniso);
-        rawMat.emissiveMap.needsUpdate = true;
         markSharedTexture(rawMat.emissiveMap);
       }
       if (rawMat.normalMap) {
@@ -762,7 +763,6 @@ export function normalizeGlbSceneMaterials(
         rawMat.normalMap.minFilter = THREE.LinearMipmapLinearFilter;
         rawMat.normalMap.magFilter = THREE.LinearFilter;
         rawMat.normalMap.anisotropy = Math.min(Math.max(rawMat.normalMap.anisotropy || 1, maxAniso), maxAniso);
-        rawMat.normalMap.needsUpdate = true;
         markSharedTexture(rawMat.normalMap);
       }
       if (rawMat.roughnessMap) {
@@ -770,7 +770,6 @@ export function normalizeGlbSceneMaterials(
         rawMat.roughnessMap.generateMipmaps = true;
         rawMat.roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
         rawMat.roughnessMap.magFilter = THREE.LinearFilter;
-        rawMat.roughnessMap.needsUpdate = true;
         markSharedTexture(rawMat.roughnessMap);
       }
       if (rawMat.metalnessMap) {
@@ -778,7 +777,6 @@ export function normalizeGlbSceneMaterials(
         rawMat.metalnessMap.generateMipmaps = true;
         rawMat.metalnessMap.minFilter = THREE.LinearMipmapLinearFilter;
         rawMat.metalnessMap.magFilter = THREE.LinearFilter;
-        rawMat.metalnessMap.needsUpdate = true;
         markSharedTexture(rawMat.metalnessMap);
       }
       if (rawMat.aoMap) {
@@ -786,7 +784,6 @@ export function normalizeGlbSceneMaterials(
         rawMat.aoMap.generateMipmaps = true;
         rawMat.aoMap.minFilter = THREE.LinearMipmapLinearFilter;
         rawMat.aoMap.magFilter = THREE.LinearFilter;
-        rawMat.aoMap.needsUpdate = true;
         markSharedTexture(rawMat.aoMap);
       }
       if (rawMat.alphaMap) markSharedTexture(rawMat.alphaMap);
@@ -800,7 +797,16 @@ export function normalizeGlbSceneMaterials(
       }
       if (rawMat.lightMap) markSharedTexture(rawMat.lightMap);
 
-      downscaleMaterialTextures(rawMat, maxTexSize);
+      if (maxTexSize < 2048) {
+        downscaleMaterialTextures(rawMat, maxTexSize);
+      }
+
+      if (rawMat.map) rawMat.map.needsUpdate = true;
+      if (rawMat.emissiveMap) rawMat.emissiveMap.needsUpdate = true;
+      if (rawMat.normalMap) rawMat.normalMap.needsUpdate = true;
+      if (rawMat.roughnessMap) rawMat.roughnessMap.needsUpdate = true;
+      if (rawMat.metalnessMap) rawMat.metalnessMap.needsUpdate = true;
+      if (rawMat.aoMap) rawMat.aoMap.needsUpdate = true;
 
       rawMat.needsUpdate = true;
     }
@@ -1081,11 +1087,13 @@ function loadSingleGlb(
       getSharedGltfLoader().load(
         encodedUrl,
         (gltf) => {
-          normalizeGlbSceneMaterials(
-            gltf.scene,
-            maxTextureSize !== undefined ? { maxTextureSize } : undefined,
-          );
-          finish(gltf.scene, false);
+          window.setTimeout(() => {
+            normalizeGlbSceneMaterials(
+              gltf.scene,
+              maxTextureSize !== undefined ? { maxTextureSize } : undefined,
+            );
+            finish(gltf.scene, false);
+          }, 0);
         },
         undefined,
         (err) => {
@@ -1154,10 +1162,10 @@ export function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture 
             loaded.minFilter = THREE.LinearMipmapLinearFilter;
             loaded.magFilter = THREE.LinearFilter;
             loaded.anisotropy = getOptimalPbrAnisotropy(4);
-            downscaleMaterialTextures(
-              { emissiveMap: loaded },
-              getActiveGraphicsSettings().maxGlbTextureSize,
-            );
+            const emiMax = getActiveGraphicsSettings().maxGlbTextureSize;
+            if (emiMax < 2048) {
+              downscaleMaterialTextures({ emissiveMap: loaded }, emiMax);
+            }
             markSharedTexture(loaded);
             loaded.needsUpdate = true;
             resolve(loaded);

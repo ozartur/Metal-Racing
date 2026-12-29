@@ -544,11 +544,25 @@ export default function App() {
       setMusicTrackIdx(soundEngine.getCurrentTrackIdx());
 
       const settleStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      let warmupCount = 0;
+      let slowFrameHit = false;
       while ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - settleStart < JCUT_SETTLE_BUFFER_MS) {
-        engine?.renderWarmupFrame();
-        await new Promise<void>((resolve) => {
-          window.requestAnimationFrame(() => resolve());
-        });
+        if (warmupCount < 3 && !slowFrameHit) {
+          const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          engine?.renderWarmupFrame();
+          const dtMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+          warmupCount += 1;
+          if (dtMs > 120) slowFrameHit = true;
+          await new Promise<void>((resolve) => {
+            window.setTimeout(() => {
+              window.requestAnimationFrame(() => resolve());
+            }, 0);
+          });
+        } else {
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 60);
+          });
+        }
       }
     },
     [],

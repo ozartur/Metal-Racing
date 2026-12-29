@@ -2837,17 +2837,29 @@ export class RockRacingEngine {
         finishHdr();
         return;
       }
-      if (isLdrColor) {
-        tex.colorSpace = THREE.SRGBColorSpace;
-      }
-      tex.mapping = THREE.EquirectangularReflectionMapping;
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      pmrem.compileEquirectangularShader();
-      const envRT = pmrem.fromEquirectangular(tex);
-      pmrem.dispose();
-      this.hdrCache.set(url, { bgTex: tex, envRT });
-      applyLoaded(tex, envRT);
-      finishHdr();
+      window.setTimeout(() => {
+        if (this.disposed) {
+          tex.dispose();
+          finishHdr();
+          return;
+        }
+        try {
+          if (isLdrColor) {
+            tex.colorSpace = THREE.SRGBColorSpace;
+          }
+          tex.mapping = THREE.EquirectangularReflectionMapping;
+          const pmrem = new THREE.PMREMGenerator(this.renderer);
+          pmrem.compileEquirectangularShader();
+          const envRT = pmrem.fromEquirectangular(tex);
+          pmrem.dispose();
+          this.hdrCache.set(url, { bgTex: tex, envRT });
+          applyLoaded(tex, envRT);
+        } catch (err) {
+          console.warn(`[Metal Racing] Failed to build PMREM for ${url}:`, err);
+        } finally {
+          finishHdr();
+        }
+      }, 0);
     };
     const onError = (err: unknown) => {
       console.warn(`[Metal Racing] Failed to load ${url}:`, err);

@@ -4992,9 +4992,19 @@ export function attachCustomGlbCarModel(
       ...rig.jumpJets,
       ...rig.headlightLights,
     ]);
-    // Compute the loaded GLB model's exact local bounding box for flush exhaust & taillight placement
-    modelRoot.updateMatrixWorld(true);
-    const finalBox = new THREE.Box3().setFromObject(modelRoot);
+    // Compute the loaded GLB model's exact local bounding box in O(1) from pre-scale bounds (no second vertex scan!)
+    const finalBox = new THREE.Box3(
+      new THREE.Vector3(
+        box.min.x * sx + cloned.position.x,
+        box.min.y * sy + cloned.position.y,
+        box.min.z * sz + cloned.position.z,
+      ),
+      new THREE.Vector3(
+        box.max.x * sx + cloned.position.x,
+        box.max.y * sy + cloned.position.y,
+        box.max.z * sz + cloned.position.z,
+      ),
+    );
     const finalSize = new THREE.Vector3();
     const finalCenter = new THREE.Vector3();
     finalBox.getSize(finalSize);
@@ -5035,51 +5045,60 @@ export function attachCustomGlbCarModel(
     const rearBumperZ = finalBox.min.z; // car faces +Z forward, so min.z is the rear face
     const frontBumperZ = finalBox.max.z; // car faces +Z forward, so max.z is the front face
 
-    // Collect model-space vertices once (shared across stack, nozzle, pipe & taillight analyzers)
-    const _vTmp = new THREE.Vector3();
-    const _invModel = new THREE.Matrix4().copy(modelRoot.matrixWorld).invert();
-    const _mVert = new THREE.Matrix4();
+    // Skip expensive vertex extraction when all exhaust & light anchors are explicitly supplied (e.g. selene_cyber)
+    const hasAllExplicitAnchors =
+      Boolean(options?.nitroFlameOffsets?.length) &&
+      Boolean(options?.frontLightAnchors?.length) &&
+      Boolean(options?.rearLightAnchors?.length);
+
     const vertCoords: number[] = [];
     const namedExhaustAnchors: Array<{ pos: THREE.Vector3; radiusScale: number; vertical: boolean }> = [];
-    const exhaustNameRe = /exhaust|thruster|nozzle|tailpipe|pipe|jet|burner/i;
+    if (!hasAllExplicitAnchors) {
+      // Collect model-space vertices once (shared across stack, nozzle, pipe & taillight analyzers)
+      modelRoot.updateMatrixWorld(true);
+      const _vTmp = new THREE.Vector3();
+      const _invModel = new THREE.Matrix4().copy(modelRoot.matrixWorld).invert();
+      const _mVert = new THREE.Matrix4();
+      const exhaustNameRe = /exhaust|thruster|nozzle|tailpipe|pipe|jet|burner/i;
 
-    cloned.traverse((obj) => {
-      if (obj !== cloned && obj.name && obj.name !== 'model' && exhaustNameRe.test(obj.name)) {
-        const nodeBox = new THREE.Box3().setFromObject(obj);
-        if (!nodeBox.isEmpty()) {
-          const nc = new THREE.Vector3();
-          const ns = new THREE.Vector3();
-          nodeBox.getCenter(nc);
-          nodeBox.getSize(ns);
-          const isTallVert = ns.y > Math.max(ns.x, ns.z) * 1.45 && nodeBox.max.y > finalBox.min.y + finalSize.y * 0.85;
-          const pos = isTallVert
-            ? new THREE.Vector3(nc.x, nodeBox.max.y, nc.z)
-            : new THREE.Vector3(nc.x, nc.y, nodeBox.min.z);
-          const crossDim = isTallVert ? (ns.x + ns.z) * 0.5 : (ns.x + ns.y) * 0.5;
-          const rScale = THREE.MathUtils.clamp((crossDim * 0.44) / 0.145, 0.8, 2.35);
-          namedExhaustAnchors.push({ pos, radiusScale: rScale, vertical: isTallVert });
-        } else {
-          const wp = new THREE.Vector3();
-          obj.getWorldPosition(wp);
-          modelRoot.worldToLocal(wp);
-          namedExhaustAnchors.push({ pos: wp, radiusScale: 1.0, vertical: false });
+      cloned.traverse((obj) => {
+        if (obj !== cloned && obj.name && obj.name !== 'model' && exhaustNameRe.test(obj.name)) {
+          const nodeBox = new THREE.Box3().setFromObject(obj);
+          if (!nodeBox.isEmpty()) {
+            const nc = new THREE.Vector3();
+            const ns = new THREE.Vector3();
+            nodeBox.getCenter(nc);
+            nodeBox.getSize(ns);
+            const isTallVert = ns.y > Math.max(ns.x, ns.z) * 1.45 && nodeBox.max.y > finalBox.min.y + finalSize.y * 0.85;
+            const pos = isTallVert
+              ? new THREE.Vector3(nc.x, nodeBox.max.y, nc.z)
+              : new THREE.Vector3(nc.x, nc.y, nodeBox.min.z);
+            const crossDim = isTallVert ? (ns.x + ns.z) * 0.5 : (ns.x + ns.y) * 0.5;
+            const rScale = THREE.MathUtils.clamp((crossDim * 0.44) / 0.145, 0.8, 2.35);
+            namedExhaustAnchors.push({ pos, radiusScale: rScale, vertical: isTallVert });
+          } else {
+            const wp = new THREE.Vector3();
+            obj.getWorldPosition(wp);
+            modelRoot.worldToLocal(wp);
+            namedExhaustAnchors.push({ pos: wp, radiusScale: 1.0, vertical: false });
+          }
         }
-      }
 
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh;
-        const posAttr = mesh.geometry?.getAttribute('position');
-        if (!posAttr) return;
-        _mVert.multiplyMatrices(_invModel, mesh.matrixWorld);
-        // Subsample ultra-dense meshes smoothly (>60k verts) so analysis stays <2ms
-        const step = posAttr.count > 60000 ? Math.ceil(posAttr.count / 60000) : 1;
-        for (let i = 0; i < posAttr.count; i += step) {
-          _vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(_mVert);
-          vertCoords.push(_vTmp.x, _vTmp.y, _vTmp.z);
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          const posAttr = mesh.geometry?.getAttribute('position');
+          if (!posAttr) return;
+          _mVert.multiplyMatrices(_invModel, mesh.matrixWorld);
+          // Subsample ultra-dense meshes smoothly (>60k verts) so analysis stays <2ms
+          const step = posAttr.count > 60000 ? Math.ceil(posAttr.count / 60000) : 1;
+          for (let i = 0; i < posAttr.count; i += step) {
+            _vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(_mVert);
+            vertCoords.push(_vTmp.x, _vTmp.y, _vTmp.z);
+          }
         }
-      }
-    });
-    namedExhaustAnchors.sort((a, b) => a.pos.x - b.pos.x);
+      });
+      namedExhaustAnchors.sort((a, b) => a.pos.x - b.pos.x);
+    }
 
     const totalVerts = vertCoords.length / 3;
     const cx = finalCenter.x;

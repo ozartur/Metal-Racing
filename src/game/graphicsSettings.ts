@@ -193,7 +193,7 @@ export function downscaleMaterialTextures(
   },
   maxSize: number = activeSettings.maxGlbTextureSize,
 ): void {
-  if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined' || maxSize >= 2048) return;
   const slots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap'] as const;
   const seen = new Set<object>();
   for (const slot of slots) {
