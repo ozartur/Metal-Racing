@@ -644,6 +644,84 @@ export class CinematicExplosionSystem {
     this.group.add(this.smokePoints);
   }
 
+  /**
+   * Pre-compiles every hidden explosion shader (fireball fBm GLSL, shockwave ring,
+   * Fresnel refraction shell, plasma core, implosion, shrapnel, sparks & smoke)
+   * behind the loading screen so the first explosion triggers at a locked 60 FPS.
+   */
+  public async prewarm(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+  ): Promise<void> {
+    const slot = this.slots[0];
+    if (!slot) return;
+
+    const prevVis = [
+      slot.coreMesh.visible,
+      slot.implosionMesh.visible,
+      slot.fireballMesh.visible,
+      slot.groundRingMesh.visible,
+      slot.refractShellMesh.visible,
+    ];
+    const prevScales = [
+      slot.coreMesh.scale.clone(),
+      slot.implosionMesh.scale.clone(),
+      slot.fireballMesh.scale.clone(),
+      slot.groundRingMesh.scale.clone(),
+      slot.refractShellMesh.scale.clone(),
+    ];
+    const prevOpacities = [
+      slot.coreMat.opacity,
+      slot.implosionMat.opacity,
+      slot.fireballMat.uniforms.uOpacity.value as number,
+    ];
+
+    slot.coreMesh.visible = true;
+    slot.implosionMesh.visible = true;
+    slot.fireballMesh.visible = true;
+    slot.groundRingMesh.visible = true;
+    slot.refractShellMesh.visible = true;
+    slot.coreMesh.scale.setScalar(0.0001);
+    slot.implosionMesh.scale.setScalar(0.0001);
+    slot.fireballMesh.scale.setScalar(0.0001);
+    slot.groundRingMesh.scale.setScalar(0.0001);
+    slot.refractShellMesh.scale.setScalar(0.0001);
+    slot.coreMat.opacity = 0;
+    slot.implosionMat.opacity = 0;
+    slot.fireballMat.uniforms.uOpacity.value = 0;
+
+    try {
+      const anyRenderer = renderer as THREE.WebGLRenderer & {
+        compileAsync?: (s: THREE.Scene, c: THREE.Camera) => Promise<unknown>;
+      };
+      if (!this.isSoftwareGl && typeof anyRenderer.compileAsync === 'function') {
+        await Promise.race([
+          anyRenderer.compileAsync(scene, camera),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+        ]);
+      } else if (!this.isSoftwareGl) {
+        renderer.compile(scene, camera);
+      }
+    } catch {
+      // ignore transient shader warmup issues
+    } finally {
+      slot.coreMesh.visible = prevVis[0];
+      slot.implosionMesh.visible = prevVis[1];
+      slot.fireballMesh.visible = prevVis[2];
+      slot.groundRingMesh.visible = prevVis[3];
+      slot.refractShellMesh.visible = prevVis[4];
+      slot.coreMesh.scale.copy(prevScales[0]);
+      slot.implosionMesh.scale.copy(prevScales[1]);
+      slot.fireballMesh.scale.copy(prevScales[2]);
+      slot.groundRingMesh.scale.copy(prevScales[3]);
+      slot.refractShellMesh.scale.copy(prevScales[4]);
+      slot.coreMat.opacity = prevOpacities[0];
+      slot.implosionMat.opacity = prevOpacities[1];
+      slot.fireballMat.uniforms.uOpacity.value = prevOpacities[2];
+    }
+  }
+
   public triggerExplosion(position: THREE.Vector3, scale = 1.0, addCameraTrauma = true): void {
     const slot = this.slots[this.slotCursor];
     this.slotCursor = (this.slotCursor + 1) % POOL_SLOTS;

@@ -838,10 +838,12 @@ class RockAudioEngine {
   private forestAmbSrc: AudioBufferSourceNode | null = null;
   private forestAmbGain: GainNode | null = null;
   private forestAmbActive = false;
+  private forestAmbStopTimer: number | null = null;
   private industrialHumBuffer: AudioBuffer | null = null;
   private industrialHumSrc: AudioBufferSourceNode | null = null;
   private industrialHumGain: GainNode | null = null;
   private industrialHumActive = false;
+  private industrialHumStopTimer: number | null = null;
   private shuttleRumbleBuffer: AudioBuffer | null = null;
   private shuttleRumbleSrc: AudioBufferSourceNode | null = null;
   private shuttleRumbleGain: GainNode | null = null;
@@ -2275,12 +2277,10 @@ class RockAudioEngine {
     this.terraDogBuffer = terraDogBuf;
     this.forestAmbBuffer = forestAmbBuf;
     if (forestAmbBuf && this.forestAmbActive) {
-      this.ensureForestAmbienceNode();
       this.syncForestAmbienceGain();
     }
     this.industrialHumBuffer = industrialHumBuf;
     if (industrialHumBuf && this.industrialHumActive) {
-      this.ensureIndustrialHumNode();
       this.syncIndustrialHumGain();
     }
     this.shuttleRumbleBuffer = shuttleRumbleBuf;
@@ -4244,8 +4244,56 @@ class RockAudioEngine {
     }
   }
 
+  // Smart CPU-saving 2-zone inverse ambience curve:
+  //  - music >= 75%: 0 (stops looping node -> zero CPU/voice overhead)
+  //  - music 75% -> 20%: smoothly fades IN (0 -> 1.0, rich full ambience at 20%)
+  //  - music 20% -> 0%: smoothly fades OUT (1.0 -> 0, silences everything at 0% & stops node)
+  //  - explicit Mute Music button (while slider > 0%): keeps ambience at 1.0
+  private computeInverseAmbienceFactor(): number {
+    if (this.sfxMuted) return 0;
+    const vol = this.musicVolumeScale;
+    if (this.musicMuted) {
+      return vol <= 0.005 ? 0 : 1.0;
+    }
+    if (vol >= 0.75 || vol <= 0.005) return 0;
+    if (vol >= 0.20) {
+      const t = (0.75 - vol) / 0.55;
+      return t * t * (3 - 2 * t);
+    }
+    const t = vol / 0.20;
+    return t * t * (3 - 2 * t);
+  }
+
+  private stopForestAmbienceNode(): void {
+    if (this.forestAmbStopTimer !== null) {
+      window.clearTimeout(this.forestAmbStopTimer);
+      this.forestAmbStopTimer = null;
+    }
+    if (this.forestAmbSrc) {
+      try {
+        this.forestAmbSrc.stop();
+        this.forestAmbSrc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.forestAmbSrc = null;
+    }
+    if (this.forestAmbGain) {
+      try {
+        this.forestAmbGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.forestAmbGain = null;
+    }
+  }
+
   private ensureForestAmbienceNode(): void {
     if (!this.ctx || !this.sfxGain || !this.forestAmbBuffer || this.forestAmbSrc) return;
+    if (this.forestAmbStopTimer !== null) {
+      window.clearTimeout(this.forestAmbStopTimer);
+      this.forestAmbStopTimer = null;
+    }
     try {
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
@@ -4262,21 +4310,34 @@ class RockAudioEngine {
     }
   }
 
-  // Strict inverse music-volume mixing: silent when music >= 45%, blooms smoothly as music is turned down to 0% or muted
   private syncForestAmbienceGain(): void {
-    if (!this.ctx || !this.forestAmbGain) return;
+    if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    if (!this.forestAmbActive || this.sfxMuted) {
-      this.forestAmbGain.gain.setTargetAtTime(0, now, 0.22);
+    const factor = this.forestAmbActive ? this.computeInverseAmbienceFactor() : 0;
+    if (factor <= 0.002) {
+      if (this.forestAmbGain) {
+        this.forestAmbGain.gain.setTargetAtTime(0, now, 0.16);
+        if (this.forestAmbStopTimer === null) {
+          this.forestAmbStopTimer = window.setTimeout(() => {
+            this.forestAmbStopTimer = null;
+            if (!this.forestAmbActive || this.computeInverseAmbienceFactor() <= 0.002) {
+              this.stopForestAmbienceNode();
+            }
+          }, 680);
+        }
+      }
       return;
     }
-    const musicLevel = this.musicMuted ? 0 : this.musicVolumeScale;
-    const threshold = 0.45;
-    const target =
-      musicLevel >= threshold
-        ? 0
-        : Math.pow(Math.max(0, Math.min(1, 1 - musicLevel / threshold)), 1.5) * 1.65;
-    this.forestAmbGain.gain.setTargetAtTime(target, now, 0.28);
+    if (this.forestAmbStopTimer !== null) {
+      window.clearTimeout(this.forestAmbStopTimer);
+      this.forestAmbStopTimer = null;
+    }
+    if (!this.forestAmbSrc) {
+      this.ensureForestAmbienceNode();
+    }
+    if (this.forestAmbGain) {
+      this.forestAmbGain.gain.setTargetAtTime(factor * 1.65, now, 0.24);
+    }
   }
 
   public setNatureAmbienceActive(active: boolean): void {
@@ -4285,14 +4346,39 @@ class RockAudioEngine {
       return;
     }
     this.forestAmbActive = active;
-    if (active) {
-      this.ensureForestAmbienceNode();
-    }
     this.syncForestAmbienceGain();
+  }
+
+  private stopIndustrialHumNode(): void {
+    if (this.industrialHumStopTimer !== null) {
+      window.clearTimeout(this.industrialHumStopTimer);
+      this.industrialHumStopTimer = null;
+    }
+    if (this.industrialHumSrc) {
+      try {
+        this.industrialHumSrc.stop();
+        this.industrialHumSrc.disconnect();
+      } catch {
+        // ignore
+      }
+      this.industrialHumSrc = null;
+    }
+    if (this.industrialHumGain) {
+      try {
+        this.industrialHumGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.industrialHumGain = null;
+    }
   }
 
   private ensureIndustrialHumNode(): void {
     if (!this.ctx || !this.sfxGain || !this.industrialHumBuffer || this.industrialHumSrc) return;
+    if (this.industrialHumStopTimer !== null) {
+      window.clearTimeout(this.industrialHumStopTimer);
+      this.industrialHumStopTimer = null;
+    }
     try {
       const gain = this.ctx.createGain();
       gain.gain.value = 0;
@@ -4309,21 +4395,34 @@ class RockAudioEngine {
     }
   }
 
-  // Steep inverse music-volume mixing: silent when music >= 30%, subtle distant hull/industrial drone only near/at 0%
   private syncIndustrialHumGain(): void {
-    if (!this.ctx || !this.industrialHumGain) return;
+    if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    if (!this.industrialHumActive || this.sfxMuted) {
-      this.industrialHumGain.gain.setTargetAtTime(0, now, 0.25);
+    const factor = this.industrialHumActive ? this.computeInverseAmbienceFactor() : 0;
+    if (factor <= 0.002) {
+      if (this.industrialHumGain) {
+        this.industrialHumGain.gain.setTargetAtTime(0, now, 0.18);
+        if (this.industrialHumStopTimer === null) {
+          this.industrialHumStopTimer = window.setTimeout(() => {
+            this.industrialHumStopTimer = null;
+            if (!this.industrialHumActive || this.computeInverseAmbienceFactor() <= 0.002) {
+              this.stopIndustrialHumNode();
+            }
+          }, 720);
+        }
+      }
       return;
     }
-    const musicLevel = this.musicMuted ? 0 : this.musicVolumeScale;
-    const threshold = 0.30;
-    const target =
-      musicLevel >= threshold
-        ? 0
-        : Math.pow(Math.max(0, Math.min(1, 1 - musicLevel / threshold)), 1.8) * 0.62;
-    this.industrialHumGain.gain.setTargetAtTime(target, now, 0.35);
+    if (this.industrialHumStopTimer !== null) {
+      window.clearTimeout(this.industrialHumStopTimer);
+      this.industrialHumStopTimer = null;
+    }
+    if (!this.industrialHumSrc) {
+      this.ensureIndustrialHumNode();
+    }
+    if (this.industrialHumGain) {
+      this.industrialHumGain.gain.setTargetAtTime(factor * 0.65, now, 0.28);
+    }
   }
 
   public setIndustrialAmbienceActive(active: boolean): void {
@@ -4332,9 +4431,6 @@ class RockAudioEngine {
       return;
     }
     this.industrialHumActive = active;
-    if (active) {
-      this.ensureIndustrialHumNode();
-    }
     this.syncIndustrialHumGain();
   }
 
@@ -6499,6 +6595,14 @@ class RockAudioEngine {
     this.uiConfirmBuffer = null;
     this.waterPlungeBuffer = null;
     this.terraDogBuffer = null;
+    if (this.forestAmbStopTimer !== null) {
+      window.clearTimeout(this.forestAmbStopTimer);
+      this.forestAmbStopTimer = null;
+    }
+    if (this.industrialHumStopTimer !== null) {
+      window.clearTimeout(this.industrialHumStopTimer);
+      this.industrialHumStopTimer = null;
+    }
     this.forestAmbBuffer = null;
     this.forestAmbSrc = null;
     this.forestAmbGain = null;

@@ -126,6 +126,7 @@ const _blastPos = new THREE.Vector3();
 const _expShake = new THREE.Vector3();
 const _sunTarget = new THREE.Vector3();
 const _shipWorldPos = new THREE.Vector3();
+const _abyssImpactPos = new THREE.Vector3();
 const _fpEyePos = new THREE.Vector3();
 const _fpEyeLook = new THREE.Vector3();
 const _fpChasePos = new THREE.Vector3();
@@ -246,6 +247,7 @@ interface RacerState {
   aiRepulsorHits: number;
   onShortcut: boolean;
   abyssFallTriggered: boolean;
+  fallenIntoAbyss?: boolean;
   handling: VehicleHandlingProfile;
   tx: TransmissionState;
   lastBackfireFlag: boolean;
@@ -1774,6 +1776,8 @@ export class RockRacingEngine {
     this.camera.position.set(Math.cos(ang) * 196, 92, Math.sin(ang) * 196);
     this.camera.lookAt(0, 18, 0);
     await prewarmSceneAsync(this.renderer, this.scene, this.camera, 2, this.isSoftwareGl);
+    if (this.disposed) return false;
+    await this.explosionVfx.prewarm(this.renderer, this.scene, this.camera);
     if (this.disposed) return false;
 
     if (this.titleIntro) {
@@ -3874,6 +3878,8 @@ export class RockRacingEngine {
       this.isSoftwareGl,
     );
     if (this.disposed) return;
+    await this.explosionVfx.prewarm(this.renderer, this.scene, this.camera);
+    if (this.disposed) return;
 
     onProgress?.({
       phase: 'ready',
@@ -4899,6 +4905,7 @@ export class RockRacingEngine {
         r.wasBoostHeld = false;
         r.onShortcut = safe.onShortcut;
         r.abyssFallTriggered = false;
+        r.fallenIntoAbyss = false;
         r.aiShortcutId = safe.shortcutId;
         r.aiShortcutTimer = safe.shortcutId ? 2.5 : 0;
         r.wallHitCooldown = 0.6;
@@ -4916,6 +4923,7 @@ export class RockRacingEngine {
         r.rig.bodyGroup.rotation.z = 0;
         r.rig.bodyGroup.rotation.x = 0;
         r.rig.root.visible = true;
+        r.rig.setGhostPhase?.(0.55);
         r.rig.updateHpBar(1);
       }
       return;
@@ -4923,9 +4931,21 @@ export class RockRacingEngine {
 
     if (r.shieldTimer > 0) {
       r.shieldTimer -= dt;
-      r.rig.shieldBubble.visible = Math.sin(this.elapsed * 22) > 0;
+      r.rig.shieldBubble.visible = false;
+      if (r.shieldTimer > 0) {
+        // Modern AAA ghost-phase pulse: calm translucent shimmer that gently speeds up in the final 0.75s
+        const freq = r.shieldTimer < 0.75 ? 24 : 11;
+        const wave = 0.5 + 0.5 * Math.sin(this.elapsed * freq);
+        const fadeOutEase = r.shieldTimer < 0.25 ? 1 - r.shieldTimer / 0.25 : 0;
+        const baseAlpha = 0.28 + wave * 0.58;
+        r.rig.setGhostPhase?.(baseAlpha + (1 - baseAlpha) * fadeOutEase);
+      } else {
+        r.shieldTimer = 0;
+        r.rig.setGhostPhase?.(1.0);
+      }
     } else {
       r.rig.shieldBubble.visible = false;
+      r.rig.setGhostPhase?.(1.0);
     }
 
     if (r.rampCooldown > 0) r.rampCooldown -= dt;
@@ -6093,16 +6113,74 @@ export class RockRacingEngine {
     }
 
     const overAbyss = gapCheck.overGap || colCheck.inCollapsedAbyss;
-    const groundY = overAbyss
+    if (overAbyss) {
+      r.fallenIntoAbyss = true;
+    }
+    const isGasOrVoidWorld = this.planet.biomeTheme === 'kronos';
+    const rawTerrainFloor =
+      overAbyss || r.fallenIntoAbyss
+        ? this.track.getTerrainHeightAt(r.x, r.z)
+        : roadSurfaceY - 30;
+    const solidAbyssFloorY = isGasOrVoidWorld
       ? roadSurfaceY - 30
+      : Math.max(roadSurfaceY - 52, Math.min(roadSurfaceY - 8, rawTerrainFloor));
+    const groundY = overAbyss
+      ? solidAbyssFloorY
       : roadSurfaceY + colCheck.surfaceOffsetY + r.spec.hoverHeight;
 
+    const triggerAbyssImpact = (impactX: number, impactY: number, impactZ: number, cameraFocusY: number): void => {
+      if (r.abyssFallTriggered) return;
+      r.abyssFallTriggered = true;
+      r.fallenIntoAbyss = false;
+      r.vx *= 0.12;
+      r.vz *= 0.12;
+      r.vy = 0;
+      r.rig.root.visible = false;
+      // TODO [FUTURE_WATER_BIOME]: Plays deep water plunge/submerge instead of fire explosion when planet is a water/coastal biome.
+      if (this.isWaterBiome()) {
+        const camEls = this.camera.matrixWorld.elements;
+        const dx = impactX - this.camera.position.x;
+        const dz = impactZ - this.camera.position.z;
+        const dist = Math.hypot(dx, dz);
+        const pan = dist > 0.5 ? (dx * camEls[0] + dz * camEls[2]) / dist : 0;
+        soundEngine.playWaterPlunge(pan, dist, r.isPlayer ? 0.85 : 0.72, r.isPlayer ? 1.0 : 0.96);
+      } else {
+        this.spawnExplosion(impactX, impactY, impactZ, 38, 1.4, 'car');
+      }
+      if (r.isPlayer) {
+        this.playerWrecks += 1;
+        if (this.phase === 'playing' && this.finishCamTimer <= 0 && !r.finished) {
+          r.respawnTimer = 99;
+          const tHud = getLocale(this.saveState.language).hud;
+          this.triggerCallout(tHud.abyssFallCaption, undefined, 'red');
+          _abyssImpactPos.set(impactX, cameraFocusY, impactZ);
+          this.cinematic.playAbyssFallSequence(
+            _abyssImpactPos,
+            tHud.abyssFallCaption,
+            () => {
+              r.respawnTimer = 0.01;
+            },
+          );
+        } else {
+          r.respawnTimer = 1.6;
+        }
+      } else {
+        r.respawnTimer = 2.4;
+      }
+    };
+
     const snapDownTol = !r.airborne && !overAbyss && r.vy <= 0.5 ? Math.max(2.6, speed * dt * 3.5) : 0.25;
-    if (overAbyss || r.y > groundY + snapDownTol || r.vy > 0.5) {
+    if (overAbyss || r.fallenIntoAbyss || r.y > groundY + snapDownTol || r.vy > 0.5) {
       r.airborne = true;
       r.airTime += dt;
       r.vy -= 30 * this.planet.gravityScale * dt;
       r.y += r.vy * dt;
+
+      // Realistic nose-dive tumble torque when dropping below the road deck
+      if (r.fallenIntoAbyss || overAbyss) {
+        const diveTarget = THREE.MathUtils.clamp(-r.vy * 0.018, -0.1, 0.58);
+        r.airPitchOffset = THREE.MathUtils.damp(r.airPitchOffset, diveTarget, 4.5, dt);
+      }
 
       const underCeil = this.highwayOverpass?.queryUnderpassCeiling(proj.t, proj.onShortcut);
       if (underCeil?.inUnderpass && r.y < underCeil.ceilingY + 2.5 && r.y + 1.8 > underCeil.ceilingY && r.vy > 0) {
@@ -6111,43 +6189,23 @@ export class RockRacingEngine {
         this.spawnSparks(r.x, underCeil.ceilingY - 0.15, r.z, -nfx * 6, -nfz * 6, 8, 0.7);
       }
 
-      if (overAbyss && r.y < roadSurfaceY - 3.6 && !r.abyssFallTriggered) {
-        r.abyssFallTriggered = true;
-        r.rig.root.visible = false;
-        // TODO [FUTURE_WATER_BIOME]: Plays deep water plunge/submerge instead of fire explosion when planet is a water/coastal biome.
-        if (this.isWaterBiome()) {
-          const camEls = this.camera.matrixWorld.elements;
-          const dx = r.x - this.camera.position.x;
-          const dz = r.z - this.camera.position.z;
-          const dist = Math.hypot(dx, dz);
-          const pan = dist > 0.5 ? (dx * camEls[0] + dz * camEls[2]) / dist : 0;
-          soundEngine.playWaterPlunge(pan, dist, r.isPlayer ? 0.85 : 0.72, r.isPlayer ? 1.0 : 0.96);
-        } else {
-          this.spawnExplosion(r.x, r.y, r.z, 38, 1.4, 'car');
-        }
-        if (r.isPlayer) {
-          this.playerWrecks += 1;
-          if (this.phase === 'playing' && this.finishCamTimer <= 0 && !r.finished) {
-            r.respawnTimer = 99;
-            const tHud = getLocale(this.saveState.language).hud;
-            this.triggerCallout(tHud.abyssFallCaption, undefined, 'red');
-            this.cinematic.playAbyssFallSequence(
-              new THREE.Vector3(r.x, roadSurfaceY, r.z),
-              tHud.abyssFallCaption,
-              () => {
-                r.respawnTimer = 0.01;
-              },
-            );
-          } else {
-            r.respawnTimer = 1.6;
-          }
-        } else {
-          r.respawnTimer = 2.4;
-        }
+      // Case A: Car flew across a gap too low and slammed physically into the front face/lip of the oncoming road deck
+      if (r.fallenIntoAbyss && !overAbyss && !r.abyssFallTriggered && r.y < roadSurfaceY - 1.35) {
+        const clampedY = Math.max(solidAbyssFloorY + 0.5, r.y);
+        triggerAbyssImpact(r.x, clampedY, r.z, Math.max(roadSurfaceY - 18, clampedY));
         return;
       }
 
-      if (r.y <= groundY) {
+      // Case B (solid planets): Hit actual terrain floor underneath.
+      // Case C (gas giant Kronos): Drop cleanly past orbital deck silhouette into consistent cloud abyss level.
+      if (overAbyss && !r.abyssFallTriggered && r.y <= solidAbyssFloorY + 0.75) {
+        const impactY = isGasOrVoidWorld ? roadSurfaceY - 30 : solidAbyssFloorY + 0.45;
+        const focusY = Math.max(roadSurfaceY - 24, impactY);
+        triggerAbyssImpact(r.x, impactY, r.z, focusY);
+        return;
+      }
+
+      if (!overAbyss && !r.fallenIntoAbyss && r.y <= groundY) {
         r.y = groundY;
         const impactVy = -r.vy;
         if (r.airTime > 0.24 && impactVy > 9.5) {
@@ -6180,12 +6238,22 @@ export class RockRacingEngine {
         r.airborne = false;
         r.airTime = 0;
         r.airPitchOffset = 0;
+        r.fallenIntoAbyss = false;
+      } else if (r.fallenIntoAbyss && !overAbyss && r.y >= roadSurfaceY - 1.35 && r.y <= groundY) {
+        // Barely cleared the gap lip safely onto the road surface!
+        r.y = groundY;
+        r.vy = 0;
+        r.airborne = false;
+        r.airTime = 0;
+        r.airPitchOffset = 0;
+        r.fallenIntoAbyss = false;
       }
     } else {
       r.y = groundY;
       r.vy = 0;
       r.airborne = false;
       r.airTime = 0;
+      r.fallenIntoAbyss = false;
       r.airPitchOffset = THREE.MathUtils.damp(r.airPitchOffset, 0, 12, dt);
     }
 
@@ -9895,11 +9963,11 @@ export class RockRacingEngine {
     const contact = this._obbContact;
     for (let i = 0; i < this.racers.length; i++) {
       const a = this.racers[i];
-      if (a.respawnTimer > 0) continue;
+      if (a.respawnTimer > 0 || a.shieldTimer > 0) continue;
       const aDims = getVehicleObbHalfExtents(a.spec.id);
       for (let j = i + 1; j < this.racers.length; j++) {
         const b = this.racers[j];
-        if (b.respawnTimer > 0) continue;
+        if (b.respawnTimer > 0 || b.shieldTimer > 0) continue;
         const bDims = getVehicleObbHalfExtents(b.spec.id);
 
         const dx = b.x - a.x;

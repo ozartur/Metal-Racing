@@ -255,8 +255,9 @@ export function disposeSceneResources(
 }
 
 /**
- * Compiles GPU shader programs for the scene and renders hidden warmup frames
- * behind the loading screen so the first visible frame has zero compile stutter.
+ * Asynchronously compiles GPU shader programs for the scene (via KHR_parallel_shader_compile
+ * when available) and renders hidden warmup frames behind the loading screen so the browser
+ * never freezes with "Page Unresponsive" and first visible frames stay silky 60 FPS.
  */
 export async function prewarmSceneAsync(
   renderer: THREE.WebGLRenderer,
@@ -265,13 +266,24 @@ export async function prewarmSceneAsync(
   warmupFrames = 2,
   isSoftwareGl = false,
 ): Promise<void> {
+  await yieldFrame();
   try {
-    renderer.compile(scene, camera);
+    const anyRenderer = renderer as THREE.WebGLRenderer & {
+      compileAsync?: (s: THREE.Scene, c: THREE.Camera, targetScene?: THREE.Scene | null) => Promise<unknown>;
+    };
+    if (!isSoftwareGl && typeof anyRenderer.compileAsync === 'function') {
+      await Promise.race([
+        anyRenderer.compileAsync(scene, camera),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 9000)),
+      ]);
+    } else if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
   } catch (err) {
     console.warn('[Metal Racing] Shader compile warning:', err);
   }
 
-  const frames = Math.max(0, Math.min(isSoftwareGl ? 1 : warmupFrames, 4));
+  const frames = Math.max(0, Math.min(isSoftwareGl ? 1 : warmupFrames, 2));
   for (let i = 0; i < frames; i++) {
     await yieldFrame();
     try {

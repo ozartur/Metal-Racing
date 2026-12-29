@@ -76,6 +76,7 @@ export interface CombatCarRig {
   updateBrakeLights?: (isBraking: boolean, dt: number) => void;
   setWheelSpinBlur?: (speedRatio: number) => void;
   setHoverThrust?: (thrust: number) => void;
+  setGhostPhase?: (alpha: number) => void;
   onAnimate?: (dt: number, elapsed: number, steerAngle: number) => void;
 }
 
@@ -3640,16 +3641,11 @@ export function buildCombatCar(
     jumpJets.push(jet);
   });
 
+  // Legacy anchor kept invisible with 0 geometry: primitive wireframe shield dome replaced by AAA ghost-phase translucency
   const shieldBubble = new THREE.Mesh(
-    new THREE.SphereGeometry(2.75, 16, 12),
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.28,
-      wireframe: true,
-    }),
+    new THREE.BufferGeometry(),
+    new THREE.MeshBasicMaterial({ visible: false }),
   );
-  shieldBubble.position.y = 1.0;
   shieldBubble.visible = false;
   root.add(shieldBubble);
 
@@ -3970,6 +3966,96 @@ export function buildCombatCar(
     cockpitData.nitroBarMat.color.setHex(nClamp > 0.25 ? 0x22d3ee : 0xf97316);
   };
 
+  // Modern AAA racing ghost-phase respawn (Forza / GT / Burnout style):
+  // Depth-preserving translucency directly on body materials — zero wireframe grid, zero X-ray soup,
+  // zero shader recompiles, and zero per-frame allocations.
+  type GhostMatEntry = {
+    mat: THREE.Material & { opacity: number; transparent: boolean; depthWrite: boolean };
+    origTransparent: boolean;
+    origOpacity: number;
+    origDepthWrite: boolean;
+  };
+  let ghostEntries: GhostMatEntry[] = [];
+  let ghostActive = false;
+  let ghostBodyChildCount = -1;
+
+  const restoreGhostMaterials = () => {
+    for (let i = 0; i < ghostEntries.length; i++) {
+      const e = ghostEntries[i];
+      e.mat.transparent = e.origTransparent;
+      e.mat.opacity = e.origOpacity;
+      e.mat.depthWrite = e.origDepthWrite;
+    }
+    ghostActive = false;
+  };
+
+  const captureGhostMaterials = () => {
+    if (ghostEntries.length > 0) {
+      restoreGhostMaterials();
+    }
+    ghostEntries = [];
+    const seen = new Set<THREE.Material>();
+    const skipNodes = new Set<THREE.Object3D>([
+      cockpitData.cockpitGroup,
+      hpBarGroup,
+      nemesisMarker,
+      ...nitroFlames,
+      ...jumpJets,
+    ]);
+    bodyGroup.traverse((obj) => {
+      if (skipNodes.has(obj)) return;
+      let p: THREE.Object3D | null = obj.parent;
+      while (p && p !== bodyGroup) {
+        if (skipNodes.has(p)) return;
+        p = p.parent;
+      }
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (let i = 0; i < mats.length; i++) {
+        const raw = mats[i] as THREE.Material & {
+          opacity?: number;
+          transparent?: boolean;
+          depthWrite?: boolean;
+          blending?: THREE.Blending;
+        };
+        if (!raw || seen.has(raw) || raw.userData?.sharedMaterial) continue;
+        if (raw.blending === THREE.AdditiveBlending) continue;
+        if (typeof raw.opacity !== 'number' || typeof raw.transparent !== 'boolean') continue;
+        seen.add(raw);
+        ghostEntries.push({
+          mat: raw as THREE.Material & { opacity: number; transparent: boolean; depthWrite: boolean },
+          origTransparent: raw.transparent,
+          origOpacity: raw.opacity,
+          origDepthWrite: raw.depthWrite !== false,
+        });
+      }
+    });
+    ghostBodyChildCount = bodyGroup.children.length;
+  };
+
+  const setGhostPhase = (alpha: number) => {
+    const a = THREE.MathUtils.clamp(alpha, 0.18, 1);
+    if (a >= 0.995) {
+      if (ghostActive) restoreGhostMaterials();
+      return;
+    }
+    if (!ghostActive || bodyGroup.children.length !== ghostBodyChildCount) {
+      captureGhostMaterials();
+      ghostActive = true;
+      for (let i = 0; i < ghostEntries.length; i++) {
+        const e = ghostEntries[i];
+        e.mat.transparent = true;
+        // Keep depthWrite on opaque body shells so the ghost silhouette stays sleek with zero interior X-ray artifacts
+        e.mat.depthWrite = e.origDepthWrite;
+      }
+    }
+    for (let i = 0; i < ghostEntries.length; i++) {
+      const e = ghostEntries[i];
+      e.mat.opacity = e.origOpacity * a;
+    }
+  };
+
   const rig: CombatCarRig = {
     root,
     bodyGroup,
@@ -4003,6 +4089,7 @@ export function buildCombatCar(
     setHeadlightMode,
     updateHeadlightFlares,
     updateBrakeLights,
+    setGhostPhase,
     onAnimate: specialAnimate,
   };
 
