@@ -800,9 +800,7 @@ export function normalizeGlbSceneMaterials(
       }
       if (rawMat.lightMap) markSharedTexture(rawMat.lightMap);
 
-      if (maxTexSize < 2048) {
-        downscaleMaterialTextures(rawMat, maxTexSize);
-      }
+      downscaleMaterialTextures(rawMat, maxTexSize);
 
       rawMat.needsUpdate = true;
     }
@@ -982,6 +980,7 @@ export function getAssetLoadStats(): AssetLoadStats {
 export async function whenAllPendingLoadsSettled(timeoutMs = 30000): Promise<void> {
   const deadline = performance.now() + timeoutMs;
   let quietTicks = 0;
+  let managerOnlyBusyTicks = 0;
   while (performance.now() < deadline) {
     const glbPromises = Array.from(glbSceneCache.values());
     const texPromises = Array.from(textureLoadPromises.values());
@@ -989,18 +988,28 @@ export async function whenAllPendingLoadsSettled(timeoutMs = 30000): Promise<voi
     const emiPromises = Array.from(glbEmissiveCache.values());
     await Promise.allSettled([...glbPromises, ...texPromises, ...imgPromises, ...emiPromises]);
 
-    const busy =
+    const trackedBusy =
       activeGlbLoads > 0 ||
       glbLoadQueue.length > 0 ||
       glbPumpScheduled ||
       activeTextureLoads > 0 ||
-      activeImageLoads > 0 ||
-      managerActive;
+      activeImageLoads > 0;
+    const busy = trackedBusy || managerActive;
     if (!busy) {
       quietTicks += 1;
+      managerOnlyBusyTicks = 0;
       if (quietTicks >= 2) return;
+    } else if (!trackedBusy && managerActive) {
+      quietTicks = 0;
+      managerOnlyBusyTicks += 1;
+      // Recover cleanly if Three.js LoadingManager missed an itemEnd after a timed-out/aborted sub-request
+      if (managerOnlyBusyTicks >= 40) {
+        managerActive = false;
+        return;
+      }
     } else {
       quietTicks = 0;
+      managerOnlyBusyTicks = 0;
     }
     await new Promise((r) => window.setTimeout(r, 60));
   }
@@ -1063,12 +1072,14 @@ function loadSingleGlb(
         schedulePumpGlbQueue();
       };
 
+      const encodedUrl = encodeURI(url);
       const timeoutId = window.setTimeout(() => {
+        globalLoadingManager.itemEnd(encodedUrl);
         finish(null, false, new Error(`Timed out after ${GLB_FETCH_TIMEOUT_MS}ms`));
       }, GLB_FETCH_TIMEOUT_MS);
 
       getSharedGltfLoader().load(
-        encodeURI(url),
+        encodedUrl,
         (gltf) => {
           normalizeGlbSceneMaterials(
             gltf.scene,
@@ -1143,6 +1154,10 @@ export function loadFirstEmissiveTexture(urls: string[]): Promise<THREE.Texture 
             loaded.minFilter = THREE.LinearMipmapLinearFilter;
             loaded.magFilter = THREE.LinearFilter;
             loaded.anisotropy = getOptimalPbrAnisotropy(4);
+            downscaleMaterialTextures(
+              { emissiveMap: loaded },
+              getActiveGraphicsSettings().maxGlbTextureSize,
+            );
             markSharedTexture(loaded);
             loaded.needsUpdate = true;
             resolve(loaded);

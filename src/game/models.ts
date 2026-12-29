@@ -2591,10 +2591,11 @@ function buildHavocTitan(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarH
 function buildSeleneCyber(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarHullBuildResult {
   const stealthMat = new THREE.MeshPhysicalMaterial({
     color: 0x161922,
-    roughness: 0.42,
-    metalness: 0.58,
-    clearcoat: 0.25,
-    clearcoatRoughness: 0.35,
+    roughness: 0.44,
+    metalness: 0.16,
+    clearcoat: 0.1,
+    clearcoatRoughness: 0.5,
+    envMapIntensity: 0.38,
   });
   const carbonTrimMat = new THREE.MeshStandardMaterial({
     color: 0x0a0d14,
@@ -2604,14 +2605,14 @@ function buildSeleneCyber(bodyGroup: THREE.Group, mats: CarMaterialPalette): Car
   const cyanGlowMat = new THREE.MeshStandardMaterial({
     color: 0x67e8f9,
     emissive: 0x22d3ee,
-    emissiveIntensity: 2.2,
+    emissiveIntensity: 1.25,
     roughness: 0.2,
     metalness: 0.1,
   });
   const rearBarGlowMat = new THREE.MeshStandardMaterial({
     color: 0xff6b35,
     emissive: 0xff3b18,
-    emissiveIntensity: 2.4,
+    emissiveIntensity: 1.35,
     roughness: 0.2,
     metalness: 0.1,
   });
@@ -4407,12 +4408,14 @@ export function buildCombatCar(
     attachCustomGlbCarModel(
       rig,
       '/3d/\u0421ustom \u0421yberpunk \u0421ar/CustomCyberpunkCar.glb',
-      ['/3d/\u0421ustom \u0421yberpunk \u0421ar/cb_car_emissive_0.png'],
+      [], // CustomCyberpunkCar.glb embeds its emissiveMap on Mat[0]; external 4K PNG would leak onto Mat[1]/Mat[2] and waste VRAM
       {
         targetLength: 6.20,
         yaw: 0,
-        emissiveIntensity: 2.2,
-        emissiveIntensityCap: 2.8,
+        emissiveIntensity: 1.2,
+        emissiveIntensityCap: 1.45,
+        clampPbrFinish: true,
+        maxTextureSize: Math.min(getActiveGraphicsSettings().maxGlbTextureSize, 1024),
         nitroFlameOffsets: [
           { x: -0.28, y: 0.556, z: -2.96, scale: 0.96 },
           { x: 0.28, y: 0.556, z: -2.96, scale: 0.96 },
@@ -4674,6 +4677,39 @@ if (mrPaintMask > 0.001) {
   };
 }
 
+function applyAntiGlareFinishShader(
+  mat: THREE.MeshStandardMaterial,
+  finishUniform: { value: number },
+): void {
+  mat.customProgramCacheKey = () => 'mr_antiglare_finish_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFinishMode = finishUniform;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+uniform float uFinishMode;`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+{
+  float mrTargetRough = uFinishMode < 0.5 ? 0.48 : (uFinishMode < 1.5 ? 0.80 : 0.44);
+  float mrRoughSpread = uFinishMode < 0.5 ? 0.10 : (uFinishMode < 1.5 ? 0.06 : 0.06);
+  float mrRoughVar = (roughnessFactor - 0.55) * mrRoughSpread;
+  roughnessFactor = clamp(mrTargetRough + mrRoughVar, 0.38, 0.94);
+}`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <metalnessmap_fragment>',
+      `#include <metalnessmap_fragment>
+{
+  float mrTargetMetal = uFinishMode < 0.5 ? 0.42 : (uFinishMode < 1.5 ? 0.04 : 0.16);
+  metalnessFactor = mix(metalnessFactor, mrTargetMetal, 0.85);
+}`,
+    );
+  };
+}
+
 export function attachCustomGlbCarModel(
   rig: CombatCarRig,
   glbUrl: string,
@@ -4685,6 +4721,8 @@ export function attachCustomGlbCarModel(
     yaw?: number;
     emissiveIntensity?: number;
     emissiveIntensityCap?: number;
+    clampPbrFinish?: boolean;
+    maxTextureSize?: number;
     recolorBlueTo?: string | number;
     recolorSource?: 'blue' | 'red';
     paintMaskMode?: 'default' | 'hover_viper';
@@ -4700,6 +4738,8 @@ export function attachCustomGlbCarModel(
   const yaw = options?.yaw ?? CUSTOM_BOSS_GLB_YAW;
   const emissiveIntensity = options?.emissiveIntensity ?? 1.5;
   const emissiveIntensityCap = options?.emissiveIntensityCap;
+  const clampPbrFinish = Boolean(options?.clampPbrFinish);
+  const maxTextureSize = options?.maxTextureSize;
   const recolorSource = options?.recolorSource ?? 'blue';
   const paintMaskMode = options?.paintMaskMode ?? 'default';
   rig.root.userData.glbReady = false;
@@ -4730,8 +4770,9 @@ export function attachCustomGlbCarModel(
     origSetFinish?.(finish);
     finishUniform.value = finishToModeNumber(finish);
     for (const mat of glbPhysicalMats) {
+      const hadClearcoat = mat.clearcoat > 0;
       applyFinishToPhysicalMat(mat, finish);
-      if (!paintUniform) {
+      if (!paintUniform && !clampPbrFinish) {
         if (finish === 'gloss') {
           mat.roughness = 0.45;
           mat.metalness = 0.22;
@@ -4743,12 +4784,17 @@ export function attachCustomGlbCarModel(
           mat.metalness = 0.38;
         }
       }
-      mat.needsUpdate = true;
+      if ((mat.clearcoat > 0) !== hadClearcoat) {
+        mat.needsUpdate = true;
+      }
     }
   };
 
   void Promise.all([
-    loadGlbSceneOnce(glbUrl),
+    loadGlbSceneOnce(
+      glbUrl,
+      maxTextureSize !== undefined ? { maxTextureSize } : undefined,
+    ),
     emissiveUrls.length > 0 ? loadFirstEmissiveTexture(emissiveUrls) : Promise.resolve(null),
   ]).then(([sourceScene, emissiveTex]) => {
     if (!sourceScene) {
@@ -4824,6 +4870,11 @@ export function attachCustomGlbCarModel(
             }
             if (paintUniform) {
               applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, finishUniform, recolorSource, paintMaskMode);
+            } else if (clampPbrFinish) {
+              // Keep scalar roughness/metalness at 1.0 when texture maps exist so shader reads true variation before clamping
+              if (mat.roughnessMap) mat.roughness = 1.0;
+              if (mat.metalnessMap) mat.metalness = 1.0;
+              applyAntiGlareFinishShader(mat, finishUniform);
             } else {
               if (desiredFinish === 'gloss') {
                 mat.roughness = 0.45;
