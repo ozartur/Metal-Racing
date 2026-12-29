@@ -125,6 +125,7 @@ const _camLook = new THREE.Vector3();
 const _blastPos = new THREE.Vector3();
 const _expShake = new THREE.Vector3();
 const _sunTarget = new THREE.Vector3();
+const _shipWorldPos = new THREE.Vector3();
 const _fpEyePos = new THREE.Vector3();
 const _fpEyeLook = new THREE.Vector3();
 const _fpChasePos = new THREE.Vector3();
@@ -975,6 +976,7 @@ export class RockRacingEngine {
   private onPhaseRequest: (phase: GamePhase) => void;
   private hudEmitAccum = 0;
   private elapsed = 0;
+  private terraDogTimer = 5.0;
   private frameId = 0;
   private lastTime = performance.now();
   private disposed = false;
@@ -1849,6 +1851,9 @@ export class RockRacingEngine {
     soundEngine.stopCountdownBeeps();
     soundEngine.stopPoliceVoice();
     soundEngine.stopBombCountdowns();
+    soundEngine.setNatureAmbienceActive(false);
+    soundEngine.setIndustrialAmbienceActive(false);
+    soundEngine.updateOverheadShipAudio(0, 0, false);
   }
 
   /**
@@ -3956,6 +3961,8 @@ export class RockRacingEngine {
     this.lastCountdownInt = 4;
     this.phase = 'playing';
     this.sceneSuspended = false;
+    soundEngine.setNatureAmbienceActive(this.isForestAmbienceBiome());
+    soundEngine.setIndustrialAmbienceActive(this.isIndustrialHumBiome());
     this.snapCameraToPlayer();
     const uk = this.saveState.language === 'uk';
     this.triggerCallout(
@@ -4014,6 +4021,12 @@ export class RockRacingEngine {
       soundEngine.updateQuadcopterAudio(false, 999);
       soundEngine.stopCountdownBeeps();
       soundEngine.stopPoliceVoice();
+      soundEngine.setNatureAmbienceActive(false);
+      soundEngine.setIndustrialAmbienceActive(false);
+      soundEngine.updateOverheadShipAudio(0, 0, false);
+    } else {
+      soundEngine.setNatureAmbienceActive(this.isForestAmbienceBiome());
+      soundEngine.setIndustrialAmbienceActive(this.isIndustrialHumBiome());
     }
     if (phase === 'shop' && prevPhase !== 'shop') {
       soundEngine.startGarageMusic();
@@ -4644,6 +4657,13 @@ export class RockRacingEngine {
     this.routeChangers?.update(simDt, this.elapsed, this.racers, this.getRouteChangerCallbacks(), dt);
 
     const player = this.racers[0];
+    if (player && !this.cinematic.isActive && this.isTerraDogBiome()) {
+      this.terraDogTimer -= simDt;
+      if (this.terraDogTimer <= 0) {
+        soundEngine.playTerraDogPack(Math.hypot(player.vx, player.vz) * 3.6);
+        this.terraDogTimer = 11 + Math.random() * 14;
+      }
+    }
     const hasOngoingThreat =
       !!this.activeChopper ||
       !!this.activeArtillery ||
@@ -6094,7 +6114,17 @@ export class RockRacingEngine {
       if (overAbyss && r.y < roadSurfaceY - 3.6 && !r.abyssFallTriggered) {
         r.abyssFallTriggered = true;
         r.rig.root.visible = false;
-        this.spawnExplosion(r.x, r.y, r.z, 38, 1.4, 'car');
+        // TODO [FUTURE_WATER_BIOME]: Plays deep water plunge/submerge instead of fire explosion when planet is a water/coastal biome.
+        if (this.isWaterBiome()) {
+          const camEls = this.camera.matrixWorld.elements;
+          const dx = r.x - this.camera.position.x;
+          const dz = r.z - this.camera.position.z;
+          const dist = Math.hypot(dx, dz);
+          const pan = dist > 0.5 ? (dx * camEls[0] + dz * camEls[2]) / dist : 0;
+          soundEngine.playWaterPlunge(pan, dist, r.isPlayer ? 0.85 : 0.72, r.isPlayer ? 1.0 : 0.96);
+        } else {
+          this.spawnExplosion(r.x, r.y, r.z, 38, 1.4, 'car');
+        }
         if (r.isPlayer) {
           this.playerWrecks += 1;
           if (this.phase === 'playing' && this.finishCamTimer <= 0 && !r.finished) {
@@ -6288,7 +6318,7 @@ export class RockRacingEngine {
           }
           r.airborne = true;
           if (r.isPlayer) {
-            soundEngine.playRepulsor();
+            soundEngine.playRepulsorStrip();
             this.shakeIntensity = 0.72;
             const uk = this.saveState.language === 'uk';
             this.triggerCallout(
@@ -7428,15 +7458,23 @@ export class RockRacingEngine {
           } else {
             const expScale = p.kind === 'missile' || p.kind === 'scatter' ? 1.25 : 1.0;
             this.spawnExplosion(p.x, p.y, p.z, 26, expScale);
-            if (groundImpact && !hit && this.isIceBiome()) {
+            if (groundImpact && !hit) {
               const gProj = this.track.projectPoint(p.x, p.z);
               if (Math.abs(gProj.lateral) > gProj.sample.halfWidth - 0.8) {
-                const camEls = this.camera.matrixWorld.elements;
-                const dx = p.x - this.camera.position.x;
-                const dz = p.z - this.camera.position.z;
-                const dist = Math.hypot(dx, dz);
-                const pan = dist > 0.5 ? (dx * camEls[0] + dz * camEls[2]) / dist : 0;
-                soundEngine.playIceCrack(pan, dist, 0.82, p.kind === 'missile' ? 0.88 : 1.02);
+                const isIce = this.isIceBiome();
+                const isWater = !isIce && this.isWaterBiome();
+                if (isIce || isWater) {
+                  const camEls = this.camera.matrixWorld.elements;
+                  const dx = p.x - this.camera.position.x;
+                  const dz = p.z - this.camera.position.z;
+                  const dist = Math.hypot(dx, dz);
+                  const pan = dist > 0.5 ? (dx * camEls[0] + dz * camEls[2]) / dist : 0;
+                  if (isIce) {
+                    soundEngine.playIceCrack(pan, dist, 0.82, p.kind === 'missile' ? 0.88 : 1.02);
+                  } else {
+                    soundEngine.playWaterPlunge(pan, dist, 0.72, p.kind === 'missile' ? 0.92 : 1.18);
+                  }
+                }
               }
             }
           }
@@ -7453,6 +7491,136 @@ export class RockRacingEngine {
       this.planet.envBiome === 'polar_ice' ||
       /ice|frost|cryo|glacier/i.test(this.planet.id)
     );
+  }
+
+  // Ready for future water/ocean/coastal biomes without triggering false splashes on dry, lava, or space tracks.
+  private isWaterBiome(): boolean {
+    const biome = String(this.planet.envBiome ?? '');
+    return (
+      /^(ocean|coastal|water|lagoon|fjord|swamp|marsh|river|arctic_sea|bay)$/i.test(biome) ||
+      /ocean|coast|water|lagoon|fjord|swamp|marsh|river|aqua|harbor|bay/i.test(this.planet.id)
+    );
+  }
+
+  // Living-world distant dogs strictly on populated Terra biomes (never desert/snow/Mars/Luna/Kronos)
+  private isTerraDogBiome(): boolean {
+    if (this.planet.biomeTheme !== 'terra') return false;
+    const biome = this.planet.envBiome;
+    return biome === 'industrial' || biome === 'city' || biome === 'forest' || biome === 'cliffs';
+  }
+
+  // Forest & nature ambience on Terra forest and future forest/jungle/meadow/woods planets
+  private isForestAmbienceBiome(): boolean {
+    const biome = String(this.planet.envBiome ?? '');
+    if (this.planet.biomeTheme === 'terra' && biome === 'forest') return true;
+    return /forest|jungle|woods|meadow|nature|grove/i.test(biome) || /forest|jungle|woods|meadow|nature|grove/i.test(this.planet.id);
+  }
+
+  // Distant industrial/ship-hull drone for night city/industrial/orbital scenes and dusk shuttle/cruiser docks
+  private isIndustrialHumBiome(): boolean {
+    if (this.isForestAmbienceBiome()) return false;
+    const tod = this.planet.timeOfDay ?? 'day';
+    const isNight = tod === 'night';
+    const isDusk = tod === 'dusk';
+    const theme = this.planet.biomeTheme;
+    const biome = String(this.planet.envBiome ?? '');
+    if (
+      isNight &&
+      (theme === 'kronos' ||
+        theme === 'luna' ||
+        biome === 'city' ||
+        biome === 'industrial' ||
+        biome === 'mars_forge' ||
+        biome === 'mars_elevator' ||
+        biome === 'mars_biodomes')
+    ) {
+      return true;
+    }
+    return (
+      isDusk &&
+      (biome === 'orbital_ring' ||
+        biome === 'spaceport_dock' ||
+        biome === 'kronos_dock' ||
+        biome === 'kronos_turbine' ||
+        biome === 'kronos_voidgate')
+    );
+  }
+
+  // Reusable hook for future sprint slow low-altitude overhead ship flyover scenes (dynamic rumble + stereo pan + music duck)
+  private customOverheadFlyover: {
+    x: number;
+    y: number;
+    z: number;
+    maxRange: number;
+    gainScale: number;
+  } | null = null;
+
+  public setOverheadFlyoverAnchor(x: number, y: number, z: number, maxRange = 320, gainScale = 1.15): void {
+    if (!this.customOverheadFlyover) {
+      this.customOverheadFlyover = { x, y, z, maxRange, gainScale };
+    } else {
+      this.customOverheadFlyover.x = x;
+      this.customOverheadFlyover.y = y;
+      this.customOverheadFlyover.z = z;
+      this.customOverheadFlyover.maxRange = maxRange;
+      this.customOverheadFlyover.gainScale = gainScale;
+    }
+  }
+
+  public clearOverheadFlyoverAnchor(): void {
+    this.customOverheadFlyover = null;
+  }
+
+  private updateOverheadShipAudio(player: RacerState): void {
+    if (!this.track || this.phase !== 'playing') {
+      soundEngine.updateOverheadShipAudio(0, 0, false);
+      return;
+    }
+    let bestProx = 0;
+    let bestPan = 0;
+
+    // Camera right vector derived cheaply from player heading for stereo sweep (zero allocations)
+    const sinH = Math.sin(player.heading);
+    const cosH = Math.cos(player.heading);
+
+    const anchors = this.track.getShipAudioAnchors();
+    for (let i = 0; i < anchors.length; i++) {
+      const a = anchors[i];
+      a.obj.getWorldPosition(_shipWorldPos);
+      const dx = _shipWorldPos.x - player.x;
+      const dy = _shipWorldPos.y - player.y;
+      const dz = _shipWorldPos.z - player.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      const maxR = a.maxRange;
+      if (distSq >= maxR * maxR) continue;
+      const dist = Math.sqrt(distSq);
+      const prox = Math.min(1, (1 - dist / maxR) * a.gainScale);
+      if (prox > bestProx) {
+        bestProx = prox;
+        const rightDot = dz * sinH - dx * cosH;
+        bestPan = dist > 1 ? Math.max(-0.88, Math.min(0.88, rightDot / dist)) : 0;
+      }
+    }
+
+    // Future sprint slow-flyover ship overrides if closer/louder
+    if (this.customOverheadFlyover) {
+      const f = this.customOverheadFlyover;
+      const dx = f.x - player.x;
+      const dy = f.y - player.y;
+      const dz = f.z - player.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq < f.maxRange * f.maxRange) {
+        const dist = Math.sqrt(distSq);
+        const prox = Math.min(1, (1 - dist / f.maxRange) * f.gainScale);
+        if (prox > bestProx) {
+          bestProx = prox;
+          const rightDot = dz * sinH - dx * cosH;
+          bestPan = dist > 1 ? Math.max(-0.88, Math.min(0.88, rightDot / dist)) : 0;
+        }
+      }
+    }
+
+    soundEngine.updateOverheadShipAudio(bestProx, bestPan, bestProx > 0.01);
   }
 
   private addStrikePoints(pts: number): void {
@@ -10815,6 +10983,7 @@ export class RockRacingEngine {
     this.sunLight.position.set(player.x + 58, player.y + 54, player.z + 38);
     this.sunLight.target.position.copy(_sunTarget);
     this.updateDynamicLighting(dt, player);
+    this.updateOverheadShipAudio(player);
   }
 
   private updateDynamicLighting(dt: number, player: RacerState): void {
@@ -12711,6 +12880,10 @@ export class RockRacingEngine {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleWebGlContextRestored);
 
     soundEngine.stopMusic();
+    soundEngine.setNatureAmbienceActive(false);
+    soundEngine.setIndustrialAmbienceActive(false);
+    soundEngine.updateOverheadShipAudio(0, 0, false);
+    this.customOverheadFlyover = null;
     soundEngine.updateEngine(false, 0, false, false);
     this.clearTrackEntities();
     this.titleShowcase?.dispose();

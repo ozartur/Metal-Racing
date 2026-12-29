@@ -372,12 +372,36 @@ const UI_CLICK_SFX_SRC =
   '/assets/aistudio/sfx_ui_click_opt.ogg';
 const UI_CONFIRM_SFX_SRC =
   '/assets/aistudio/sfx_ui_confirm_opt.ogg';
+const WATER_PLUNGE_SFX_SRC =
+  '/assets/aistudio/sfx_water_plunge_opt.ogg';
+const TERRA_DOG_SFX_SRC =
+  '/assets/aistudio/sfx_terra_dog_opt.ogg';
+// 4 individual bark slices packed tightly from 3.3 MB raw WAV -> 13 KB mono OGG (254x smaller)
+const TERRA_DOG_SLICES: ReadonlyArray<readonly [number, number]> = [
+  [0.0, 0.3],
+  [0.4, 0.3],
+  [0.8, 0.32],
+  [1.22, 0.3],
+];
+const FOREST_AMB_SFX_SRC =
+  '/assets/aistudio/sfx_forest_amb_opt.ogg';
+const INDUSTRIAL_HUM_SFX_SRC =
+  '/assets/aistudio/sfx_industrial_hum_opt.ogg';
+// Mustang engine sample edited by user in FL Studio -> deep orbital shuttle / cruiser proximity rumble
+const MUSTANG_FL_EDIT_RUMBLE_SFX_SRC =
+  '/assets/aistudio/sfx_mustang_fl_edit_opt.ogg';
 const SPACE_TRAVEL_SFX_SRC = '/assets/aistudio/sfx_space_travel_opt.ogg';
 const SPACE_RADIO_SFX_SRC = '/assets/aistudio/sfx_space_radio_opt.ogg';
 // TODO [PENDING_AUDIO]: Early police pursuit radio pre-warning (plays ~5-10s before units enter frame, 78-175m).
 // STATUS: EMPTY — awaiting matching deep UK/EN dispatch line (2-3s) or clean radio squelch (.ogg).
 // NOTE: Previously uploaded British Police Radio WAVs (Burglary / Car Theft / Standing By) were rejected for mismatched text/accent.
 export const POLICE_PREWARN_RADIO_SFX_SRC: string | null = null;
+// TODO [PENDING_AUDIO]: Realistic wet oil / tire-slip skid sound (0.4-0.8s .ogg).
+// STATUS: EMPTY — removed unrealistic electric hiss (elecHissBuffer) and synth slide placeholder.
+export const OIL_SLIP_SFX_SRC: string | null = null;
+// TODO [PENDING_AUDIO]: Realistic knockback / heavy pneumatic or hydraulic bumper hit for backward repulsor arrow strips (0.3-0.6s .ogg).
+// STATUS: EMPTY — detached from sci-fi electric-arc + BWAAAM drop used by combat rear traps.
+export const REPULSOR_STRIP_SFX_SRC: string | null = null;
 const POLICE_VOICE_SRCS: Record<'car' | 'heli', Record<Language, string>> = {
   car: {
     uk: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__calm__deep_low_2026-12-22T00_27_46___________________________8bbaad9c.mp3',
@@ -725,6 +749,7 @@ class RockAudioEngine {
   private policeVoiceDuck = 1.0;
   private introMusicFade = 1.0;
   private jCutMusicFade = 1.0;
+  private overheadShipDuck = 1.0;
   private jCutFadeTimer: number | null = null;
   private revLimitActiveLast = false;
   private revLimitPhase = 0;
@@ -807,6 +832,22 @@ class RockAudioEngine {
   private garageLockBuffer: AudioBuffer | null = null;
   private uiClickBuffer: AudioBuffer | null = null;
   private uiConfirmBuffer: AudioBuffer | null = null;
+  private waterPlungeBuffer: AudioBuffer | null = null;
+  private terraDogBuffer: AudioBuffer | null = null;
+  private forestAmbBuffer: AudioBuffer | null = null;
+  private forestAmbSrc: AudioBufferSourceNode | null = null;
+  private forestAmbGain: GainNode | null = null;
+  private forestAmbActive = false;
+  private industrialHumBuffer: AudioBuffer | null = null;
+  private industrialHumSrc: AudioBufferSourceNode | null = null;
+  private industrialHumGain: GainNode | null = null;
+  private industrialHumActive = false;
+  private shuttleRumbleBuffer: AudioBuffer | null = null;
+  private shuttleRumbleSrc: AudioBufferSourceNode | null = null;
+  private shuttleRumbleGain: GainNode | null = null;
+  private shuttleRumbleFilter: BiquadFilterNode | null = null;
+  private shuttleRumblePan: StereoPannerNode | null = null;
+  private lastShuttleDuck = 1.0;
   private chopperRealBuffer: AudioBuffer | null = null;
   private quadcopterBuffer: AudioBuffer | null = null;
   private rocketLaunchBuffer: AudioBuffer | null = null;
@@ -869,6 +910,9 @@ class RockAudioEngine {
   private lastThermalPortalAt = -10;
   private lastThermalPortalHitAt = -10;
   private lastSpiralWhooshAt = -10;
+  private lastWaterPlungeAt = -10;
+  private lastDogBarkAt = -10;
+  private lastPlasmaElecAt = -10;
   private lastLandAt = 0;
   private lastPoliceVoiceAt: Record<'car' | 'heli', number> = { car: -60, heli: -60 };
 
@@ -1030,7 +1074,8 @@ class RockAudioEngine {
       this.chopperCutsceneDuck *
       this.policeVoiceDuck *
       this.introMusicFade *
-      this.jCutMusicFade
+      this.jCutMusicFade *
+      this.overheadShipDuck
     );
   }
 
@@ -1047,6 +1092,8 @@ class RockAudioEngine {
         0.04,
       );
     }
+    this.syncForestAmbienceGain();
+    this.syncIndustrialHumGain();
   }
 
   private stopFallbackMusic(): void {
@@ -2122,6 +2169,11 @@ class RockAudioEngine {
       GARAGE_LOCK_SFX_SRC,
       UI_CLICK_SFX_SRC,
       UI_CONFIRM_SFX_SRC,
+      WATER_PLUNGE_SFX_SRC,
+      TERRA_DOG_SFX_SRC,
+      FOREST_AMB_SFX_SRC,
+      INDUSTRIAL_HUM_SFX_SRC,
+      MUSTANG_FL_EDIT_RUMBLE_SFX_SRC,
     ];
 
     const loaded = await loadBatched(sfxUrls, 2);
@@ -2167,6 +2219,11 @@ class RockAudioEngine {
       garageLockBuf,
       uiClickBuf,
       uiConfirmBuf,
+      waterPlungeBuf,
+      terraDogBuf,
+      forestAmbBuf,
+      industrialHumBuf,
+      shuttleRumbleBuf,
     ] = loaded;
 
     this.engineIgnitionBuffer = ignitionBuf;
@@ -2214,6 +2271,19 @@ class RockAudioEngine {
     this.garageLockBuffer = garageLockBuf;
     this.uiClickBuffer = uiClickBuf;
     this.uiConfirmBuffer = uiConfirmBuf;
+    this.waterPlungeBuffer = waterPlungeBuf;
+    this.terraDogBuffer = terraDogBuf;
+    this.forestAmbBuffer = forestAmbBuf;
+    if (forestAmbBuf && this.forestAmbActive) {
+      this.ensureForestAmbienceNode();
+      this.syncForestAmbienceGain();
+    }
+    this.industrialHumBuffer = industrialHumBuf;
+    if (industrialHumBuf && this.industrialHumActive) {
+      this.ensureIndustrialHumNode();
+      this.syncIndustrialHumGain();
+    }
+    this.shuttleRumbleBuffer = shuttleRumbleBuf;
     if (scrapeBuf) {
       this.metalScrapeLoopBuffer = this.makeSeamlessLoopBuffer(ctx, scrapeBuf, 0.22, 3.15, 0.09);
       if (this.scrapeSampleGain && !this.scrapeSampleSrc) {
@@ -2534,6 +2604,8 @@ class RockAudioEngine {
       );
     }
     this.syncMusicGain();
+    this.syncForestAmbienceGain();
+    this.syncIndustrialHumGain();
     if (next) {
       this.musicEl?.pause();
     } else if (this.musicActive) {
@@ -3635,6 +3707,14 @@ class RockAudioEngine {
       const rate = kind === 'plasma' ? 1.14 : kind === 'scatter' ? 0.96 : 1.0;
       const level = (kind === 'plasma' ? 0.85 : kind === 'scatter' ? 1.15 : 1.08) * volumeScale;
       if (this.playSampleBuffer(this.missileFireBuffer, level, rate, 0.15, 0.42)) {
+        if (kind === 'plasma' && this.elecHissBuffer) {
+          const tNow = this.ctx.currentTime;
+          if (tNow - this.lastPlasmaElecAt >= 0.14) {
+            if (this.playSliceSfx(this.elecHissBuffer, 0, 0.42, 0.42 * volumeScale, 1.38, 1.52, 0.008, 0.14, 0.14, false)) {
+              this.lastPlasmaElecAt = tNow;
+            }
+          }
+        }
         if (kind === 'missile' && this.spiralWhooshBuffer) {
           const tNow = this.ctx.currentTime;
           if (tNow - this.lastSpiralWhooshAt >= 0.22) {
@@ -4000,6 +4080,329 @@ class RockAudioEngine {
     }
   }
 
+  // Spatial deep water impact + submerge bubble tail (used automatically via isWaterBiome() when water/coastal planets exist)
+  public playWaterPlunge(pan = 0, distance = 0, level = 0.85, rateScale = 1.0): boolean {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.waterPlungeBuffer) return false;
+    if (this.activeSfxVoices >= this.maxSfxVoices) return false;
+    const now = this.ctx.currentTime;
+    if (now - this.lastWaterPlungeAt < 0.45) return false;
+    const safeDist = Math.max(0, this.safeFinite(distance, 0));
+    const distGain = safeDist <= 22 ? 1.0 : Math.max(0, 1 - (safeDist - 22) / 130);
+    if (distGain <= 0.05) return false;
+    this.lastWaterPlungeAt = now;
+
+    const buf = this.waterPlungeBuffer;
+    const rate = Math.max(0.75, Math.min(1.32, rateScale * (0.95 + Math.random() * 0.1)));
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    const distRatio = Math.min(1, safeDist / 120);
+    lp.frequency.setValueAtTime(7400 - distRatio * 5600, now);
+
+    const g = this.ctx.createGain();
+    // Cap peak at 0.85 to preserve clean headroom (source encodes to ~0 dBFS peak)
+    const peak = Math.max(0.08, Math.min(0.85, level * distGain));
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(peak, now + 0.015);
+    g.gain.setValueAtTime(peak * 0.9, now + Math.max(0.2, buf.duration - 0.55));
+    g.gain.exponentialRampToValueAtTime(0.001, now + buf.duration);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.95, Math.min(0.95, this.safeFinite(pan, 0))), now);
+    }
+
+    let rs: GainNode | null = null;
+    src.connect(lp);
+    lp.connect(g);
+    const outNode: AudioNode = panner ? (g.connect(panner), panner) : g;
+    outNode.connect(this.sfxGain);
+    if (this.reverbSend) {
+      rs = this.ctx.createGain();
+      rs.gain.value = 0.34 * distGain;
+      outNode.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+    this.attachAutoDisconnect(src, [lp, g, panner, rs], true, undefined, Math.ceil((buf.duration / rate) * 1000) + 360);
+    try {
+      src.start(now, 0, buf.duration);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Distant outdoor Terra ambient dog bark (4-slice mono sprite + distance lowpass + room-boom highpass + pan + delay)
+  public playTerraDogBark(
+    pan = 0,
+    distance = 55,
+    level = 0.28,
+    rateScale = 1.0,
+    sliceIdx?: number,
+    delaySec = 0,
+  ): boolean {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.terraDogBuffer) return false;
+    if (this.activeSfxVoices >= this.maxSfxVoices) return false;
+    const safeDist = Math.max(20, this.safeFinite(distance, 55));
+    const distGain = safeDist <= 24 ? 1.0 : Math.max(0, 1 - (safeDist - 24) / 96);
+    if (distGain <= 0.08) return false;
+
+    const idx =
+      sliceIdx !== undefined
+        ? Math.abs(sliceIdx) % TERRA_DOG_SLICES.length
+        : Math.floor(Math.random() * TERRA_DOG_SLICES.length);
+    const [offset, dur] = TERRA_DOG_SLICES[idx];
+    const startAt = this.ctx.currentTime + Math.max(0, delaySec);
+    const buf = this.terraDogBuffer;
+    const safeOffset = Math.min(offset, Math.max(0, buf.duration - 0.08));
+    const safeDur = Math.min(dur, Math.max(0.08, buf.duration - safeOffset));
+    const rate = Math.max(0.78, Math.min(1.26, rateScale));
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, startAt);
+
+    // Strip indoor boxiness so distant barks sit naturally in open outdoor air
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(240, startAt);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    const distRatio = Math.min(1, (safeDist - 20) / 95);
+    lp.frequency.setValueAtTime(4600 - distRatio * 3200, startAt);
+
+    const g = this.ctx.createGain();
+    const peak = Math.max(0.02, Math.min(0.38, level * distGain));
+    g.gain.setValueAtTime(0.0005, startAt);
+    g.gain.linearRampToValueAtTime(peak, startAt + 0.014);
+    g.gain.setValueAtTime(peak * 0.85, startAt + Math.max(0.04, (safeDur / rate) - 0.07));
+    g.gain.exponentialRampToValueAtTime(0.0005, startAt + safeDur / rate);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.92, Math.min(0.92, this.safeFinite(pan, 0))), startAt);
+    }
+
+    let rs: GainNode | null = null;
+    src.connect(hp);
+    hp.connect(lp);
+    lp.connect(g);
+    const outNode: AudioNode = panner ? (g.connect(panner), panner) : g;
+    outNode.connect(this.sfxGain);
+    if (this.reverbSend) {
+      rs = this.ctx.createGain();
+      rs.gain.value = 0.38 * distGain;
+      outNode.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+    this.attachAutoDisconnect(
+      src,
+      [hp, lp, g, panner, rs],
+      true,
+      undefined,
+      Math.ceil((delaySec + safeDur / rate) * 1000) + 340,
+    );
+    try {
+      src.start(startAt, safeOffset, safeDur);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Schedules 1-3 distant Terra dogs replying at staggered delays, varied pitch, distance, and stereo pan
+  public playTerraDogPack(speedKmh = 0): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.terraDogBuffer) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastDogBarkAt < 8.5) return;
+    this.lastDogBarkAt = now;
+
+    // Gentle speed ducking: clear during countdown/idle/slow cruising, subtle texture at 250 km/h
+    const speedT = Math.max(0, Math.min(1, (speedKmh - 55) / 170));
+    const speedDuck = 1.0 - speedT * 0.62;
+    const baseLevel = 0.32 * speedDuck;
+    const baseSide = Math.random() < 0.5 ? -1 : 1;
+    const baseDist = 34 + Math.random() * 32;
+    const roll = Math.random();
+    const count = roll < 0.35 ? 1 : roll < 0.75 ? 2 : 3;
+    const startSlice = Math.floor(Math.random() * TERRA_DOG_SLICES.length);
+
+    let delay = 0;
+    for (let i = 0; i < count; i++) {
+      const dist = Math.min(108, baseDist + i * (10 + Math.random() * 18));
+      const panSpread = (0.48 + Math.random() * 0.42) * (i === 1 && Math.random() < 0.55 ? -baseSide : baseSide);
+      const rate = 0.84 + Math.random() * 0.34;
+      const lvl = baseLevel * (i === 0 ? 1.0 : 0.72 + Math.random() * 0.22);
+      this.playTerraDogBark(panSpread, dist, lvl, rate, startSlice + i, delay);
+      delay += 0.28 + Math.random() * 0.62;
+    }
+  }
+
+  private ensureForestAmbienceNode(): void {
+    if (!this.ctx || !this.sfxGain || !this.forestAmbBuffer || this.forestAmbSrc) return;
+    try {
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(this.sfxGain);
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.forestAmbBuffer;
+      src.loop = true;
+      src.connect(gain);
+      src.start(this.ctx.currentTime);
+      this.forestAmbGain = gain;
+      this.forestAmbSrc = src;
+    } catch {
+      // ignore transient audio context errors
+    }
+  }
+
+  // Strict inverse music-volume mixing: silent when music >= 45%, blooms smoothly as music is turned down to 0% or muted
+  private syncForestAmbienceGain(): void {
+    if (!this.ctx || !this.forestAmbGain) return;
+    const now = this.ctx.currentTime;
+    if (!this.forestAmbActive || this.sfxMuted) {
+      this.forestAmbGain.gain.setTargetAtTime(0, now, 0.22);
+      return;
+    }
+    const musicLevel = this.musicMuted ? 0 : this.musicVolumeScale;
+    const threshold = 0.45;
+    const target =
+      musicLevel >= threshold
+        ? 0
+        : Math.pow(Math.max(0, Math.min(1, 1 - musicLevel / threshold)), 1.5) * 1.65;
+    this.forestAmbGain.gain.setTargetAtTime(target, now, 0.28);
+  }
+
+  public setNatureAmbienceActive(active: boolean): void {
+    if (this.forestAmbActive === active) {
+      this.syncForestAmbienceGain();
+      return;
+    }
+    this.forestAmbActive = active;
+    if (active) {
+      this.ensureForestAmbienceNode();
+    }
+    this.syncForestAmbienceGain();
+  }
+
+  private ensureIndustrialHumNode(): void {
+    if (!this.ctx || !this.sfxGain || !this.industrialHumBuffer || this.industrialHumSrc) return;
+    try {
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(this.sfxGain);
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.industrialHumBuffer;
+      src.loop = true;
+      src.connect(gain);
+      src.start(this.ctx.currentTime);
+      this.industrialHumGain = gain;
+      this.industrialHumSrc = src;
+    } catch {
+      // ignore transient audio context errors
+    }
+  }
+
+  // Steep inverse music-volume mixing: silent when music >= 30%, subtle distant hull/industrial drone only near/at 0%
+  private syncIndustrialHumGain(): void {
+    if (!this.ctx || !this.industrialHumGain) return;
+    const now = this.ctx.currentTime;
+    if (!this.industrialHumActive || this.sfxMuted) {
+      this.industrialHumGain.gain.setTargetAtTime(0, now, 0.25);
+      return;
+    }
+    const musicLevel = this.musicMuted ? 0 : this.musicVolumeScale;
+    const threshold = 0.30;
+    const target =
+      musicLevel >= threshold
+        ? 0
+        : Math.pow(Math.max(0, Math.min(1, 1 - musicLevel / threshold)), 1.8) * 0.62;
+    this.industrialHumGain.gain.setTargetAtTime(target, now, 0.35);
+  }
+
+  public setIndustrialAmbienceActive(active: boolean): void {
+    if (this.industrialHumActive === active) {
+      this.syncIndustrialHumGain();
+      return;
+    }
+    this.industrialHumActive = active;
+    if (active) {
+      this.ensureIndustrialHumNode();
+    }
+    this.syncIndustrialHumGain();
+  }
+
+  private ensureShuttleRumbleNode(): void {
+    if (!this.ctx || !this.sfxGain || !this.shuttleRumbleBuffer || this.shuttleRumbleSrc) return;
+    try {
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 210;
+      filter.Q.value = 0.7;
+
+      const pan = this.ctx.createStereoPanner();
+      pan.pan.value = 0;
+
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.shuttleRumbleBuffer;
+      src.loop = true;
+
+      src.connect(filter);
+      filter.connect(pan);
+      pan.connect(gain);
+      gain.connect(this.sfxGain);
+      src.start(this.ctx.currentTime);
+
+      this.shuttleRumbleFilter = filter;
+      this.shuttleRumblePan = pan;
+      this.shuttleRumbleGain = gain;
+      this.shuttleRumbleSrc = src;
+    } catch {
+      // ignore transient audio context errors
+    }
+  }
+
+  // Zero-GC spatial proximity update for orbiting shuttles/cruisers, docked gantries & future sprint slow overhead flyovers.
+  public updateOverheadShipAudio(proximity: number, pan = 0, active = true): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const p = active && !this.sfxMuted ? Math.max(0, Math.min(1, proximity)) : 0;
+
+    if (p > 0.01 && this.shuttleRumbleBuffer && !this.shuttleRumbleSrc) {
+      this.ensureShuttleRumbleNode();
+    }
+
+    if (this.shuttleRumbleGain && this.shuttleRumbleFilter && this.shuttleRumblePan) {
+      if (p <= 0.005) {
+        this.shuttleRumbleGain.gain.setTargetAtTime(0, now, 0.35);
+      } else {
+        const gainVal = Math.pow(p, 1.35) * 1.15;
+        const cutoff = 190 + p * 490;
+        const clampedPan = Math.max(-0.88, Math.min(0.88, pan));
+        this.shuttleRumbleGain.gain.setTargetAtTime(gainVal, now, 0.18);
+        this.shuttleRumbleFilter.frequency.setTargetAtTime(cutoff, now, 0.2);
+        this.shuttleRumblePan.pan.setTargetAtTime(clampedPan, now, 0.14);
+      }
+    }
+
+    // Dynamic music ducking (~-3.6 dB max at proximity=1.0) so overhead ship rumble breathes cinematically
+    const targetDuck = 1.0 - p * 0.34;
+    if (Math.abs(targetDuck - this.lastShuttleDuck) > 0.008) {
+      this.lastShuttleDuck = targetDuck;
+      this.overheadShipDuck = targetDuck;
+      this.syncMusicGain();
+    }
+  }
+
   // Spatial ominous dark braam for glowing vertical portal-beam road hazards (timed thermal geysers)
   public playThermalPortal(kind: 'ignite' | 'hit' = 'ignite', pan = 0, distance = 0): boolean {
     if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.thermalPortalBuffer) return false;
@@ -4155,26 +4558,21 @@ class RockAudioEngine {
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now + 0.02, 0.1, 'bandpass', 2800, 1200, 2.0, 0.2, 0.15);
   }
 
+  // TODO [PENDING_AUDIO]: Realistic wet oil / tire-slip skid SFX slot (OIL_SLIP_SFX_SRC).
+  // Removed unrealistic electric hiss (elecHissBuffer) and synth oscillator slide per sound design review.
   public playOilSlip(): void {
+    if (!OIL_SLIP_SFX_SRC) return;
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
     if (now - this.lastOilSlipAt < 0.35) return;
     this.lastOilSlipAt = now;
-    if (this.playSliceSfx(this.elecHissBuffer, 0.08, 0.95, 0.56, 1.22, 1.34, 0.015, 0.28, 0.24)) {
-      return;
-    }
-    this.triggerNoiseBurst(this.pinkNoiseBuffer, now, 0.34, 'bandpass', 1800, 420, 2.8, 0.42, 0.3);
-    const slide = this.ctx.createOscillator();
-    const sg = this.ctx.createGain();
-    slide.type = 'triangle';
-    slide.frequency.setValueAtTime(480, now);
-    slide.frequency.exponentialRampToValueAtTime(160, now + 0.28);
-    sg.gain.setValueAtTime(0.16, now);
-    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-    slide.connect(sg);
-    sg.connect(this.sfxGain);
-    slide.start(now);
-    slide.stop(now + 0.32);
+  }
+
+  // TODO [PENDING_AUDIO]: Realistic physical/hydraulic knockback hit for backward repulsor road arrow strips (REPULSOR_STRIP_SFX_SRC).
+  // Separated from playRepulsor() so backward strips no longer play the sci-fi electric-arc + bass drop.
+  public playRepulsorStrip(): void {
+    if (!REPULSOR_STRIP_SFX_SRC) return;
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
   }
 
   public playRepulsor(): void {
@@ -5270,6 +5668,15 @@ class RockAudioEngine {
   public playChopperWeapon(mode: 'laser' | 'rocket' = 'laser', friendly = true): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
 
+    // Heavy tonal electric discharge for aerial gunship beams (distinct from crisp car ion laser)
+    if (mode === 'laser' && this.elecHissBuffer) {
+      const rateMin = friendly ? 1.04 : 0.84;
+      const rateMax = friendly ? 1.12 : 0.92;
+      if (this.playSliceSfx(this.elecHissBuffer, 0, 1.05, 0.72, rateMin, rateMax, 0.01, 0.28, 0.26, true)) {
+        return;
+      }
+    }
+
     if (mode === 'laser' && this.laserBuffer) {
       const rate = friendly ? 0.9 + Math.random() * 0.05 : 0.8 + Math.random() * 0.05;
       if (this.playSampleBuffer(this.laserBuffer, 0.78, rate, 0.2)) {
@@ -5972,6 +6379,9 @@ class RockAudioEngine {
       this.chopperLfo?.stop();
       this.chopperRealSrc?.stop();
       this.quadcopterSrc?.stop();
+      this.forestAmbSrc?.stop();
+      this.industrialHumSrc?.stop();
+      this.shuttleRumbleSrc?.stop();
       void this.ctx?.close();
     } catch {
       // ignore
@@ -6087,6 +6497,23 @@ class RockAudioEngine {
     this.garageLockBuffer = null;
     this.uiClickBuffer = null;
     this.uiConfirmBuffer = null;
+    this.waterPlungeBuffer = null;
+    this.terraDogBuffer = null;
+    this.forestAmbBuffer = null;
+    this.forestAmbSrc = null;
+    this.forestAmbGain = null;
+    this.forestAmbActive = false;
+    this.industrialHumBuffer = null;
+    this.industrialHumSrc = null;
+    this.industrialHumGain = null;
+    this.industrialHumActive = false;
+    this.shuttleRumbleBuffer = null;
+    this.shuttleRumbleSrc = null;
+    this.shuttleRumbleGain = null;
+    this.shuttleRumbleFilter = null;
+    this.shuttleRumblePan = null;
+    this.overheadShipDuck = 1.0;
+    this.lastShuttleDuck = 1.0;
     this.chopperRealBuffer = null;
     this.quadcopterBuffer = null;
     this.rocketLaunchBuffer = null;

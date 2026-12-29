@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react';
  * geometric placeholder emblem while keeping the exact same fade/pulse/exit animation.
  */
 export const STUDIO_LOGO_SRC: string | null = '/assets/aistudio/IMG_6586_655af0c6.PNG';
+const STUDIO_LOGO_SFX_SRC = '/assets/aistudio/sfx_studio_logo_opt.ogg';
 
 export const STUDIO_SPLASH_DURATION_MS = 4200;
 
@@ -18,10 +19,25 @@ export const StudioSplashScreen: React.FC<StudioSplashScreenProps> = ({ onComple
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
+    const audio = new Audio(STUDIO_LOGO_SFX_SRC);
+    audio.volume = 0.58;
+    audio.preload = 'auto';
+    const sfxTimer = window.setTimeout(() => {
+      void audio.play().catch(() => {
+        // Autoplay may be blocked on cold boot before user interaction; fail silently.
+      });
+    }, 80);
+
     const timer = window.setTimeout(() => {
       onComplete();
     }, STUDIO_SPLASH_DURATION_MS);
-    return () => window.clearTimeout(timer);
+
+    return () => {
+      window.clearTimeout(sfxTimer);
+      window.clearTimeout(timer);
+      audio.pause();
+      audio.src = '';
+    };
   }, [onComplete]);
 
   const showCustomLogo = Boolean(STUDIO_LOGO_SRC) && !imgFailed;

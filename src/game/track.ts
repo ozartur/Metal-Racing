@@ -3769,9 +3769,14 @@ export class RaceTrack {
   private mistLayer: THREE.Group | null = null;
   private orbitalRingGroup: THREE.Group | null = null;
   private orbitalShuttlesGroup: THREE.Group | null = null;
+  private shipAudioAnchors: Array<{ obj: THREE.Object3D; maxRange: number; gainScale: number }> = [];
   private kronosRotors: THREE.Group[] = [];
   private kronosLightningBolts: THREE.Mesh[] = [];
   private worldScale = 1;
+
+  public getShipAudioAnchors(): ReadonlyArray<{ obj: THREE.Object3D; maxRange: number; gainScale: number }> {
+    return this.shipAudioAnchors;
+  }
 
   constructor(planet: PlanetConfig, textures: ProceduralTextures) {
     this.isMarsCanyonFloor =
@@ -5226,6 +5231,7 @@ export class RaceTrack {
           }
         });
         shuttleGroup.add(shuttle);
+        this.shipAudioAnchors.push({ obj: shuttle, maxRange: 460 * ws, gainScale: 0.72 });
       }
       this.orbitalShuttlesGroup = shuttleGroup;
       this.group.add(shuttleGroup);
@@ -5413,6 +5419,7 @@ export class RaceTrack {
         cruiser.position.set(Math.cos(a) * r, 108 + (sh % 4) * 36, Math.sin(a) * r);
         cruiser.rotation.y = -a;
         cruiserGroup.add(cruiser);
+        this.shipAudioAnchors.push({ obj: cruiser, maxRange: 460 * ws, gainScale: 0.76 });
       }
       this.orbitalShuttlesGroup = cruiserGroup;
       this.group.add(cruiserGroup);
@@ -5512,6 +5519,9 @@ export class RaceTrack {
           }
         });
         satGroup.add(craft);
+        if (sh % 2 !== 0) {
+          this.shipAudioAnchors.push({ obj: craft, maxRange: 460 * ws, gainScale: 0.72 });
+        }
       }
       this.orbitalShuttlesGroup = satGroup;
       this.group.add(satGroup);
@@ -9333,7 +9343,11 @@ export class RaceTrack {
             placed % 3 === 0
               ? buildLunarHe3SiloRig(planet.accentHex, sc, placed)
               : placed % 3 === 1
-              ? buildLunarSpaceportGantryRig(planet.accentHex, sc * 0.85)
+              ? (() => {
+                  const g = buildLunarSpaceportGantryRig(planet.accentHex, sc * 0.85);
+                  this.shipAudioAnchors.push({ obj: g, maxRange: 175, gainScale: 0.85 });
+                  return g;
+                })()
               : buildLunarBiodomeRig(planet.accentHex, sc * 0.72, placed);
         } else if (envBiome === 'polar_ice') {
           prop =
@@ -9358,7 +9372,11 @@ export class RaceTrack {
         } else if (envBiome === 'spaceport_dock') {
           prop =
             placed % 3 === 0
-              ? buildLunarSpaceportGantryRig(planet.accentHex, sc)
+              ? (() => {
+                  const g = buildLunarSpaceportGantryRig(planet.accentHex, sc);
+                  this.shipAudioAnchors.push({ obj: g, maxRange: 185, gainScale: 0.9 });
+                  return g;
+                })()
               : placed % 3 === 1
               ? buildLunarHe3SiloRig(planet.accentHex, sc * 0.85, placed)
               : buildLunarOrbitalArchRig(planet.accentHex, sc * 0.85);
@@ -9488,13 +9506,18 @@ export class RaceTrack {
             prop = buildKronosHyperRailRig(planet.accentHex, sc * 1.05);
           } else {
             prop = buildKronosCruiserRig(planet.accentHex, sc * 1.35);
+            this.shipAudioAnchors.push({ obj: prop, maxRange: 195, gainScale: 0.88 });
           }
         } else if (envBiome === 'kronos_rings') {
           prop =
             placed % 3 === 0
               ? buildKronosRingCrystalRig(planet.accentHex, sc * 1.35, placed)
               : placed % 3 === 1
-              ? buildKronosCruiserRig(0x38bdf8, sc * 1.25)
+              ? (() => {
+                  const c = buildKronosCruiserRig(0x38bdf8, sc * 1.25);
+                  this.shipAudioAnchors.push({ obj: c, maxRange: 195, gainScale: 0.88 });
+                  return c;
+                })()
               : buildKronosHyperRailRig(0x7dd3fc, sc * 0.95);
         } else if (envBiome === 'kronos_storm') {
           if (placed % 2 === 0) {
@@ -9516,13 +9539,22 @@ export class RaceTrack {
             prop = cit.group;
           } else {
             prop = buildKronosCruiserRig(0xfde047, sc * 1.2);
+            this.shipAudioAnchors.push({ obj: prop, maxRange: 195, gainScale: 0.88 });
           }
         } else if (envBiome === 'kronos_dock') {
           prop =
             placed % 3 === 0
-              ? buildKronosShipyardRig(planet.accentHex, sc * 1.18, placed)
+              ? (() => {
+                  const y = buildKronosShipyardRig(planet.accentHex, sc * 1.18, placed);
+                  this.shipAudioAnchors.push({ obj: y, maxRange: 205, gainScale: 0.95 });
+                  return y;
+                })()
               : placed % 3 === 1
-              ? buildKronosCruiserRig(0x38bdf8, sc * 1.45)
+              ? (() => {
+                  const c = buildKronosCruiserRig(0x38bdf8, sc * 1.45);
+                  this.shipAudioAnchors.push({ obj: c, maxRange: 205, gainScale: 0.95 });
+                  return c;
+                })()
               : buildKronosHyperRailRig(planet.accentHex, sc * 0.95);
         } else if (envBiome === 'kronos_prism') {
           prop =
@@ -11074,6 +11106,7 @@ export class RaceTrack {
 
   public dispose(): void {
     this.disposed = true;
+    this.shipAudioAnchors.length = 0;
     const mats = new Set<THREE.Material>();
     const collect = (m: THREE.Material | THREE.Material[] | null | undefined, isShared?: boolean) => {
       if (!m || isShared) return;
