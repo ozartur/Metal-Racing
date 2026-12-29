@@ -354,6 +354,8 @@ const CAR_RELAY_SFX_SRC =
   '/assets/aistudio/sfx_car_relay_opt.ogg';
 const METAL_CLANG_SFX_SRC =
   '/assets/aistudio/sfx_metal_clang_opt.ogg';
+const ICE_CRACK_SFX_SRC =
+  '/assets/aistudio/sfx_ice_crack_opt.ogg';
 const ROCKET_LAUNCH_SFX_SRC = '/assets/aistudio/freesound_community-rocket-launch-collage-34311_787678c1.mp3';
 const POLICE_VOICE_SRCS: Record<'car' | 'heli', Record<Language, string>> = {
   car: {
@@ -659,6 +661,9 @@ class RockAudioEngine {
   private nitroGain: GainNode | null = null;
   private nitroSampleSrc: AudioBufferSourceNode | null = null;
   private nitroSampleGain: GainNode | null = null;
+  private jetAirLoopSrc: AudioBufferSourceNode | null = null;
+  private jetAirFilter: BiquadFilterNode | null = null;
+  private jetAirGain: GainNode | null = null;
 
   // Continuous Attack Chopper Rotor Chop Loop (synth fallback + real MP3 for Terra helicopters)
   private chopperSrc: AudioBufferSourceNode | null = null;
@@ -732,6 +737,7 @@ class RockAudioEngine {
   private passByRaceBuffer: AudioBuffer | null = null;
   private nitroActivationBuffer: AudioBuffer | null = null;
   private nitroLoopBuffer: AudioBuffer | null = null;
+  private jetAirLoopBuffer: AudioBuffer | null = null;
   private driftEntryBuffer: AudioBuffer | null = null;
   private driftSquealLoopBuffer: AudioBuffer | null = null;
   private gravelSkidLeftBuffer: AudioBuffer | null = null;
@@ -771,6 +777,7 @@ class RockAudioEngine {
   private carLatchBuffer: AudioBuffer | null = null;
   private carRelayBuffer: AudioBuffer | null = null;
   private metalClangBuffer: AudioBuffer | null = null;
+  private iceCrackBuffer: AudioBuffer | null = null;
   private chopperRealBuffer: AudioBuffer | null = null;
   private quadcopterBuffer: AudioBuffer | null = null;
   private rocketLaunchBuffer: AudioBuffer | null = null;
@@ -825,6 +832,7 @@ class RockAudioEngine {
   private lastUiClickAt = -10;
   private lastGearShiftAt = -10;
   private lastMetalClangAt = -10;
+  private lastIceCrackAt = -10;
   private lastLandAt = 0;
   private lastPoliceVoiceAt: Record<'car' | 'heli', number> = { car: -60, heli: -60 };
 
@@ -1630,6 +1638,19 @@ class RockAudioEngine {
     nitroSampleGain.connect(revSend);
     this.nitroSampleGain = nitroSampleGain;
 
+    // Continuous pressurized air-turbine loop (AEROJet_Blast_Off_Clean) sustained during jumps & nitro
+    const jetAirFilter = ctx.createBiquadFilter();
+    jetAirFilter.type = 'lowpass';
+    jetAirFilter.frequency.value = 2600;
+    jetAirFilter.Q.value = 0.7;
+    const jetAirGain = ctx.createGain();
+    jetAirGain.gain.value = 0;
+    jetAirFilter.connect(jetAirGain);
+    jetAirGain.connect(sfx);
+    jetAirGain.connect(revSend);
+    this.jetAirFilter = jetAirFilter;
+    this.jetAirGain = jetAirGain;
+
     // Continuous Attack Chopper Twin-Blade Rotor Chop Loop (13.5 Hz blade thump)
     const chSrc = ctx.createBufferSource();
     chSrc.buffer = this.brownNoiseBuffer;
@@ -2060,6 +2081,7 @@ class RockAudioEngine {
       CAR_LATCH_SFX_SRC,
       CAR_RELAY_SFX_SRC,
       METAL_CLANG_SFX_SRC,
+      ICE_CRACK_SFX_SRC,
     ];
 
     const loaded = await loadBatched(sfxUrls, 2);
@@ -2096,6 +2118,7 @@ class RockAudioEngine {
       carLatchBuf,
       carRelayBuf,
       metalClangBuf,
+      iceCrackBuf,
     ] = loaded;
 
     this.engineIgnitionBuffer = ignitionBuf;
@@ -2114,6 +2137,19 @@ class RockAudioEngine {
     this.truckReverseBeepBuffer = truckReverseBeepBuf;
     this.truckHornBuffer = truckHornBuf;
     this.jetBlastBuffer = jetBlastBuf;
+    if (jetBlastBuf && this.jetAirFilter && !this.jetAirLoopSrc && jetBlastBuf.duration > 6.5) {
+      this.jetAirLoopBuffer = this.makeSeamlessLoopBuffer(ctx, jetBlastBuf, 5.05, Math.min(7.65, jetBlastBuf.duration - 0.15), 0.22);
+      try {
+        const jSrc = ctx.createBufferSource();
+        jSrc.buffer = this.jetAirLoopBuffer;
+        jSrc.loop = true;
+        jSrc.connect(this.jetAirFilter);
+        jSrc.start(ctx.currentTime);
+        this.jetAirLoopSrc = jSrc;
+      } catch {
+        // ignore
+      }
+    }
     this.fireWhooshBuffer = fireWhooshBuf;
     this.elecHissBuffer = elecHissBuf;
     this.glassShardsBuffer = glassShardsBuf;
@@ -2121,6 +2157,7 @@ class RockAudioEngine {
     this.carLatchBuffer = carLatchBuf;
     this.carRelayBuffer = carRelayBuf;
     this.metalClangBuffer = metalClangBuf;
+    this.iceCrackBuffer = iceCrackBuf;
     if (scrapeBuf) {
       this.metalScrapeLoopBuffer = this.makeSeamlessLoopBuffer(ctx, scrapeBuf, 0.22, 3.15, 0.09);
       if (this.scrapeSampleGain && !this.scrapeSampleSrc) {
@@ -3296,6 +3333,7 @@ class RockAudioEngine {
       this.scrapeSampleGain?.gain.setTargetAtTime(0, now, 0.06);
       this.nitroGain?.gain.setTargetAtTime(0, now, 0.08);
       this.nitroSampleGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.jetAirGain?.gain.setTargetAtTime(0, now, 0.08);
       return;
     }
 
@@ -3500,6 +3538,27 @@ class RockAudioEngine {
     } else {
       this.nitroGain?.gain.setTargetAtTime(boosting ? 0.22 * lowNitroScale : 0, now, 0.05);
     }
+
+    // Sustained juicy air-turbine loop (AEROJet_Blast_Off_Clean): stays alive for full jump hang-time AND layers with nitro boost!
+    if (this.jetAirLoopSrc && this.jetAirGain && this.jetAirFilter) {
+      const airBoost = boosting && airborne;
+      const targetGain = airBoost
+        ? 0.64 * (0.45 + 0.55 * lowNitroScale)
+        : airborne
+          ? 0.56
+          : boosting
+            ? 0.38 * lowNitroScale
+            : 0;
+      const targetRate = airborne
+        ? 1.1 + safeRpm * 0.14 + (boosting ? 0.1 : 0)
+        : 1.04 + safeRpm * 0.24;
+      const targetCutoff = airborne
+        ? 2800 + safeRpm * 1600 + (boosting ? 700 : 0)
+        : 2200 + safeRpm * 1600;
+      this.jetAirLoopSrc.playbackRate.setTargetAtTime(targetRate, now, 0.07);
+      this.jetAirFilter.frequency.setTargetAtTime(targetCutoff, now, 0.07);
+      this.jetAirGain.gain.setTargetAtTime(targetGain, now, targetGain > 0 ? 0.065 : 0.09);
+    }
   }
 
   public playWeaponFire(kind: FrontWeaponId, volumeScale = 1.0): void {
@@ -3629,11 +3688,6 @@ class RockAudioEngine {
           // ignore
         }
       }
-      if (power >= 0.48 && now - this.lastGlassShardsAt >= 0.34) {
-        if (this.playSliceSfx(this.glassShardsBuffer, 0.85, 0.85, 0.34 + power * 0.28, 1.06, 1.24, 0.015, 0.22, 0.16)) {
-          this.lastGlassShardsAt = now;
-        }
-      }
       if (power >= 0.68) {
         this.playColossalImpact(0.38 + power * 0.38, 0.9, 1.04, 0.22, 0.32);
       }
@@ -3705,11 +3759,6 @@ class RockAudioEngine {
       } catch {
         // ignore
       }
-      if (power >= 0.45 && now - this.lastGlassShardsAt >= 0.38) {
-        if (this.playSliceSfx(this.glassShardsBuffer, 0.92, 0.72, 0.28 + power * 0.26, 1.14, 1.32, 0.012, 0.2, 0.15)) {
-          this.lastGlassShardsAt = now;
-        }
-      }
       if (power >= 0.62) {
         this.playColossalImpact(0.34 + power * 0.34, 0.96, 1.12, 0.18, 0.38);
       }
@@ -3761,6 +3810,128 @@ class RockAudioEngine {
     }
 
     this.playCarCollision(heavy ? 0.72 : 0.38);
+  }
+
+  // Spatial glass shatter strictly for (a) wrecked opponent cars (originates from their side/distance)
+  // and (b) heavy obstacle impacts that actually stop/stall the player's car.
+  public playGlassShatter(pan = 0, distance = 0, level = 0.72): boolean {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.glassShardsBuffer) return false;
+    if (this.activeSfxVoices >= this.maxSfxVoices) return false;
+    const now = this.ctx.currentTime;
+    if (now - this.lastGlassShardsAt < 0.28) return false;
+    const safeDist = Math.max(0, this.safeFinite(distance, 0));
+    const distGain = safeDist <= 14 ? 1.0 : Math.max(0, 1 - (safeDist - 14) / 82);
+    if (distGain <= 0.05) return false;
+    this.lastGlassShardsAt = now;
+
+    const buf = this.glassShardsBuffer;
+    const offset = Math.min(0.85, Math.max(0, buf.duration - 0.3));
+    const dur = Math.min(0.9, buf.duration - offset);
+    const rate = 1.04 + Math.random() * 0.18;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    const distRatio = Math.min(1, safeDist / 90);
+    lp.frequency.setValueAtTime(4800 - distRatio * 3650, now);
+
+    const g = this.ctx.createGain();
+    const peak = Math.max(0.05, Math.min(0.95, level * distGain));
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(peak, now + 0.015);
+    g.gain.setValueAtTime(peak * 0.9, now + Math.max(0.06, dur - 0.22));
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.95, Math.min(0.95, this.safeFinite(pan, 0))), now);
+    }
+
+    let rs: GainNode | null = null;
+    src.connect(lp);
+    lp.connect(g);
+    const outNode: AudioNode = panner ? (g.connect(panner), panner) : g;
+    outNode.connect(this.sfxGain);
+    if (this.reverbSend) {
+      rs = this.ctx.createGain();
+      rs.gain.value = 0.2 * distGain;
+      outNode.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+    this.attachAutoDisconnect(src, [lp, g, panner, rs], true, undefined, Math.ceil((dur / rate) * 1000) + 300);
+    try {
+      src.start(now, offset, dur);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Deep structural concrete/steel groan for cracking bridges (NO glass/bolt clatter!)
+  public playBridgeCrack(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    if (this.playMoaningMetalSlice(0.25, 2.2, 0.72, 0.78 + Math.random() * 0.08, 0.36, 0.45)) {
+      return;
+    }
+    this.playColossalImpact(0.68, 0.72, 0.84, 0.3, 0.35);
+  }
+
+  // Spatial crystalline ice-block crack/snap strictly for icy biomes (off-road hits & collapsing road elements)
+  public playIceCrack(pan = 0, distance = 0, level = 0.85, rateScale = 1.0): boolean {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.iceCrackBuffer) return false;
+    if (this.activeSfxVoices >= this.maxSfxVoices) return false;
+    const now = this.ctx.currentTime;
+    if (now - this.lastIceCrackAt < 0.26) return false;
+    const safeDist = Math.max(0, this.safeFinite(distance, 0));
+    const distGain = safeDist <= 18 ? 1.0 : Math.max(0, 1 - (safeDist - 18) / 105);
+    if (distGain <= 0.05) return false;
+    this.lastIceCrackAt = now;
+
+    const buf = this.iceCrackBuffer;
+    const rate = Math.max(0.7, Math.min(1.3, rateScale * (0.94 + Math.random() * 0.14)));
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    const distRatio = Math.min(1, safeDist / 110);
+    lp.frequency.setValueAtTime(9200 - distRatio * 6800, now);
+
+    const g = this.ctx.createGain();
+    const peak = Math.max(0.06, Math.min(0.95, level * distGain));
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(peak, now + 0.012);
+    g.gain.setValueAtTime(peak * 0.92, now + Math.max(0.1, buf.duration - 0.35));
+    g.gain.exponentialRampToValueAtTime(0.001, now + buf.duration);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.95, Math.min(0.95, this.safeFinite(pan, 0))), now);
+    }
+
+    let rs: GainNode | null = null;
+    src.connect(lp);
+    lp.connect(g);
+    const outNode: AudioNode = panner ? (g.connect(panner), panner) : g;
+    outNode.connect(this.sfxGain);
+    if (this.reverbSend) {
+      rs = this.ctx.createGain();
+      rs.gain.value = 0.28 * distGain;
+      outNode.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+    this.attachAutoDisconnect(src, [lp, g, panner, rs], true, undefined, Math.ceil((buf.duration / rate) * 1000) + 320);
+    try {
+      src.start(now, 0, buf.duration);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // Sharp armor-piercing rocket/mine impact on vehicle
@@ -4197,7 +4368,7 @@ class RockAudioEngine {
     const now = this.ctx.currentTime;
     if (now - this.lastJumpAt < 0.28) return;
     this.lastJumpAt = now;
-    if (this.playSliceSfx(this.jetBlastBuffer, 4.9, 1.05, 0.92, 1.15, 1.24, 0.02, 0.28, 0.24, true)) {
+    if (this.playSliceSfx(this.jetBlastBuffer, 4.9, this.jetAirLoopSrc ? 0.42 : 1.05, 0.82, 1.15, 1.24, 0.02, 0.2, 0.22, true)) {
       return;
     }
     // Fallback hydraulic launch recoil + twin downward jump-jet roar
@@ -5526,6 +5697,7 @@ class RockAudioEngine {
       this.scrapeSampleSrc?.stop();
       this.nitroSrc?.stop();
       this.nitroSampleSrc?.stop();
+      this.jetAirLoopSrc?.stop();
       this.chopperSrc?.stop();
       this.chopperLfo?.stop();
       this.chopperRealSrc?.stop();
@@ -5551,6 +5723,9 @@ class RockAudioEngine {
     this.gravelDriftSampleGain = null;
     this.scrapeSampleSrc = null;
     this.nitroSampleSrc = null;
+    this.jetAirLoopSrc = null;
+    this.jetAirFilter = null;
+    this.jetAirGain = null;
     this.chopperRealSrc = null;
     this.chopperRealGain = null;
     this.quadcopterSrc = null;
@@ -5572,6 +5747,7 @@ class RockAudioEngine {
     this.passByRaceBuffer = null;
     this.nitroActivationBuffer = null;
     this.nitroLoopBuffer = null;
+    this.jetAirLoopBuffer = null;
     this.driftEntryBuffer = null;
     this.driftSquealLoopBuffer = null;
     this.gravelSkidLeftBuffer = null;
@@ -5632,6 +5808,7 @@ class RockAudioEngine {
     this.carLatchBuffer = null;
     this.carRelayBuffer = null;
     this.metalClangBuffer = null;
+    this.iceCrackBuffer = null;
     this.chopperRealBuffer = null;
     this.quadcopterBuffer = null;
     this.rocketLaunchBuffer = null;

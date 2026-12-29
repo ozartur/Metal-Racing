@@ -2566,6 +2566,14 @@ export class RockRacingEngine {
           this.spawnSparks(x, y, z, 0, 0, 42, 1.8);
           this.shakeIntensity = Math.max(this.shakeIntensity, 1.0);
         }
+        if (this.isIceBiome()) {
+          const camEls = this.camera.matrixWorld.elements;
+          const dx = x - this.camera.position.x;
+          const dz = z - this.camera.position.z;
+          const dist = Math.hypot(dx, dz);
+          const pan = dist > 0.5 ? (dx * camEls[0] + dz * camEls[2]) / dist : 0;
+          soundEngine.playIceCrack(pan, dist, 0.94, stage === 'blast' ? 0.92 : 0.8);
+        }
 
         // Detonate doomed helicopter right inside the collapse cutscene on the second blast (or impact)!
         if (
@@ -3216,7 +3224,9 @@ export class RockRacingEngine {
       playPoliceCarVoice: () => soundEngine.playPoliceVoice('car', this.saveState.language),
       stopPoliceVoice: () => soundEngine.stopPoliceVoice('car'),
       playMetalCrash: (heavy) => {
-        soundEngine.playMetalPropHit(heavy);
+        if (!heavy) {
+          soundEngine.playMetalPropHit(false);
+        }
         soundEngine.playCarCollision(heavy ? 1.0 : 0.72);
       },
       playConeHit: () => soundEngine.playMetalPropHit(false),
@@ -5744,6 +5754,9 @@ export class RockRacingEngine {
               (this.cinematic.mode === 'threat_chase' || this.cinematic.mode === 'allied_strike'));
           if (!inChopperBlast) {
             soundEngine.playGuardrailHit(Math.min(1, vnIntoWall / 24));
+            if (vnIntoWall > 20 && Math.hypot(r.vx, r.vz) < 18) {
+              soundEngine.playGlassShatter(0, 0, 0.78);
+            }
             triggerRumblePreset('hit', Math.min(1.1, 0.35 + vnIntoWall / 30));
           }
           this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.65, 0.20 + vnIntoWall / 48));
@@ -5963,7 +5976,11 @@ export class RockRacingEngine {
 
     if (colCheck.justCracked && r.isPlayer) {
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.58);
-      soundEngine.playGuardrailHit(0.8);
+      if (this.isIceBiome()) {
+        soundEngine.playIceCrack(0, 0, 0.92, 0.88);
+      } else {
+        soundEngine.playBridgeCrack();
+      }
       const tHud = getLocale(this.saveState.language).hud;
       this.triggerCallout(tHud.bridgeCracked, undefined, 'red');
     } else if (colCheck.justCollapsed && r.isPlayer) {
@@ -7385,12 +7402,31 @@ export class RockRacingEngine {
           } else {
             const expScale = p.kind === 'missile' || p.kind === 'scatter' ? 1.25 : 1.0;
             this.spawnExplosion(p.x, p.y, p.z, 26, expScale);
+            if (groundImpact && !hit && this.isIceBiome()) {
+              const gProj = this.track.projectPoint(p.x, p.z);
+              if (Math.abs(gProj.lateral) > gProj.sample.halfWidth - 0.8) {
+                const camEls = this.camera.matrixWorld.elements;
+                const dx = p.x - this.camera.position.x;
+                const dz = p.z - this.camera.position.z;
+                const dist = Math.hypot(dx, dz);
+                const pan = dist > 0.5 ? (dx * camEls[0] + dz * camEls[2]) / dist : 0;
+                soundEngine.playIceCrack(pan, dist, 0.82, p.kind === 'missile' ? 0.88 : 1.02);
+              }
+            }
           }
         }
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
     }
+  }
+
+  private isIceBiome(): boolean {
+    return (
+      this.planet.envBiome === 'snow' ||
+      this.planet.envBiome === 'polar_ice' ||
+      /ice|frost|cryo|glacier/i.test(this.planet.id)
+    );
   }
 
   private addStrikePoints(pts: number): void {
@@ -9195,6 +9231,9 @@ export class RockRacingEngine {
             const isHeavyRam = r.isBoostingNow || r.spec.id === 'battle_trak';
             r.vx *= isHeavyRam ? 0.84 : 0.64;
             r.vz *= isHeavyRam ? 0.84 : 0.64;
+            if (r.isPlayer && !isHeavyRam && Math.hypot(r.vx, r.vz) < 24) {
+              soundEngine.playGlassShatter(0, 0, 0.8);
+            }
             if (r.shieldTimer <= 0) {
               this.applyDamage(r, isHeavyRam ? 6 : 14, 'police_roadblock', -nx * 8, -nz * 8, false);
             }
@@ -9239,6 +9278,9 @@ export class RockRacingEngine {
             this.spawnSparks(b.x, b.y + 0.6, b.z, 0, 0, 14, 1.1);
             r.vx *= 0.72;
             r.vz *= 0.72;
+            if (r.isPlayer && Math.hypot(r.vx, r.vz) < 22) {
+              soundEngine.playGlassShatter(0, 0, 0.74);
+            }
             if (r.shieldTimer <= 0) {
               this.applyDamage(r, 12, 'roadblock_barrier', 0, 0, false);
             }
@@ -9546,6 +9588,14 @@ export class RockRacingEngine {
     if (target.hp <= 0) {
       target.respawnTimer = 3.2; // significant time penalty on track!
       this.spawnExplosion(target.x, target.y, target.z, 44, 1.5, 'car');
+      if (!target.isPlayer) {
+        const camEls = this.camera.matrixWorld.elements;
+        const dx = target.x - this.camera.position.x;
+        const dz = target.z - this.camera.position.z;
+        const dist = Math.hypot(dx, dz);
+        const pan = dist > 0.5 ? (dx * camEls[0] + dz * camEls[2]) / dist : 0;
+        soundEngine.playGlassShatter(pan, dist, 0.85);
+      }
       if (this.planet.isBossDuel && !target.isPlayer) {
         soundEngine.playBassDowner('boss_fall', 1.0);
       }
