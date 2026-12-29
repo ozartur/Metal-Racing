@@ -191,6 +191,13 @@ const GLB_WHEEL_SPECS: Array<{ match: string; axles: GlbWheelAxleSpec[] }> = [
     ],
   },
   {
+    match: 'CustomCyberpunkCar',
+    axles: [
+      { z: -1.648, y: 0.513, r: 0.495, xR: 1.248, xL: -1.248 },
+      { z: 1.668, y: 0.512, r: 0.495, xR: 1.224, xL: -1.224 },
+    ],
+  },
+  {
     match: 'police_interceptor_spec',
     axles: [
       { z: -1.410, y: 0.465, r: 0.445, xR: 0.966, xL: -0.959 },
@@ -2573,6 +2580,170 @@ function buildHavocTitan(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarH
   return { exhaustOffsets, cockpitHiddenMeshes };
 }
 
+/**
+ * Procedural 1:1 fallback 3D model for Selene-Cyber (CustomCyberpunkCar.glb).
+ * Matches exact Draco-measured normalized bounds: W = 2.553, H = 1.612, L = 6.200 (yaw = 0, front = +Z).
+ * Headlights: (±0.794, 0.650, +2.74..+2.86) cyan blades.
+ * Taillights: (±0.715, 1.066, -2.90) red/orange horizontal bars.
+ * Exhausts:   (±0.28, 0.556, -2.96) twin central jet diffuser ducts.
+ * Wheels:     front (±1.224, 0.512, +1.668), rear (±1.248, 0.513, -1.648), r ≈ 0.50.
+ */
+function buildSeleneCyber(bodyGroup: THREE.Group, mats: CarMaterialPalette): CarHullBuildResult {
+  const stealthMat = new THREE.MeshPhysicalMaterial({
+    color: 0x161922,
+    roughness: 0.42,
+    metalness: 0.58,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.35,
+  });
+  const carbonTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x0a0d14,
+    roughness: 0.68,
+    metalness: 0.35,
+  });
+  const cyanGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x67e8f9,
+    emissive: 0x22d3ee,
+    emissiveIntensity: 2.2,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+  const rearBarGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xff6b35,
+    emissive: 0xff3b18,
+    emissiveIntensity: 2.4,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+
+  // 1. Ground-hugging beveled carbon undertray & sculpted front aero splitter (matches Node[3])
+  const undertray = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.14, 5.48), carbonTrimMat);
+  undertray.position.set(0, 0.22, 0.02);
+  undertray.castShadow = true;
+  bodyGroup.add(undertray);
+
+  const frontSplitter = new THREE.Mesh(new THREE.BoxGeometry(2.28, 0.10, 0.92), carbonTrimMat);
+  frontSplitter.position.set(0, 0.18, 2.56);
+  frontSplitter.castShadow = true;
+  const splitterLip = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.04, 0.12), mats.chromeMat);
+  splitterLip.position.set(0, 0.24, 2.98);
+  bodyGroup.add(frontSplitter, splitterLip);
+
+  // 2. Main low-slung cyberpunk wedge monocoque matching exact 10-slice GLB Z profile
+  const hullShape = new THREE.Shape();
+  hullShape.moveTo(-2.98, 0.28); // lower rear tail
+  hullShape.lineTo(2.96, 0.24); // low nose tip
+  hullShape.lineTo(2.92, 0.66); // front fascia edge
+  hullShape.lineTo(2.18, 0.92); // low sloping hood
+  hullShape.lineTo(1.22, 1.12); // windshield base
+  hullShape.lineTo(0.28, 1.44); // cabin roof front
+  hullShape.lineTo(-0.78, 1.46); // roof apex (total ≈ 1.61 with bevel)
+  hullShape.lineTo(-1.95, 1.32); // fastback louvre slope
+  hullShape.lineTo(-2.92, 1.24); // tall rear deck lip
+  hullShape.lineTo(-3.04, 0.86); // vertical rear transom
+  hullShape.closePath();
+
+  const hullGeo = new THREE.ExtrudeGeometry(hullShape, {
+    depth: 1.98,
+    bevelEnabled: true,
+    bevelThickness: 0.14,
+    bevelSize: 0.12,
+    bevelSegments: 4,
+  });
+  hullGeo.rotateY(-Math.PI / 2);
+  hullGeo.translate(0.99, 0.0, 0.0);
+  const hullMesh = new THREE.Mesh(hullGeo, stealthMat);
+  hullMesh.castShadow = true;
+  hullMesh.receiveShadow = true;
+  bodyGroup.add(hullMesh);
+
+  // 3. Flared widebody haunches, rocker skirts & side intake blades (W = 2.553)
+  [-1, 1].forEach((side) => {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 2.38), carbonTrimMat);
+    skirt.position.set(side * 1.12, 0.26, 0.02);
+    const skirtGlow = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 1.95), cyanGlowMat);
+    skirtGlow.position.set(side * 1.23, 0.30, 0.02);
+
+    const frontFender = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.50, 1.36), stealthMat);
+    frontFender.position.set(side * 1.07, 0.68, 1.66);
+    frontFender.castShadow = true;
+
+    const rearHaunch = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.64, 1.56), stealthMat);
+    rearHaunch.position.set(side * 1.09, 0.82, -1.64);
+    rearHaunch.castShadow = true;
+
+    const sideBlade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.72), mats.chromeMat);
+    sideBlade.position.set(side * 1.19, 0.66, -0.58);
+    sideBlade.rotation.y = side * 0.14;
+
+    bodyGroup.add(skirt, skirtGlow, frontFender, rearHaunch, sideBlade);
+  });
+
+  // 4. Smoked stealth canopy & armored rear engine louvers
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.38, 1.96), mats.glassMat);
+  canopy.position.set(0, 1.32, 0.14);
+  canopy.rotation.x = 0.14;
+  bodyGroup.add(canopy);
+  const cockpitHiddenMeshes: THREE.Object3D[] = [canopy];
+
+  for (let i = 0; i < 4; i++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.05, 0.18), carbonTrimMat);
+    slat.position.set(0, 1.44 - i * 0.045, -1.08 - i * 0.34);
+    slat.rotation.x = -0.18;
+    bodyGroup.add(slat);
+    cockpitHiddenMeshes.push(slat);
+  }
+
+  // Integrated low-profile rear ducktail aero spoiler
+  const ducktail = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.09, 0.42), carbonTrimMat);
+  ducktail.position.set(0, 1.36, -2.78);
+  ducktail.rotation.x = 0.24;
+  ducktail.castShadow = true;
+  bodyGroup.add(ducktail);
+
+  // 5. Exact front cyan headlight blades (±0.794, 0.650, +2.74..+2.86)
+  [-1, 1].forEach((side) => {
+    const hlHousing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.22), carbonTrimMat);
+    hlHousing.position.set(side * 0.794, 0.650, 2.74);
+    const hlBlade = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.065, 0.10), cyanGlowMat);
+    hlBlade.position.set(side * 0.794, 0.650, 2.84);
+    hlBlade.rotation.z = side * -0.12;
+    bodyGroup.add(hlHousing, hlBlade);
+  });
+
+  // 6. Exact rear red/orange LED taillight bars (±0.715, 1.066, -2.902)
+  [-1, 1].forEach((side) => {
+    const tlBezel = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.11, 0.14), carbonTrimMat);
+    tlBezel.position.set(side * 0.715, 1.066, -2.90);
+    const tlBar = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.055, 0.08), rearBarGlowMat);
+    tlBar.position.set(side * 0.715, 1.066, -2.95);
+    bodyGroup.add(tlBezel, tlBar);
+  });
+
+  // 7. Rear cyber diffuser housing (Node[1]) + central twin jet thruster bay (Node[2])
+  const diffuserBay = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.50, 0.58), carbonTrimMat);
+  diffuserBay.position.set(0, 0.44, -2.72);
+  bodyGroup.add(diffuserBay);
+
+  [-0.78, -0.52, 0, 0.52, 0.78].forEach((dx) => {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.36), carbonTrimMat);
+    fin.position.set(dx, 0.34, -2.86);
+    bodyGroup.add(fin);
+  });
+
+  const exhaustOffsets: THREE.Vector3[] = [];
+  [-0.28, 0.28].forEach((ex) => {
+    const nozzle = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.19, 0.36), mats.chromeMat);
+    nozzle.position.set(ex, 0.556, -2.82);
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.11, 0.06), cyanGlowMat);
+    core.position.set(ex, 0.556, -2.98);
+    bodyGroup.add(nozzle, core);
+    exhaustOffsets.push(new THREE.Vector3(ex, 0.556, -2.96));
+  });
+
+  return { exhaustOffsets, cockpitHiddenMeshes };
+}
+
 function buildCockpitInterior(
   carId: CarId,
   mats: CarMaterialPalette,
@@ -2615,6 +2786,11 @@ function buildCockpitInterior(
     cockpitLookOffset = new THREE.Vector3(0, 1.40, 22);
     hoodCamOffset = new THREE.Vector3(0, 1.68, 0.42);
     dashPos = new THREE.Vector3(0, 1.18, 0.56);
+  } else if (carId === 'selene_cyber') {
+    cockpitEyeOffset = new THREE.Vector3(0, 1.62, 0.28);
+    cockpitLookOffset = new THREE.Vector3(0, 1.32, 24);
+    hoodCamOffset = new THREE.Vector3(0, 1.62, 0.28);
+    dashPos = new THREE.Vector3(0, 1.10, 0.46);
   } else if (
     carId === 'spec_chopper' ||
     carId === 'spec_police_chopper' ||
@@ -3152,6 +3328,8 @@ export function buildCombatCar(
     hullRes = buildHoverViper(bodyGroup, mats);
   } else if (carId === 'battle_trak') {
     hullRes = buildIronRhino(bodyGroup, mats);
+  } else if (carId === 'selene_cyber') {
+    hullRes = buildSeleneCyber(bodyGroup, mats);
   } else {
     hullRes = buildHavocTitan(bodyGroup, mats);
   }
@@ -3161,13 +3339,50 @@ export function buildCombatCar(
   bodyGroup.add(cockpitData.cockpitGroup);
 
   // Headlights, Taillights & Real PointLight Beams (racer chassis only — special rigs bring their own lights)
-  const hlY = carId === 'battle_trak' ? 1.12 : carId === 'dirt_devil' ? 1.05 : carId === 'air_blade' ? 1.16 : 0.84;
-  const hlZ = carId === 'battle_trak' ? 2.28 : carId === 'air_blade' ? 2.15 : 2.04;
-  const hlX = carId === 'dirt_devil' ? 0.44 : carId === 'air_blade' ? 1.06 : 0.68;
-  const tlY = carId === 'battle_trak' ? 1.14 : carId === 'air_blade' ? 1.18 : 0.86;
-  const tlZ = carId === 'battle_trak' ? -2.28 : carId === 'air_blade' ? -2.90 : -2.04;
+  const hlY =
+    carId === 'battle_trak'
+      ? 1.12
+      : carId === 'dirt_devil'
+      ? 1.05
+      : carId === 'air_blade'
+      ? 1.16
+      : carId === 'selene_cyber'
+      ? 0.65
+      : 0.84;
+  const hlZ =
+    carId === 'battle_trak'
+      ? 2.28
+      : carId === 'air_blade'
+      ? 2.15
+      : carId === 'selene_cyber'
+      ? 2.86
+      : 2.04;
+  const hlX =
+    carId === 'dirt_devil'
+      ? 0.44
+      : carId === 'air_blade'
+      ? 1.06
+      : carId === 'selene_cyber'
+      ? 0.794
+      : 0.68;
+  const tlY =
+    carId === 'battle_trak'
+      ? 1.14
+      : carId === 'air_blade'
+      ? 1.18
+      : carId === 'selene_cyber'
+      ? 1.066
+      : 0.86;
+  const tlZ =
+    carId === 'battle_trak'
+      ? -2.28
+      : carId === 'air_blade'
+      ? -2.90
+      : carId === 'selene_cyber'
+      ? -2.92
+      : -2.04;
 
-  if (!isSpecial) {
+  if (!isSpecial && carId !== 'selene_cyber') {
     [-hlX, hlX].forEach((x) => {
       const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.13, 0.1), mats.headlightMat);
       hl.position.set(x, hlY, hlZ);
@@ -3225,7 +3440,7 @@ export function buildCombatCar(
 
   // Compact rear taillight glow sprites only (zero BoxGeometry/PlaneGeometry meshes!)
   // Automatically snapped flush to each loaded GLB model's exact THREE.Box3 rear surface.
-  const rearEdgeX = hlX * 1.02;
+  const rearEdgeX = carId === 'selene_cyber' ? 0.715 : hlX * 1.02;
   const tailHaloSprites: THREE.Sprite[] = [];
   [-1, 1].forEach((side) => {
     const x = side * rearEdgeX;
@@ -3788,6 +4003,33 @@ export function buildCombatCar(
   } else if (carId === 'omega_archon') {
     // Hover-type boss vehicle: no wheel/hub/suspension meshes so nothing ever clips through the shell
     hpBarGroup.position.y = Math.max(hpBarGroup.position.y, 3.2);
+  } else if (carId === 'selene_cyber') {
+    // Selene-Cyber: 4 low-profile wheels matched 1:1 to GLB Draco rim centers + glowing cyan rim arcs
+    const cyanRingMat = new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
+      side: THREE.DoubleSide,
+    });
+    const wheelPositions = [
+      { z: 1.668, xAbs: 1.224, y: 0.512, front: true },
+      { z: -1.648, xAbs: 1.248, y: 0.513, front: false },
+    ];
+    wheelPositions.forEach((wp) => {
+      [-1, 1].forEach((sideSign) => {
+        const w = buildDetailedWheel(0.495, 0.34, sideSign, 10, mats, {
+          lugHeight: 0.015,
+          shockLength: 0.42,
+        });
+        const rimArc = new THREE.Mesh(new THREE.RingGeometry(0.30, 0.355, 28), cyanRingMat);
+        rimArc.rotation.y = sideSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+        rimArc.position.x = sideSign * 0.18;
+        w.spinner.add(rimArc);
+        w.pivot.position.set(sideSign * (wp.xAbs - 0.16), wp.y, wp.z);
+        root.add(w.pivot);
+        if (wp.front) frontWheels.push(w.pivot);
+        allWheelSpinners.push(w.spinner);
+      });
+    });
+    hpBarGroup.position.y = Math.max(hpBarGroup.position.y, 2.8);
   } else {
     // Havoc Titan: 4 wide-track hyper-racing combat wheels
     [-1.18, 1.18].forEach((wx) => {
@@ -4161,6 +4403,30 @@ export function buildCombatCar(
         recolorSource: 'blue',
       },
     );
+  } else if (carId === 'selene_cyber' && !skipCustomGlb) {
+    attachCustomGlbCarModel(
+      rig,
+      '/3d/\u0421ustom \u0421yberpunk \u0421ar/CustomCyberpunkCar.glb',
+      ['/3d/\u0421ustom \u0421yberpunk \u0421ar/cb_car_emissive_0.png'],
+      {
+        targetLength: 6.20,
+        yaw: 0,
+        emissiveIntensity: 2.2,
+        emissiveIntensityCap: 2.8,
+        nitroFlameOffsets: [
+          { x: -0.28, y: 0.556, z: -2.96, scale: 0.96 },
+          { x: 0.28, y: 0.556, z: -2.96, scale: 0.96 },
+        ],
+        frontLightAnchors: [
+          { x: -0.794, y: 0.650, z: 2.86, color: 0x38e8ff, scaleX: 1.05, scaleY: 0.42 },
+          { x: 0.794, y: 0.650, z: 2.86, color: 0x38e8ff, scaleX: 1.05, scaleY: 0.42 },
+        ],
+        rearLightAnchors: [
+          { x: -0.715, y: 1.066, z: -2.92, color: 0xff3b18, scaleX: 0.72, scaleY: 0.22 },
+          { x: 0.715, y: 1.066, z: -2.92, color: 0xff3b18, scaleX: 0.72, scaleY: 0.22 },
+        ],
+      },
+    );
   } else if (carId === 'omega_archon' && !skipCustomGlb) {
     attachCustomGlbCarModel(
       rig,
@@ -4185,6 +4451,7 @@ export function isCustomGlbCar(carId: CarId): boolean {
     carId === 'battle_trak' ||
     carId === 'air_blade' ||
     carId === 'havoc_titan' ||
+    carId === 'selene_cyber' ||
     carId === 'omega_archon'
   );
 }
@@ -4417,10 +4684,13 @@ export function attachCustomGlbCarModel(
     heightScale?: number;
     yaw?: number;
     emissiveIntensity?: number;
+    emissiveIntensityCap?: number;
     recolorBlueTo?: string | number;
     recolorSource?: 'blue' | 'red';
     paintMaskMode?: 'default' | 'hover_viper';
     nitroFlameOffsets?: Array<{ x: number; y: number; z: number; scale?: number }>;
+    frontLightAnchors?: Array<{ x: number; y: number; z: number; color?: number; scaleX?: number; scaleY?: number }>;
+    rearLightAnchors?: Array<{ x: number; y: number; z: number; color?: number; scaleX?: number; scaleY?: number }>;
     enableHoverTurbines?: boolean;
   },
 ): void {
@@ -4429,6 +4699,7 @@ export function attachCustomGlbCarModel(
   const heightScale = options?.heightScale ?? 1.0;
   const yaw = options?.yaw ?? CUSTOM_BOSS_GLB_YAW;
   const emissiveIntensity = options?.emissiveIntensity ?? 1.5;
+  const emissiveIntensityCap = options?.emissiveIntensityCap;
   const recolorSource = options?.recolorSource ?? 'blue';
   const paintMaskMode = options?.paintMaskMode ?? 'default';
   rig.root.userData.glbReady = false;
@@ -4536,9 +4807,20 @@ export function attachCustomGlbCarModel(
             if (emissiveTex && !mat.emissiveMap) {
               mat.emissiveMap = emissiveTex;
               mat.emissive.setHex(0xffffff);
-              mat.emissiveIntensity = Math.min(emissiveIntensity, 1.15);
+              const targetInt = emissiveIntensityCap
+                ? Math.min(emissiveIntensity, emissiveIntensityCap)
+                : Math.min(emissiveIntensity, 1.15);
+              mat.emissiveIntensity = targetInt;
             } else if (mat.emissiveMap) {
-              mat.emissiveIntensity = Math.max(mat.emissiveIntensity, Math.min(emissiveIntensity, 1.15));
+              if (emissiveIntensityCap !== undefined) {
+                mat.emissiveIntensity = THREE.MathUtils.clamp(
+                  mat.emissiveIntensity,
+                  Math.min(emissiveIntensity, emissiveIntensityCap),
+                  emissiveIntensityCap,
+                );
+              } else {
+                mat.emissiveIntensity = Math.max(mat.emissiveIntensity, Math.min(emissiveIntensity, 1.15));
+              }
             }
             if (paintUniform) {
               applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, finishUniform, recolorSource, paintMaskMode);
@@ -4999,11 +5281,40 @@ export function attachCustomGlbCarModel(
     const snappedFrontX = sizeX * 0.34;
     const snappedFrontY = Math.max(0.42, minY + sizeY * 0.32);
 
+    const frontAnchors = options?.frontLightAnchors;
+    const rearAnchors = options?.rearLightAnchors;
+    const pickAnchor = (
+      list: Array<{ x: number; y: number; z: number; color?: number; scaleX?: number; scaleY?: number }> | undefined,
+      side: number,
+    ) => {
+      if (!list || list.length === 0) return undefined;
+      if (side < 0) return list.find((a) => a.x < 0) ?? list[0];
+      return list.find((a) => a.x > 0) ?? list[list.length - 1];
+    };
+
     for (const child of rig.bodyGroup.children) {
       if (keepInBody.has(child)) {
         if (child.userData?.isRearTailLight) {
           const side = Number(child.userData.rearSide) || 1;
-          child.position.set(cx + side * snappedRearX, snappedLightY, rearBumperZ - 0.14);
+          const rAnchor = pickAnchor(rearAnchors, side);
+          if (rAnchor) {
+            child.position.set(rAnchor.x, rAnchor.y, rAnchor.z - 0.14);
+            if (rAnchor.color !== undefined && child instanceof THREE.PointLight) {
+              child.color.setHex(rAnchor.color);
+            }
+          } else {
+            child.position.set(cx + side * snappedRearX, snappedLightY, rearBumperZ - 0.14);
+          }
+        } else if (child.userData?.isHeadlightSpot && frontAnchors && frontAnchors.length > 0) {
+          const isRight = Boolean(child.userData.isRightBeam);
+          const fAnchor = pickAnchor(frontAnchors, isRight ? -1 : 1);
+          if (fAnchor) {
+            child.position.set(fAnchor.x, fAnchor.y + 0.04, fAnchor.z + 0.08);
+          }
+        } else if (child.userData?.isNearSpill && frontAnchors && frontAnchors.length > 0) {
+          const avgZ = frontAnchors.reduce((s, a) => s + a.z, 0) / frontAnchors.length;
+          const avgY = frontAnchors.reduce((s, a) => s + a.y, 0) / frontAnchors.length;
+          child.position.set(0, Math.max(0.38, avgY - 0.14), avgZ + 1.65);
         }
         continue;
       }
@@ -5011,10 +5322,42 @@ export function attachCustomGlbCarModel(
         child.children.forEach((sub) => {
           if (sub.userData?.isRearGlowSprite) {
             const side = Number(sub.userData?.rearSide) || 1;
-            sub.position.set(cx + side * snappedRearX, snappedSpriteY, snappedSpriteZ);
+            const rAnchor = pickAnchor(rearAnchors, side);
+            if (rAnchor) {
+              sub.position.set(rAnchor.x, rAnchor.y, rAnchor.z);
+              if (rAnchor.color !== undefined && sub instanceof THREE.Sprite) {
+                (sub.material as THREE.SpriteMaterial).color.setHex(rAnchor.color);
+              }
+              if (rAnchor.scaleX !== undefined) sub.userData.baseSx = rAnchor.scaleX;
+              if (rAnchor.scaleY !== undefined) sub.userData.baseSy = rAnchor.scaleY;
+              if (rAnchor.scaleX !== undefined || rAnchor.scaleY !== undefined) {
+                sub.scale.set(
+                  rAnchor.scaleX ?? sub.scale.x,
+                  rAnchor.scaleY ?? sub.scale.y,
+                  1,
+                );
+              }
+            } else {
+              sub.position.set(cx + side * snappedRearX, snappedSpriteY, snappedSpriteZ);
+            }
           } else if (sub.userData?.isFrontGlowSprite) {
             const side = Number(sub.userData?.frontSide) || 1;
-            sub.position.set(cx + side * snappedFrontX, snappedFrontY, frontBumperZ + 0.08);
+            const fAnchor = pickAnchor(frontAnchors, side);
+            if (fAnchor) {
+              sub.position.set(fAnchor.x, fAnchor.y, fAnchor.z + 0.04);
+              if (fAnchor.color !== undefined && sub instanceof THREE.Sprite) {
+                (sub.material as THREE.SpriteMaterial).color.setHex(fAnchor.color);
+              }
+              if (fAnchor.scaleX !== undefined || fAnchor.scaleY !== undefined) {
+                sub.scale.set(
+                  fAnchor.scaleX ?? sub.scale.x,
+                  fAnchor.scaleY ?? sub.scale.y,
+                  1,
+                );
+              }
+            } else {
+              sub.position.set(cx + side * snappedFrontX, snappedFrontY, frontBumperZ + 0.08);
+            }
           }
         });
         continue;

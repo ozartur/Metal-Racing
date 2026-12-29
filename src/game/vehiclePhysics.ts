@@ -360,6 +360,7 @@ export function getVehicleHandlingProfile(carId: CarId): VehicleHandlingProfile 
     case 'omega_archon':
       return PROFILE_OMEGA_HOVER;
     case 'havoc_titan':
+    case 'selene_cyber':
       return PROFILE_HAVOC_SPORTS;
     case 'spec_police_car':
       return PROFILE_POLICE_INTERCEPTOR;

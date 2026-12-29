@@ -5695,6 +5695,8 @@ export class RockRacingEngine {
         ? 3.45
         : r.spec.id === 'omega_archon'
         ? 3.25
+        : r.spec.id === 'selene_cyber'
+        ? 3.12
         : r.spec.id === 'battle_trak'
         ? 3.15
         : r.spec.id === 'havoc_titan'
@@ -5705,6 +5707,8 @@ export class RockRacingEngine {
         ? 2.15
         : r.spec.id === 'omega_archon'
         ? 2.02
+        : r.spec.id === 'selene_cyber'
+        ? 1.78
         : 1.75;
     // Heading-aware OBB extent toward the barrier normal so the front bumper never penetrates guardrails
     const wallDotFwd = Math.abs(curFxPre * proj.sample.nx + curFzPre * proj.sample.nz);

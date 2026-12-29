@@ -56,6 +56,7 @@ const ROOF_Y_BY_CAR: Partial<Record<CarId, number>> = {
   battle_trak: 1.72,
   air_blade: 1.08,
   havoc_titan: 1.88,
+  selene_cyber: 1.62,
   omega_archon: 1.9,
 };
 
@@ -839,7 +840,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     let lastY = 0;
     let targetYaw = 0.65;
     let currentYaw = 0.65;
-    let targetPitch = carIdRef.current === 'omega_archon' ? 0.21 : 0.3;
+    let targetPitch =
+      carIdRef.current === 'omega_archon' || carIdRef.current === 'selene_cyber' ? 0.21 : 0.3;
     let currentPitch = targetPitch;
     let userDistOffset = MAX_USER_DIST_OFFSET;
     let currentDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 30.0);

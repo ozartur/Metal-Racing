@@ -6,6 +6,7 @@ export type CarId =
   | 'battle_trak'
   | 'air_blade'
   | 'havoc_titan'
+  | 'selene_cyber'
   | 'omega_archon'
   | 'spec_chopper'
   | 'spec_police_chopper'
@@ -399,6 +400,26 @@ export const CAR_CATALOG: CarSpec[] = [
     accelForce: 58,
     turnRate: 3.1,
     maxHp: 175,
+    hoverHeight: 0,
+    defaultFrontWeapon: 'scatter',
+  },
+  {
+    id: 'selene_cyber',
+    name: 'Selene-Cyber',
+    tagline: 'Luna-IX Boss cyberpunk hyper-interceptor with twin rear thrusters, cyan rim arcs & plasma blades',
+    category: 'racer',
+    isBossCar: true,
+    unlockBossPlanetId: 'luna_citadel_boss',
+    showcaseZoom: 7.3,
+    price: 0,
+    baseSpeed: 10,
+    baseAccel: 9,
+    baseHandling: 9,
+    baseArmor: 8,
+    maxSpeed: 74,
+    accelForce: 60,
+    turnRate: 3.15,
+    maxHp: 195,
     hoverHeight: 0,
     defaultFrontWeapon: 'scatter',
   },
@@ -1480,9 +1501,9 @@ export const PLANETS: PlanetConfig[] = [
     order: 19,
     isBossDuel: true,
     bossName: 'SELENE-OMEGA',
-    bossCarId: 'air_blade',
-    bossPaintId: 'gold',
-    bossRewardCarId: 'air_blade',
+    bossCarId: 'selene_cyber',
+    bossPaintId: 'obsidian',
+    bossRewardCarId: 'selene_cyber',
     bossRewardWeaponId: 'scatter',
     gravityScale: 0.56,
     laps: 5,

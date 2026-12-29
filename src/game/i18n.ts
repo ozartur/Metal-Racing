@@ -1263,6 +1263,10 @@ const CAR_UK: Record<CarId, { name: string; tagline: string }> = {
     name: 'Havoc Titan',
     tagline: 'Найвищий супер-перехоплювач із подвійною туреллю, активним аеросплитером та триракетним залпом',
   },
+  selene_cyber: {
+    name: 'Selene-Cyber',
+    tagline: 'Кіберпанк-гіперкар боса Luna-IX із подвійними реактивними соплами, ціановими дисками та плазмовою оптикою',
+  },
   omega_archon: {
     name: 'Omega-Archon',
     tagline: 'Фінальний гіперболід боса, викований у брамі Кронос-V, із суверенною плазмовою бронею',

@@ -107,6 +107,14 @@ const GLB_ALIAS_MAP: Record<string, string[]> = {
     '/3d/MLRS ROCKET_LAUNCHER_SPEC/base_basic_shaded.glb',
     '/3d/mlrs_rocket_launcher_spec/base_basic_shaded.glb',
   ],
+  '/3d/\u0421ustom \u0421yberpunk \u0421ar/CustomCyberpunkCar.glb': [
+    '/3d/\u0421ustom \u0421yberpunk \u0421ar/CustomCyberpunkCar.glb',
+    '/3d/Custom Cyberpunk Car/CustomCyberpunkCar.glb',
+  ],
+  '/3d/Custom Cyberpunk Car/CustomCyberpunkCar.glb': [
+    '/3d/\u0421ustom \u0421yberpunk \u0421ar/CustomCyberpunkCar.glb',
+    '/3d/Custom Cyberpunk Car/CustomCyberpunkCar.glb',
+  ],
   '/3d/home_13_night/base_basic_pbr.glb': [
     '/3d/home_13_night/base_basic_pbr.glb',
     '/3d/Home 13 Night/base_basic_pbr.glb',
@@ -352,6 +360,8 @@ const REMOTE_PBR_MAP: Record<string, string> = {
   '/3d/mars_mesa/base_basic_pbr.glb': '/3d/MARS FLAT-TOP MESA/base_basic_pbr.glb',
   '/3d/MARS FLAT-TOP MESA/base_basic_pbr.glb': '/3d/MARS FLAT-TOP MESA/base_basic_pbr.glb',
   '/3d/\u0421actus/base_basic_pbr.glb': '/3d/\u0421actus/base_basic_pbr.glb',
+  '/3d/\u0421ustom \u0421yberpunk \u0421ar/CustomCyberpunkCar.glb': '/3d/\u0421ustom \u0421yberpunk \u0421ar/CustomCyberpunkCar.glb',
+  '/3d/Custom Cyberpunk Car/CustomCyberpunkCar.glb': '/3d/\u0421ustom \u0421yberpunk \u0421ar/CustomCyberpunkCar.glb',
   '/3d/base_basic_pbr.glb': '/3d/base_basic_pbr.glb',
 };
 
@@ -440,7 +450,7 @@ export function resolveGlbCandidates(
       }
     }
     if (remotePath) {
-      ordered.add(`${REMOTE_GITHUB_RAW_BASE}${remotePath}`);
+      ordered.add(`${REMOTE_GITHUB_RAW_BASE}${encodeURI(remotePath)}`);
     }
   };
 
@@ -482,7 +492,10 @@ export function resolveEmissiveCandidates(urls: string[]): string[] {
       continue;
     }
     pushIfExists(clean);
-    for (const candidate of findNormalizedFolderMatches(clean, ['texture_emissive.png'])) {
+    for (const candidate of findNormalizedFolderMatches(clean, [
+      'texture_emissive.png',
+      'cb_car_emissive_0.png',
+    ])) {
       pushIfExists(candidate);
     }
   }

@@ -487,6 +487,18 @@ const CAR_ENGINE_SPECS: Record<CarId, CarEngineSampleSpec> = {
     filterSweepHz: 3200,
     useRacePassBy: true,
   },
+  selene_cyber: {
+    url: '/assets/aistudio/u_xg7ssi08yr-race-car-362035_ba07884b.mp3',
+    loopStart: 14.5,
+    loopEnd: 25.5,
+    minRate: 0.82,
+    maxRate: 1.76,
+    baseGain: 0.65,
+    ignitionPitch: 1.12,
+    filterBaseHz: 640,
+    filterSweepHz: 3700,
+    useRacePassBy: true,
+  },
   omega_archon: {
     url: '/assets/aistudio/u_xg7ssi08yr-race-car-362035_ba07884b.mp3',
     loopStart: 14.5,

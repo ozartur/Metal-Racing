@@ -18,6 +18,7 @@ const CAR_OBB_DIMS: Record<string, VehicleObbDims> = {
   marauder: { halfLen: 2.62, halfW: 1.22 },
   dirt_devil: { halfLen: 2.65, halfW: 1.26 },
   havoc_titan: { halfLen: 2.86, halfW: 1.32 },
+  selene_cyber: { halfLen: 3.10, halfW: 1.28 },
   battle_trak: { halfLen: 3.05, halfW: 1.42 },
   air_blade: { halfLen: 3.35, halfW: 1.62 },
   omega_archon: { halfLen: 3.15, halfW: 1.54 },
