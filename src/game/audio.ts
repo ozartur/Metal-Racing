@@ -323,7 +323,7 @@ const TRUCK_REVERSE_BEEP_SFX_SRC = '/assets/aistudio/pwlpl-truck-reversing-beep-
 const TRUCK_HORN_SFX_SRC = '/assets/aistudio/universfield-truck-horn-153263_5096511a.mp3';
 const HELICOPTER_AMBIENCE_SFX_SRC = '/assets/aistudio/gd_salman-helicopter-ambience-353004_d208d09f.mp3';
 const QUADCOPTER_AMBIENCE_SFX_SRC =
-  '/assets/aistudio/AERORadio_Quadcopter__Toy__Flying_Sustained_Close_to_Mic_KSL_KS013_0849eddc.ogg';
+  '/assets/aistudio/sfx_drone_rotor_opt.ogg';
 const BRIDGE_TRUCK_MONO_SFX_SRC =
   '/assets/aistudio/VEHFrght_Freight_Truck_Pass_By_22_SNDBTS_PB-TTC2_mono_b89e943b.ogg';
 const BRIDGE_TRUCK_RTL_SFX_SRC =
@@ -717,11 +717,13 @@ class RockAudioEngine {
   private chopperRealSrc: AudioBufferSourceNode | null = null;
   private chopperRealGain: GainNode | null = null;
 
-  // Continuous Pursuing Quadcopter / Strike Drone Rotor Loop (auto-normalized from quiet raw OGG)
+  // Continuous Pursuing Quadcopter / Strike Drone Rotor Loop (pre-sculpted warm tactical loop)
   private quadcopterSrc: AudioBufferSourceNode | null = null;
   private quadcopterFilter: BiquadFilterNode | null = null;
   private quadcopterPanner: StereoPannerNode | null = null;
   private quadcopterGain: GainNode | null = null;
+  private quadcopterActiveSince = 0;
+  private quadcopterWasActive = false;
 
   // Music Player (single reusable element + automatic Web Audio fallback)
   private musicEl: HTMLAudioElement | null = null;
@@ -1784,12 +1786,12 @@ class RockAudioEngine {
     qcGain.gain.value = 0;
     const qcFilter = ctx.createBiquadFilter();
     qcFilter.type = 'lowpass';
-    qcFilter.frequency.value = 8000;
-    qcFilter.Q.value = 0.7;
+    qcFilter.frequency.value = 420;
+    qcFilter.Q.value = 0.65;
     const qcPanner = ctx.createStereoPanner();
     qcPanner.pan.value = 0;
     const qcRevSend = ctx.createGain();
-    qcRevSend.gain.value = 0.12;
+    qcRevSend.gain.value = 0.16;
     qcGain.connect(qcFilter);
     qcFilter.connect(qcPanner);
     qcPanner.connect(sfx);
@@ -2006,32 +2008,14 @@ class RockAudioEngine {
     });
     void this.loadAudioBuffer(ctx, QUADCOPTER_AMBIENCE_SFX_SRC).then((buf) => {
       if (buf && this.ctx === ctx && (ctx.state as string) !== 'closed') {
-        const trimStart = buf.duration > 3.0 ? 0.2 : 0.0;
-        const trimEnd = buf.duration > 12.6 ? 12.0 : Math.max(1.5, buf.duration - 0.35);
-        const loopBuf = this.makeSeamlessLoopBuffer(ctx, buf, trimStart, trimEnd, 0.28);
-        // Raw quadcopter OGG is very quiet (-32.9 dB mean / -15.0 dB peak) — peak-normalize + warm soft saturation
-        let maxAbs = 0;
-        for (let ch = 0; ch < loopBuf.numberOfChannels; ch++) {
-          const data = loopBuf.getChannelData(ch);
-          for (let i = 0; i < data.length; i++) {
-            const a = Math.abs(data[i]);
-            if (a > maxAbs) maxAbs = a;
-          }
-        }
-        const boost = maxAbs > 0.0001 ? Math.min(9.0, 0.96 / maxAbs) : 5.5;
-        const normDiv = Math.tanh(1.65);
-        for (let ch = 0; ch < loopBuf.numberOfChannels; ch++) {
-          const data = loopBuf.getChannelData(ch);
-          for (let i = 0; i < data.length; i++) {
-            data[i] = Math.tanh(data[i] * boost * 1.65) / normDiv;
-          }
-        }
-        this.quadcopterBuffer = loopBuf;
+        // Pre-sculpted, pre-crossfaded, distortion-free tactical drone loop (mean -19.0 dB / peak -5.2 dB)
+        this.quadcopterBuffer = buf;
         if (this.quadcopterGain && !this.quadcopterSrc) {
           try {
             const qSrc = ctx.createBufferSource();
             qSrc.buffer = this.quadcopterBuffer;
             qSrc.loop = true;
+            qSrc.playbackRate.value = 0.86;
             qSrc.connect(this.quadcopterGain);
             qSrc.start(ctx.currentTime);
             this.quadcopterSrc = qSrc;
@@ -5576,8 +5560,24 @@ class RockAudioEngine {
     if (!this.initialized || !this.ctx || !this.quadcopterGain || (this.ctx.state as string) === 'closed') return;
     const now = this.ctx.currentTime;
     if (!active) {
-      this.quadcopterGain.gain.setTargetAtTime(0, now, 0.07);
+      if (this.quadcopterWasActive) {
+        this.quadcopterWasActive = false;
+      }
+      // Smooth ~1s natural fade-out and filter close (no abrupt cut/pop)
+      this.quadcopterGain.gain.setTargetAtTime(0, now, 0.34);
+      if (this.quadcopterFilter) {
+        this.quadcopterFilter.frequency.setTargetAtTime(320, now, 0.28);
+      }
+      if (this.quadcopterSrc) {
+        this.quadcopterSrc.playbackRate.setTargetAtTime(0.84, now, 0.32);
+      }
       return;
+    }
+
+    // Track arrival edge for gradual swelling fade-in (no instant jump-scare on spawn)
+    if (!this.quadcopterWasActive) {
+      this.quadcopterWasActive = true;
+      this.quadcopterActiveSince = now;
     }
 
     // Safety guard: start decoded quadcopter loop once ready
@@ -5586,6 +5586,7 @@ class RockAudioEngine {
         const qSrc = this.ctx.createBufferSource();
         qSrc.buffer = this.quadcopterBuffer;
         qSrc.loop = true;
+        qSrc.playbackRate.value = 0.86;
         qSrc.connect(this.quadcopterGain);
         qSrc.start(now);
         this.quadcopterSrc = qSrc;
@@ -5595,26 +5596,32 @@ class RockAudioEngine {
     }
     if (!this.quadcopterSrc) return;
 
-    const rawProx = Math.max(0, Math.min(1, 1 - distance / 130));
-    const shapedProx = Math.pow(rawProx, 0.85);
-    const phaseGain = phase === 'dive' ? 1.55 : phase === 'lock' ? 1.25 : 1.0;
+    const elapsed = Math.max(0, now - this.quadcopterActiveSince);
+    const tIn = Math.min(1, elapsed / 1.15);
+    const swellEnv = tIn * tIn * (3 - 2 * tIn); // smoothstep 0 -> 1 over 1.15s
+
+    const rawProx = Math.max(0, Math.min(1, 1 - distance / 145));
+    const shapedProx = Math.pow(rawProx, 1.35);
+    const phaseGain = phase === 'dive' ? 1.18 : phase === 'lock' ? 1.0 : 0.82;
     const phaseRate =
       phase === 'dive'
-        ? 1.32 + shapedProx * 0.14
+        ? 1.04 + shapedProx * 0.1
         : phase === 'lock'
-          ? 1.15 + shapedProx * 0.08
-          : 1.0 + shapedProx * 0.08;
-    const voiceDuck = this.activePoliceVoiceSrc ? 0.68 : 1.0;
-    const level = (0.38 + shapedProx * 1.55) * phaseGain * voiceDuck;
+          ? 0.94 + shapedProx * 0.06
+          : 0.86 + shapedProx * 0.06;
+    const voiceDuck = this.activePoliceVoiceSrc ? 0.65 : 1.0;
+    // Calibrated ~30%+ quieter than raw mix with clean headroom (zero clipping/screech)
+    const level = (0.06 + shapedProx * 0.56) * phaseGain * voiceDuck * swellEnv * 0.7;
 
-    this.quadcopterGain.gain.setTargetAtTime(level, now, 0.05);
-    this.quadcopterSrc.playbackRate.setTargetAtTime(phaseRate, now, 0.06);
+    this.quadcopterGain.gain.setTargetAtTime(level, now, 0.16);
+    this.quadcopterSrc.playbackRate.setTargetAtTime(phaseRate, now, 0.22);
     if (this.quadcopterFilter) {
-      this.quadcopterFilter.frequency.setTargetAtTime(2600 + shapedProx * 13000, now, 0.06);
+      const targetCutoff = 380 + shapedProx * 1550 + (phase === 'dive' ? 280 : 0);
+      this.quadcopterFilter.frequency.setTargetAtTime(targetCutoff * (0.65 + 0.35 * swellEnv), now, 0.18);
     }
     if (this.quadcopterPanner) {
       const clampedPan = Math.max(-0.92, Math.min(0.92, pan));
-      this.quadcopterPanner.pan.setTargetAtTime(clampedPan, now, 0.05);
+      this.quadcopterPanner.pan.setTargetAtTime(clampedPan, now, 0.09);
     }
   }
 
@@ -5681,7 +5688,7 @@ class RockAudioEngine {
     }
   }
 
-  public playLockOnWarning(kind: 'chopper' | 'missile' = 'missile'): void {
+  public playLockOnWarning(kind: 'chopper' | 'missile' = 'missile', gainScale = 1.0): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
     if (now - this.lastLockWarningAt < 0.95) return;
@@ -5689,7 +5696,7 @@ class RockAudioEngine {
 
     if (this.lockOnWarningBuffer) {
       const rate = kind === 'missile' ? 1.06 : 1.0;
-      const level = kind === 'chopper' ? 0.95 : 0.88;
+      const level = (kind === 'chopper' ? 0.95 : 0.88) * gainScale;
       if (this.playSampleBuffer(this.lockOnWarningBuffer, level, rate, 0.14)) {
         return;
       }
@@ -5703,7 +5710,7 @@ class RockAudioEngine {
       const g = this.ctx.createGain();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(f, t);
-      g.gain.setValueAtTime(0.22, t);
+      g.gain.setValueAtTime(0.22 * gainScale, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
       osc.connect(g);
       g.connect(this.sfxGain);
@@ -5721,17 +5728,17 @@ class RockAudioEngine {
     this.lastLockDenyAt = now;
 
     if (this.lockDenyBuffer) {
-      const rateMin = kind === 'drone' ? 1.16 : kind === 'cluster' ? 1.08 : 0.96;
-      const rateMax = kind === 'drone' ? 1.24 : kind === 'cluster' ? 1.14 : 1.02;
-      const level = kind === 'missile' ? 0.92 : kind === 'drone' ? 0.88 : 0.86;
+      const rateMin = kind === 'drone' ? 1.02 : kind === 'cluster' ? 1.08 : 0.96;
+      const rateMax = kind === 'drone' ? 1.08 : kind === 'cluster' ? 1.14 : 1.02;
+      const level = kind === 'missile' ? 0.92 : kind === 'drone' ? 0.62 : 0.86;
       const delaySec = kind === 'drone' ? 0 : 0.14;
-      const reverb = kind === 'missile' ? 0.16 : kind === 'cluster' ? 0.14 : 0.12;
-      if (this.playSliceSfx(this.lockDenyBuffer, 0, 0.48, level, rateMin, rateMax, 0.008, 0.05, reverb, true, delaySec)) {
+      const reverb = kind === 'missile' ? 0.16 : kind === 'cluster' ? 0.14 : 0.14;
+      if (this.playSliceSfx(this.lockDenyBuffer, 0, 0.48, level, rateMin, rateMax, 0.035, 0.08, reverb, true, delaySec)) {
         return;
       }
     }
 
-    this.playLockOnWarning(kind === 'drone' ? 'chopper' : 'missile');
+    this.playLockOnWarning(kind === 'drone' ? 'chopper' : 'missile', kind === 'drone' ? 0.7 : 1.0);
   }
 
   public playChopperLock(friendly: boolean): void {
@@ -6508,6 +6515,8 @@ class RockAudioEngine {
     this.quadcopterFilter = null;
     this.quadcopterPanner = null;
     this.quadcopterGain = null;
+    this.quadcopterActiveSince = 0;
+    this.quadcopterWasActive = false;
     this.chopperCutsceneDuck = 1.0;
     this.policeVoiceDuck = 1.0;
     if (this.policeVoicePreloadTimer !== null && typeof window !== 'undefined') {

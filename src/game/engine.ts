@@ -9088,7 +9088,7 @@ export class RockRacingEngine {
       lockZ: target.z,
     };
 
-    soundEngine.playLockOnWarning('chopper');
+    soundEngine.playLockOnWarning('chopper', 0.55);
     const tHud = getLocale(this.saveState.language).hud;
     const uk = this.saveState.language === 'uk';
     this.triggerCallout(
@@ -9170,7 +9170,7 @@ export class RockRacingEngine {
         if (drone.timer <= 0) {
           drone.phase = 'lock';
           drone.timer = 0.65;
-          soundEngine.playLockOnWarning('missile');
+          soundEngine.playLockOnWarning('missile', 0.7);
         }
       }
     } else if (drone.phase === 'lock') {
