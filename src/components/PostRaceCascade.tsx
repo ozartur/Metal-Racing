@@ -285,7 +285,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('uiClick');
                   setStep(2);
                 }}
                 className="menu-cta-chamfer w-full py-3.5 px-5 text-base flex items-center justify-between gap-2 cursor-pointer"
@@ -374,7 +374,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('uiClick');
                   setStep(3);
                 }}
                 className="menu-cta-chamfer w-full py-3.5 px-5 text-base flex items-center justify-between gap-2 cursor-pointer"
@@ -474,7 +474,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                     type="button"
                     onClick={() => {
                       soundEngine.unlock();
-                      soundEngine.playUiClick();
+                      soundEngine.playUiClick('confirm');
                       onLaunchTransfer(curWorldId, nextWorldId);
                     }}
                     className="menu-cta-chamfer w-full py-3.5 px-5 text-sm flex items-center justify-between gap-2 cursor-pointer"
@@ -495,7 +495,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('confirm');
                     onNextRace();
                   }}
                   className="menu-cta-chamfer w-full py-3.5 px-5 text-base flex items-center justify-between gap-2 cursor-pointer"
@@ -512,7 +512,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                     type="button"
                     onClick={() => {
                       soundEngine.unlock();
-                      soundEngine.playUiClick();
+                      soundEngine.playUiClick('uiClick');
                       onOpenGarage();
                     }}
                     className="menu-row-chamfer group relative py-2.5 pl-4 pr-3 bg-[#0a101d]/65 hover:bg-[#0e172a]/90 border border-white/10 text-slate-100 hover:text-violet-200 font-display font-bold text-xs uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
@@ -526,7 +526,7 @@ export const PostRaceCascade: React.FC<PostRaceCascadeProps> = ({
                     type="button"
                     onClick={() => {
                       soundEngine.unlock();
-                      soundEngine.playUiClick();
+                      soundEngine.playUiClick('uiClick');
                       onOpenCareerMap();
                     }}
                     className="menu-row-chamfer group relative py-2.5 pl-4 pr-3 bg-[#0a101d]/65 hover:bg-[#0e172a]/90 border border-white/10 text-slate-100 hover:text-cyan-200 font-display font-bold text-xs uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"

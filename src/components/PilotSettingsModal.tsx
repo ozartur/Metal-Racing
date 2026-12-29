@@ -134,7 +134,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
             type="button"
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('uiClick');
               onBack();
             }}
             className="menu-row-chamfer group flex items-center gap-1.5 pl-4 pr-4 py-2 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-amber-300 hover:text-white font-display font-bold text-xs uppercase tracking-[0.12em] cursor-pointer whitespace-nowrap shrink-0"
@@ -204,7 +204,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('confirm');
                     onUpdatePilotName(callsign.trim() || 'ACE DRIVER');
                   }}
                   className="menu-cta-chamfer px-5 py-2.5 font-display text-xs font-extrabold uppercase tracking-[0.1em] text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)] cursor-pointer shrink-0"
@@ -313,7 +313,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('uiClick');
                     onExportSave();
                   }}
                   className="menu-row-chamfer group py-2.5 pl-4 pr-3 bg-[#0a101d]/55 hover:bg-[#0c1d1a]/85 text-emerald-300 hover:text-white font-display text-xs font-bold uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 cursor-pointer"
@@ -329,7 +329,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('uiClick');
                     fileInputRef.current?.click();
                   }}
                   className="menu-row-chamfer group py-2.5 pl-4 pr-3 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-cyan-300 hover:text-white font-display text-xs font-bold uppercase tracking-[0.12em] flex items-center justify-center gap-1.5 cursor-pointer"
@@ -381,7 +381,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('uiClick');
                     onChangeLanguage('en');
                   }}
                   className={`py-2 px-3 font-display text-xs font-extrabold uppercase tracking-[0.1em] cursor-pointer ${
@@ -402,7 +402,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('uiClick');
                     onChangeLanguage('uk');
                   }}
                   className={`py-2 px-3 font-display text-xs font-extrabold uppercase tracking-[0.1em] cursor-pointer ${
@@ -639,7 +639,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                     type="button"
                     onClick={() => {
                       soundEngine.unlock();
-                      soundEngine.playUiClick();
+                      soundEngine.playUiClick('uiClick');
                       const next: GraphicsSettings =
                         preset === 'low'
                           ? { ...graphicsSettings, preset, resolutionScale: 0.75, shadows: 'off' }
@@ -995,7 +995,7 @@ export const PilotSettingsModal: React.FC<PilotSettingsModalProps> = ({
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('uiClick');
                   onUpdateGraphics({
                     ...graphicsSettings,
                     gamepadVibration: !graphicsSettings.gamepadVibration,

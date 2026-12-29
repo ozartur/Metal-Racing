@@ -3221,6 +3221,7 @@ export class RockRacingEngine {
       playTruckHorn: (includeHorn = true) => soundEngine.playTruckHorn(includeHorn),
       playPoliceSiren: () => soundEngine.playPoliceSiren(),
       stopPoliceSiren: () => soundEngine.stopPoliceSiren(),
+      playPolicePreWarning: () => soundEngine.playPolicePreWarning(),
       playPoliceCarVoice: () => soundEngine.playPoliceVoice('car', this.saveState.language),
       stopPoliceVoice: () => soundEngine.stopPoliceVoice('car'),
       playMetalCrash: (heavy) => {
@@ -6396,6 +6397,30 @@ export class RockRacingEngine {
     }
 
     // Timed Thermal Geyser Hazards (Living Track)
+    if (r.isPlayer && this.phase === 'playing' && this.track.timedHazards.length > 0) {
+      let bestDistSq = 48 * 48;
+      let bestTh: (typeof this.track.timedHazards)[number] | null = null;
+      for (let i = 0; i < this.track.timedHazards.length; i++) {
+        const th = this.track.timedHazards[i];
+        if (!th.active || Math.abs(r.y - th.y) > 12) continue;
+        const dx = th.x - r.x;
+        const dz = th.z - r.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestTh = th;
+        }
+      }
+      if (bestTh) {
+        const camEls = this.camera.matrixWorld.elements;
+        const dx = bestTh.x - this.camera.position.x;
+        const dz = bestTh.z - this.camera.position.z;
+        const camDist = Math.hypot(dx, dz);
+        const pan = camDist > 0.5 ? (dx * camEls[0] + dz * camEls[2]) / camDist : 0;
+        soundEngine.playThermalPortal('ignite', pan, Math.sqrt(bestDistSq));
+      }
+    }
+
     if (!r.airborne && r.thermalCooldown <= 0 && r.shieldTimer <= 0 && !isAlliedChopperAutopilot) {
       for (let i = 0; i < this.track.timedHazards.length; i++) {
         const th = this.track.timedHazards[i];
@@ -6407,6 +6432,7 @@ export class RockRacingEngine {
           this.spawnSparks(r.x, r.y + 0.5, r.z, -nfx * 8, -nfz * 8, 14, 1.1);
           this.applyDamage(r, 20, 'track_hazard', 0, 0, false);
           if (r.isPlayer) {
+            soundEngine.playThermalPortal('hit', 0, 0);
             const uk = this.saveState.language === 'uk';
             this.triggerCallout(
               uk ? 'ТЕРМАЛЬНИЙ ГЕЙЗЕР!' : 'THERMAL GEYSER HIT!',
@@ -8374,7 +8400,7 @@ export class RockRacingEngine {
     targetZone.group.rotation.z = -targetSample.bankAngle;
     this.scene.add(targetZone.group);
 
-    soundEngine.playLockOnWarning('missile');
+    soundEngine.playIncomingDelay('missile');
     this.siegeMissiles.push({
       mesh,
       targetZone,
@@ -8418,7 +8444,7 @@ export class RockRacingEngine {
     targetZone.group.rotation.z = -centerSample.bankAngle;
     this.scene.add(targetZone.group);
 
-    soundEngine.playLockOnWarning('missile');
+    soundEngine.playIncomingDelay('cluster');
     this.siegeMissiles.push({
       mesh,
       targetZone,
@@ -8921,6 +8947,7 @@ export class RockRacingEngine {
       if (drone.timer <= 0) {
         drone.phase = 'dive';
         drone.timer = 2.0;
+        soundEngine.playIncomingDelay('drone');
         const dx = drone.lockX - drone.x;
         const dy = drone.lockY - drone.y;
         const dz = drone.lockZ - drone.z;

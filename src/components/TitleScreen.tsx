@@ -122,7 +122,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         e.preventDefault();
         e.stopPropagation();
         soundEngine.unlock();
-        soundEngine.playUiClick();
+        soundEngine.playUiClick('uiClick');
         setExitModalOpen((prev) => {
           const next = !prev;
           if (next) onHoverTargetRef.current?.('idle');
@@ -200,7 +200,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               type="button"
               onClick={() => {
                 soundEngine.unlock();
-                soundEngine.playUiClick();
+                soundEngine.playUiClick('uiClick');
                 setOpenDropdown((prev) => (prev === 'backdrop' ? null : 'backdrop'));
               }}
               aria-expanded={openDropdown === 'backdrop'}
@@ -248,7 +248,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         type="button"
                         onClick={() => {
                           soundEngine.unlock();
-                          soundEngine.playUiClick();
+                          soundEngine.playUiClick('uiClick');
                           setOpenDropdown(null);
                           if (opt.id !== menuBackdropId) {
                             onSelectMenuBackdrop(opt.id);
@@ -307,7 +307,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               type="button"
               onClick={() => {
                 soundEngine.unlock();
-                soundEngine.playUiClick();
+                soundEngine.playUiClick('uiClick');
                 setOpenDropdown((prev) => (prev === 'music' ? null : 'music'));
               }}
               onContextMenu={(e) => {
@@ -351,7 +351,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         type="button"
                         onClick={() => {
                           soundEngine.unlock();
-                          soundEngine.playUiClick();
+                          soundEngine.playUiClick('uiClick');
                           setOpenDropdown(null);
                           onSelectMenuMusic(track.idx);
                         }}
@@ -478,7 +478,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onBlur={() => handleHover('idle')}
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('confirm');
               onOpenCareerMap();
             }}
             className="menu-cta-chamfer group w-full py-3.5 sm:py-4 pl-6 pr-4 mb-5 flex items-center justify-between text-left cursor-pointer"
@@ -503,7 +503,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               onBlur={() => handleHover('idle')}
               onClick={() => {
                 soundEngine.unlock();
-                soundEngine.playUiClick();
+                soundEngine.playUiClick('uiClick');
                 onQuickRace();
               }}
               className="menu-row-chamfer group w-full py-3 pl-5 pr-4 flex items-center justify-between bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-100 hover:text-white cursor-pointer"
@@ -532,7 +532,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               onBlur={() => handleHover('idle')}
               onClick={() => {
                 soundEngine.unlock();
-                soundEngine.playUiClick();
+                soundEngine.playUiClick('uiClick');
                 onOpenGarage();
               }}
               className="menu-row-chamfer group w-full py-3 pl-5 pr-4 flex items-center justify-between bg-[#0a101d]/40 hover:bg-[#1a1029]/80 text-slate-100 hover:text-white cursor-pointer"
@@ -561,7 +561,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               onBlur={() => handleHover('idle')}
               onClick={() => {
                 soundEngine.unlock();
-                soundEngine.playUiClick();
+                soundEngine.playUiClick('uiClick');
                 onOpenSettings();
               }}
               className="menu-row-chamfer group w-full py-3 pl-5 pr-4 flex items-center justify-between bg-[#0a101d]/40 hover:bg-[#131b2c]/80 text-slate-200 hover:text-white cursor-pointer"
@@ -593,7 +593,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   onFocus={() => handleHover('idle')}
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('uiClick');
                     onToggleTestMode();
                   }}
                   className={`menu-row-chamfer group w-full py-2.5 pl-5 pr-4 flex items-center justify-between cursor-pointer transition-colors ${
@@ -637,7 +637,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   onFocus={() => handleHover('idle')}
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('uiClick');
                     onOpenDevMode();
                   }}
                   className="menu-row-chamfer group w-full py-2.5 pl-5 pr-4 flex items-center justify-between bg-[#0a101d]/40 hover:bg-amber-950/55 text-amber-300 hover:text-amber-100 cursor-pointer"
@@ -681,7 +681,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           aria-label={isUk ? 'Вийти з гри' : 'Exit game'}
           onClick={() => {
             soundEngine.unlock();
-            soundEngine.playUiClick();
+            soundEngine.playUiClick('uiClick');
             setExitModalOpen(false);
           }}
         >
@@ -712,7 +712,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 autoFocus
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('uiClick');
                   setExitModalOpen(false);
                 }}
                 className="menu-cta-chamfer h-[52px] px-8 flex items-center justify-center cursor-pointer"
@@ -727,7 +727,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('uiClick');
                   setExitModalOpen(false);
                   onExitGame?.();
                 }}

@@ -356,8 +356,28 @@ const METAL_CLANG_SFX_SRC =
   '/assets/aistudio/sfx_metal_clang_opt.ogg';
 const ICE_CRACK_SFX_SRC =
   '/assets/aistudio/sfx_ice_crack_opt.ogg';
+const LOCK_DENY_SFX_SRC =
+  '/assets/aistudio/sfx_lock_deny_opt.ogg';
+const THERMAL_PORTAL_SFX_SRC =
+  '/assets/aistudio/sfx_thermal_portal_opt.ogg';
+const SPIRAL_WHOOSH_SFX_SRC =
+  '/assets/aistudio/sfx_spiral_whoosh_opt.ogg';
+const GARAGE_MEASURE_SFX_SRC =
+  '/assets/aistudio/sfx_garage_measure_opt.ogg';
+const GARAGE_LID_SFX_SRC =
+  '/assets/aistudio/sfx_garage_lid_opt.ogg';
+const GARAGE_LOCK_SFX_SRC =
+  '/assets/aistudio/sfx_garage_lock_opt.ogg';
+const UI_CLICK_SFX_SRC =
+  '/assets/aistudio/sfx_ui_click_opt.ogg';
+const UI_CONFIRM_SFX_SRC =
+  '/assets/aistudio/sfx_ui_confirm_opt.ogg';
 const SPACE_TRAVEL_SFX_SRC = '/assets/aistudio/sfx_space_travel_opt.ogg';
 const SPACE_RADIO_SFX_SRC = '/assets/aistudio/sfx_space_radio_opt.ogg';
+// TODO [PENDING_AUDIO]: Early police pursuit radio pre-warning (plays ~5-10s before units enter frame, 78-175m).
+// STATUS: EMPTY — awaiting matching deep UK/EN dispatch line (2-3s) or clean radio squelch (.ogg).
+// NOTE: Previously uploaded British Police Radio WAVs (Burglary / Car Theft / Standing By) were rejected for mismatched text/accent.
+export const POLICE_PREWARN_RADIO_SFX_SRC: string | null = null;
 const POLICE_VOICE_SRCS: Record<'car' | 'heli', Record<Language, string>> = {
   car: {
     uk: '/assets/aistudio/ElevenLabs_audio_elevenlabs-v4__calm__deep_low_2026-12-22T00_27_46___________________________8bbaad9c.mp3',
@@ -779,6 +799,14 @@ class RockAudioEngine {
   private carRelayBuffer: AudioBuffer | null = null;
   private metalClangBuffer: AudioBuffer | null = null;
   private iceCrackBuffer: AudioBuffer | null = null;
+  private lockDenyBuffer: AudioBuffer | null = null;
+  private thermalPortalBuffer: AudioBuffer | null = null;
+  private spiralWhooshBuffer: AudioBuffer | null = null;
+  private garageMeasureBuffer: AudioBuffer | null = null;
+  private garageLidBuffer: AudioBuffer | null = null;
+  private garageLockBuffer: AudioBuffer | null = null;
+  private uiClickBuffer: AudioBuffer | null = null;
+  private uiConfirmBuffer: AudioBuffer | null = null;
   private chopperRealBuffer: AudioBuffer | null = null;
   private quadcopterBuffer: AudioBuffer | null = null;
   private rocketLaunchBuffer: AudioBuffer | null = null;
@@ -836,6 +864,11 @@ class RockAudioEngine {
   private lastGearShiftAt = -10;
   private lastMetalClangAt = -10;
   private lastIceCrackAt = -10;
+  private lastFireBlastAt = -10;
+  private lastLockDenyAt = -10;
+  private lastThermalPortalAt = -10;
+  private lastThermalPortalHitAt = -10;
+  private lastSpiralWhooshAt = -10;
   private lastLandAt = 0;
   private lastPoliceVoiceAt: Record<'car' | 'heli', number> = { car: -60, heli: -60 };
 
@@ -2081,6 +2114,14 @@ class RockAudioEngine {
       CAR_RELAY_SFX_SRC,
       METAL_CLANG_SFX_SRC,
       ICE_CRACK_SFX_SRC,
+      LOCK_DENY_SFX_SRC,
+      THERMAL_PORTAL_SFX_SRC,
+      SPIRAL_WHOOSH_SFX_SRC,
+      GARAGE_MEASURE_SFX_SRC,
+      GARAGE_LID_SFX_SRC,
+      GARAGE_LOCK_SFX_SRC,
+      UI_CLICK_SFX_SRC,
+      UI_CONFIRM_SFX_SRC,
     ];
 
     const loaded = await loadBatched(sfxUrls, 2);
@@ -2118,6 +2159,14 @@ class RockAudioEngine {
       carRelayBuf,
       metalClangBuf,
       iceCrackBuf,
+      lockDenyBuf,
+      thermalPortalBuf,
+      spiralWhooshBuf,
+      garageMeasureBuf,
+      garageLidBuf,
+      garageLockBuf,
+      uiClickBuf,
+      uiConfirmBuf,
     ] = loaded;
 
     this.engineIgnitionBuffer = ignitionBuf;
@@ -2157,6 +2206,14 @@ class RockAudioEngine {
     this.carRelayBuffer = carRelayBuf;
     this.metalClangBuffer = metalClangBuf;
     this.iceCrackBuffer = iceCrackBuf;
+    this.lockDenyBuffer = lockDenyBuf;
+    this.thermalPortalBuffer = thermalPortalBuf;
+    this.spiralWhooshBuffer = spiralWhooshBuf;
+    this.garageMeasureBuffer = garageMeasureBuf;
+    this.garageLidBuffer = garageLidBuf;
+    this.garageLockBuffer = garageLockBuf;
+    this.uiClickBuffer = uiClickBuf;
+    this.uiConfirmBuffer = uiConfirmBuf;
     if (scrapeBuf) {
       this.metalScrapeLoopBuffer = this.makeSeamlessLoopBuffer(ctx, scrapeBuf, 0.22, 3.15, 0.09);
       if (this.scrapeSampleGain && !this.scrapeSampleSrc) {
@@ -3240,11 +3297,13 @@ class RockAudioEngine {
     fadeOut = 0.14,
     reverb = 0.18,
     priority = false,
+    delaySec = 0,
   ): boolean {
     if (!this.ctx || !this.sfxGain || this.sfxMuted || !buf) return false;
     const limit = priority ? this.maxSfxVoices + 4 : this.maxSfxVoices;
     if (this.activeSfxVoices >= limit) return false;
-    const now = this.ctx.currentTime;
+    const safeDelay = Math.max(0, Math.min(2, delaySec));
+    const now = this.ctx.currentTime + safeDelay;
     const safeOffset = Math.max(0, Math.min(offset, Math.max(0, buf.duration - 0.12)));
     const safeDur = Math.max(0.1, Math.min(dur, buf.duration - safeOffset));
     const rate = rateMin + Math.random() * Math.max(0, rateMax - rateMin);
@@ -3273,7 +3332,7 @@ class RockAudioEngine {
       g.connect(rs);
       rs.connect(this.reverbSend);
     }
-    this.attachAutoDisconnect(src, [g, rs], true, undefined, Math.ceil((safeDur / rate) * 1000) + 280);
+    this.attachAutoDisconnect(src, [g, rs], true, undefined, Math.ceil((safeDelay + safeDur / rate) * 1000) + 280);
     try {
       src.start(now, safeOffset, safeDur);
       return true;
@@ -3576,6 +3635,14 @@ class RockAudioEngine {
       const rate = kind === 'plasma' ? 1.14 : kind === 'scatter' ? 0.96 : 1.0;
       const level = (kind === 'plasma' ? 0.85 : kind === 'scatter' ? 1.15 : 1.08) * volumeScale;
       if (this.playSampleBuffer(this.missileFireBuffer, level, rate, 0.15, 0.42)) {
+        if (kind === 'missile' && this.spiralWhooshBuffer) {
+          const tNow = this.ctx.currentTime;
+          if (tNow - this.lastSpiralWhooshAt >= 0.22) {
+            if (this.playSliceSfx(this.spiralWhooshBuffer, 0, 1.04, 0.72 * volumeScale, 1.04, 1.18, 0.015, 0.24, 0.22, false, 0.03)) {
+              this.lastSpiralWhooshAt = tNow;
+            }
+          }
+        }
         return;
       }
     }
@@ -3933,6 +4000,75 @@ class RockAudioEngine {
     }
   }
 
+  // Spatial ominous dark braam for glowing vertical portal-beam road hazards (timed thermal geysers)
+  public playThermalPortal(kind: 'ignite' | 'hit' = 'ignite', pan = 0, distance = 0): boolean {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || !this.thermalPortalBuffer) return false;
+    if (this.activeSfxVoices >= this.maxSfxVoices) return false;
+    const now = this.ctx.currentTime;
+    const isHit = kind === 'hit';
+    if (isHit) {
+      if (now - this.lastThermalPortalHitAt < 0.85) return false;
+    } else if (now - this.lastThermalPortalAt < 3.2) {
+      return false;
+    }
+
+    const safeDist = isHit ? 0 : Math.max(0, this.safeFinite(distance, 0));
+    const distGain = isHit ? 1.0 : safeDist <= 14 ? 1.0 : Math.max(0, 1 - (safeDist - 14) / 38);
+    if (distGain <= 0.08) return false;
+
+    if (isHit) {
+      this.lastThermalPortalHitAt = now;
+    } else {
+      this.lastThermalPortalAt = now;
+    }
+
+    const buf = this.thermalPortalBuffer;
+    const offset = isHit ? 0.55 : 0.22;
+    const dur = Math.max(0.4, Math.min(isHit ? 1.2 : 1.95, buf.duration - offset));
+    const rate = isHit ? 1.12 + Math.random() * 0.1 : 0.94 + Math.random() * 0.08;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    const distRatio = Math.min(1, safeDist / 52);
+    lp.frequency.setValueAtTime(isHit ? 6200 : 4800 - distRatio * 3600, now);
+
+    const g = this.ctx.createGain();
+    const peak = Math.max(0.06, Math.min(0.95, (isHit ? 0.92 : 0.72) * distGain));
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(peak, now + (isHit ? 0.02 : 0.16));
+    g.gain.setValueAtTime(peak * 0.9, now + Math.max(0.18, dur - (isHit ? 0.35 : 0.55)));
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    let panner: StereoPannerNode | null = null;
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(isHit ? 0 : Math.max(-0.92, Math.min(0.92, this.safeFinite(pan, 0))), now);
+    }
+
+    let rs: GainNode | null = null;
+    src.connect(lp);
+    lp.connect(g);
+    const outNode: AudioNode = panner ? (g.connect(panner), panner) : g;
+    outNode.connect(this.sfxGain);
+    if (this.reverbSend) {
+      rs = this.ctx.createGain();
+      rs.gain.value = (isHit ? 0.38 : 0.34) * distGain;
+      outNode.connect(rs);
+      rs.connect(this.reverbSend);
+    }
+    this.attachAutoDisconnect(src, [lp, g, panner, rs], true, undefined, Math.ceil((dur / rate) * 1000) + 320);
+    try {
+      src.start(now, offset, dur);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // Sharp armor-piercing rocket/mine impact on vehicle
   public playArmorHit(heavy = false): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
@@ -4085,6 +4221,30 @@ class RockAudioEngine {
     this.triggerNoiseBurst(this.whiteNoiseBuffer, now + 0.04, 0.36, 'bandpass', 3400, 220, 2.0, 0.36, 0.45);
   }
 
+  // Reuses already-preloaded fireWhooshBuffer (sfx_fire_whoosh_opt.ogg, 47 KB) pitched lower than mini-turbo
+  // Non-priority + cooldown-gated so explosion booms always win voice budget at locked 60 FPS
+  private playFireBlastLayer(kind: 'demo' | 'car' | 'barrel' | 'hit', levelScale = 1): void {
+    if (!this.ctx || !this.fireWhooshBuffer) return;
+    const now = this.ctx.currentTime;
+    const cooldown = kind === 'demo' ? 0.35 : 0.3;
+    if (now - this.lastFireBlastAt < cooldown) return;
+
+    let played = false;
+    if (kind === 'demo') {
+      played = this.playSliceSfx(this.fireWhooshBuffer, 0.22, 1.65, 0.74 * levelScale, 0.62, 0.72, 0.025, 0.42, 0.36, false);
+    } else if (kind === 'car') {
+      played = this.playSliceSfx(this.fireWhooshBuffer, 0.28, 1.45, 0.68 * levelScale, 0.68, 0.78, 0.02, 0.38, 0.32, false);
+    } else if (kind === 'barrel') {
+      played = this.playSliceSfx(this.fireWhooshBuffer, 0.28, 1.15, 0.64 * levelScale, 0.8, 0.92, 0.02, 0.3, 0.26, false);
+    } else {
+      played = this.playSliceSfx(this.fireWhooshBuffer, 0.3, 0.95, 0.48 * levelScale, 0.86, 0.96, 0.018, 0.26, 0.22, false);
+    }
+
+    if (played) {
+      this.lastFireBlastAt = now;
+    }
+  }
+
   // Massive car destruction or barrel detonation blast
   public playBigExplosion(kind: 'car' | 'barrel' = 'car'): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
@@ -4097,6 +4257,7 @@ class RockAudioEngine {
       const level = kind === 'car' ? 1.32 : 1.2;
       if (this.playSampleBuffer(this.bigExplosionBuffer, level, rate, 0.22, 0, true)) {
         this.lastMassiveExplosionAt = now;
+        this.playFireBlastLayer(kind);
         return;
       }
     }
@@ -4155,6 +4316,7 @@ class RockAudioEngine {
     const now = this.ctx.currentTime;
     if (this.bigExplosionBuffer && this.playSampleBuffer(this.bigExplosionBuffer, 1.45, 0.86, 0.28, 0, true)) {
       this.lastMassiveExplosionAt = now;
+      this.playFireBlastLayer('demo');
     } else {
       this.playExplosion(1.6);
     }
@@ -4275,6 +4437,7 @@ class RockAudioEngine {
       const rate = 0.92 + Math.random() * 0.12;
       if (this.playSampleBuffer(this.carHitExplosionBuffer, Math.min(1.42, 0.98 + scale * 0.28), rate, 0.2, 0.11, true)) {
         this.lastMassiveExplosionAt = now;
+        this.playFireBlastLayer('hit', Math.min(1.18, 0.75 + scale * 0.32));
         return;
       }
     }
@@ -4658,18 +4821,35 @@ class RockAudioEngine {
     this.playPickup('cash');
   }
 
-  // Crisp mechanical Car Foley click for Garage tabs, dials, switches, and equipping items
-  public playUiClick(kind: 'relay' | 'dial' | 'latch' = 'relay'): void {
+  // Tiered UI audio: crisp analog click for menus/tabs, heavy sci-fi bass burst for primary CTAs, mechanical Car Foley for Garage
+  public playUiClick(
+    kind: 'relay' | 'dial' | 'latch' | 'measure' | 'lid' | 'lock' | 'uiClick' | 'confirm' = 'relay',
+  ): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
     const now = this.ctx.currentTime;
-    const minCd = kind === 'latch' ? 0.08 : 0.04;
+    const minCd = kind === 'confirm' ? 0.12 : kind === 'latch' ? 0.08 : 0.04;
     if (now - this.lastUiClickAt < minCd) return;
     this.lastUiClickAt = now;
 
+    if (kind === 'confirm' && this.playSliceSfx(this.uiConfirmBuffer, 0, 0.31, 0.82, 0.98, 1.03, 0.005, 0.05, 0.16)) {
+      return;
+    }
+    if (kind === 'uiClick' && this.playSliceSfx(this.uiClickBuffer, 0, 0.17, 0.78, 0.96, 1.06, 0.003, 0.03, 0.06)) {
+      return;
+    }
     if (kind === 'dial' && this.playSliceSfx(this.carDialBuffer, 0.21, 0.26, 0.85, 0.95, 1.12, 0.008, 0.08, 0.08)) {
       return;
     }
     if (kind === 'latch' && this.playSliceSfx(this.carLatchBuffer, 0.14, 0.34, 0.72, 0.94, 1.06, 0.008, 0.1, 0.1)) {
+      return;
+    }
+    if (kind === 'measure' && this.playSliceSfx(this.garageMeasureBuffer, 0, 0.33, 0.86, 0.96, 1.08, 0.006, 0.06, 0.08)) {
+      return;
+    }
+    if (kind === 'lid' && this.playSliceSfx(this.garageLidBuffer, 0, 0.36, 0.84, 0.94, 1.06, 0.006, 0.06, 0.1)) {
+      return;
+    }
+    if (kind === 'lock' && this.playSliceSfx(this.garageLockBuffer, 0, 0.34, 0.88, 0.95, 1.05, 0.006, 0.06, 0.1)) {
       return;
     }
     if (this.playSliceSfx(this.carRelayBuffer, 0, 0.34, 0.72, 0.94, 1.08, 0.006, 0.08, 0.08)) {
@@ -5037,6 +5217,27 @@ class RockAudioEngine {
       osc.start(t);
       osc.stop(t + 0.12);
     });
+  }
+
+  // Stage-2 incoming cue: shot is already fired and impact countdown/delay is live (low fat dark deny buzz)
+  public playIncomingDelay(kind: 'missile' | 'cluster' | 'drone' = 'missile'): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastLockDenyAt < 0.45) return;
+    this.lastLockDenyAt = now;
+
+    if (this.lockDenyBuffer) {
+      const rateMin = kind === 'drone' ? 1.16 : kind === 'cluster' ? 1.08 : 0.96;
+      const rateMax = kind === 'drone' ? 1.24 : kind === 'cluster' ? 1.14 : 1.02;
+      const level = kind === 'missile' ? 0.92 : kind === 'drone' ? 0.88 : 0.86;
+      const delaySec = kind === 'drone' ? 0 : 0.14;
+      const reverb = kind === 'missile' ? 0.16 : kind === 'cluster' ? 0.14 : 0.12;
+      if (this.playSliceSfx(this.lockDenyBuffer, 0, 0.48, level, rateMin, rateMax, 0.008, 0.05, reverb, true, delaySec)) {
+        return;
+      }
+    }
+
+    this.playLockOnWarning(kind === 'drone' ? 'chopper' : 'missile');
   }
 
   public playChopperLock(friendly: boolean): void {
@@ -5537,6 +5738,13 @@ class RockAudioEngine {
     this.activePoliceSirenGain = null;
   }
 
+  // TODO [PENDING_AUDIO]: Hook for early police pursuit radio pre-warning (5-10s before units arrive).
+  // Currently intentionally silent until POLICE_PREWARN_RADIO_SFX_SRC is assigned a matching audio file.
+  public playPolicePreWarning(): boolean {
+    if (!POLICE_PREWARN_RADIO_SFX_SRC) return false;
+    return false;
+  }
+
   public playPoliceVoice(kind: 'car' | 'heli', lang: Language = this.activeLanguage): void {
     if (this.activeLanguage !== lang) {
       this.setLanguage(lang);
@@ -5871,6 +6079,14 @@ class RockAudioEngine {
     this.carRelayBuffer = null;
     this.metalClangBuffer = null;
     this.iceCrackBuffer = null;
+    this.lockDenyBuffer = null;
+    this.thermalPortalBuffer = null;
+    this.spiralWhooshBuffer = null;
+    this.garageMeasureBuffer = null;
+    this.garageLidBuffer = null;
+    this.garageLockBuffer = null;
+    this.uiClickBuffer = null;
+    this.uiConfirmBuffer = null;
     this.chopperRealBuffer = null;
     this.quadcopterBuffer = null;
     this.rocketLaunchBuffer = null;

@@ -99,6 +99,7 @@ export interface TrafficEventsCallbacks {
   playTruckHorn: (includeHorn?: boolean) => void;
   playPoliceSiren: () => void;
   stopPoliceSiren?: () => void;
+  playPolicePreWarning?: () => void;
   playPoliceCarVoice?: () => void;
   stopPoliceVoice?: () => void;
   playMetalCrash: (heavy: boolean) => void;
@@ -294,6 +295,7 @@ export class TrafficEventsDirector {
   private copIdCounter = 0;
   private pursuitVoiceTimer = 0;
   private pursuitVoiceRepeatCooldown = 0;
+  private pursuitPreWarnFired = false;
 
   private trucks: ActiveTruckHazard[] = [];
   private roadworks: ActiveRoadworkZone[] = [];
@@ -488,6 +490,7 @@ export class TrafficEventsDirector {
     this.hideAllMines();
     this.pursuitVoiceTimer = 0;
     this.pursuitVoiceRepeatCooldown = 0;
+    this.pursuitPreWarnFired = false;
     this.cb.stopPoliceSiren?.();
     this.cb.stopPoliceVoice?.();
 
@@ -1408,6 +1411,11 @@ export class TrafficEventsDirector {
           this.cb.playPoliceCarVoice?.();
           this.pursuitVoiceRepeatCooldown = 16.0;
         } else if (player && nearDist >= 78 && nearDist < 175) {
+          // TODO [PENDING_AUDIO]: Triggers early police radio pre-warning ~5-10s before units close within 78m
+          if (!this.pursuitPreWarnFired) {
+            this.pursuitPreWarnFired = true;
+            this.cb.playPolicePreWarning?.();
+          }
           this.pursuitVoiceTimer = 0.25;
         }
       }
@@ -2520,6 +2528,7 @@ export class TrafficEventsDirector {
     this.cops.splice(index, 1);
     if (this.cops.length === 0) {
       this.pursuitVoiceTimer = 0;
+      this.pursuitPreWarnFired = false;
       this.resetSquadState(false);
       this.hideAllMines();
       this.cb.stopPoliceSiren?.();

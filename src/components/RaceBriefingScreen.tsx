@@ -72,7 +72,7 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
             type="button"
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('uiClick');
               onBack();
             }}
             className="menu-row-chamfer group relative flex items-center gap-1.5 pl-3.5 pr-4 py-2 bg-[#0a101d]/65 hover:bg-[#0e172a]/90 text-slate-200 hover:text-amber-300 font-display font-bold text-xs uppercase tracking-[0.14em] transition-colors cursor-pointer whitespace-nowrap"
@@ -354,7 +354,7 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
                       type="button"
                       onClick={() => {
                         soundEngine.unlock();
-                        soundEngine.playUiClick();
+                        soundEngine.playUiClick('uiClick');
                         onSelectContract(contract.id);
                       }}
                       className={`menu-row-chamfer group relative w-full text-left pl-4 pr-3 py-3 transition-colors cursor-pointer border ${
@@ -431,7 +431,7 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('confirm');
                   onLaunchRace();
                 }}
                 className="menu-cta-chamfer w-full py-3.5 px-5 flex items-center justify-between gap-2.5 text-base cursor-pointer"
@@ -447,7 +447,7 @@ export const RaceBriefingScreen: React.FC<RaceBriefingScreenProps> = ({
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('uiClick');
                   onOpenGarage();
                 }}
                 className="menu-row-chamfer group relative w-full py-2.5 pl-4 pr-4 bg-[#0a101d]/65 hover:bg-[#0e172a]/90 border border-white/10 text-slate-100 hover:text-violet-200 font-display font-bold text-xs uppercase tracking-[0.14em] flex items-center justify-center gap-2 transition-colors cursor-pointer"

@@ -302,7 +302,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
             type="button"
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('uiClick');
               onBack();
             }}
             className="menu-row-chamfer group flex items-center gap-1.5 pl-4 pr-4 py-2 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-amber-300 hover:text-white font-display font-bold text-xs uppercase tracking-[0.12em] cursor-pointer whitespace-nowrap shrink-0"
@@ -339,7 +339,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('uiClick');
                   if (launched) {
                     onChangeWorld(tab.id);
                   } else if (readyToLaunch && prevW) {
@@ -401,7 +401,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
             type="button"
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('uiClick');
               onOpenGarage();
             }}
             className="menu-row-chamfer group flex items-center gap-1.5 pl-4 pr-4 py-2 bg-[#0a101d]/55 hover:bg-[#1a1029]/85 text-slate-100 hover:text-white font-display font-bold text-xs uppercase tracking-[0.12em] cursor-pointer whitespace-nowrap"
@@ -426,7 +426,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick(nextWorldLocked ? 'confirm' : 'uiClick');
                   onLaunchTransfer(activeWorld, nextWorld);
                 }}
                 className={`w-full p-4 pl-6 flex flex-wrap items-center justify-between gap-3 cursor-pointer ${
@@ -518,7 +518,7 @@ export const CareerMapScreen: React.FC<CareerMapScreenProps> = ({
                 key={planet.id}
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('uiClick');
                   if (unlocked) {
                     onSelectPlanetForBriefing(planet.id);
                   } else {

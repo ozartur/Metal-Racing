@@ -277,7 +277,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
 
   const handleCopyText = (text: string, key: 'path' | 'brief') => {
     soundEngine.unlock();
-    soundEngine.playUiClick();
+    soundEngine.playUiClick('uiClick');
     navigator.clipboard?.writeText(text).catch(() => {
       // ignore clipboard errors in restricted frames
     });
@@ -472,7 +472,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             type="button"
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('uiClick');
               onClose();
             }}
             className="menu-row-chamfer group flex items-center gap-2 min-h-[38px] pl-4 pr-4 py-1.5 bg-[#0a101d]/40 hover:bg-[#0e172a]/80 text-slate-100 hover:text-white font-display font-bold text-xs uppercase tracking-[0.14em] cursor-pointer whitespace-nowrap"
@@ -558,7 +558,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               type="button"
               onClick={() => {
                 soundEngine.unlock();
-                soundEngine.playUiClick();
+                soundEngine.playUiClick('uiClick');
                 setMobilePanel(mode.id);
               }}
               className={`px-3 py-1.5 font-display text-[10px] font-bold uppercase tracking-wider cursor-pointer whitespace-nowrap ${
@@ -625,7 +625,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         type="button"
                         onClick={() => {
                           soundEngine.unlock();
-                          soundEngine.playUiClick();
+                          soundEngine.playUiClick('uiClick');
                           setChassisFilter(f.id);
                         }}
                         className={`menu-row-chamfer group py-1.5 pl-2.5 pr-1.5 font-display text-[10px] font-bold uppercase tracking-[0.09em] cursor-pointer whitespace-nowrap truncate ${
@@ -1078,7 +1078,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                       type="button"
                       onClick={() => {
                         soundEngine.unlock();
-                        soundEngine.playUiClick();
+                        soundEngine.playUiClick('measure');
                         setSubModal({
                           kind: 'upgrade',
                           cfg,
@@ -1157,7 +1157,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         type="button"
                         onClick={() => {
                           soundEngine.unlock();
-                          soundEngine.playUiClick();
+                          soundEngine.playUiClick('lock');
                           setPreviewFrontWeaponId(fw.id);
                           setSubModal({
                             kind: 'frontWeapon',
@@ -1227,7 +1227,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                         type="button"
                         onClick={() => {
                           soundEngine.unlock();
-                          soundEngine.playUiClick();
+                          soundEngine.playUiClick('lid');
                           setSubModal({
                             kind: 'rearWeapon',
                             weapon: rw,
@@ -1567,7 +1567,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('uiClick');
                     setShowProcInfoModal(true);
                   }}
                   className="menu-row-chamfer w-full py-2.5 px-4 flex items-center justify-between bg-[#0e172a]/85 hover:bg-cyan-950/80 text-white text-xs font-display font-bold uppercase tracking-wider cursor-pointer"
@@ -1701,7 +1701,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               type="button"
               onClick={() => {
                 soundEngine.unlock();
-                soundEngine.playUiClick();
+                soundEngine.playUiClick('confirm');
                 onClose();
               }}
               className="menu-cta-chamfer group mt-4 w-full py-3.5 sm:py-4 pl-6 pr-4 flex items-center justify-between text-left cursor-pointer"

@@ -104,7 +104,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
             type="button"
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('uiClick');
               onBack();
             }}
             className="menu-row-chamfer group flex items-center gap-1.5 pl-4 pr-4 py-2 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-amber-300 hover:text-white font-display font-bold text-xs uppercase tracking-[0.12em] cursor-pointer whitespace-nowrap shrink-0"
@@ -143,7 +143,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
             type="button"
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('uiClick');
               onOpenGarage();
             }}
             className="menu-row-chamfer group flex items-center gap-1.5 pl-4 pr-4 py-2 bg-[#0a101d]/55 hover:bg-[#1a1029]/85 text-slate-100 hover:text-white font-display font-bold text-xs uppercase tracking-[0.12em] cursor-pointer whitespace-nowrap"
@@ -166,7 +166,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
             type="button"
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('uiClick');
               setMobilePanel('route');
             }}
             className={`px-3.5 py-1.5 font-display text-[10px] font-extrabold uppercase tracking-[0.1em] cursor-pointer ${
@@ -181,7 +181,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
             type="button"
             onClick={() => {
               soundEngine.unlock();
-              soundEngine.playUiClick();
+              soundEngine.playUiClick('uiClick');
               setMobilePanel('dossier');
             }}
             className={`px-3.5 py-1.5 font-display text-[10px] font-extrabold uppercase tracking-[0.1em] cursor-pointer ${
@@ -225,7 +225,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('uiClick');
                     setSelectedWorldId(w.id);
                   }}
                   className={`w-full text-left pl-4 pr-3.5 py-3 menu-row-chamfer group cursor-pointer ${
@@ -404,7 +404,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
-                    soundEngine.playUiClick();
+                    soundEngine.playUiClick('confirm');
                     onEnterWorldSectors(activeWorld.id);
                   }}
                   className="menu-cta-chamfer group w-full py-3.5 pl-6 pr-4 flex items-center justify-between text-left cursor-pointer"
@@ -421,7 +421,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                     type="button"
                     onClick={() => {
                       soundEngine.unlock();
-                      soundEngine.playUiClick();
+                      soundEngine.playUiClick('uiClick');
                       onLaunchTransfer(activeWorld.id, nextWorldId);
                     }}
                     className="menu-row-chamfer group w-full py-3 pl-5 pr-4 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-amber-300 hover:text-white font-display text-xs md:text-sm font-extrabold uppercase tracking-[0.1em] flex items-center justify-center gap-2 cursor-pointer"
@@ -448,7 +448,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                 type="button"
                 onClick={() => {
                   soundEngine.unlock();
-                  soundEngine.playUiClick();
+                  soundEngine.playUiClick('confirm');
                   onLaunchTransfer(prevWorldId, activeWorld.id);
                 }}
                 className="menu-cta-chamfer group w-full py-3.5 pl-6 pr-4 flex items-center justify-between text-left cursor-pointer"
@@ -489,7 +489,7 @@ export const GalaxyPlanetsScreen: React.FC<GalaxyPlanetsScreenProps> = ({
                     type="button"
                     onClick={() => {
                       soundEngine.unlock();
-                      soundEngine.playUiClick();
+                      soundEngine.playUiClick('uiClick');
                       setSelectedWorldId(prevWorldId);
                     }}
                     className="menu-row-chamfer group w-full py-2.5 pl-4 pr-4 bg-[#0a101d]/55 hover:bg-[#0e172a]/85 text-cyan-300 hover:text-white font-display text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"

@@ -994,13 +994,13 @@ export default function App() {
 
   const handleStartRace = useCallback(() => {
     soundEngine.unlock();
-    soundEngine.playUiClick();
+    soundEngine.playUiClick('confirm');
     void runSceneTransition({ target: 'race', planetId: saveState.selectedPlanet });
   }, [runSceneTransition, saveState.selectedPlanet]);
 
   const handleOpenGarage = useCallback(() => {
     soundEngine.unlock();
-    soundEngine.playUiClick();
+    soundEngine.playUiClick('uiClick');
     syncCashFromEngine();
     returnPhaseRef.current = hud.phase === 'shop' ? returnPhaseRef.current : hud.phase;
     void runSceneTransition({ target: 'garage' });
@@ -1008,13 +1008,13 @@ export default function App() {
 
   const handleCloseGarage = useCallback(() => {
     soundEngine.unlock();
-    soundEngine.playUiClick();
+    soundEngine.playUiClick('uiClick');
     void runSceneTransition({ target: 'close_garage' });
   }, [runSceneTransition]);
 
   const handleGoBack = useCallback(() => {
     soundEngine.unlock();
-    soundEngine.playUiClick();
+    soundEngine.playUiClick('uiClick');
     if (activeScreen === 'garage') {
       handleCloseGarage();
       return;
@@ -1056,7 +1056,7 @@ export default function App() {
         if (activeScreen === 'title') {
           e.preventDefault();
           soundEngine.unlock();
-          soundEngine.playUiClick();
+          soundEngine.playUiClick('confirm');
           navigateTo('galaxy_map');
         } else if (activeScreen === 'briefing') {
           e.preventDefault();
