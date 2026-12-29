@@ -2561,6 +2561,7 @@ class RockAudioEngine {
     reverbAmt = 0.14,
     startOffset = 0,
     priority = false,
+    delaySec = 0,
   ): boolean {
     if (!this.ctx || !this.sfxGain || !buffer || this.sfxMuted) return false;
     if ((this.ctx.state as string) === 'closed') return false;
@@ -2576,15 +2577,17 @@ class RockAudioEngine {
     const safeGain = Math.max(0.001, Math.min(2.5, this.safeFinite(gainLevel, 0.5)));
     const safeReverb = Math.max(0, Math.min(1.0, this.safeFinite(reverbAmt, 0.14)));
     const safeOffset = Math.max(0, Math.min(Math.max(0, buffer.duration - 0.05), this.safeFinite(startOffset, 0)));
+    const safeDelay = Math.max(0, Math.min(0.5, this.safeFinite(delaySec, 0)));
 
     try {
       const now = this.ctx.currentTime;
+      const startAt = now + safeDelay;
       const src = this.ctx.createBufferSource();
       src.buffer = buffer;
-      src.playbackRate.setValueAtTime(safeRate, now);
+      src.playbackRate.setValueAtTime(safeRate, startAt);
 
       const g = this.ctx.createGain();
-      g.gain.setValueAtTime(safeGain, now);
+      g.gain.setValueAtTime(safeGain, startAt);
 
       let rs: GainNode | null = null;
       src.connect(g);
@@ -2597,12 +2600,12 @@ class RockAudioEngine {
       }
 
       const playDur = Math.max(0.05, buffer.duration - safeOffset);
-      const maxHoldMs = Math.min(15000, Math.max(500, Math.ceil((playDur / safeRate) * 1000) + 400));
+      const maxHoldMs = Math.min(15000, Math.max(500, Math.ceil((playDur / safeRate + safeDelay) * 1000) + 400));
       this.attachAutoDisconnect(src, [g, rs], true, undefined, maxHoldMs);
       if (safeOffset > 0) {
-        src.start(now, safeOffset);
+        src.start(startAt, safeOffset);
       } else {
-        src.start(now);
+        src.start(startAt);
       }
       return true;
     } catch {
@@ -5159,25 +5162,32 @@ class RockAudioEngine {
     this.lastLandAt = now;
     const power = Math.max(0.45, Math.min(1.25, impactVelocity / 15));
 
-    // Primary weighty chassis/suspension landing slam (previously masked by colossalImpactBuffer debris whoosh!)
+    // Layer 1 (0ms): Deep tire-on-asphalt impact foundation (Woosh_Debris)
+    const playedPrimary = this.playColossalImpact(
+      Math.min(0.88, 0.54 + power * 0.28),
+      0.86 + Math.min(0.1, power * 0.04),
+      0.98 + Math.min(0.1, power * 0.05),
+      0.22,
+      0,
+    );
+
+    // Layer 2 (+32ms sample-accurate): Heavy chassis/suspension compression thump (universfield-heavy-object-falling)
+    // Micro-stagger lets both real recordings be heard distinctly (tires hit -> sprung mass compresses) without masking.
     let playedSlam = false;
     if (this.landingSlamBuffer) {
-      const rate = 0.92 + Math.min(0.18, power * 0.08);
-      playedSlam = this.playSampleBuffer(this.landingSlamBuffer, Math.min(1.05, 0.82 * power), rate, 0.22, 0, true);
-    }
-
-    // Layer debris/air-rush tail on harder impacts so heavy landings sound massive
-    if (impactVelocity >= 10.5 || !playedSlam) {
-      this.playColossalImpact(
-        Math.min(0.68, 0.30 + power * 0.24),
-        0.86 + Math.min(0.12, power * 0.05),
-        0.98 + Math.min(0.12, power * 0.05),
-        0.24,
+      const rate = 0.92 + Math.min(0.16, power * 0.08);
+      playedSlam = this.playSampleBuffer(
+        this.landingSlamBuffer,
+        Math.min(0.82, 0.56 * power),
+        rate,
+        0.18,
         0,
+        true,
+        playedPrimary ? 0.032 : 0,
       );
     }
 
-    if (playedSlam) {
+    if (playedPrimary || playedSlam) {
       return;
     }
 

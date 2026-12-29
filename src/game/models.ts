@@ -4424,6 +4424,8 @@ export function buildCombatCar(
         emissiveIntensity: 1.2,
         emissiveIntensityCap: 1.45,
         clampPbrFinish: true,
+        useStandardMaterial: true,
+        useShadowProxy: true,
         maxTextureSize: Math.min(getActiveGraphicsSettings().maxGlbTextureSize, 1024),
         nitroFlameOffsets: [
           { x: -0.28, y: 0.556, z: -2.96, scale: 0.96 },
@@ -4731,6 +4733,8 @@ export function attachCustomGlbCarModel(
     emissiveIntensity?: number;
     emissiveIntensityCap?: number;
     clampPbrFinish?: boolean;
+    useStandardMaterial?: boolean;
+    useShadowProxy?: boolean;
     maxTextureSize?: number;
     recolorBlueTo?: string | number;
     recolorSource?: 'blue' | 'red';
@@ -4748,6 +4752,7 @@ export function attachCustomGlbCarModel(
   const emissiveIntensity = options?.emissiveIntensity ?? 1.5;
   const emissiveIntensityCap = options?.emissiveIntensityCap;
   const clampPbrFinish = Boolean(options?.clampPbrFinish);
+  const useStandardMaterial = Boolean(options?.useStandardMaterial);
   const maxTextureSize = options?.maxTextureSize;
   const recolorSource = options?.recolorSource ?? 'blue';
   const paintMaskMode = options?.paintMaskMode ?? 'default';
@@ -4823,39 +4828,77 @@ export function attachCustomGlbCarModel(
       baseIntensity: number;
     }> = [];
 
+    let totalSourceVerts = 0;
+    cloned.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        const pos = mesh.geometry?.getAttribute('position');
+        if (pos) totalSourceVerts += pos.count;
+      }
+    });
+    const shadowsEnabled = getActiveGraphicsSettings().shadows !== 'off';
+    const useShadowProxy = Boolean(options?.useShadowProxy) || totalSourceVerts > 18000;
+
     cloned.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.userData.sharedGeometry = true;
-        mesh.castShadow = getActiveGraphicsSettings().shadows !== 'off';
-        mesh.receiveShadow = getActiveGraphicsSettings().shadows !== 'off';
+        mesh.castShadow = shadowsEnabled && !useShadowProxy;
+        mesh.receiveShadow = shadowsEnabled;
         const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const clonedMats = srcMats.map((m) => {
           if (m instanceof THREE.MeshStandardMaterial) {
-            const mat =
-              m instanceof THREE.MeshPhysicalMaterial
-                ? m.clone()
-                : new THREE.MeshPhysicalMaterial({
-                    name: m.name,
-                    color: m.color.clone(),
-                    map: m.map,
-                    normalMap: m.normalMap,
-                    normalScale: m.normalScale.clone(),
-                    roughnessMap: m.roughnessMap,
-                    metalnessMap: m.metalnessMap,
-                    aoMap: m.aoMap,
-                    aoMapIntensity: m.aoMapIntensity,
-                    emissive: m.emissive.clone(),
-                    emissiveMap: m.emissiveMap,
-                    emissiveIntensity: m.emissiveIntensity,
-                    roughness: m.roughness,
-                    metalness: m.metalness,
-                    transparent: m.transparent,
-                    opacity: m.opacity,
-                    alphaTest: m.alphaTest,
-                    side: m.side,
-                  });
-            applyFinishToPhysicalMat(mat, desiredFinish);
+            let mat: THREE.MeshStandardMaterial;
+            if (useStandardMaterial) {
+              mat = new THREE.MeshStandardMaterial({
+                name: m.name,
+                color: m.color.clone(),
+                map: m.map,
+                normalMap: m.normalMap,
+                normalScale: m.normalScale.clone(),
+                roughnessMap: m.roughnessMap,
+                metalnessMap: m.metalnessMap,
+                aoMap: m.aoMap,
+                aoMapIntensity: m.aoMapIntensity,
+                emissive: m.emissive.clone(),
+                emissiveMap: m.emissiveMap,
+                emissiveIntensity: m.emissiveIntensity,
+                roughness: m.roughness,
+                metalness: m.metalness,
+                transparent: m.transparent,
+                opacity: m.opacity,
+                alphaTest: m.alphaTest,
+                side: m.side,
+                envMapIntensity: desiredFinish === 'gloss' ? 0.38 : desiredFinish === 'matte' ? 0.3 : 0.35,
+              });
+            } else {
+              const physMat =
+                m instanceof THREE.MeshPhysicalMaterial
+                  ? m.clone()
+                  : new THREE.MeshPhysicalMaterial({
+                      name: m.name,
+                      color: m.color.clone(),
+                      map: m.map,
+                      normalMap: m.normalMap,
+                      normalScale: m.normalScale.clone(),
+                      roughnessMap: m.roughnessMap,
+                      metalnessMap: m.metalnessMap,
+                      aoMap: m.aoMap,
+                      aoMapIntensity: m.aoMapIntensity,
+                      emissive: m.emissive.clone(),
+                      emissiveMap: m.emissiveMap,
+                      emissiveIntensity: m.emissiveIntensity,
+                      roughness: m.roughness,
+                      metalness: m.metalness,
+                      transparent: m.transparent,
+                      opacity: m.opacity,
+                      alphaTest: m.alphaTest,
+                      side: m.side,
+                    });
+              applyFinishToPhysicalMat(physMat, desiredFinish);
+              glbPhysicalMats.push(physMat);
+              mat = physMat;
+            }
             if (!mat.roughnessMap) {
               mat.roughness = THREE.MathUtils.clamp(mat.roughness, 0.45, 0.78);
             }
@@ -4897,7 +4940,6 @@ export function attachCustomGlbCarModel(
               }
             }
             mat.needsUpdate = true;
-            glbPhysicalMats.push(mat);
             glbStandardMats.push({
               mat,
               baseEmissive: mat.emissive.clone(),
@@ -4957,6 +4999,24 @@ export function attachCustomGlbCarModel(
     const finalCenter = new THREE.Vector3();
     finalBox.getSize(finalSize);
     finalBox.getCenter(finalCenter);
+
+    // Ultra-lightweight 12-triangle shadow proxy box for dense GLB cars (eliminates multi-pass shadow map FPS drops)
+    if (shadowsEnabled && useShadowProxy) {
+      const shadowProxyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+      const shadowProxy = new THREE.Mesh(
+        new THREE.BoxGeometry(finalSize.x * 0.88, finalSize.y * 0.72, finalSize.z * 0.9),
+        shadowProxyMat,
+      );
+      shadowProxy.name = 'glb_shadow_proxy';
+      shadowProxy.position.set(
+        finalCenter.x,
+        finalBox.min.y + finalSize.y * 0.44,
+        finalCenter.z,
+      );
+      shadowProxy.castShadow = true;
+      shadowProxy.receiveShadow = false;
+      modelRoot.add(shadowProxy);
+    }
 
     // True exterior Hood / Roof-Edge camera derived from the loaded GLB Box3 (zero interior clipping!):
     rig.hoodCamOffset.set(

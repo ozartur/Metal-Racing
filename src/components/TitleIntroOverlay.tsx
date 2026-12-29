@@ -99,11 +99,7 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
           </button>
         )}
 
-        {!isTitleCard && onToggleIntroMute && (
-          <span aria-hidden="true" className="h-3.5 w-px bg-white/15" />
-        )}
-
-        {onToggleIntroMute && (
+        {isTitleCard && onToggleIntroMute && (
           <button
             type="button"
             onPointerDown={(e) => {
