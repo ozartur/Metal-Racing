@@ -1,21 +1,27 @@
 import React from 'react';
-import { ChevronRight, FastForward } from 'lucide-react';
+import { ChevronRight, FastForward, Volume2, VolumeX } from 'lucide-react';
+import { getLocale } from '../game/i18n';
 import { Language } from '../game/types';
 import { TitleIntroSnapshot } from '../game/titleIntroTeaser';
 
 interface TitleIntroOverlayProps {
   intro: TitleIntroSnapshot;
   language: Language;
+  introMuted?: boolean;
+  onToggleIntroMute?: () => void;
   onSkip: () => void;
 }
 
 export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
   intro,
   language,
+  introMuted = false,
+  onToggleIntroMute,
   onSkip,
 }) => {
   if (!intro.active) return null;
 
+  const t = getLocale(language).title;
   const isUk = language === 'uk';
   const isTitleCard = Boolean(intro.awaitingEnter) || intro.sceneIndex === 4;
   const captionOpacity = Math.max(0, 1 - intro.blackAlpha * 1.45);
@@ -70,7 +76,7 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
       )}
 
       {/* Top cinema letterbox bar */}
-      <div className="absolute top-0 inset-x-0 z-50 h-[9vh] min-h-[48px] max-h-[82px] bg-black flex items-center justify-end px-4 sm:px-7 pointer-events-auto">
+      <div className="absolute top-0 inset-x-0 z-50 h-[9vh] min-h-[48px] max-h-[82px] bg-black flex items-center justify-end gap-3 px-4 sm:px-7 pointer-events-auto">
         {!isTitleCard && (
           <button
             type="button"
@@ -89,6 +95,34 @@ export const TitleIntroOverlay: React.FC<TitleIntroOverlayProps> = ({
             <span className="relative z-10 menu-cta-badge flex items-center gap-1 px-2 py-0.5 bg-[#0b0e14]/80 border border-amber-200/40 text-amber-200 font-mono-tabular text-[10px] font-extrabold tracking-widest group-hover:bg-[#0b0e14] transition-colors">
               <span className="hidden sm:inline">SPACE</span>
               <FastForward className="w-3 h-3 text-amber-300" />
+            </span>
+          </button>
+        )}
+
+        {!isTitleCard && onToggleIntroMute && (
+          <span aria-hidden="true" className="h-3.5 w-px bg-white/15" />
+        )}
+
+        {onToggleIntroMute && (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleIntroMute();
+            }}
+            aria-label={introMuted ? t.unmuteAudio : t.muteAudio}
+            className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {introMuted ? (
+              <VolumeX className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            )}
+            <span className="font-display font-bold uppercase tracking-wider text-[10px] sm:text-[11px]">
+              {introMuted ? t.muted : t.audio}
             </span>
           </button>
         )}

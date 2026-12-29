@@ -4182,6 +4182,15 @@ export function buildCombatCar(
 
   let lastCamView: CameraMode = 'third';
   const setCameraView = (mode: CameraMode) => {
+    const glbLoaded = Boolean(root.userData.glbReady);
+    if (glbLoaded) {
+      lastCamView = mode;
+      cockpitData.cockpitGroup.visible = false;
+      for (let i = 0; i < cockpitHiddenMeshes.length; i++) {
+        cockpitHiddenMeshes[i].visible = false;
+      }
+      return;
+    }
     if (mode === lastCamView) return;
     lastCamView = mode;
     const isCockpit = mode === 'cockpit';

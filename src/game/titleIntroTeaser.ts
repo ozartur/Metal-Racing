@@ -1058,6 +1058,7 @@ export class TitleIntroTeaser {
     this.chaseVoiceTriggered = false;
     this.scene0Frames = 0;
     this.active = true;
+    soundEngine.setIntroCutsceneActive(true);
     soundEngine.setIntroMusicFade(1.0);
   }
 
@@ -1209,7 +1210,7 @@ export class TitleIntroTeaser {
     // One-shot sound cues per scene (fires cleanly if AudioContext is unlocked)
     if (idx !== this.lastSceneIdx) {
       this.lastSceneIdx = idx;
-      if (soundEngine.isUnlocked() && !this.soundTriggers.has(idx)) {
+      if (soundEngine.isUnlocked() && !soundEngine.isIntroCutsceneMuted() && !this.soundTriggers.has(idx)) {
         this.soundTriggers.add(idx);
         if (idx === 1) {
           soundEngine.playRichGlitch('cutscene', 0.85);
@@ -1242,7 +1243,12 @@ export class TitleIntroTeaser {
       liveCamera.lookAt(0, THREE.MathUtils.lerp(34, 24, u), 0);
     } else if (idx === 1) {
       // Scene 1: High-Speed Street Pursuit (low tracking camera + evenly wrapped real GLB skyscrapers)
-      if (!this.chaseVoiceTriggered && localT >= 0.72 && soundEngine.isUnlocked()) {
+      if (
+        !this.chaseVoiceTriggered &&
+        localT >= 0.72 &&
+        soundEngine.isUnlocked() &&
+        !soundEngine.isIntroCutsceneMuted()
+      ) {
         this.chaseVoiceTriggered = true;
         soundEngine.playPoliceVoice('car', language);
       }
@@ -1465,6 +1471,7 @@ export class TitleIntroTeaser {
       if (typeof window !== 'undefined') window.clearTimeout(id);
     }
     this.pendingDisposeTimers = [];
+    soundEngine.setIntroCutsceneActive(false);
     soundEngine.setIntroMusicFade(1.0);
     soundEngine.stopPoliceVoice('car');
     this.omegaShadowTex?.dispose();

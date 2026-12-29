@@ -345,6 +345,7 @@ export default function App() {
     hintText?: string;
   }>({ visible: false, fadingOut: false });
   const [muted, setMuted] = useState(false);
+  const [introMuted, setIntroMuted] = useState(() => soundEngine.isIntroCutsceneMuted());
   const [musicTrackIdx, setMusicTrackIdx] = useState(() => soundEngine.getMenuThemeTrackIdx());
   const [menuThemeTrackIdx, setMenuThemeTrackIdx] = useState(() => soundEngine.getMenuThemeTrackIdx());
   const [menuBackdropId, setMenuBackdropId] = useState<PlanetId>(() => loadMenuBackdropPlanetId());
@@ -1123,6 +1124,11 @@ export default function App() {
     setMuted(soundEngine.toggleMuteAll());
   };
 
+  const handleToggleIntroMute = useCallback(() => {
+    soundEngine.unlock();
+    setIntroMuted(soundEngine.toggleIntroCutsceneMute());
+  }, []);
+
   const handleCycleMusic = () => {
     soundEngine.unlock();
     const idx = engineRef.current
@@ -1517,6 +1523,8 @@ export default function App() {
         <TitleIntroOverlay
           intro={hud.titleIntro}
           language={saveState.language}
+          introMuted={introMuted}
+          onToggleIntroMute={handleToggleIntroMute}
           onSkip={handleSkipIntro}
         />
       )}
