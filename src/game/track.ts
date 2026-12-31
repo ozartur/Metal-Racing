@@ -7134,6 +7134,33 @@ export class RaceTrack {
       return true;
     };
 
+    const getCutoutEdgeFactor = (tVal: number): number => {
+      const taperT = Math.min(0.024, 28.0 / Math.max(800, this.totalLength));
+      let best = 0;
+      const checkEdge = (edgeT: number): void => {
+        let d = Math.abs(tVal - edgeT);
+        if (d > 0.5) d = 1.0 - d;
+        if (d < taperT) {
+          const u = 1.0 - d / taperT;
+          const smooth = u * u * (3.0 - 2.0 * u);
+          if (smooth > best) best = smooth;
+        }
+      };
+      for (let ci = 0; ci < this.collapsingSpecs.length; ci++) {
+        const cs = this.collapsingSpecs[ci];
+        checkEdge(cs.tStart);
+        checkEdge(cs.tEnd);
+      }
+      for (let gi = 0; gi < this.roadGaps.length; gi++) {
+        const g = this.roadGaps[gi];
+        if (g.kind === 'full') {
+          checkEdge(g.tStart);
+          checkEdge(g.tEnd);
+        }
+      }
+      return best;
+    };
+
     const roadRepeatY = Math.round(this.totalLength / 20);
     const roadTex = textures.trackRoad.clone();
     roadTex.needsUpdate = true;
@@ -7290,14 +7317,16 @@ export class RaceTrack {
           p4z = az + oz * (vergeWidth - 1.15);
           u1 = 0.18; u2 = 0.32; u3 = 0.68; u4 = 1.0;
         } else {
-          const shoulderOut = vergeWidth + r.vergeWobble;
+          // Smoothly wrap & tuck the embankment inward near collapsing/full-gap abutments (zero knife-edge wings!)
+          const cutoutProx = getCutoutEdgeFactor(s.t);
+          const shoulderOut = vergeWidth + r.vergeWobble * (1.0 - cutoutProx * 0.65);
           p1x = ax + ox * shoulderOut;
-          p1y = ay + vergeDrop + r.vergeTilt;
+          p1y = ay + vergeDrop + r.vergeTilt * (1.0 - cutoutProx * 0.5);
           p1z = az + oz * shoulderOut;
 
-          const bermOut = shoulderOut + 1.05 + r.bermOut;
+          const bermOut = shoulderOut + THREE.MathUtils.lerp(1.05 + r.bermOut, 0.55, cutoutProx);
           p2x = ax + ox * bermOut;
-          p2y = p1y + r.bermLift;
+          p2y = p1y + r.bermLift * (1.0 - cutoutProx * 0.85) - cutoutProx * 0.35;
           p2z = az + oz * bermOut;
 
           const drop = THREE.MathUtils.clamp(
@@ -7305,16 +7334,19 @@ export class RaceTrack {
             14.0,
             38.0,
           );
-          const flare = THREE.MathUtils.clamp(drop * r.toeFlare, 9.5, 26.0);
-          const midFrac = 0.44 + r.shelfFrac;
-          const midOut = bermOut + flare * (midFrac * 0.86) + r.shelfBulge;
+          const baseFlare = THREE.MathUtils.clamp(drop * r.toeFlare, 9.5, 26.0);
+          // Tuck flare cleanly down to a tight rounded abutment wing-cone at the bridge break
+          const flare = THREE.MathUtils.lerp(baseFlare, Math.min(baseFlare, 4.2 + drop * 0.14), cutoutProx);
+          const midFrac = 0.44 + r.shelfFrac * (1.0 - cutoutProx * 0.6);
+          const midOut = bermOut + flare * (midFrac * 0.86) + r.shelfBulge * (1.0 - cutoutProx * 0.85);
           p3x = ax + ox * midOut;
-          p3y = p2y - drop * midFrac + r.shelfDrop;
+          p3y = p2y - drop * midFrac + r.shelfDrop * (1.0 - cutoutProx * 0.8);
           p3z = az + oz * midOut;
 
-          const toeOut = Math.max(midOut + 2.8, bermOut + flare);
+          const toeOut = Math.max(midOut + THREE.MathUtils.lerp(2.8, 1.4, cutoutProx), bermOut + flare);
           p4x = ax + ox * toeOut;
-          p4y = p2y - drop;
+          const groundUnderToe = this.getTerrainHeightAt(p4x, az + oz * toeOut);
+          p4y = Math.min(p2y - drop, groundUnderToe - 2.6);
           p4z = az + oz * toeOut;
 
           u1 = 0.15;
@@ -7373,6 +7405,7 @@ export class RaceTrack {
         if (
           !isCollapsingCutout &&
           !gapKind &&
+          getCutoutEdgeFactor(s.t) < 0.25 &&
           !this.hasAnyShortcutMouth(s.t, -1) &&
           !this.hasAnyShortcutMouth(s.t, 1)
         ) {
@@ -7431,12 +7464,14 @@ export class RaceTrack {
               skirtIndices.push(a, a + 1, a + 10, a + 1, a + 11, a + 10);
             }
           }
-          // 5 connected corrugated quads forming the sculpted 3D W-beam steel rail
-          for (let k = 0; k < 5; k++) {
-            const a = rb + k;
-            railIndices.push(a, a + 12, a + 1, a + 1, a + 12, a + 13);
+          // 5 connected corrugated quads forming the sculpted 3D W-beam steel rail (stops cleanly at collapsing/gap cutouts)
+          if (!isCollapsingCutout) {
+            for (let k = 0; k < 5; k++) {
+              const a = rb + k;
+              railIndices.push(a, a + 12, a + 1, a + 1, a + 12, a + 13);
+            }
+            neonIndices.push(cb, cb + 4, cb + 1, cb + 1, cb + 4, cb + 5);
           }
-          neonIndices.push(cb, cb + 4, cb + 1, cb + 1, cb + 4, cb + 5);
         }
 
         if (!rightOpen) {
@@ -7448,11 +7483,13 @@ export class RaceTrack {
               skirtIndices.push(a, a + 10, a + 1, a + 1, a + 10, a + 11);
             }
           }
-          for (let k = 0; k < 5; k++) {
-            const a = rb + 6 + k;
-            railIndices.push(a, a + 1, a + 12, a + 1, a + 13, a + 12);
+          if (!isCollapsingCutout) {
+            for (let k = 0; k < 5; k++) {
+              const a = rb + 6 + k;
+              railIndices.push(a, a + 1, a + 12, a + 1, a + 13, a + 12);
+            }
+            neonIndices.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
           }
-          neonIndices.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
         }
       }
     }
@@ -7608,12 +7645,17 @@ export class RaceTrack {
       roughness: isWetTrack ? 0.56 : 0.94,
       metalness: 0.06,
     });
-    void loadPbrTexturePromise(curbDiffUrl).then((loaded) => {
+    const curbAoUrl = '/3d/textures/painted_concrete_02_ao_2k.jpg';
+    void Promise.all([
+      loadPbrTexturePromise(curbDiffUrl),
+      loadPbrTexturePromise(curbAoUrl),
+    ]).then(([loaded, aoLoaded]) => {
       if (!loaded || !loaded.image || this.disposed) return;
       const compCanvas = createCompositedCurbCanvas(
         loaded.image as CanvasImageSource,
         textures.curbStripe.image as CanvasImageSource,
         isWetTrack,
+        aoLoaded?.image ? (aoLoaded.image as CanvasImageSource) : null,
       );
       if (!compCanvas) return;
       const compTex = new THREE.CanvasTexture(compCanvas);
@@ -7656,9 +7698,9 @@ export class RaceTrack {
       bumpMap: railBumpTex,
       bumpScale: 0.045,
       roughnessMap: railRoughTex,
-      roughness: isWetTrack ? 0.64 : 0.94,
-      metalness: 0.86,
-      envMapIntensity: 0.92,
+      roughness: isWetTrack ? 0.68 : 0.96,
+      metalness: 0.84,
+      envMapIntensity: 0.70,
       side: THREE.DoubleSide,
     });
 
@@ -7670,15 +7712,15 @@ export class RaceTrack {
         : 0.26;
     const zincDiffUrl = '/3d/textures/corrugated_iron_diff_2k.jpg';
     const zincNorUrl = '/3d/textures/corrugated_iron_nor_gl_2k.jpg';
-    const zincRoughUrl = '/3d/textures/corrugated_iron_rough_2k.jpg';
+    const zincArmUrl = '/3d/textures/corrugated_iron_arm_2k.jpg';
     const rustDiffUrl = '/3d/textures/rusty_metal_04_diff_2k.jpg';
 
     void Promise.all([
       loadPbrTexturePromise(zincDiffUrl),
       loadPbrTexturePromise(zincNorUrl),
-      loadPbrTexturePromise(zincRoughUrl),
+      loadPbrTexturePromise(zincArmUrl),
       loadPbrTexturePromise(rustDiffUrl),
-    ]).then(([zincDiffLoaded, zincNorLoaded, zincRoughLoaded, rustDiffLoaded]) => {
+    ]).then(([zincDiffLoaded, zincNorLoaded, zincArmLoaded, rustDiffLoaded]) => {
       if (this.disposed) return;
 
       if (zincDiffLoaded?.image) {
@@ -7722,20 +7764,23 @@ export class RaceTrack {
         }
       }
 
-      if (zincRoughLoaded?.image) {
-        const rotRoughCanvas = createRotated90GrayCanvas(zincRoughLoaded.image as CanvasImageSource, zincRoughUrl);
-        if (rotRoughCanvas) {
-          const rotRoughTex = new THREE.CanvasTexture(rotRoughCanvas);
-          rotRoughTex.colorSpace = THREE.NoColorSpace;
-          rotRoughTex.wrapS = THREE.RepeatWrapping;
-          rotRoughTex.wrapT = THREE.RepeatWrapping;
-          rotRoughTex.generateMipmaps = true;
-          rotRoughTex.minFilter = THREE.LinearMipmapLinearFilter;
-          rotRoughTex.magFilter = THREE.LinearFilter;
-          rotRoughTex.anisotropy = roadAniso;
-          rotRoughTex.needsUpdate = true;
-          this.ownedTextures.push(rotRoughTex);
-          railMat.roughnessMap = rotRoughTex;
+      if (zincArmLoaded?.image) {
+        // Packed ARM (R=AO, G=Roughness, B=Metalness) rotated 90° CCW to align pixel-for-pixel with diff & normal
+        const rotArmCanvas = createRotated90GrayCanvas(zincArmLoaded.image as CanvasImageSource, zincArmUrl);
+        if (rotArmCanvas) {
+          const rotArmTex = new THREE.CanvasTexture(rotArmCanvas);
+          rotArmTex.colorSpace = THREE.NoColorSpace;
+          rotArmTex.wrapS = THREE.RepeatWrapping;
+          rotArmTex.wrapT = THREE.RepeatWrapping;
+          rotArmTex.generateMipmaps = true;
+          rotArmTex.minFilter = THREE.LinearMipmapLinearFilter;
+          rotArmTex.magFilter = THREE.LinearFilter;
+          rotArmTex.anisotropy = roadAniso;
+          rotArmTex.needsUpdate = true;
+          this.ownedTextures.push(rotArmTex);
+          railMat.roughnessMap = rotArmTex;
+          railMat.metalnessMap = rotArmTex;
+          railMat.metalness = 1.0;
         }
       }
 
@@ -7743,19 +7788,19 @@ export class RaceTrack {
     });
 
     if (isLowVisTrack) {
-      railMat.customProgramCacheKey = () => 'mr_rail_close_glare_v1';
+      railMat.customProgramCacheKey = () => 'mr_rail_close_glare_v2';
       railMat.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <opaque_fragment>',
           `{
   float mrCamDist = length(vViewPosition);
-  float mrNear = 1.0 - smoothstep(2.5, 5.0, mrCamDist);
+  float mrNear = 1.0 - smoothstep(2.5, 9.5, mrCamDist);
   if (mrNear > 0.001) {
     vec3 mrLit = max(outgoingLight - totalEmissiveRadiance, vec3(0.0));
     float mrPeak = max(mrLit.r, max(mrLit.g, mrLit.b));
-    if (mrPeak > 0.78) {
-      float mrExcess = mrPeak - 0.78;
-      float mrRolled = 0.78 + mrExcess / (1.0 + mrExcess * 4.5);
+    if (mrPeak > 0.58) {
+      float mrExcess = mrPeak - 0.58;
+      float mrRolled = 0.58 + mrExcess / (1.0 + mrExcess * 5.2);
       mrLit *= mix(mrPeak, mrRolled, mrNear) / mrPeak;
       outgoingLight = mrLit + totalEmissiveRadiance;
     }
@@ -8026,8 +8071,8 @@ export class RaceTrack {
     let bIdx = 0;
     for (let i = 0; i < n; i += postStep) {
       const s = this.samples[i];
-      const { gapKind } = this.getStepGapInfo(s.t);
-      if (gapKind === 'full') continue;
+      const { isCollapsingCutout, gapKind } = this.getStepGapInfo(s.t);
+      if (isCollapsingCutout || gapKind === 'full') continue;
 
       const yaw = Math.atan2(s.tx, s.tz);
       const railOffset = s.halfWidth + curbWidth;
@@ -8114,25 +8159,410 @@ export class RaceTrack {
   }
 
   private buildGapDecorAndLaunchLips(planet: PlanetConfig, textures: ProceduralTextures): void {
-    const concreteMat = new THREE.MeshStandardMaterial({
-      map: textures.crackedDeck,
-      color: 0x475569,
-      roughness: 0.9,
-      metalness: 0.12,
+    const aniso = getOptimalPbrAnisotropy(4);
+    const isGasPlanet = planet.biomeTheme === 'kronos';
+    const isMars = planet.biomeTheme === 'mars';
+    const isFrost =
+      planet.envBiome === 'snow' ||
+      planet.envBiome === 'mars_polar' ||
+      planet.id === 'drakonis' ||
+      planet.id === 'cryo_spire' ||
+      planet.id === 'aegir_ice_canyon' ||
+      planet.id === 'cryo_rift' ||
+      planet.id === 'midnight_glacier' ||
+      planet.id === 'tharsis_frost_rev';
+    const isLuna = planet.biomeTheme === 'luna';
+
+    const makeTiledPbr = (
+      basePath: string,
+      colorHex: number,
+      rx: number,
+      ry: number,
+      roughness: number,
+      metalness: number,
+      norScale = 0.85,
+    ): THREE.MeshStandardMaterial => {
+      const diff = loadCachedPbrTextureClone(`${basePath}_diff_2k.jpg`, { srgb: true, repeatX: rx, repeatY: ry, anisotropy: aniso });
+      const nor = loadCachedPbrTextureClone(`${basePath}_nor_gl_2k.jpg`, { srgb: false, repeatX: rx, repeatY: ry, anisotropy: aniso });
+      const rough = loadCachedPbrTextureClone(`${basePath}_rough_2k.jpg`, { srgb: false, repeatX: rx, repeatY: ry, anisotropy: aniso });
+      this.ownedTextures.push(diff, nor, rough);
+      const m = new THREE.MeshStandardMaterial({
+        map: diff,
+        normalMap: nor,
+        normalScale: new THREE.Vector2(norScale, norScale),
+        roughnessMap: rough,
+        color: colorHex,
+        roughness,
+        metalness,
+      });
+      this.sharedDisposableMats.push(m);
+      return m;
+    };
+
+    const concreteMat = makeTiledPbr(
+      '/3d/textures/painted_concrete_02',
+      isGasPlanet ? 0x626b7a : isMars ? 0x8f7c72 : isFrost ? 0x9aa6b4 : 0x8a9199,
+      2.5,
+      1.6,
+      0.92,
+      0.08,
+      0.9,
+    );
+    const gravelMat = makeTiledPbr(
+      '/3d/textures/rocky_trail_02',
+      isMars ? 0xa37b66 : isFrost ? 0xb4c0cb : isLuna ? 0x989ea8 : 0xb2aba0,
+      3.0,
+      0.85,
+      0.96,
+      0.04,
+      1.1,
+    );
+    gravelMat.side = THREE.DoubleSide;
+    const sandMat = makeTiledPbr(
+      '/3d/textures/rock_face_04',
+      isMars ? 0xa96545 : isFrost ? 0x98a8b8 : isLuna ? 0x7c828c : 0xc0a07a,
+      3.5,
+      0.9,
+      0.98,
+      0.02,
+      0.85,
+    );
+    sandMat.side = THREE.DoubleSide;
+    const brokenAsphaltMat = makeTiledPbr(
+      '/3d/textures/worn_asphalt',
+      0x4e5259,
+      2.8,
+      0.8,
+      0.9,
+      0.05,
+      0.95,
+    );
+    const rebarArm = loadCachedPbrTextureClone('/3d/textures/rusty_metal_04_arm_2k.jpg', {
+      srgb: false,
+      repeatX: 1.5,
+      repeatY: 1.5,
+      anisotropy: aniso,
     });
-    const rebarMat = new THREE.MeshStandardMaterial({
-      color: 0x7c2d12,
-      roughness: 0.55,
-      metalness: 0.85,
-    });
+    this.ownedTextures.push(rebarArm);
+    const rebarMat = makeTiledPbr(
+      '/3d/textures/rusty_metal_04',
+      0x9a5c44,
+      1.5,
+      1.5,
+      1.0,
+      1.0,
+      0.85,
+    );
+    rebarMat.roughnessMap = rebarArm;
+    rebarMat.metalnessMap = rebarArm;
     const warnMat = new THREE.MeshStandardMaterial({
       map: textures.hazardStripe,
       roughness: 0.5,
       metalness: 0.25,
     });
     const beaconRedMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
+    this.sharedDisposableMats.push(warnMat, beaconRedMat);
 
-    // 1. Decorate permanent road gaps with rebar, broken concrete lips, warning lights, and launch ramps
+    // Deterministic pseudo-random helper so jagged breaks & rubble are organic and identical every load
+    const seededRand = (seedInit: number) => {
+      let st = (Math.floor(seedInit * 9973) ^ 0x51a7c3) >>> 0;
+      return (): number => {
+        st = (st * 1664525 + 1013904223) >>> 0;
+        return st / 4294967296;
+      };
+    };
+
+    // Builds an organic sloped earth/gravel/sand spill-cone that wraps smoothly around an abutment wing-wall
+    const buildSpillCone = (
+      cx: number,
+      topY: number,
+      cz: number,
+      outDirX: number,
+      outDirZ: number,
+      fwdX: number,
+      fwdZ: number,
+      baseRad: number,
+      mat: THREE.Material,
+    ): void => {
+      const segs = 12;
+      const verts: number[] = [];
+      const uvs: number[] = [];
+      const idxs: number[] = [];
+      // Center apex tucked slightly inside the wing-wall top
+      verts.push(cx, topY, cz);
+      uvs.push(0.5, 0.5);
+      for (let k = 0; k <= segs; k++) {
+        // Semi-elliptical apron fanning outward and slightly forward/back to blend smoothly into terrain
+        const ang = -Math.PI * 0.62 + (k / segs) * Math.PI * 1.24;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const radJitter = 0.86 + 0.28 * Math.sin(k * 2.7 + cx * 0.17);
+        const r = baseRad * radJitter;
+        const px = cx + (outDirX * cosA + fwdX * sinA * 0.9) * r;
+        const pz = cz + (outDirZ * cosA + fwdZ * sinA * 0.9) * r;
+        const gy = this.getTerrainHeightAt(px, pz) - 1.35;
+        verts.push(px, Math.min(topY - 0.6, gy), pz);
+        uvs.push(0.5 + cosA * 1.25, 0.5 + sinA * 1.25);
+        if (k > 0) {
+          idxs.push(0, k, k + 1);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      g.setIndex(idxs);
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat);
+      m.receiveShadow = true;
+      this.sharedDisposableGeos.push(g);
+      this.group.add(m);
+    };
+
+    // Builds an organic scalloped gravel/sand construction bed directly on the ground underneath a collapsing cutout
+    const buildGroundExcavationApron = (
+      cx: number,
+      cz: number,
+      tx: number,
+      tz: number,
+      nx: number,
+      nz: number,
+      halfW: number,
+      len: number,
+      deckY: number,
+      seed: number,
+    ): void => {
+      if (isGasPlanet) return;
+      const gY = this.getTerrainHeightAt(cx, cz);
+      if (deckY - gY > 28) return; // Tall canyon bridges stay open below
+
+      const rand = seededRand(seed);
+      const rings = 3;
+      const angSegs = 20;
+      const emitPad = (scaleW: number, scaleL: number, liftCenter: number, sinkEdge: number, mat: THREE.Material) => {
+        const verts: number[] = [];
+        const uvs: number[] = [];
+        const idxs: number[] = [];
+        for (let r = 0; r <= rings; r++) {
+          const rf = r / rings;
+          for (let a = 0; a <= angSegs; a++) {
+            const theta = (a / angSegs) * Math.PI * 2;
+            const cT = Math.cos(theta);
+            const sT = Math.sin(theta);
+            const edgeNoise = 0.84 + 0.30 * Math.sin(theta * 5.0 + seed * 3.1) + 0.14 * Math.cos(theta * 9.0 - seed);
+            const rx = cT * halfW * scaleW * rf * edgeNoise;
+            const rz = sT * len * scaleL * rf * edgeNoise;
+            const px = cx + nx * rx + tx * rz;
+            const pz = cz + nz * rx + tz * rz;
+            const terrainY = this.getTerrainHeightAt(px, pz);
+            const mound = THREE.MathUtils.lerp(liftCenter, sinkEdge, rf * rf);
+            verts.push(px, terrainY + mound, pz);
+            uvs.push(rx * 0.16 + 0.5, rz * 0.16 + 0.5);
+          }
+        }
+        const stride = angSegs + 1;
+        for (let r = 0; r < rings; r++) {
+          for (let a = 0; a < angSegs; a++) {
+            const i0 = r * stride + a;
+            const i1 = i0 + 1;
+            const i2 = i0 + stride;
+            const i3 = i2 + 1;
+            idxs.push(i0, i2, i1, i1, i2, i3);
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setIndex(idxs);
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.receiveShadow = true;
+        this.sharedDisposableGeos.push(geo);
+        this.group.add(mesh);
+      };
+
+      // Wide compacted sand/subgrade apron feathered into native planet ground, topped with narrower gravel bed
+      emitPad(1.55, 0.88, 0.42, -0.55, sandMat);
+      emitPad(1.18, 0.68, 0.68, -0.35, gravelMat);
+
+      // Scattered fallen concrete/asphalt chunks & crushed boulders resting firmly on the excavation floor
+      const chunkCount = 14;
+      for (let k = 0; k < chunkCount; k++) {
+        const lat = (rand() - 0.5) * halfW * 2.1;
+        const along = (rand() - 0.5) * len * 0.92;
+        const rx = cx + nx * lat + tx * along;
+        const rz = cz + nz * lat + tz * along;
+        const ry = this.getTerrainHeightAt(rx, rz);
+        const w = 0.7 + rand() * 1.9;
+        const h = 0.25 + rand() * 0.58;
+        const d = 0.6 + rand() * 1.6;
+        const isSlab = k % 3 !== 0;
+        const chunkGeo = new THREE.BoxGeometry(w, h, d);
+        const chunk = new THREE.Mesh(chunkGeo, isSlab ? concreteMat : brokenAsphaltMat);
+        chunk.position.set(rx, ry + h * 0.25 + 0.18, rz);
+        chunk.rotation.set((rand() - 0.5) * 0.55, rand() * Math.PI, (rand() - 0.5) * 0.55);
+        chunk.receiveShadow = true;
+        this.sharedDisposableGeos.push(chunkGeo);
+        this.group.add(chunk);
+      }
+    };
+
+    // Builds realistic multi-layer highway roadbed cutaway + concrete bridge abutment + flared wing-walls + rebar
+    const buildEngineeredCutawayEdge = (
+      s: TrackSample,
+      dir: 1 | -1,
+      latMin: number,
+      latMax: number,
+      withWingWalls: boolean,
+      seed: number,
+    ): THREE.Group => {
+      const rand = seededRand(seed);
+      const gGroup = new THREE.Group();
+      const yaw = Math.atan2(s.tx, s.tz);
+      gGroup.position.set(s.x, s.y, s.z);
+      gGroup.rotation.order = 'YXZ';
+      gGroup.rotation.y = yaw;
+      gGroup.rotation.z = -s.bankAngle;
+
+      const spanW = Math.max(2.5, latMax - latMin);
+      const midLat = (latMin + latMax) * 0.5;
+      const curbExtra = withWingWalls ? 1.3 : 0.3;
+      const fullW = spanW + curbExtra * 2;
+      const slabDepth = isGasPlanet ? 4.2 : 2.35;
+
+      // 1. Fractured irregular asphalt wearing-course teeth (breaks any flat razor-straight 90° line!)
+      const toothCount = Math.max(7, Math.floor(spanW / 1.35));
+      for (let ti = 0; ti < toothCount; ti++) {
+        const u = ti / Math.max(1, toothCount - 1);
+        const lx = -(latMin + spanW * u);
+        const tw = (spanW / toothCount) * (0.85 + rand() * 0.45);
+        const td = 0.55 + rand() * 0.85;
+        const th = 0.19 + rand() * 0.08;
+        const tGeo = new THREE.BoxGeometry(tw, th, td);
+        const tooth = new THREE.Mesh(tGeo, brokenAsphaltMat);
+        tooth.position.set(lx, -th * 0.42 + (rand() - 0.5) * 0.03, -dir * (0.18 - td * 0.25));
+        tooth.rotation.set((rand() - 0.5) * 0.06, (rand() - 0.5) * 0.24, (rand() - 0.5) * 0.05);
+        tooth.receiveShadow = true;
+        this.sharedDisposableGeos.push(tGeo);
+        gGroup.add(tooth);
+      }
+
+      // 2. Stepped crushed-stone / gravel subbase stratum (`щебінь`, 0.48m)
+      const gravelGeo = new THREE.BoxGeometry(fullW - 0.2, 0.48, 2.2);
+      const gravelLayer = new THREE.Mesh(gravelGeo, gravelMat);
+      gravelLayer.position.set(-midLat, -0.44, -dir * 1.05);
+      gravelLayer.receiveShadow = true;
+      this.sharedDisposableGeos.push(gravelGeo);
+      gGroup.add(gravelLayer);
+
+      // Irregular protruding crushed-rock lip clusters along the subbase band
+      const rockLipCount = Math.max(6, Math.floor(spanW / 1.55));
+      for (let ri = 0; ri < rockLipCount; ri++) {
+        const u = (ri + rand() * 0.65) / rockLipCount;
+        const lx = -(latMin + spanW * u);
+        const rGeo = new THREE.DodecahedronGeometry(0.24 + rand() * 0.18, 0);
+        const rock = new THREE.Mesh(rGeo, gravelMat);
+        rock.scale.set(1.25 + rand() * 0.5, 0.68, 0.95);
+        rock.position.set(lx, -0.44 + (rand() - 0.5) * 0.18, dir * (0.04 + rand() * 0.18));
+        rock.rotation.set(rand() * 2, rand() * 2, rand() * 2);
+        rock.receiveShadow = true;
+        this.sharedDisposableGeos.push(rGeo);
+        gGroup.add(rock);
+      }
+
+      // 3. Compacted sand / subgrade bedding layer (`пісок`, 0.62m)
+      const sandGeo = new THREE.BoxGeometry(fullW - 0.3, 0.62, 2.5);
+      const sandLayer = new THREE.Mesh(sandGeo, sandMat);
+      sandLayer.position.set(-midLat, -0.96, -dir * 1.24);
+      sandLayer.receiveShadow = true;
+      this.sharedDisposableGeos.push(sandGeo);
+      gGroup.add(sandLayer);
+
+      // 4. Reinforced concrete abutment headwall + bearing seat buried into the terrain
+      const deckSlabGeo = new THREE.BoxGeometry(fullW + 0.5, Math.max(1.2, slabDepth - 1.15), isGasPlanet ? 2.4 : 2.9);
+      const deckSlab = new THREE.Mesh(deckSlabGeo, concreteMat);
+      deckSlab.position.set(-midLat, -1.25 - (slabDepth - 1.15) * 0.5, -dir * 1.48);
+      deckSlab.receiveShadow = true;
+      this.sharedDisposableGeos.push(deckSlabGeo);
+      gGroup.add(deckSlab);
+
+      // Concrete bearing shelf lip where the collapsing deck slab seats
+      const shelfGeo = new THREE.BoxGeometry(fullW + 0.8, 0.42, 1.35);
+      const shelf = new THREE.Mesh(shelfGeo, concreteMat);
+      shelf.position.set(-midLat, -slabDepth - 0.18, -dir * 0.72);
+      shelf.receiveShadow = true;
+      this.sharedDisposableGeos.push(shelfGeo);
+      gGroup.add(shelf);
+
+      if (!isGasPlanet) {
+        const gapGroundY = this.getTerrainHeightAt(s.x, s.z);
+        const wallDrop = THREE.MathUtils.clamp(s.y - slabDepth - gapGroundY + 5.5, 8.0, 36.0);
+        const abutWallGeo = new THREE.BoxGeometry(fullW + 1.8, wallDrop, 3.4);
+        const abutWall = new THREE.Mesh(abutWallGeo, concreteMat);
+        abutWall.position.set(-midLat, -slabDepth - wallDrop * 0.5, -dir * 1.78);
+        abutWall.receiveShadow = true;
+        this.sharedDisposableGeos.push(abutWallGeo);
+        gGroup.add(abutWall);
+
+        // Twin diagonal concrete wing-walls + guardrail anchor blocks + earth spill cones wrapping down to terrain
+        if (withWingWalls) {
+          ([-1, 1] as const).forEach((sideSign) => {
+            const wx = -(midLat + sideSign * (fullW * 0.5 + 0.55));
+            const wingGeo = new THREE.BoxGeometry(1.15, wallDrop + 2.5, 5.4);
+            const wing = new THREE.Mesh(wingGeo, concreteMat);
+            wing.position.set(wx - sideSign * 0.65, -wallDrop * 0.5 - 0.55, -dir * 3.1);
+            wing.rotation.y = sideSign * dir * 0.34;
+            wing.receiveShadow = true;
+            this.sharedDisposableGeos.push(wingGeo);
+            gGroup.add(wing);
+
+            // Guardrail end-terminal anchor parapet so the steel rail terminates solidly into concrete
+            const blockGeo = new THREE.BoxGeometry(1.15, 1.55, 1.45);
+            const block = new THREE.Mesh(blockGeo, concreteMat);
+            block.position.set(wx + sideSign * 0.12, 0.72, -dir * 0.85);
+            block.receiveShadow = true;
+            this.sharedDisposableGeos.push(blockGeo);
+            gGroup.add(block);
+
+            // Wrapped organic gravel/sand abutment cone burying the outer wing flank into the terrain
+            const outX = s.nx * sideSign;
+            const outZ = s.nz * sideSign;
+            const coneX = s.x + outX * (fullW * 0.5 + 1.1) - s.tx * dir * 2.4;
+            const coneZ = s.z + outZ * (fullW * 0.5 + 1.1) - s.tz * dir * 2.4;
+            const coneTopY = s.y - 0.65;
+            const coneRad = THREE.MathUtils.clamp((s.y - this.getTerrainHeightAt(coneX, coneZ)) * 0.78 + 4.5, 6.0, 15.0);
+            buildSpillCone(coneX, coneTopY, coneZ, outX, outZ, -s.tx * dir, -s.tz * dir, coneRad, gravelMat);
+          });
+        }
+      }
+
+      // 5. Recessed steel rebar stubs & galvanized bearing brackets projecting from the fracture face
+      const rodCount = Math.max(5, Math.floor(spanW / 1.35));
+      for (let r = 0; r < rodCount; r++) {
+        const u = r / Math.max(1, rodCount - 1);
+        const rx = -(latMin + spanW * u);
+        const rodGeo = new THREE.CylinderGeometry(0.048, 0.058, 1.55 + (r % 3) * 0.42, 5);
+        const rebar = new THREE.Mesh(rodGeo, rebarMat);
+        rebar.rotation.x = Math.PI / 2 + (r % 2 === 0 ? 0.18 : -0.14) * dir;
+        rebar.rotation.z = ((r % 5) - 2) * 0.10;
+        rebar.position.set(rx, -0.22 - (r % 2) * 0.24, dir * 0.58);
+        this.sharedDisposableGeos.push(rodGeo);
+        gGroup.add(rebar);
+
+        if (r % 2 === 0) {
+          const padGeo = new THREE.BoxGeometry(1.15, 0.24, 0.88);
+          const pad = new THREE.Mesh(padGeo, concreteMat);
+          pad.position.set(rx, -0.32, dir * 0.16);
+          pad.rotation.set(dir * 0.28, (rand() - 0.5) * 0.32, (rand() - 0.5) * 0.16);
+          this.sharedDisposableGeos.push(padGeo);
+          gGroup.add(pad);
+        }
+      }
+
+      this.group.add(gGroup);
+      return gGroup;
+    };
+
+    // 1. Decorate permanent road gaps with multi-layer subbase cutaway, wing-walls, warning strobes, and launch ramps
     for (const gap of this.roadGaps) {
       const s0 = this.getSampleAtT(gap.tStart);
       const s1 = this.getSampleAtT(gap.tEnd);
@@ -8146,63 +8576,44 @@ export class RaceTrack {
           ? [-s0.halfWidth * 0.48, s0.halfWidth * 0.48]
           : [-s0.halfWidth * 0.94, s0.halfWidth * 0.94];
 
-      // Add broken jagged concrete edge + protruding rebar on both start and end lips
-      [
-        { s: s0, dir: 1 },
-        { s: s1, dir: -1 },
-      ].forEach(({ s, dir }) => {
-        const gGroup = new THREE.Group();
-        const yaw = Math.atan2(s.tx, s.tz);
-        gGroup.position.set(s.x, s.y, s.z);
-        gGroup.rotation.order = 'YXZ';
-        gGroup.rotation.y = yaw;
-        gGroup.rotation.z = -s.bankAngle;
+      if (gap.kind === 'full') {
+        const gMid = this.getSampleAtT(((gap.tStart + gap.tEnd) * 0.5 + (gap.tStart > gap.tEnd ? 0.5 : 0)) % 1);
+        const spanT = (gap.tEnd - gap.tStart + 1) % 1;
+        buildGroundExcavationApron(
+          gMid.x,
+          gMid.z,
+          gMid.tx,
+          gMid.tz,
+          gMid.nx,
+          gMid.nz,
+          gMid.halfWidth + 2.2,
+          Math.max(12, spanT * this.totalLength * 1.1),
+          gMid.y,
+          gap.tStart * 1000,
+        );
+      }
 
+      [
+        { s: s0, dir: 1 as const },
+        { s: s1, dir: -1 as const },
+      ].forEach(({ s, dir }, idx) => {
+        const gGroup = buildEngineeredCutawayEdge(
+          s,
+          dir,
+          latRange[0],
+          latRange[1],
+          gap.kind === 'full',
+          (s.t + idx * 0.37) * 991,
+        );
+
+        // Subtle recessed caution edge trim behind the jagged asphalt fracture lip
         const spanW = Math.max(2.5, latRange[1] - latRange[0]);
         const midLat = (latRange[0] + latRange[1]) * 0.5;
-        // Caution curb stripe along the sheared fracture edge
-        const edgeBeam = new THREE.Mesh(new THREE.BoxGeometry(spanW, 0.36, 0.65), warnMat);
-        edgeBeam.position.set(-midLat, -0.1, dir * 0.15);
+        const edgeBeamGeo = new THREE.BoxGeometry(spanW, 0.22, 0.34);
+        const edgeBeam = new THREE.Mesh(edgeBeamGeo, warnMat);
+        edgeBeam.position.set(-midLat, -0.06, -dir * 0.32);
+        this.sharedDisposableGeos.push(edgeBeamGeo);
         gGroup.add(edgeBeam);
-
-        // Solid layered abutment wall sealing the open gap face (no hollow paper-thin road cut!)
-        const isGasGap = planet.biomeTheme === 'kronos';
-        const slabDepth = isGasGap ? 4.2 : 2.35;
-        const deckSlabGeo = new THREE.BoxGeometry(spanW + 0.6, slabDepth, isGasGap ? 2.4 : 2.8);
-        const deckSlab = new THREE.Mesh(deckSlabGeo, concreteMat);
-        deckSlab.position.set(-midLat, -slabDepth * 0.5 - 0.08, -dir * (isGasGap ? 1.1 : 1.3));
-        deckSlab.receiveShadow = true;
-        this.sharedDisposableGeos.push(deckSlabGeo);
-        gGroup.add(deckSlab);
-
-        if (!isGasGap) {
-          const gapGroundY = this.getTerrainHeightAt(s.x, s.z);
-          const wallDrop = THREE.MathUtils.clamp(s.y - slabDepth - gapGroundY + 5.0, 8.0, 36.0);
-          const abutWallGeo = new THREE.BoxGeometry(spanW + 2.4, wallDrop, 3.2);
-          const abutWall = new THREE.Mesh(abutWallGeo, concreteMat);
-          abutWall.position.set(-midLat, -slabDepth - wallDrop * 0.5, -dir * 1.5);
-          abutWall.receiveShadow = true;
-          this.sharedDisposableGeos.push(abutWallGeo);
-          gGroup.add(abutWall);
-        }
-
-        const rodCount = Math.max(4, Math.floor(spanW / 1.4));
-        for (let r = 0; r < rodCount; r++) {
-          const u = r / Math.max(1, rodCount - 1);
-          const rx = -(latRange[0] + spanW * u);
-          const rebar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 1.8 + (r % 3) * 0.45, 5), rebarMat);
-          rebar.rotation.x = Math.PI / 2 + (r % 2 === 0 ? 0.16 : -0.12) * dir;
-          rebar.rotation.z = ((r % 5) - 2) * 0.09;
-          rebar.position.set(rx, -0.16 - (r % 2) * 0.08, dir * 0.72);
-          gGroup.add(rebar);
-
-          if (r % 2 === 0) {
-            const slab = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.38, 1.1), concreteMat);
-            slab.position.set(rx, -0.25, dir * 0.28);
-            slab.rotation.set(dir * 0.35, r * 0.3, (r % 3 - 1) * 0.18);
-            gGroup.add(slab);
-          }
-        }
 
         // Flanking realistic caged industrial red strobe hazard beacons at road gap lips
         [latRange[0], latRange[1]].forEach((edgeLat, bIdx) => {
@@ -8381,19 +8792,40 @@ export class RaceTrack {
       }
     }
 
-    // 2. Flanking realistic caged xenon strobe warning pylons at every Collapsing Bridge Deck entry
+    // 2. Real engineered bridge abutments, multi-layer subbase cutaways, wrapped wing-cones & grounded excavation rubble at every Collapsing Bridge Deck
     for (const cs of this.collapsingSpecs) {
-      const s = this.getSampleAtT(cs.tStart);
-      [-s.halfWidth - 0.5, s.halfWidth + 0.5].forEach((lat, bIdx) => {
-        const px = s.x + s.nx * lat;
-        const py = s.y + Math.sin(s.bankAngle) * lat;
-        const pz = s.z + s.nz * lat;
-        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.38, 2.05, 0.38), warnMat);
+      const sStart = this.getSampleAtT(cs.tStart);
+      const sEnd = this.getSampleAtT(cs.tEnd);
+
+      buildEngineeredCutawayEdge(sStart, 1, -sStart.halfWidth, sStart.halfWidth, true, cs.tStart * 1777 + 11);
+      buildEngineeredCutawayEdge(sEnd, -1, -sEnd.halfWidth, sEnd.halfWidth, true, cs.tEnd * 1777 + 29);
+
+      buildGroundExcavationApron(
+        cs.x,
+        cs.z,
+        cs.tx,
+        cs.tz,
+        cs.nx,
+        cs.nz,
+        cs.width * 0.5 + 2.6,
+        Math.max(14, cs.length * 1.12),
+        cs.y,
+        cs.tStart * 2333,
+      );
+
+      [-sStart.halfWidth - 0.5, sStart.halfWidth + 0.5].forEach((lat, bIdx) => {
+        const px = sStart.x + sStart.nx * lat;
+        const py = sStart.y + Math.sin(sStart.bankAngle) * lat;
+        const pz = sStart.z + sStart.nz * lat;
+        const pylonGeo = new THREE.BoxGeometry(0.38, 2.05, 0.38);
+        const pylon = new THREE.Mesh(pylonGeo, warnMat);
         pylon.position.set(px, py + 1.025, pz);
-        pylon.rotation.y = Math.atan2(s.tx, s.tz);
-        const base = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.56), concreteMat);
+        pylon.rotation.y = Math.atan2(sStart.tx, sStart.tz);
+        const baseGeo = new THREE.BoxGeometry(0.56, 0.14, 0.56);
+        const base = new THREE.Mesh(baseGeo, concreteMat);
         base.position.set(px, py + 0.07, pz);
-        base.rotation.y = Math.atan2(s.tx, s.tz);
+        base.rotation.y = Math.atan2(sStart.tx, sStart.tz);
+        this.sharedDisposableGeos.push(pylonGeo, baseGeo);
         const lamp = buildHazardBeaconLampAAA('amber');
         lamp.group.position.set(px, py + 2.05, pz);
         lamp.group.scale.setScalar(1.35);
@@ -11145,6 +11577,16 @@ export class RaceTrack {
       prop.rotation.y = isCity ? Math.round((placed % 4) * 0.5) * Math.PI : placed * 0.9;
       this.group.add(prop);
       this.registerOccluder(prop, px, baseY, baseY + propHeight, pz, propRadius);
+      // Ground EVERY non-Kronos landmark (biodomes, silos, radars, smelters, gantries, skyscrapers, mesas)
+      // with adaptive retaining plinth + 360° 2K PBR talus embankment that auto-refits when GLB loads!
+      if (!isKronos && this.foundations) {
+        this.foundations.registerProp(prop, {
+          tier: 'structure',
+          padMargin: Math.min(4.2, Math.max(1.4, propRadius * 0.08)),
+          alwaysBuildPad: isVolcano || isLuna || isCity,
+          label: `landmark_${envBiome}`,
+        });
+      }
       placed++;
     }
 
@@ -13069,8 +13511,9 @@ function createCompositedCurbCanvas(
   concreteImg: CanvasImageSource,
   curbOverlayImg: CanvasImageSource,
   isWetTrack: boolean,
+  aoImg: CanvasImageSource | null = null,
 ): HTMLCanvasElement | null {
-  const cacheKey = isWetTrack ? 'wet' : 'dry';
+  const cacheKey = `${isWetTrack ? 'wet' : 'dry'}|${aoImg ? 'ao1' : 'ao0'}`;
   const cached = compositedCurbCanvasCache.get(cacheKey);
   if (cached) return cached;
 
@@ -13092,6 +13535,11 @@ function createCompositedCurbCanvas(
   ctx.globalCompositeOperation = 'multiply';
   ctx.globalAlpha = 0.24;
   ctx.drawImage(concreteImg, 0, 0, size, size);
+  if (aoImg) {
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.52;
+    ctx.drawImage(aoImg, 0, 0, size, size);
+  }
   ctx.restore();
 
   if (isWetTrack) {
