@@ -7104,18 +7104,46 @@ export class RaceTrack {
     railGeo.setIndex(railIndices);
     railGeo.computeVertexNormals();
 
-    const railMesh = new THREE.Mesh(
-      railGeo,
-      new THREE.MeshStandardMaterial({
-        map: railTex,
-        bumpMap: textures.metalBump,
-        bumpScale: 0.045,
-        roughness: 0.65,
-        metalness: 0.86,
-        envMapIntensity: 0.3,
-        side: THREE.DoubleSide,
-      }),
-    );
+    const isLowVisTrack =
+      planet.timeOfDay === 'night' ||
+      planet.timeOfDay === 'dusk' ||
+      planet.weather === 'fog' ||
+      planet.weather === 'sandstorm';
+
+    const railMat = new THREE.MeshStandardMaterial({
+      map: railTex,
+      bumpMap: textures.metalBump,
+      bumpScale: 0.045,
+      roughness: 0.65,
+      metalness: 0.86,
+      envMapIntensity: 0.3,
+      side: THREE.DoubleSide,
+    });
+    if (isLowVisTrack) {
+      railMat.customProgramCacheKey = () => 'mr_rail_close_glare_v1';
+      railMat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `{
+  float mrCamDist = length(vViewPosition);
+  float mrNear = 1.0 - smoothstep(2.5, 5.0, mrCamDist);
+  if (mrNear > 0.001) {
+    vec3 mrLit = max(outgoingLight - totalEmissiveRadiance, vec3(0.0));
+    float mrPeak = max(mrLit.r, max(mrLit.g, mrLit.b));
+    if (mrPeak > 0.78) {
+      float mrExcess = mrPeak - 0.78;
+      float mrRolled = 0.78 + mrExcess / (1.0 + mrExcess * 4.5);
+      mrLit *= mix(mrPeak, mrRolled, mrNear) / mrPeak;
+      outgoingLight = mrLit + totalEmissiveRadiance;
+    }
+  }
+}
+#include <opaque_fragment>`,
+        );
+      };
+    }
+
+    const railMesh = new THREE.Mesh(railGeo, railMat);
     railMesh.castShadow = true;
     railMesh.receiveShadow = true;
     railMesh.matrixAutoUpdate = false;
@@ -7127,11 +7155,6 @@ export class RaceTrack {
       uPlayerFwd: { value: new THREE.Vector2(0, 1) },
     };
     this.railReflectorUniforms = railReflectorUniforms;
-    const isLowVisTrack =
-      planet.timeOfDay === 'night' ||
-      planet.timeOfDay === 'dusk' ||
-      planet.weather === 'fog' ||
-      planet.weather === 'sandstorm';
 
     const neonGeo = new THREE.BufferGeometry();
     neonGeo.setAttribute('position', new THREE.Float32BufferAttribute(neonVerts, 3));
@@ -7144,7 +7167,7 @@ export class RaceTrack {
       isLowVisTrack,
     );
     const neonMesh = new THREE.Mesh(neonGeo, guardrailAccentMat);
-    this.sharedDisposableMats.push(guardrailAccentMat);
+    this.sharedDisposableMats.push(railMat, guardrailAccentMat);
     this.group.add(neonMesh);
 
     const skirtGeo = new THREE.BufferGeometry();
@@ -7280,7 +7303,16 @@ export class RaceTrack {
           // Subtle base glass sheen so caps read crisply as real hardware even unlit
           vec3 baseGlass = vReflectColor * 0.14;
           vec3 litColor = vReflectColor * (flare * 1.65) + vec3(1.0) * (pow(max(flare, 0.0), 2.6) * 0.42);
-          gl_FragColor = vec4(baseGlass + litColor, 1.0);
+          vec3 postCol = baseGlass + litColor;
+          // Soft-knee roll-off ONLY at point-blank 2.5–5.0m in low-vis so close posts never flash white
+          float closePostZone = (1.0 - smoothstep(2.5, 5.0, dist)) * ${(isLowVisTrack ? '1.0' : '0.0')};
+          float postPeak = max(postCol.r, max(postCol.g, postCol.b));
+          if (closePostZone > 0.001 && postPeak > 0.80) {
+            float pExcess = postPeak - 0.80;
+            float pRolled = 0.80 + pExcess / (1.0 + pExcess * 4.5);
+            postCol *= mix(postPeak, pRolled, closePostZone) / postPeak;
+          }
+          gl_FragColor = vec4(postCol, 1.0);
         }
       `,
       toneMapped: true,
@@ -11255,11 +11287,18 @@ export function createGuardrailAccentMaterial(
         float nightBase = 0.16 * shadowBand;
         float baseLevel = mix(dayBase, nightBase, uLowVis);
 
-        // Soften only the harsh white-yellow glare spike on close curved guardrails at night (~roughness 0.60 feel)
-        float headlightBounce = beam * (0.58 + closeSweep * 0.24 + grazing * 0.16) * uLowVis;
+        float headlightBounce = beam * (0.98 + closeSweep * 0.78 + grazing * 0.42) * uLowVis;
         vec3 col = uAccentColor * (baseLevel + headlightBounce);
-        col += vec3(1.0, 0.94, 0.84) * (pow(max(beam, 0.0), 2.4) * (0.04 + grazing * 0.05) * uLowVis);
-        col = mix(col, min(col, vec3(0.95)), uLowVis);
+        // Subtle crisp white-gold specular glint strictly inside the brightest headlight sweep
+        col += vec3(1.0, 0.94, 0.84) * (pow(max(beam, 0.0), 2.1) * (0.18 + grazing * 0.22) * uLowVis);
+        // Hue-preserving soft-knee roll-off ONLY at point-blank 2.5–5.0m in low-vis so glare stays visible without blinding whiteout
+        float closeBlindZone = (1.0 - smoothstep(2.5, 5.0, dist)) * uLowVis;
+        float colPeak = max(col.r, max(col.g, col.b));
+        if (closeBlindZone > 0.001 && colPeak > 0.78) {
+          float excess = colPeak - 0.78;
+          float rolled = 0.78 + excess / (1.0 + excess * 4.0);
+          col *= mix(colPeak, rolled, closeBlindZone) / colPeak;
+        }
         gl_FragColor = vec4(col, 1.0);
       }
     `,

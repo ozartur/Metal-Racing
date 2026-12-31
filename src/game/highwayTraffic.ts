@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { applyCloseRangeGlareClamp } from './models';
 
 /**
  * Original AAA procedural highway traffic fleet (100% custom silhouettes, zero brand plagiarism).
@@ -574,6 +575,10 @@ export class HighwayTrafficBatch {
       roughness: 0.24,
       metalness: 0.92,
     });
+    const lowVisUniform = { value: isNightLike ? 1.0 : 0.0 };
+    applyCloseRangeGlareClamp(bodyMat, lowVisUniform);
+    applyCloseRangeGlareClamp(glassMat, lowVisUniform);
+    applyCloseRangeGlareClamp(alloyMat, lowVisUniform);
     const headLightMat = new THREE.MeshBasicMaterial({
       color: isNightLike ? 0xfff7e0 : 0xeef2f6,
       toneMapped: false,

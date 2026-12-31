@@ -3239,13 +3239,16 @@ export function buildCombatCar(
   shadow.renderOrder = 1;
   root.add(shadow);
 
+  const lowVisUniform = { value: 0.0 };
+  root.userData.lowVisUniform = lowVisUniform;
+
   const primaryMat = new THREE.MeshPhysicalMaterial({
     color: paint.primary,
-    roughness: 0.6,
+    roughness: 0.48,
     metalness: 0.42,
     clearcoat: 0.06,
-    clearcoatRoughness: 0.62,
-    envMapIntensity: 0.24,
+    clearcoatRoughness: 0.52,
+    envMapIntensity: 0.35,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: paint.accent,
@@ -3253,6 +3256,8 @@ export function buildCombatCar(
     metalness: 0.52,
     envMapIntensity: 0.35,
   });
+  applyCloseRangeGlareClamp(primaryMat, lowVisUniform);
+  applyCloseRangeGlareClamp(accentMat, lowVisUniform);
 
   const mats: CarMaterialPalette = {
     primaryMat,
@@ -3580,6 +3585,7 @@ export function buildCombatCar(
 
   const setHeadlightMode = (lowVis: boolean) => {
     headlightsActive = lowVis;
+    lowVisUniform.value = lowVis ? 1.0 : 0.0;
     headlightBeams.visible = lowVis;
     const mistMul = 1.0 - lastVictoryDamp;
     wideMistMat.uniforms.uOpacity.value = lowVis && lastVictoryDamp < 0.99 ? baseMistOpacity * mistMul : 0.0;
@@ -4053,27 +4059,27 @@ export function buildCombatCar(
     currentFinish = finish;
     bodyGroup.userData.hullFinish = finish;
     if (finish === 'gloss') {
-      primaryMat.roughness = 0.54;
+      primaryMat.roughness = 0.42;
       primaryMat.metalness = 0.18;
       primaryMat.clearcoat = 0.1;
-      primaryMat.clearcoatRoughness = 0.6;
-      primaryMat.envMapIntensity = 0.26;
+      primaryMat.clearcoatRoughness = 0.5;
+      primaryMat.envMapIntensity = 0.38;
       accentMat.roughness = 0.44;
       accentMat.metalness = 0.32;
     } else if (finish === 'matte') {
-      primaryMat.roughness = 0.88;
+      primaryMat.roughness = 0.82;
       primaryMat.metalness = 0.04;
       primaryMat.clearcoat = 0.0;
       primaryMat.clearcoatRoughness = 1.0;
-      primaryMat.envMapIntensity = 0.22;
+      primaryMat.envMapIntensity = 0.3;
       accentMat.roughness = 0.78;
       accentMat.metalness = 0.08;
     } else {
-      primaryMat.roughness = 0.6;
+      primaryMat.roughness = 0.48;
       primaryMat.metalness = 0.42;
       primaryMat.clearcoat = 0.05;
-      primaryMat.clearcoatRoughness = 0.65;
-      primaryMat.envMapIntensity = 0.24;
+      primaryMat.clearcoatRoughness = 0.55;
+      primaryMat.envMapIntensity = 0.35;
       accentMat.roughness = 0.46;
       accentMat.metalness = 0.48;
     }
@@ -4484,17 +4490,53 @@ function finishToModeNumber(finish: HullFinish): number {
 function applyFinishToPhysicalMat(mat: THREE.MeshPhysicalMaterial, finish: HullFinish): void {
   if (finish === 'gloss') {
     mat.clearcoat = 0.1;
-    mat.clearcoatRoughness = 0.6;
-    mat.envMapIntensity = 0.26;
+    mat.clearcoatRoughness = 0.5;
+    mat.envMapIntensity = 0.38;
   } else if (finish === 'matte') {
     mat.clearcoat = 0.0;
     mat.clearcoatRoughness = 1.0;
-    mat.envMapIntensity = 0.22;
+    mat.envMapIntensity = 0.3;
   } else {
     mat.clearcoat = 0.05;
-    mat.clearcoatRoughness = 0.65;
-    mat.envMapIntensity = 0.24;
+    mat.clearcoatRoughness = 0.55;
+    mat.envMapIntensity = 0.35;
   }
+}
+
+const VEHICLE_CLOSE_GLARE_CLAMP_GLSL = /* glsl */ `
+{
+  float mrCamDist = length(vViewPosition);
+  float mrNear = (1.0 - smoothstep(2.5, 5.0, mrCamDist)) * uLowVis;
+  if (mrNear > 0.001) {
+    vec3 mrLit = max(outgoingLight - totalEmissiveRadiance, vec3(0.0));
+    float mrPeak = max(mrLit.r, max(mrLit.g, mrLit.b));
+    if (mrPeak > 0.78) {
+      float mrExcess = mrPeak - 0.78;
+      float mrRolled = 0.78 + mrExcess / (1.0 + mrExcess * 4.5);
+      mrLit *= mix(mrPeak, mrRolled, mrNear) / mrPeak;
+      outgoingLight = mrLit + totalEmissiveRadiance;
+    }
+  }
+}
+#include <opaque_fragment>`;
+
+export function applyCloseRangeGlareClamp(
+  mat: THREE.MeshStandardMaterial,
+  lowVisUniform: { value: number },
+): void {
+  mat.customProgramCacheKey = () => 'mr_close_glare_clamp_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uLowVis = lowVisUniform;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+uniform float uLowVis;`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      VEHICLE_CLOSE_GLARE_CLAMP_GLSL,
+    );
+  };
 }
 
 function applySelectiveBluePaintShader(
@@ -4502,16 +4544,18 @@ function applySelectiveBluePaintShader(
   paintUniform: { value: THREE.Color },
   strengthUniform: { value: number },
   finishUniform: { value: number },
+  lowVisUniform: { value: number },
   recolorSource: 'blue' | 'red' = 'blue',
   paintMaskMode: 'default' | 'hover_viper' = 'default',
 ): void {
   const isHoverViper = paintMaskMode === 'hover_viper';
-  mat.customProgramCacheKey = () => `mr_paint_recolor_v5_${recolorSource}_${paintMaskMode}`;
+  mat.customProgramCacheKey = () => `mr_paint_recolor_v6_${recolorSource}_${paintMaskMode}`;
   const isRed = recolorSource === 'red';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPaintColor = paintUniform;
     shader.uniforms.uRecolorStrength = strengthUniform;
     shader.uniforms.uFinishMode = finishUniform;
+    shader.uniforms.uLowVis = lowVisUniform;
 
     if (isHoverViper) {
       shader.vertexShader = shader.vertexShader.replace(
@@ -4531,6 +4575,7 @@ vMrLocalPos = position;`,
 uniform vec3 uPaintColor;
 uniform float uRecolorStrength;
 uniform float uFinishMode;
+uniform float uLowVis;
 varying vec3 vMrLocalPos;`,
       );
 
@@ -4599,6 +4644,10 @@ if (mrPaintMask > 0.001) {
   metalnessFactor = mix(metalnessFactor, mrTargetMetal, mrPaintMask);
 }`,
       );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        VEHICLE_CLOSE_GLARE_CLAMP_GLSL,
+      );
       return;
     }
 
@@ -4607,7 +4656,8 @@ if (mrPaintMask > 0.001) {
       `#include <common>
 uniform vec3 uPaintColor;
 uniform float uRecolorStrength;
-uniform float uFinishMode;`,
+uniform float uFinishMode;
+uniform float uLowVis;`,
     );
 
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -4685,20 +4735,27 @@ if (mrPaintMask > 0.001) {
   metalnessFactor = mix(metalnessFactor, mrTargetMetal, mrPaintMask);
 }`,
     );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        VEHICLE_CLOSE_GLARE_CLAMP_GLSL,
+      );
   };
 }
 
 function applyAntiGlareFinishShader(
   mat: THREE.MeshStandardMaterial,
   finishUniform: { value: number },
+  lowVisUniform: { value: number },
 ): void {
-  mat.customProgramCacheKey = () => 'mr_antiglare_finish_v1';
+  mat.customProgramCacheKey = () => 'mr_antiglare_finish_v2';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFinishMode = finishUniform;
+    shader.uniforms.uLowVis = lowVisUniform;
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
       `#include <common>
-uniform float uFinishMode;`,
+uniform float uFinishMode;
+uniform float uLowVis;`,
     );
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
@@ -4717,6 +4774,10 @@ uniform float uFinishMode;`,
   float mrTargetMetal = uFinishMode < 0.5 ? 0.42 : (uFinishMode < 1.5 ? 0.04 : 0.16);
   metalnessFactor = mix(metalnessFactor, mrTargetMetal, 0.85);
 }`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      VEHICLE_CLOSE_GLARE_CLAMP_GLSL,
     );
   };
 }
@@ -4764,6 +4825,9 @@ export function attachCustomGlbCarModel(
       : null;
   const strengthUniform = { value: paintUniform ? 1.0 : 0.0 };
   const finishUniform = { value: finishToModeNumber(rig.getFinish?.() ?? 'metallic') };
+  const lowVisUniform =
+    (rig.root.userData.lowVisUniform as { value: number } | undefined) ?? { value: 0.0 };
+  rig.root.userData.lowVisUniform = lowVisUniform;
   const glbPhysicalMats: THREE.MeshPhysicalMaterial[] = [];
 
   // Wire updatePaint immediately so any paint change before async load resolves is still respected
@@ -4863,13 +4927,13 @@ export function attachCustomGlbCarModel(
                 emissive: m.emissive.clone(),
                 emissiveMap: m.emissiveMap,
                 emissiveIntensity: m.emissiveIntensity,
-                roughness: Math.min(1, m.roughness + 0.12),
+                roughness: m.roughness,
                 metalness: m.metalness,
                 transparent: m.transparent,
                 opacity: m.opacity,
                 alphaTest: m.alphaTest,
                 side: m.side,
-                envMapIntensity: desiredFinish === 'gloss' ? 0.26 : desiredFinish === 'matte' ? 0.22 : 0.24,
+                envMapIntensity: desiredFinish === 'gloss' ? 0.38 : desiredFinish === 'matte' ? 0.3 : 0.35,
               });
             } else {
               const physMat =
@@ -4888,7 +4952,7 @@ export function attachCustomGlbCarModel(
                       emissive: m.emissive.clone(),
                       emissiveMap: m.emissiveMap,
                       emissiveIntensity: m.emissiveIntensity,
-                      roughness: Math.min(1, m.roughness + 0.12),
+                      roughness: m.roughness,
                       metalness: m.metalness,
                       transparent: m.transparent,
                       opacity: m.opacity,
@@ -4921,12 +4985,20 @@ export function attachCustomGlbCarModel(
               }
             }
             if (paintUniform) {
-              applySelectiveBluePaintShader(mat, paintUniform, strengthUniform, finishUniform, recolorSource, paintMaskMode);
+              applySelectiveBluePaintShader(
+                mat,
+                paintUniform,
+                strengthUniform,
+                finishUniform,
+                lowVisUniform,
+                recolorSource,
+                paintMaskMode,
+              );
             } else if (clampPbrFinish) {
               // Keep scalar roughness/metalness at 1.0 when texture maps exist so shader reads true variation before clamping
               if (mat.roughnessMap) mat.roughness = 1.0;
               if (mat.metalnessMap) mat.metalness = 1.0;
-              applyAntiGlareFinishShader(mat, finishUniform);
+              applyAntiGlareFinishShader(mat, finishUniform, lowVisUniform);
             } else {
               if (desiredFinish === 'gloss') {
                 mat.roughness = 0.45;
@@ -4938,6 +5010,7 @@ export function attachCustomGlbCarModel(
                 mat.roughness = 0.5;
                 mat.metalness = 0.38;
               }
+              applyCloseRangeGlareClamp(mat, lowVisUniform);
             }
             mat.needsUpdate = true;
             glbStandardMats.push({
@@ -7266,6 +7339,7 @@ export function attachGlbToRig(
               paintCfg.paintUniform,
               paintCfg.strengthUniform,
               paintCfg.finishUniform,
+              { value: 0.0 },
               paintCfg.recolorSource ?? 'blue',
             );
             pMat.needsUpdate = true;
@@ -9566,11 +9640,16 @@ export function buildPursuitInterceptorRig(
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
+  const copLowVisUniform = { value: 0.0 };
   const blackMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.26, metalness: 0.72 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.38 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.36, metalness: 0.88 });
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.92, metalness: 0.05 });
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x060b14, roughness: 0.08, metalness: 0.82 });
+  applyCloseRangeGlareClamp(blackMat, copLowVisUniform);
+  applyCloseRangeGlareClamp(whiteMat, copLowVisUniform);
+  applyCloseRangeGlareClamp(steelMat, copLowVisUniform);
+  applyCloseRangeGlareClamp(glassMat, copLowVisUniform);
 
   // Sleek low-slung police muscle interceptor hull
   const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.68, 4.72), blackMat);
@@ -9825,6 +9904,7 @@ export function buildPursuitInterceptorRig(
 
     setHeadlightMode = (lowVis: boolean) => {
       headlightsActive = lowVis;
+      copLowVisUniform.value = lowVis ? 1.0 : 0.0;
       headlightBeams.visible = lowVis;
       wideMistMat.uniforms.uOpacity.value = lowVis ? baseMistOpacity : 0.0;
       for (let i = 0; i < spotLights.length; i++) {
