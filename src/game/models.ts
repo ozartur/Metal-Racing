@@ -3241,11 +3241,11 @@ export function buildCombatCar(
 
   const primaryMat = new THREE.MeshPhysicalMaterial({
     color: paint.primary,
-    roughness: 0.48,
+    roughness: 0.6,
     metalness: 0.42,
     clearcoat: 0.06,
-    clearcoatRoughness: 0.52,
-    envMapIntensity: 0.35,
+    clearcoatRoughness: 0.62,
+    envMapIntensity: 0.24,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: paint.accent,
@@ -4053,27 +4053,27 @@ export function buildCombatCar(
     currentFinish = finish;
     bodyGroup.userData.hullFinish = finish;
     if (finish === 'gloss') {
-      primaryMat.roughness = 0.42;
+      primaryMat.roughness = 0.54;
       primaryMat.metalness = 0.18;
       primaryMat.clearcoat = 0.1;
-      primaryMat.clearcoatRoughness = 0.5;
-      primaryMat.envMapIntensity = 0.38;
+      primaryMat.clearcoatRoughness = 0.6;
+      primaryMat.envMapIntensity = 0.26;
       accentMat.roughness = 0.44;
       accentMat.metalness = 0.32;
     } else if (finish === 'matte') {
-      primaryMat.roughness = 0.82;
+      primaryMat.roughness = 0.88;
       primaryMat.metalness = 0.04;
       primaryMat.clearcoat = 0.0;
       primaryMat.clearcoatRoughness = 1.0;
-      primaryMat.envMapIntensity = 0.3;
+      primaryMat.envMapIntensity = 0.22;
       accentMat.roughness = 0.78;
       accentMat.metalness = 0.08;
     } else {
-      primaryMat.roughness = 0.48;
+      primaryMat.roughness = 0.6;
       primaryMat.metalness = 0.42;
       primaryMat.clearcoat = 0.05;
-      primaryMat.clearcoatRoughness = 0.55;
-      primaryMat.envMapIntensity = 0.35;
+      primaryMat.clearcoatRoughness = 0.65;
+      primaryMat.envMapIntensity = 0.24;
       accentMat.roughness = 0.46;
       accentMat.metalness = 0.48;
     }
@@ -4484,16 +4484,16 @@ function finishToModeNumber(finish: HullFinish): number {
 function applyFinishToPhysicalMat(mat: THREE.MeshPhysicalMaterial, finish: HullFinish): void {
   if (finish === 'gloss') {
     mat.clearcoat = 0.1;
-    mat.clearcoatRoughness = 0.5;
-    mat.envMapIntensity = 0.38;
+    mat.clearcoatRoughness = 0.6;
+    mat.envMapIntensity = 0.26;
   } else if (finish === 'matte') {
     mat.clearcoat = 0.0;
     mat.clearcoatRoughness = 1.0;
-    mat.envMapIntensity = 0.3;
+    mat.envMapIntensity = 0.22;
   } else {
     mat.clearcoat = 0.05;
-    mat.clearcoatRoughness = 0.55;
-    mat.envMapIntensity = 0.35;
+    mat.clearcoatRoughness = 0.65;
+    mat.envMapIntensity = 0.24;
   }
 }
 
@@ -4863,13 +4863,13 @@ export function attachCustomGlbCarModel(
                 emissive: m.emissive.clone(),
                 emissiveMap: m.emissiveMap,
                 emissiveIntensity: m.emissiveIntensity,
-                roughness: m.roughness,
+                roughness: Math.min(1, m.roughness + 0.12),
                 metalness: m.metalness,
                 transparent: m.transparent,
                 opacity: m.opacity,
                 alphaTest: m.alphaTest,
                 side: m.side,
-                envMapIntensity: desiredFinish === 'gloss' ? 0.38 : desiredFinish === 'matte' ? 0.3 : 0.35,
+                envMapIntensity: desiredFinish === 'gloss' ? 0.26 : desiredFinish === 'matte' ? 0.22 : 0.24,
               });
             } else {
               const physMat =
@@ -4888,7 +4888,7 @@ export function attachCustomGlbCarModel(
                       emissive: m.emissive.clone(),
                       emissiveMap: m.emissiveMap,
                       emissiveIntensity: m.emissiveIntensity,
-                      roughness: m.roughness,
+                      roughness: Math.min(1, m.roughness + 0.12),
                       metalness: m.metalness,
                       transparent: m.transparent,
                       opacity: m.opacity,

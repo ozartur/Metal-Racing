@@ -11255,10 +11255,11 @@ export function createGuardrailAccentMaterial(
         float nightBase = 0.16 * shadowBand;
         float baseLevel = mix(dayBase, nightBase, uLowVis);
 
-        float headlightBounce = beam * (0.98 + closeSweep * 0.78 + grazing * 0.42) * uLowVis;
+        // Soften only the harsh white-yellow glare spike on close curved guardrails at night (~roughness 0.60 feel)
+        float headlightBounce = beam * (0.58 + closeSweep * 0.24 + grazing * 0.16) * uLowVis;
         vec3 col = uAccentColor * (baseLevel + headlightBounce);
-        // Subtle crisp white-gold specular glint strictly inside the brightest headlight sweep
-        col += vec3(1.0, 0.94, 0.84) * (pow(max(beam, 0.0), 2.1) * (0.18 + grazing * 0.22) * uLowVis);
+        col += vec3(1.0, 0.94, 0.84) * (pow(max(beam, 0.0), 2.4) * (0.04 + grazing * 0.05) * uLowVis);
+        col = mix(col, min(col, vec3(0.95)), uLowVis);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
