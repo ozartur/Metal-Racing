@@ -71,6 +71,7 @@ import {
   updateOpticalBeacon,
 } from './models';
 import { CollapsingSegmentSpec } from './collapsingTrack';
+import { RoadsideFoundationManager } from './roadsideFoundations';
 import { getActiveGraphicsSettings } from './graphicsSettings';
 import { ProceduralTextures } from './textures';
 import { updateGantryTime } from './realisticGantry';
@@ -3710,6 +3711,7 @@ export class RaceTrack {
   public terrainMesh: THREE.Mesh | null = null;
   public streetLampLights: StreetLampLightData[] = [];
   public lensLightNodes: LensLightNode[] = [];
+  private foundations: RoadsideFoundationManager | null = null;
   private disposed = false;
   private isMarsCanyonFloor = false;
   private minX = -240;
@@ -3911,6 +3913,7 @@ export class RaceTrack {
     this.buildStartGantry(planet, textures);
     this.buildFeatures(planet, textures);
     this.buildDetailedScenery(planet, textures);
+    this.foundations?.flush();
   }
 
   private initGapsCollapsingAndShortcuts(planet: PlanetConfig): void {
@@ -3944,6 +3947,32 @@ export class RaceTrack {
       const b1 = Math.sin(s1.bankAngle) * s1.halfWidth;
       const length = Math.hypot(s1.x - s0.x, s1.y - s0.y, s1.z - s0.z) || 12;
 
+      const curbWidth = 1.3;
+      const curbHeight = 0.28;
+      const slices: NonNullable<CollapsingSegmentSpec['slices']> = [];
+      const pushSlice = (sampleIdx: number, tVal: number) => {
+        const s = this.samples[sampleIdx % n];
+        const hw = s.halfWidth;
+        const bSin = Math.sin(s.bankAngle);
+        const railOff = hw + curbWidth;
+        const outBank = bSin * railOff;
+        slices.push({
+          t: tVal,
+          left: [s.x - s.nx * hw, s.y - bSin * hw, s.z - s.nz * hw],
+          right: [s.x + s.nx * hw, s.y + bSin * hw, s.z + s.nz * hw],
+          curbLeft: [s.x - s.nx * railOff, s.y - outBank + curbHeight, s.z - s.nz * railOff],
+          curbRight: [s.x + s.nx * railOff, s.y + outBank + curbHeight, s.z + s.nz * railOff],
+        });
+      };
+      if (idxEnd >= idxStart) {
+        for (let si = idxStart; si <= idxEnd; si++) {
+          pushSlice(si, si / n);
+        }
+      } else {
+        for (let si = idxStart; si < n; si++) pushSlice(si, si / n);
+        for (let si = 0; si <= idxEnd; si++) pushSlice(si, 1 + si / n);
+      }
+
       this.collapsingSpecs.push({
         id: cd.id,
         tStart: cd.tStart,
@@ -3966,6 +3995,7 @@ export class RaceTrack {
           endLeft: [s1.x - s1.nx * s1.halfWidth, s1.y - b1, s1.z - s1.nz * s1.halfWidth],
           endRight: [s1.x + s1.nx * s1.halfWidth, s1.y + b1, s1.z + s1.nz * s1.halfWidth],
         },
+        slices,
       });
     }
 
@@ -7623,6 +7653,29 @@ export class RaceTrack {
     this.sharedDisposableGeos.push(skirtGeo);
     this.group.add(skirtMesh);
 
+    // Initialize shared adaptive foundation manager reusing the exact same 2K PBR biome material & organic relief
+    this.foundations = new RoadsideFoundationManager({
+      isGasGiant: isGasGiantTrack,
+      biomeMat: roadsideCfg.material,
+      palette: roadsideCfg.palette,
+      textures,
+      getTerrainHeightAt: (x, z) => this.getTerrainHeightAt(x, z),
+      sampleRelief: (wx, wz) => this.sampleRoadsideRelief(wx, wz),
+      isPointNearRoadDeck: (wx, wz, topY) => {
+        for (let ri = 0; ri < this.samples.length; ri += 4) {
+          const rs = this.samples[ri];
+          const dx = wx - rs.x;
+          const dz = wz - rs.z;
+          const clearR = rs.halfWidth + 2.4;
+          if (dx * dx + dz * dz < clearR * clearR && rs.y <= topY + 2.0 && Math.abs(rs.y - topY) < 16) {
+            return true;
+          }
+        }
+        return false;
+      },
+    });
+    this.group.add(this.foundations.group);
+
     if (underDeckIndices.length > 0) {
       const underGeo = new THREE.BufferGeometry();
       underGeo.setAttribute('position', new THREE.Float32BufferAttribute(underDeckVerts, 3));
@@ -8988,6 +9041,19 @@ export class RaceTrack {
         board.position.set(sx, sy, sz);
         board.lookAt(s.x - s.tx * 12, sy, s.z - s.tz * 12);
         this.group.add(board);
+        this.foundations?.registerProp(board, {
+          tier: 'pole',
+          fixedTopYOffset: 0,
+          roadAnchor: {
+            x: s.x,
+            y: s.y + Math.sin(s.bankAngle) * s.halfWidth * outerSide,
+            z: s.z,
+            outX: s.nx * outerSide,
+            outZ: s.nz * outerSide,
+            halfWidth: s.halfWidth,
+          },
+          label: 'curve_chevron',
+        });
 
         if (i % 28 === 0) {
           const stack = buildTireBarrierStackAAA(planet.accentHex);
@@ -9022,6 +9088,19 @@ export class RaceTrack {
             );
             warnSign.lookAt(ws.x - ws.tx * 14, wy, ws.z - ws.tz * 14);
             this.group.add(warnSign);
+            this.foundations?.registerProp(warnSign, {
+              tier: 'pole',
+              fixedTopYOffset: 0,
+              roadAnchor: {
+                x: ws.x,
+                y: ws.y + Math.sin(ws.bankAngle) * ws.halfWidth * outerSide,
+                z: ws.z,
+                outX: ws.nx * outerSide,
+                outZ: ws.nz * outerSide,
+                halfWidth: ws.halfWidth,
+              },
+              label: 'warning_sign',
+            });
           }
 
           // FIA / Le Mans braking countdown boards (150m / 100m / 50m) on outer shoulder
@@ -9049,6 +9128,19 @@ export class RaceTrack {
             );
             brakeBoard.lookAt(bs.x - bs.tx * 12, by, bs.z - bs.tz * 12);
             this.group.add(brakeBoard);
+            this.foundations?.registerProp(brakeBoard, {
+              tier: 'pole',
+              fixedTopYOffset: 0,
+              roadAnchor: {
+                x: bs.x,
+                y: bs.y + Math.sin(bs.bankAngle) * bs.halfWidth * outerSide,
+                z: bs.z,
+                outX: bs.nx * outerSide,
+                outZ: bs.nz * outerSide,
+                halfWidth: bs.halfWidth,
+              },
+              label: 'braking_sign',
+            });
           }
         }
       }
@@ -9156,6 +9248,18 @@ export class RaceTrack {
     gantry.add(arch);
     this.group.add(gantry);
     this.registerOccluder(arch, s.x, s.y, s.y + 12.6, s.z, startHW + 3.2);
+    if (this.foundations) {
+      for (const legSide of [-1, 1] as const) {
+        this.foundations.registerArchLeg(gantry, legSide * (startHW + 1.4), 0, 2.2, 2.8, {
+          x: s.x,
+          y: s.y,
+          z: s.z,
+          outX: s.nx * legSide,
+          outZ: s.nz * legSide,
+          halfWidth: startHW,
+        });
+      }
+    }
 
     // Spectator Grandstands flanking the Start/Finish straight
     const isNightTrack = (planet.timeOfDay ?? 'day') === 'night';
@@ -9171,6 +9275,19 @@ export class RaceTrack {
       stand.lookAt(gs.x, sy, gs.z);
       this.group.add(stand);
       this.registerOccluder(stand, sx, sy, sy + 13.5, sz, 11.5);
+      this.foundations?.registerProp(stand, {
+        tier: 'auto',
+        alwaysBuildPad: true,
+        roadAnchor: {
+          x: gs.x,
+          y: gs.y + Math.sin(gs.bankAngle) * gs.halfWidth * side,
+          z: gs.z,
+          outX: gs.nx * side,
+          outZ: gs.nz * side,
+          halfWidth: gs.halfWidth,
+        },
+        label: 'grandstand',
+      });
     });
   }
 
@@ -9511,6 +9628,18 @@ export class RaceTrack {
       arch.rotation.y = Math.atan2(s.tx, s.tz);
       this.group.add(arch);
       this.registerOccluder(arch, s.x, s.y, s.y + 12.6, s.z, hw + 3.2);
+      if (this.foundations) {
+        for (const legSide of [-1, 1] as const) {
+          this.foundations.registerArchLeg(arch, legSide * (hw + 1.4), 0, 2.2, 2.8, {
+            x: s.x,
+            y: s.y,
+            z: s.z,
+            outX: s.nx * legSide,
+            outZ: s.nz * legSide,
+            halfWidth: hw,
+          });
+        }
+      }
       this.lensLightNodes.push({
         x: s.x,
         y: s.y + 10.5,
@@ -9564,6 +9693,19 @@ export class RaceTrack {
         lamp.position.set(lx, ly - 0.1, lz);
         lamp.lookAt(s.x, s.y, s.z);
         this.group.add(lamp);
+        this.foundations?.registerProp(lamp, {
+          tier: 'pole',
+          fixedTopYOffset: 0,
+          roadAnchor: {
+            x: s.x,
+            y: s.y + Math.sin(s.bankAngle) * s.halfWidth * side,
+            z: s.z,
+            outX: s.nx * side,
+            outZ: s.nz * side,
+            halfWidth: s.halfWidth,
+          },
+          label: 'street_lamp',
+        });
 
         // Record actual luminaire head position (forest lantern @9.0m: 2.63m inset/7.20m height; street lamp: 5.18m inset/9.55m height)
         const armInset = envBiome === 'forest' ? 2.63 : 5.18;
@@ -9604,6 +9746,19 @@ export class RaceTrack {
       tower.lookAt(s.x, s.y, s.z);
       this.group.add(tower);
       this.registerOccluder(tower, tx, ty, ty + 15.6, tz, 3.0);
+      this.foundations?.registerProp(tower, {
+        tier: 'auto',
+        alwaysBuildPad: true,
+        roadAnchor: {
+          x: s.x,
+          y: s.y + Math.sin(s.bankAngle) * s.halfWidth * side,
+          z: s.z,
+          outX: s.nx * side,
+          outZ: s.nz * side,
+          halfWidth: s.halfWidth,
+        },
+        label: 'floodlight_tower',
+      });
       this.lensLightNodes.push({
         x: tx,
         y: ty + 14.0,
@@ -9669,6 +9824,12 @@ export class RaceTrack {
         tank.lookAt(s.x, baseY, s.z);
         this.group.add(tank);
         this.registerOccluder(tank, fx, baseY, baseY + 18.5, fz, 9.5);
+        this.foundations?.registerProp(tank, {
+          tier: 'auto',
+          alwaysBuildPad: true,
+          roadAnchor: { x: s.x, y: s.y, z: s.z, outX: s.nx * side, outZ: s.nz * side, halfWidth: s.halfWidth },
+          label: 'fuel_tank',
+        });
       } else if (kind === 1) {
         const { group, beacons } = buildCommsTower(planet.accentHex, textures);
         group.position.set(fx, baseY, fz);
@@ -9676,6 +9837,11 @@ export class RaceTrack {
         this.group.add(group);
         this.blinkingBeacons.push(...beacons);
         this.registerOccluder(group, fx, baseY, baseY + 86.0, fz, 11.5);
+        this.foundations?.registerProp(group, {
+          tier: 'auto',
+          roadAnchor: { x: s.x, y: s.y, z: s.z, outX: s.nx * side, outZ: s.nz * side, halfWidth: s.halfWidth },
+          label: 'comms_tower',
+        });
       } else if (kind === 2 && envBiome === 'industrial') {
         const { group, rotor } = buildVentilationShaft(planet.accentHex, textures);
         group.position.set(fx, baseY, fz);
@@ -9683,6 +9849,11 @@ export class RaceTrack {
         this.group.add(group);
         this.ventRotors.push(rotor);
         this.registerOccluder(group, fx, baseY, baseY + 10.2, fz, 6.0);
+        this.foundations?.registerProp(group, {
+          tier: 'auto',
+          roadAnchor: { x: s.x, y: s.y, z: s.z, outX: s.nx * side, outZ: s.nz * side, halfWidth: s.halfWidth },
+          label: 'vent_shaft',
+        });
       } else if (envBiome === 'industrial' || envBiome === 'city') {
         const { group, core } = buildPowerGenerator(planet.accentHex, textures, isNight);
         group.position.set(fx, baseY, fz);
@@ -9690,6 +9861,11 @@ export class RaceTrack {
         this.group.add(group);
         this.generatorCores.push(core);
         this.registerOccluder(group, fx, baseY, baseY + 9.2, fz, 5.8);
+        this.foundations?.registerProp(group, {
+          tier: 'auto',
+          roadAnchor: { x: s.x, y: s.y, z: s.z, outX: s.nx * side, outZ: s.nz * side, halfWidth: s.halfWidth },
+          label: 'power_generator',
+        });
       }
     }
 
@@ -12428,6 +12604,8 @@ export class RaceTrack {
     this.sharedDisposableGeos = [];
     this.ownedTextures.forEach((tex) => tex.dispose());
     this.ownedTextures = [];
+    this.foundations?.dispose();
+    this.foundations = null;
   }
 }
 

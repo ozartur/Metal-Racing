@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { loadFirstEmissiveTexture, loadGlbSceneOnce } from './glbLoader';
-import { buildSemiTruckRig, SemiTruckRig } from './models';
+import { buildSemiTruckRig, getSharedStreetLampTextures, SemiTruckRig } from './models';
 import {
   createTruckRoadGlowMesh,
   HIGHWAY_TRAFFIC_PALETTE,
@@ -669,6 +669,7 @@ export class HighwayOverpassSystem {
     this.buildUnderpassStructures(textures, maxAnisotropy);
     this.buildCanyonTunnels(textures, maxAnisotropy);
     this.buildProceduralFallbacks();
+    this.buildOverpassStreetLampLights();
 
     // Load & mount custom Highway_overpass .glb asynchronously with InstancedMesh
     const gfx = getActiveGraphicsSettings();
@@ -3152,6 +3153,189 @@ export class HighwayOverpassSystem {
 
     this.buildInstanceBatch(this.fallbackGroup, this.coreInstances, parts);
     this.buildInstanceBatch(this.wingFallbackGroup, this.wingInstances, parts);
+  }
+
+  private buildOverpassStreetLampLights(): void {
+    if (!this.isNightLike) return;
+    if (this.coreInstances.length === 0 && this.wingInstances.length === 0) return;
+
+    const tod = this.planet.timeOfDay ?? 'day';
+    const wx = this.planet.weather ?? 'clear';
+    const isFoggy = wx === 'fog' || wx === 'sandstorm';
+    const isNight = tod === 'night';
+    const envBiome = this.planet.envBiome ?? 'industrial';
+
+    // Exact luminaire head undersides measured directly from public/3d/Highway_overpass/base_basic_shaded.glb
+    const GLB_LAMP_HEADS: ReadonlyArray<readonly [number, number, number]> = [
+      [-0.6936, 0.8935, -0.3341],
+      [-0.6936, 0.8935, 0.3341],
+      [0.0, 0.8935, -0.3341],
+      [0.0, 0.8935, 0.3341],
+      [0.6945, 0.8935, -0.3341],
+      [0.6945, 0.8935, 0.3341],
+    ];
+
+    const lampHex =
+      envBiome === 'snow'
+        ? 0xcce7ff
+        : envBiome === 'city'
+        ? 0xffa64d
+        : isNight
+        ? 0xffb34e
+        : 0xfde29a;
+
+    const { haloTex, downwardGlowTex, mistTex } = getSharedStreetLampTextures();
+    const bulbColor = new THREE.Color(lampHex).lerp(new THREE.Color(0xffffff), 0.45);
+    const bulbScale = isNight ? 1.28 : 1.12;
+    const bulbMat = new THREE.MeshBasicMaterial({
+      color: bulbColor.clone().multiplyScalar(bulbScale),
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    const haloMat = new THREE.MeshBasicMaterial({
+      map: downwardGlowTex,
+      color: lampHex,
+      transparent: true,
+      opacity: isFoggy ? 0.62 : isNight ? 0.46 : 0.30,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const mistMat = new THREE.MeshBasicMaterial({
+      map: mistTex,
+      color: lampHex,
+      transparent: true,
+      opacity: isFoggy ? 0.24 : isNight ? 0.16 : 0.09,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const poolMat = new THREE.MeshBasicMaterial({
+      map: haloTex,
+      color: lampHex,
+      transparent: true,
+      opacity: isFoggy ? 0.32 : isNight ? 0.26 : 0.14,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+
+    const bulbGeo = new THREE.BoxGeometry(1.18, 0.16, 0.7);
+    const curtainGeo = new THREE.PlaneGeometry(1, 1);
+    const poolGeo = new THREE.PlaneGeometry(13.5, 11.5);
+    this.disposableGeos.push(bulbGeo, curtainGeo, poolGeo);
+    this.disposableMats.push(bulbMat, haloMat, mistMat, poolMat);
+
+    const buildGroupBatch = (
+      targetGroup: THREE.Group,
+      instances: OverpassInstanceTransform[],
+      registerElevatedPointLights: boolean,
+    ) => {
+      if (instances.length === 0) return;
+      const totalLamps = instances.length * GLB_LAMP_HEADS.length;
+      const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, totalLamps);
+      const haloInst = new THREE.InstancedMesh(curtainGeo, haloMat, totalLamps * 2);
+      const mistInst = new THREE.InstancedMesh(curtainGeo, mistMat, totalLamps * 2);
+      const poolInst = new THREE.InstancedMesh(poolGeo, poolMat, totalLamps);
+      [bulbInst, haloInst, mistInst, poolInst].forEach((m) => {
+        m.castShadow = false;
+        m.receiveShadow = false;
+        m.userData.sharedGeometry = true;
+        m.userData.sharedMaterial = true;
+      });
+
+      const headV = new THREE.Vector3();
+      const deckV = new THREE.Vector3();
+      const poolV = new THREE.Vector3();
+      const curtainW = isFoggy ? 11.0 : 8.4;
+      const haloW = isFoggy ? 8.2 : 6.0;
+      const haloH = isFoggy ? 5.6 : 4.2;
+
+      let lIdx = 0;
+      let pIdx = 0;
+      for (let i = 0; i < instances.length; i++) {
+        const tf = instances[i];
+        _euler.set(0, tf.yaw, tf.pitch ?? 0, 'YXZ');
+        _quat.setFromEuler(_euler);
+        _pos.copy(tf.position);
+        _scale.copy(tf.scale);
+        _mat4.compose(_pos, _quat, _scale);
+
+        let isElevatedSpan = false;
+        if (registerElevatedPointLights) {
+          for (let e = 0; e < this.elevatedZones.length; e++) {
+            const ez = this.elevatedZones[e];
+            const ms = this.sampleAtT((ez.tRampUpEnd + ez.tDeckEnd) * 0.5);
+            if (Math.hypot(tf.position.x - ms.x, tf.position.z - ms.z) < ez.deckLen * 0.65) {
+              isElevatedSpan = true;
+              break;
+            }
+          }
+        }
+
+        for (let h = 0; h < GLB_LAMP_HEADS.length; h++) {
+          const [lx, ly, lz] = GLB_LAMP_HEADS[h];
+          headV.set(lx, ly, lz).applyMatrix4(_mat4);
+          deckV.set(lx, RAW_DECK_TOP_Y, lz).applyMatrix4(_mat4);
+          poolV.set(lx, RAW_DECK_TOP_Y, lz * 0.54).applyMatrix4(_mat4);
+          const beamH = Math.max(2.4, headV.y - deckV.y);
+
+          // 1. Glowing LED/sodium luminaire lens underside
+          _dummy.position.set(headV.x, headV.y - 0.06, headV.z);
+          _dummy.rotation.set(0, tf.yaw, tf.pitch ?? 0, 'YXZ');
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          bulbInst.setMatrixAt(lIdx, _dummy.matrix);
+
+          // 2. Soft warm asphalt spill pool on bridge driving deck
+          _dummy.position.set(poolV.x, poolV.y + 0.14, poolV.z);
+          _dummy.rotation.set(-Math.PI / 2, tf.yaw, 0, 'YXZ');
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          poolInst.setMatrixAt(lIdx, _dummy.matrix);
+
+          // 3. Crossed downward halo fans (strictly below lamp hood) + volumetric mist curtains
+          for (let c = 0; c < 2; c++) {
+            const cYaw = tf.yaw + c * (Math.PI * 0.5);
+            _dummy.position.set(headV.x, headV.y - haloH * 0.5 - 0.02, headV.z);
+            _dummy.rotation.set(0, cYaw, 0, 'YXZ');
+            _dummy.scale.set(haloW, haloH, 1);
+            _dummy.updateMatrix();
+            haloInst.setMatrixAt(pIdx, _dummy.matrix);
+
+            _dummy.position.set(headV.x, deckV.y + beamH * 0.5, headV.z);
+            _dummy.rotation.set(0, cYaw, 0, 'YXZ');
+            _dummy.scale.set(curtainW, beamH, 1);
+            _dummy.updateMatrix();
+            mistInst.setMatrixAt(pIdx, _dummy.matrix);
+            pIdx++;
+          }
+
+          if (isElevatedSpan && h % 2 === 0) {
+            this.track.streetLampLights.push({
+              x: headV.x,
+              y: headV.y,
+              z: headV.z,
+              color: lampHex,
+              t: 0,
+            });
+          }
+
+          lIdx++;
+        }
+      }
+
+      [bulbInst, haloInst, mistInst, poolInst].forEach((m) => {
+        m.instanceMatrix.needsUpdate = true;
+        m.computeBoundingSphere();
+        targetGroup.add(m);
+      });
+    };
+
+    buildGroupBatch(this.group, this.coreInstances, true);
+    buildGroupBatch(this.horizonDetailGroup, this.wingInstances, false);
   }
 
   private mountGlbInstances(asset: OverpassGlbAsset): void {

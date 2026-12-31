@@ -7447,6 +7447,21 @@ export function attachGlbToRig(
         modelRoot,
       });
     }
+
+    const cbList = root.userData.__onGlbPlacedCallbacks as Array<() => void> | undefined;
+    if (cbList && cbList.length > 0) {
+      for (let ci = 0; ci < cbList.length; ci++) {
+        cbList[ci]();
+      }
+    }
+    if (targetGroup !== root) {
+      const tCbList = targetGroup.userData.__onGlbPlacedCallbacks as Array<() => void> | undefined;
+      if (tCbList && tCbList.length > 0) {
+        for (let ci = 0; ci < tCbList.length; ci++) {
+          tCbList[ci]();
+        }
+      }
+    }
   });
 }
 
@@ -11632,6 +11647,18 @@ function getDownwardLampGlowTexture(): THREE.CanvasTexture {
   sharedDownwardLampGlowTex = new THREE.CanvasTexture(c);
   markSharedTexture(sharedDownwardLampGlowTex);
   return sharedDownwardLampGlowTex;
+}
+
+export function getSharedStreetLampTextures(): {
+  haloTex: THREE.CanvasTexture;
+  downwardGlowTex: THREE.CanvasTexture;
+  mistTex: THREE.CanvasTexture;
+} {
+  return {
+    haloTex: getSoftGlowHaloTexture(),
+    downwardGlowTex: getDownwardLampGlowTexture(),
+    mistTex: getLampMistCurtainTexture(),
+  };
 }
 
 const sharedLampPoleMat = markSharedMaterial(new THREE.MeshStandardMaterial({

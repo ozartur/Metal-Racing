@@ -3310,7 +3310,11 @@ export class RockRacingEngine {
       this.radialBlurPass.uniforms.uHeavyFogColor.value.copy(this._heavyFogColorVec);
       this.radialBlurPass.uniforms.uHeavyFogScroll.value = 0.0;
     }
-    this.collapsingTrack = new CollapsingTrackManager(this.track.collapsingSpecs, this.textures);
+    this.collapsingTrack = new CollapsingTrackManager(this.track.collapsingSpecs, this.textures, {
+      roadMat: this.track.roadMesh?.material as THREE.Material | undefined,
+      curbMat: this.track.curbMesh?.material as THREE.Material | undefined,
+      bellyDepth: planet.biomeTheme === 'kronos' ? 4.2 : 2.35,
+    });
     this.scene.add(this.collapsingTrack.group);
     this.highwayOverpass = new HighwayOverpassSystem(
       this.track,
