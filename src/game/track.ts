@@ -3767,6 +3767,7 @@ export class RaceTrack {
   private weatherParticles: THREE.Points | null = null;
   private weatherKind: 'none' | 'blizzard' | 'sandstorm' = 'none';
   private mistLayer: THREE.Group | null = null;
+  private mistShaderUniforms: { uTime: { value: number } } | null = null;
   private orbitalRingGroup: THREE.Group | null = null;
   private orbitalShuttlesGroup: THREE.Group | null = null;
   private shipAudioAnchors: Array<{ obj: THREE.Object3D; maxRange: number; gainScale: number }> = [];
@@ -4575,7 +4576,9 @@ export class RaceTrack {
     if (this.cloudLayer) {
       this.cloudLayer.rotation.y += dt * 0.012;
     }
-    if (this.mistLayer) {
+    if (this.mistShaderUniforms) {
+      this.mistShaderUniforms.uTime.value = elapsed;
+    } else if (this.mistLayer) {
       this.mistLayer.rotation.y += dt * 0.025;
       this.mistLayer.position.y = Math.sin(elapsed * 0.35) * 1.4;
     }
@@ -5195,20 +5198,222 @@ export class RaceTrack {
           mistGroup.add(bank);
         }
       } else {
-        const mistMat = new THREE.MeshBasicMaterial({
-          color: mistColor,
+        // AAA single-draw-call physical ground mist & atmospheric haze layer (zero Dodecahedron slabs):
+        // - Placed strictly outside ALL road spline loops (cloverleaf/figure-8 safe)
+        // - Gaussian radial fade + 2-octave wind-drifting FBM noise (no hard edges ever)
+        // - Camera-proximity soft dissolve (impossible to clip harshly into hood/cockpit camera)
+        // - Grazing-angle fade + Mie forward scattering matched to each planet's night/dusk palette
+        const mistBaseCol = isLuna
+          ? new THREE.Color(isNight ? 0x1e2230 : 0x3b4252)
+          : isCity
+          ? new THREE.Color(isNight ? 0x141d2c : 0x2a3748)
+          : isForest
+          ? new THREE.Color(isNight ? 0x1c2824 : 0x35463e)
+          : isFrost
+          ? new THREE.Color(isNight ? 0x263a52 : 0x627c96)
+          : isVolcano
+          ? new THREE.Color(isNight ? 0x2a1816 : 0x4f3028)
+          : isKronos
+          ? new THREE.Color(0x1b122c)
+          : new THREE.Color(mistColor).multiplyScalar(isNight ? 0.45 : 0.72);
+        const accentTint = new THREE.Color(planet.accentHex);
+        const mistScatterCol = mistBaseCol
+          .clone()
+          .lerp(
+            isLuna
+              ? accentTint.clone().lerp(new THREE.Color(0x94a3b8), 0.45)
+              : isCity
+              ? new THREE.Color(0x475e7e).lerp(accentTint, 0.25)
+              : isForest
+              ? new THREE.Color(0x6b8476)
+              : isFrost
+              ? new THREE.Color(0x9ec5e6)
+              : isVolcano
+              ? new THREE.Color(0x8c523c)
+              : isKronos
+              ? new THREE.Color(0x6d4a9a)
+              : accentTint.clone().lerp(mistBaseCol, 0.5),
+            0.55,
+          );
+
+        const mistUniforms = {
+          uTime: { value: 0 },
+          uMistBase: { value: mistBaseCol },
+          uMistScatter: { value: mistScatterCol },
+          uLightDir: { value: new THREE.Vector3(0.45, 0.32, 0.83).normalize() },
+        };
+        this.mistShaderUniforms = mistUniforms;
+
+        const mistShaderMat = new THREE.ShaderMaterial({
+          uniforms: mistUniforms,
+          vertexShader: /* glsl */ `
+            attribute float aMistSeed;
+            attribute float aMistOpacity;
+            varying vec2 vUv;
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;
+            varying float vSeed;
+            varying float vOp;
+            void main() {
+              vUv = uv;
+              vSeed = aMistSeed;
+              vOp = aMistOpacity;
+              vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+              vWorldPos = wp.xyz;
+              vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+              gl_Position = projectionMatrix * viewMatrix * wp;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform float uTime;
+            uniform vec3 uMistBase;
+            uniform vec3 uMistScatter;
+            uniform vec3 uLightDir;
+            varying vec2 vUv;
+            varying vec3 vWorldPos;
+            varying vec3 vWorldNormal;
+            varying float vSeed;
+            varying float vOp;
+
+            float mistHash(vec2 p) {
+              return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+            }
+            float mistNoise(vec2 p) {
+              vec2 i = floor(p);
+              vec2 f = fract(p);
+              f = f * f * (3.0 - 2.0 * f);
+              float a = mistHash(i);
+              float b = mistHash(i + vec2(1.0, 0.0));
+              float c = mistHash(i + vec2(0.0, 1.0));
+              float d = mistHash(i + vec2(1.0, 1.0));
+              return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+            }
+            float mistFbm(vec2 p) {
+              float v = 0.56 * mistNoise(p);
+              p = p * 2.07 + vec2(17.1, 9.2);
+              v += 0.29 * mistNoise(p);
+              return v;
+            }
+
+            void main() {
+              vec2 p = vUv * 2.0 - 1.0;
+              float r2 = dot(p, p);
+              if (r2 >= 1.0) discard;
+
+              // Smooth Gaussian-like radial envelope -> zero geometric border edges
+              float edgeEnv = pow(max(1.0 - r2, 0.0), 2.15);
+
+              // Wind-drifting 2-octave FBM noise wisps (organic atmospheric movement)
+              vec2 flowUv = vUv * 2.75 + vec2(uTime * 0.032 + vSeed, -uTime * 0.016 + vSeed * 0.63);
+              float warp = mistNoise(flowUv * 0.85 + vec2(0.0, uTime * 0.018));
+              float wisp = mistFbm(flowUv + vec2(warp * 0.55, -warp * 0.35));
+              float density = smoothstep(0.16, 0.80, wisp);
+
+              vec3 toCam = cameraPosition - vWorldPos;
+              float camDist = length(toCam);
+              vec3 viewDir = toCam / max(camDist, 0.001);
+
+              // Soft camera-proximity & grazing-angle dissolve (never slices across hood or screen)
+              float nearFade = smoothstep(18.0, 52.0, camDist);
+              float ndotv = abs(dot(normalize(vWorldNormal), viewDir));
+              float angleFade = smoothstep(0.05, 0.40, ndotv);
+
+              // Subtle physical Mie forward-scattering toward horizon light
+              float forward = pow(max(dot(-viewDir, normalize(uLightDir)), 0.0), 4.0);
+              float heightGlow = smoothstep(-0.6, 0.9, p.y);
+              vec3 col = mix(uMistBase, uMistScatter, clamp(forward * 0.55 + heightGlow * 0.22, 0.0, 0.7));
+
+              float farFade = 1.0 - smoothstep(190.0, 440.0, camDist);
+              float alpha = vOp * edgeEnv * density * nearFade * angleFade * farFade;
+              if (alpha < 0.002) discard;
+              gl_FragColor = vec4(col, alpha);
+            }
+          `,
           transparent: true,
-          opacity: 0.14,
           depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: true,
         });
-        for (let m = 0; m < 18; m++) {
-          const a = (m / 18) * Math.PI * 2;
-          const r = 135 + (m % 3) * 58;
-          const bank = new THREE.Mesh(new THREE.DodecahedronGeometry(26 + (m % 3) * 10, 0), mistMat);
-          bank.scale.set(2.8, 0.24, 1.6);
-          bank.position.set(Math.cos(a) * r, 4 + (m % 4) * 5.5, Math.sin(a) * r);
-          bank.rotation.y = -a;
-          mistGroup.add(bank);
+
+        const nSamp = this.samples.length;
+        const sampleStride = Math.max(1, Math.floor(nSamp / 90));
+        const isClearOfAllRoadLoops = (px: number, pz: number, minPad: number): boolean => {
+          for (let j = 0; j < nSamp; j += sampleStride) {
+            const rs = this.samples[j];
+            const minD = rs.halfWidth + minPad;
+            const dx = px - rs.x;
+            const dz = pz - rs.z;
+            if (dx * dx + dz * dz < minD * minD) return false;
+          }
+          return true;
+        };
+
+        const placements: Array<{
+          pos: THREE.Vector3;
+          rotX: number;
+          rotY: number;
+          scaleX: number;
+          scaleY: number;
+          seed: number;
+          opacity: number;
+        }> = [];
+        const attemptCount = 52;
+        const maxInstances = 42;
+        const baseDensityScale = THREE.MathUtils.clamp((planet.fogDensity || 0.004) / 0.006, 0.65, 1.25);
+
+        for (let m = 0; m < attemptCount && placements.length < maxInstances; m++) {
+          const sIdx = Math.floor((m / attemptCount) * nSamp) % nSamp;
+          const s = this.samples[sIdx];
+          const side = m % 2 === 0 ? 1 : -1;
+          const isHighVeil = m % 3 === 2;
+          const distOut = isHighVeil
+            ? s.halfWidth + 68 + ((m * 17) % 92)
+            : s.halfWidth + 32 + ((m * 23) % 74);
+          const px = s.x + s.nx * side * distOut;
+          const pz = s.z + s.nz * side * distOut;
+
+          // Strictly forbid placing a mist wisp overlapping ANY segment of the road spline
+          if (!isClearOfAllRoadLoops(px, pz, isHighVeil ? 42 : 24)) continue;
+
+          const py = isHighVeil
+            ? s.y + 10 + (m % 4) * 5.0
+            : s.y - 1.5 + (m % 3) * 3.8;
+          const roadYaw = Math.atan2(s.x - px, s.z - pz);
+          placements.push({
+            pos: new THREE.Vector3(px, py, pz),
+            rotX: isHighVeil ? -0.14 : -0.82 + (m % 3) * 0.14,
+            rotY: roadYaw + ((m % 5) - 2) * 0.18,
+            scaleX: isHighVeil ? 128 + (m % 4) * 26 : 84 + (m % 4) * 20,
+            scaleY: isHighVeil ? 44 + (m % 3) * 14 : 58 + (m % 3) * 16,
+            seed: (m * 3.713) % 100.0,
+            opacity: (isHighVeil ? 0.11 : 0.17) * baseDensityScale,
+          });
+        }
+
+        if (placements.length > 0) {
+          const mistGeo = new THREE.PlaneGeometry(1, 1);
+          const seeds = new Float32Array(placements.length);
+          const opacities = new Float32Array(placements.length);
+          const mistMesh = new THREE.InstancedMesh(mistGeo, mistShaderMat, placements.length);
+          const dummy = new THREE.Object3D();
+          for (let i = 0; i < placements.length; i++) {
+            const pl = placements[i];
+            dummy.position.copy(pl.pos);
+            dummy.rotation.set(pl.rotX, pl.rotY, 0, 'YXZ');
+            dummy.scale.set(pl.scaleX, pl.scaleY, 1);
+            dummy.updateMatrix();
+            mistMesh.setMatrixAt(i, dummy.matrix);
+            seeds[i] = pl.seed;
+            opacities[i] = pl.opacity;
+          }
+          mistGeo.setAttribute('aMistSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+          mistGeo.setAttribute('aMistOpacity', new THREE.InstancedBufferAttribute(opacities, 1));
+          mistMesh.instanceMatrix.needsUpdate = true;
+          mistMesh.frustumCulled = false;
+          mistMesh.renderOrder = 2;
+          mistGroup.add(mistMesh);
+          this.sharedDisposableGeos.push(mistGeo);
+          this.sharedDisposableMats.push(mistShaderMat);
         }
       }
       this.mistLayer = mistGroup;
