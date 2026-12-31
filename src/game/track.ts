@@ -7072,10 +7072,12 @@ export class RaceTrack {
 
     const skirtVerts: number[] = [];
     const skirtUvs: number[] = [];
+    const skirtColors: number[] = [];
     const skirtIndices: number[] = [];
     const isGasGiantTrack = planet.biomeTheme === 'kronos';
-    const vergeWidth = isGasGiantTrack ? 1.25 : 2.35;
-    const vergeDrop = isGasGiantTrack ? -0.14 : -0.18;
+    const roadsideCfg = this.createRoadsideBiomeConfig(planet, textures, getOptimalPbrAnisotropy(4));
+    const vergeWidth = isGasGiantTrack ? 1.15 : 1.35;
+    const vergeDrop = isGasGiantTrack ? -0.14 : -0.14;
     const underDeckVerts: number[] = [];
     const underDeckIndices: number[] = [];
     const underDeckUvs: number[] = [];
@@ -7199,77 +7201,109 @@ export class RaceTrack {
         nrz,
       );
 
-      // Biome-aware volumetric cross-section behind guardrails:
-      // - Solid planets (terra, luna, mars): compacted gravel outer verge -> thick sub-base lip -> angled rocky embankment anchored below terrain
-      // - Gas giant (kronos): sleek orbital titanium catwalk flange -> thick angled box-girder fascia (no dirt slopes!)
+      // AAA 5-point biome-aware roadside cross-section per side:
+      // - Solid planets: guardrail AO base -> gravel verge -> wind-pushed earthen berm lip -> mid-slope rocky shelf -> flared talus toe buried in terrain
+      // - Gas giant (kronos): stepped concrete/steel box-girder viaduct (catwalk -> cornice lip -> recessed girder web -> bottom flange)
       const vLen = i > 0
         ? Math.hypot(s.x - this.samples[(i - 1) % n].x, s.z - this.samples[(i - 1) % n].z)
         : 0;
       roadDistAccum += vLen;
-      const uvAlong = roadDistAccum / 14.0;
+      const uvAlong = roadDistAccum / 12.0;
 
-      const vlx = clx - s.nx * vergeWidth;
-      const vly = cly + vergeDrop;
-      const vlz = clz - s.nz * vergeWidth;
-      const vrx = crx + s.nx * vergeWidth;
-      const vry = cry + vergeDrop;
-      const vrz = crz + s.nz * vergeWidth;
+      const emitMainSide = (sideSign: -1 | 1, ax: number, ay: number, az: number): void => {
+        const ox = s.nx * sideSign;
+        const oz = s.nz * sideSign;
+        const r = this.sampleRoadsideRelief(ax + ox * 3.0, az + oz * 3.0);
+        const pal = roadsideCfg.palette;
 
-      let blx: number;
-      let bly: number;
-      let blz: number;
-      let brx: number;
-      let bry: number;
-      let brz: number;
+        let p0x = ax, p0y = ay - 0.04, p0z = az;
+        let p1x: number, p1y: number, p1z: number;
+        let p2x: number, p2y: number, p2z: number;
+        let p3x: number, p3y: number, p3z: number;
+        let p4x: number, p4y: number, p4z: number;
+        let u0 = 0.0, u1 = 0.16, u2 = 0.34, u3 = 0.72, u4 = 1.22;
 
-      if (isGasGiantTrack) {
-        // Engineered steel box-girder deck tapering inward slightly underneath
-        const girderDepth = 4.2;
-        blx = vlx + s.nx * 1.15;
-        bly = vly - girderDepth;
-        blz = vlz + s.nz * 1.15;
-        brx = vrx - s.nx * 1.15;
-        bry = vry - girderDepth;
-        brz = vrz - s.nz * 1.15;
-      } else {
-        // Solid planet embankment (~38° slope) guaranteed to bury cleanly into local terrain
-        const dropL = THREE.MathUtils.clamp(
-          cly - this.getTerrainHeightAt(vlx - s.nx * 12, vlz - s.nz * 12) + 8,
-          14,
-          36,
+        if (isGasGiantTrack) {
+          // Architectural stepped box-girder profile (zero random dirt wobble on gas giant!)
+          p1x = ax + ox * vergeWidth;
+          p1y = ay + vergeDrop;
+          p1z = az + oz * vergeWidth;
+          p2x = ax + ox * (vergeWidth + 0.18);
+          p2y = ay - 0.56;
+          p2z = az + oz * (vergeWidth + 0.18);
+          p3x = ax + ox * (vergeWidth - 0.65);
+          p3y = ay - 2.35;
+          p3z = az + oz * (vergeWidth - 0.65);
+          p4x = ax + ox * (vergeWidth - 1.15);
+          p4y = ay - 4.20;
+          p4z = az + oz * (vergeWidth - 1.15);
+          u1 = 0.18; u2 = 0.32; u3 = 0.68; u4 = 1.0;
+        } else {
+          const shoulderOut = vergeWidth + r.vergeWobble;
+          p1x = ax + ox * shoulderOut;
+          p1y = ay + vergeDrop + r.vergeTilt;
+          p1z = az + oz * shoulderOut;
+
+          const bermOut = shoulderOut + 1.05 + r.bermOut;
+          p2x = ax + ox * bermOut;
+          p2y = p1y + r.bermLift;
+          p2z = az + oz * bermOut;
+
+          const drop = THREE.MathUtils.clamp(
+            ay - this.getTerrainHeightAt(p2x + ox * 13.0, p2z + oz * 13.0) + 9.0,
+            14.0,
+            38.0,
+          );
+          const flare = THREE.MathUtils.clamp(drop * r.toeFlare, 9.5, 26.0);
+          const midFrac = 0.44 + r.shelfFrac;
+          const midOut = bermOut + flare * (midFrac * 0.86) + r.shelfBulge;
+          p3x = ax + ox * midOut;
+          p3y = p2y - drop * midFrac + r.shelfDrop;
+          p3z = az + oz * midOut;
+
+          const toeOut = Math.max(midOut + 2.8, bermOut + flare);
+          p4x = ax + ox * toeOut;
+          p4y = p2y - drop;
+          p4z = az + oz * toeOut;
+
+          u1 = 0.15;
+          u2 = 0.30;
+          u3 = 0.30 + Math.min(0.9, drop * 0.025);
+          u4 = 0.30 + Math.min(1.8, drop * 0.052);
+        }
+
+        skirtVerts.push(
+          p0x, p0y, p0z,
+          p1x, p1y, p1z,
+          p2x, p2y, p2z,
+          p3x, p3y, p3z,
+          p4x, p4y, p4z,
         );
-        const dropR = THREE.MathUtils.clamp(
-          cry - this.getTerrainHeightAt(vrx + s.nx * 12, vrz + s.nz * 12) + 8,
-          14,
-          36,
+        skirtUvs.push(
+          u0, uvAlong,
+          u1, uvAlong,
+          u2, uvAlong,
+          u3, uvAlong,
+          u4, uvAlong,
         );
-        const flareL = THREE.MathUtils.clamp(dropL * 0.72, 10, 22);
-        const flareR = THREE.MathUtils.clamp(dropR * 0.72, 10, 22);
-        blx = vlx - s.nx * flareL;
-        bly = vly - dropL;
-        blz = vlz - s.nz * flareL;
-        brx = vrx + s.nx * flareR;
-        bry = vry - dropR;
-        brz = vrz + s.nz * flareR;
-      }
 
-      // 6 vertices per cross-section (3 left: guardrail -> verge edge -> slope toe; 3 right: guardrail -> verge edge -> slope toe)
-      skirtVerts.push(
-        clx, cly - 0.04, clz,
-        vlx, vly, vlz,
-        blx, bly, blz,
-        crx, cry - 0.04, crz,
-        vrx, vry, vrz,
-        brx, bry, brz,
-      );
-      skirtUvs.push(
-        0.0, uvAlong,
-        0.22, uvAlong,
-        1.15, uvAlong,
-        0.0, uvAlong,
-        0.22, uvAlong,
-        1.15, uvAlong,
-      );
+        const strata = isGasGiantTrack ? 1.0 : r.strataShade;
+        const ptsY = [p0y, p1y, p2y, p3y, p4y];
+        for (let k = 0; k < 5; k++) {
+          const baseC = pal[k];
+          // Geological elevation band modulation breaks flat slope uniformity
+          const band = isGasGiantTrack ? 1.0 : 0.92 + 0.14 * Math.sin(ptsY[k] * 0.55 + r.bandPhase);
+          const m = k === 0 ? 1.0 : strata * band;
+          skirtColors.push(
+            Math.min(1, baseC.r * m),
+            Math.min(1, baseC.g * m),
+            Math.min(1, baseC.b * m),
+          );
+        }
+      };
+
+      emitMainSide(-1, clx, cly, clz);
+      emitMainSide(1, crx, cry, crz);
 
       // Solid underside belly tray sealing the roadbed from underneath (prevents paper-thin look on jumps & bridges)
       const bellyDepth = isGasGiantTrack ? 4.2 : 2.35;
@@ -7326,7 +7360,7 @@ export class RaceTrack {
         }
 
         const cb = i * 4;
-        const sb = i * 6;
+        const sb = i * 10;
         const ub = i * 2;
         const leftOpen = this.hasAnyShortcutMouth(tMid, -1) || gapKind === 'full';
         const rightOpen = this.hasAnyShortcutMouth(tMid, 1) || gapKind === 'full';
@@ -7339,9 +7373,11 @@ export class RaceTrack {
         if (!leftOpen) {
           if (!isCollapsingCutout && gapKind !== 'left') {
             curbIndices.push(cb, cb + 1, cb + 4, cb + 1, cb + 5, cb + 4);
-            // Outer verge strip (guardrail -> verge edge) + slope/fascia strip (verge edge -> ground toe)
-            skirtIndices.push(sb, sb + 1, sb + 6, sb + 1, sb + 7, sb + 6);
-            skirtIndices.push(sb + 1, sb + 2, sb + 7, sb + 2, sb + 8, sb + 7);
+            // 4 connected quads per side (guardrail -> verge -> berm -> rocky shelf -> buried toe)
+            for (let k = 0; k < 4; k++) {
+              const a = sb + k;
+              skirtIndices.push(a, a + 1, a + 10, a + 1, a + 11, a + 10);
+            }
           }
           railIndices.push(cb, cb + 4, cb + 1, cb + 1, cb + 4, cb + 5);
           neonIndices.push(cb, cb + 4, cb + 1, cb + 1, cb + 4, cb + 5);
@@ -7350,9 +7386,11 @@ export class RaceTrack {
         if (!rightOpen) {
           if (!isCollapsingCutout && gapKind !== 'right') {
             curbIndices.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
-            // Outer verge strip + slope/fascia strip (winding outward)
-            skirtIndices.push(sb + 3, sb + 9, sb + 4, sb + 4, sb + 9, sb + 10);
-            skirtIndices.push(sb + 4, sb + 10, sb + 5, sb + 5, sb + 10, sb + 11);
+            // 4 connected quads per side (outward winding)
+            for (let k = 0; k < 4; k++) {
+              const a = sb + 5 + k;
+              skirtIndices.push(a, a + 10, a + 1, a + 1, a + 10, a + 11);
+            }
           }
           railIndices.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
           neonIndices.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
@@ -7572,49 +7610,17 @@ export class RaceTrack {
     this.sharedDisposableMats.push(railMat, guardrailAccentMat);
     this.group.add(neonMesh);
 
-    const skirtTex = (isGasGiantTrack ? textures.metalPanel : textures.terrainGrit).clone();
-    skirtTex.colorSpace = THREE.SRGBColorSpace;
-    skirtTex.wrapS = THREE.RepeatWrapping;
-    skirtTex.wrapT = THREE.RepeatWrapping;
-    skirtTex.repeat.set(1, 1);
-    skirtTex.anisotropy = roadAniso;
-    skirtTex.needsUpdate = true;
-
-    const skirtBumpTex = (isGasGiantTrack ? textures.metalBump : textures.terrainBump).clone();
-    skirtBumpTex.wrapS = THREE.RepeatWrapping;
-    skirtBumpTex.wrapT = THREE.RepeatWrapping;
-    skirtBumpTex.repeat.set(1, 1);
-    skirtBumpTex.needsUpdate = true;
-    this.ownedTextures.push(skirtTex, skirtBumpTex);
-
-    const skirtColor = isGasGiantTrack
-      ? 0x222938
-      : planet.biomeTheme === 'luna'
-      ? new THREE.Color(planet.cliffHex).lerp(new THREE.Color(0x3a404d), 0.35)
-      : planet.biomeTheme === 'mars'
-      ? new THREE.Color(planet.cliffHex).lerp(new THREE.Color(0x3b2620), 0.25)
-      : new THREE.Color(planet.cliffHex).lerp(new THREE.Color(0x4b514c), 0.25);
-
     const skirtGeo = new THREE.BufferGeometry();
     skirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtVerts, 3));
     skirtGeo.setAttribute('uv', new THREE.Float32BufferAttribute(skirtUvs, 2));
+    skirtGeo.setAttribute('color', new THREE.Float32BufferAttribute(skirtColors, 3));
     skirtGeo.setIndex(skirtIndices);
     skirtGeo.computeVertexNormals();
-    const skirtMat = new THREE.MeshStandardMaterial({
-      color: skirtColor,
-      map: skirtTex,
-      bumpMap: skirtBumpTex,
-      bumpScale: isGasGiantTrack ? 0.08 : 0.28,
-      roughness: isGasGiantTrack ? 0.44 : 0.92,
-      metalness: isGasGiantTrack ? 0.78 : 0.04,
-      side: THREE.DoubleSide,
-    });
-    const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
+    const skirtMesh = new THREE.Mesh(skirtGeo, roadsideCfg.material);
     skirtMesh.receiveShadow = true;
     skirtMesh.matrixAutoUpdate = false;
     skirtMesh.updateMatrix();
     this.sharedDisposableGeos.push(skirtGeo);
-    this.sharedDisposableMats.push(skirtMat);
     this.group.add(skirtMesh);
 
     if (underDeckIndices.length > 0) {
@@ -8196,6 +8202,220 @@ export class RaceTrack {
     void planet;
   }
 
+  /**
+   * World-space deterministic organic relief function so main road and shortcuts
+   * share matching berm undulations, rocky shelves, and natural edge variation (zero straight CAD lines).
+   */
+  private sampleRoadsideRelief(wx: number, wz: number): {
+    vergeWobble: number;
+    vergeTilt: number;
+    bermOut: number;
+    bermLift: number;
+    shelfFrac: number;
+    shelfBulge: number;
+    shelfDrop: number;
+    toeFlare: number;
+    strataShade: number;
+    bandPhase: number;
+  } {
+    const a = Math.sin(wx * 0.043 + wz * 0.031);
+    const b = Math.cos(wx * 0.079 - wz * 0.057);
+    const c = Math.sin(wx * 0.145 + wz * 0.118 + a * 1.4);
+    const d = Math.cos(wx * 0.024 + wz * 0.029);
+    return {
+      vergeWobble: a * 0.24 + c * 0.11,
+      vergeTilt: b * 0.05,
+      bermOut: 0.28 * a + 0.18 * b + 0.10 * c,
+      bermLift: THREE.MathUtils.clamp(0.24 + 0.16 * a + 0.11 * c, 0.06, 0.52),
+      shelfFrac: 0.07 * b + 0.05 * c,
+      shelfBulge: 1.35 * d + 0.85 * a + 0.45 * c,
+      shelfDrop: 0.72 * b + 0.48 * c,
+      toeFlare: THREE.MathUtils.clamp(0.76 + 0.18 * d + 0.10 * b, 0.58, 0.98),
+      strataShade: THREE.MathUtils.clamp(0.96 + 0.10 * a + 0.08 * c, 0.82, 1.14),
+      bandPhase: d * 1.8,
+    };
+  }
+
+  /**
+   * Builds one shared biome-matched AAA roadside embankment material backed by the real 2K PBR
+   * texture sets already in /public/3d/textures/ plus 5-band vertex-color strata (AO + gravel + rock + toe).
+   */
+  private createRoadsideBiomeConfig(
+    planet: PlanetConfig,
+    textures: ProceduralTextures,
+    aniso: number,
+  ): {
+    material: THREE.MeshStandardMaterial;
+    palette: [THREE.Color, THREE.Color, THREE.Color, THREE.Color, THREE.Color];
+  } {
+    const isGas = planet.biomeTheme === 'kronos';
+    const isFrost =
+      planet.envBiome === 'snow' ||
+      planet.envBiome === 'mars_polar' ||
+      planet.id === 'drakonis' ||
+      planet.id === 'cryo_spire' ||
+      planet.id === 'aegir_ice_canyon' ||
+      planet.id === 'cryo_rift' ||
+      planet.id === 'midnight_glacier' ||
+      planet.id === 'tharsis_frost_rev';
+    const isVolcano =
+      planet.biomeTheme === 'mars' &&
+      (planet.id === 'caldera_foundry' ||
+        planet.id === 'obsidian_core' ||
+        planet.id === 'ares_olympus_boss' ||
+        planet.id === 'iron_foundry_rev' ||
+        planet.id === 'new_mojave');
+
+    let palette: [THREE.Color, THREE.Color, THREE.Color, THREE.Color, THREE.Color];
+    let pbrBasePath: string | null = null;
+
+    if (isGas) {
+      // Engineered concrete/titanium viaduct fascia palette
+      palette = [
+        new THREE.Color(0x283244),
+        new THREE.Color(0x424e63),
+        new THREE.Color(0x2e394b),
+        new THREE.Color(0x1f2736),
+        new THREE.Color(0x161c28),
+      ];
+    } else if (isFrost) {
+      // Slushy gravel curb -> crisp matte snow berm -> exposed slate-blue glacial rock
+      pbrBasePath = '/3d/textures/rock_face_04';
+      palette = [
+        new THREE.Color(0x526273),
+        new THREE.Color(0x8899aa),
+        new THREE.Color(0xc4d1df),
+        new THREE.Color(0x5f7790),
+        new THREE.Color(0x3a4e63),
+      ];
+    } else if (planet.biomeTheme === 'luna') {
+      // Pale silver regolith shoulder -> dark crater basalt scree
+      pbrBasePath = '/3d/textures/dark_rock';
+      palette = [
+        new THREE.Color(0x4a505e),
+        new THREE.Color(0x8c93a3),
+        new THREE.Color(0x787f90),
+        new THREE.Color(0x4c5261),
+        new THREE.Color(0x303542),
+      ];
+    } else if (planet.biomeTheme === 'mars') {
+      // Stratified horizontal Martian canyon rock (or dark volcanic obsidian on caldera tracks)
+      pbrBasePath = '/3d/textures/rock_face_04';
+      palette = isVolcano
+        ? [
+            new THREE.Color(0x2a1d1c),
+            new THREE.Color(0x593a32),
+            new THREE.Color(0x472d28),
+            new THREE.Color(0x2f1e1d),
+            new THREE.Color(0x1f1415),
+          ]
+        : [
+            new THREE.Color(0x4f2c1f),
+            new THREE.Color(0x9e5e40),
+            new THREE.Color(0xb06c48),
+            new THREE.Color(0x784029),
+            new THREE.Color(0x47241a),
+          ];
+    } else if (planet.envBiome === 'desert' || planet.envBiome === 'cliffs') {
+      // Sun-baked ochre gravel & sandstone strata
+      pbrBasePath = '/3d/textures/rocky_trail_02';
+      palette = [
+        new THREE.Color(0x5c4636),
+        new THREE.Color(0xb28f6c),
+        new THREE.Color(0xbc9670),
+        new THREE.Color(0x8a684d),
+        new THREE.Color(0x584030),
+      ];
+    } else if (planet.envBiome === 'city') {
+      // Urban crushed gravel & weathered concrete retaining rock
+      pbrBasePath = '/3d/textures/dark_rock';
+      palette = [
+        new THREE.Color(0x3b4049),
+        new THREE.Color(0x7b828c),
+        new THREE.Color(0x69707a),
+        new THREE.Color(0x4e545e),
+        new THREE.Color(0x343942),
+      ];
+    } else {
+      // Terra forest/alpine: mossy olive gravel verge -> rich earth loam -> dark cliff rock
+      pbrBasePath = '/3d/textures/rocky_trail_02';
+      palette = [
+        new THREE.Color(0x3a3e33),
+        new THREE.Color(0x7d806a),
+        new THREE.Color(0x6f7559),
+        new THREE.Color(0x595144),
+        new THREE.Color(0x38332b),
+      ];
+    }
+
+    // Immediate zero-flash fallback texture while async 2K PBR maps finish streaming
+    const fallbackDiff = (isGas ? textures.metalPanel : textures.terrainGrit).clone();
+    fallbackDiff.colorSpace = THREE.SRGBColorSpace;
+    fallbackDiff.wrapS = THREE.RepeatWrapping;
+    fallbackDiff.wrapT = THREE.RepeatWrapping;
+    fallbackDiff.repeat.set(1, 1);
+    fallbackDiff.anisotropy = aniso;
+    fallbackDiff.needsUpdate = true;
+
+    const fallbackBump = (isGas ? textures.metalBump : textures.terrainBump).clone();
+    fallbackBump.wrapS = THREE.RepeatWrapping;
+    fallbackBump.wrapT = THREE.RepeatWrapping;
+    fallbackBump.repeat.set(1, 1);
+    fallbackBump.needsUpdate = true;
+    this.ownedTextures.push(fallbackDiff, fallbackBump);
+
+    const material = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: fallbackDiff,
+      bumpMap: fallbackBump,
+      bumpScale: isGas ? 0.08 : 0.24,
+      roughness: isGas ? 0.48 : isFrost ? 0.84 : 0.94,
+      metalness: isGas ? 0.72 : 0.03,
+      side: THREE.DoubleSide,
+    });
+    this.sharedDisposableMats.push(material);
+
+    if (pbrBasePath) {
+      const diffUrl = `${pbrBasePath}_diff_2k.jpg`;
+      const norUrl = `${pbrBasePath}_nor_gl_2k.jpg`;
+      const roughUrl = `${pbrBasePath}_rough_2k.jpg`;
+      const pbrNor = loadCachedPbrTextureClone(norUrl, {
+        srgb: false,
+        repeatX: 1,
+        repeatY: 1,
+        anisotropy: aniso,
+      });
+      const pbrRough = loadCachedPbrTextureClone(roughUrl, {
+        srgb: false,
+        repeatX: 1,
+        repeatY: 1,
+        anisotropy: aniso,
+      });
+      this.ownedTextures.push(pbrNor, pbrRough);
+      material.normalMap = pbrNor;
+      material.normalScale.set(isFrost ? 0.95 : 1.15, isFrost ? 0.95 : 1.15);
+      material.roughnessMap = pbrRough;
+      material.bumpMap = null;
+
+      void loadPbrTexturePromise(diffUrl).then((loaded) => {
+        if (!loaded || !loaded.image || this.disposed) return;
+        const tex = loaded.clone();
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(1, 1);
+        tex.anisotropy = aniso;
+        tex.needsUpdate = true;
+        this.ownedTextures.push(tex);
+        material.map = tex;
+        material.needsUpdate = true;
+      });
+    }
+
+    return { material, palette };
+  }
+
   private buildShortcuts(planet: PlanetConfig, textures: ProceduralTextures): void {
     const isWetTrack =
       planet.timeOfDay === 'night' ||
@@ -8236,6 +8456,62 @@ export class RaceTrack {
       metalness: 0.45,
     });
 
+    const isGasGiantTrack = planet.biomeTheme === 'kronos';
+    const scVergeWidth = isGasGiantTrack ? 1.15 : 1.35;
+    const scVergeDrop = isGasGiantTrack ? -0.14 : -0.14;
+    const scBellyDepth = isGasGiantTrack ? 3.8 : 2.35;
+    const scAniso = getOptimalPbrAnisotropy(4);
+    const scRoadsideCfg = this.createRoadsideBiomeConfig(planet, textures, scAniso);
+    const scUnderMat = new THREE.MeshStandardMaterial({
+      color: isGasGiantTrack ? 0x171d29 : 0x2f3744,
+      map: textures.crackedDeck,
+      roughness: isGasGiantTrack ? 0.48 : 0.92,
+      metalness: isGasGiantTrack ? 0.76 : 0.14,
+      side: THREE.DoubleSide,
+    });
+    const scPierMat = new THREE.MeshStandardMaterial({
+      color:
+        planet.biomeTheme === 'luna'
+          ? 0x454d5c
+          : planet.biomeTheme === 'mars'
+          ? 0x4b3b34
+          : 0x525b66,
+      map: textures.crackedDeck,
+      roughness: 0.9,
+      metalness: 0.15,
+    });
+    this.sharedDisposableMats.push(scUnderMat, scPierMat);
+
+    // Spatial lookup helper over main road loop so shortcut soil NEVER pokes through or covers a road underneath/beside it
+    const mainN = this.samples.length;
+    const mainStride = Math.max(1, Math.floor(mainN / 180));
+    const isPointOnOrAboveMainRoad = (px: number, py: number, pz: number, extraPad: number): boolean => {
+      for (let j = 0; j < mainN; j += mainStride) {
+        const rs = this.samples[j];
+        // Only reject if the main road sits below or near the same height as this embankment point
+        if (rs.y > py + 2.2) continue;
+        const minD = rs.halfWidth + extraPad;
+        const dx = px - rs.x;
+        const dz = pz - rs.z;
+        if (dx * dx + dz * dz < minD * minD) return true;
+      }
+      return false;
+    };
+    const isOverMainRoad = (px: number, py: number, pz: number, extraPad: number): boolean => {
+      for (let j = 0; j < mainN; j += mainStride) {
+        const rs = this.samples[j];
+        if (rs.y > py - 1.0) continue;
+        const minD = rs.halfWidth + extraPad;
+        const dx = px - rs.x;
+        const dz = pz - rs.z;
+        if (dx * dx + dz * dz < minD * minD) return true;
+      }
+      return false;
+    };
+
+    const scPierGeo = new THREE.BoxGeometry(1, 1, 2.4);
+    let addedPierGeo = false;
+
     for (let bIdx = 0; bIdx < this.shortcuts.length; bIdx++) {
       const sc = this.shortcuts[bIdx];
       const scN = sc.samples.length;
@@ -8253,6 +8529,15 @@ export class RaceTrack {
       const railVerts: number[] = [];
       const railUvs: number[] = [];
       const railIdx: number[] = [];
+      const skirtVerts: number[] = [];
+      const skirtUvs: number[] = [];
+      const skirtColors: number[] = [];
+      const skirtIdx: number[] = [];
+      const underVerts: number[] = [];
+      const underUvs: number[] = [];
+      const underIdx: number[] = [];
+      const scPierList: Array<{ x: number; y: number; z: number; yaw: number; h: number; w: number }> = [];
+      let scDistAccum = 0;
 
       const hw = sc.halfWidth;
       const curbW = 0.85;
@@ -8282,16 +8567,184 @@ export class RaceTrack {
         railVerts.push(clx, cly + 0.25, clz, clx, cly + 1.15, clz, crx, cry + 0.25, crz, crx, cry + 1.15, crz);
         railUvs.push(i / 4, 0, i / 4, 1, i / 4, 0, i / 4, 1);
 
+        // AAA 5-point organic roadside cross-section matching main road seamlessly (overlap-guarded over main road)
+        const vLen = i > 0
+          ? Math.hypot(s.x - sc.samples[i - 1].x, s.z - sc.samples[i - 1].z)
+          : 0;
+        scDistAccum += vLen;
+        const uvAlong = scDistAccum / 12.0;
+        const mouthFade = Math.min(1, i / 6, (scN - 1 - i) / 6);
+
+        const emitScSide = (sideSign: -1 | 1, ax: number, ay: number, az: number): void => {
+          const ox = s.nx * sideSign;
+          const oz = s.nz * sideSign;
+          const r = this.sampleRoadsideRelief(ax + ox * 3.0, az + oz * 3.0);
+          const pal = scRoadsideCfg.palette;
+
+          let p0x = ax, p0y = ay - 0.04, p0z = az;
+          let p1x: number, p1y: number, p1z: number;
+          let p2x: number, p2y: number, p2z: number;
+          let p3x: number, p3y: number, p3z: number;
+          let p4x: number, p4y: number, p4z: number;
+          let u0 = 0.0, u1 = 0.15, u2 = 0.30, u3 = 0.68, u4 = 1.18;
+
+          if (isGasGiantTrack) {
+            const effV = scVergeWidth * (0.4 + 0.6 * mouthFade);
+            p1x = ax + ox * effV;
+            p1y = ay + scVergeDrop;
+            p1z = az + oz * effV;
+            p2x = ax + ox * (effV + 0.14);
+            p2y = ay - 0.52;
+            p2z = az + oz * (effV + 0.14);
+            p3x = ax + ox * (effV - 0.58);
+            p3y = ay - 2.15;
+            p3z = az + oz * (effV - 0.58);
+            p4x = ax + ox * (effV - 1.05);
+            p4y = ay - scBellyDepth;
+            p4z = az + oz * (effV - 1.05);
+            u1 = 0.18; u2 = 0.32; u3 = 0.68; u4 = 1.0;
+          } else {
+            const hitsMain = isPointOnOrAboveMainRoad(ax + ox * 8.5, ay, az + oz * 8.5, 3.2);
+            const effVerge = (scVergeWidth + r.vergeWobble) * (0.38 + 0.62 * mouthFade);
+            p1x = ax + ox * effVerge;
+            p1y = ay + scVergeDrop + r.vergeTilt * mouthFade;
+            p1z = az + oz * effVerge;
+
+            if (hitsMain) {
+              // Clean vertical retaining bridge fascia (zero soil spilling onto main road below!)
+              p2x = p1x + ox * 0.18;
+              p2y = p1y - 0.48;
+              p2z = p1z + oz * 0.18;
+              p3x = p1x - ox * 0.15;
+              p3y = p1y - 1.45;
+              p3z = p1z - oz * 0.15;
+              p4x = p1x - ox * 0.35;
+              p4y = p1y - scBellyDepth;
+              p4z = p1z - oz * 0.35;
+              u2 = 0.28; u3 = 0.48; u4 = 0.68;
+            } else {
+              const bermOut = effVerge + (1.05 + r.bermOut) * (0.35 + 0.65 * mouthFade);
+              p2x = ax + ox * bermOut;
+              p2y = p1y + r.bermLift * mouthFade;
+              p2z = az + oz * bermOut;
+
+              const drop = THREE.MathUtils.clamp(
+                ay - this.getTerrainHeightAt(p2x + ox * 12.0, p2z + oz * 12.0) + 9.0,
+                14.0,
+                38.0,
+              );
+              const flare = THREE.MathUtils.clamp(drop * r.toeFlare, 9.5, 25.0);
+              const midFrac = 0.44 + r.shelfFrac;
+              const midOut = bermOut + flare * (midFrac * 0.86) + r.shelfBulge;
+              p3x = ax + ox * midOut;
+              p3y = p2y - drop * midFrac + r.shelfDrop;
+              p3z = az + oz * midOut;
+
+              const toeOut = Math.max(midOut + 2.6, bermOut + flare);
+              p4x = ax + ox * toeOut;
+              p4y = p2y - drop;
+              p4z = az + oz * toeOut;
+
+              u2 = 0.30;
+              u3 = 0.30 + Math.min(0.9, drop * 0.025);
+              u4 = 0.30 + Math.min(1.8, drop * 0.052);
+            }
+          }
+
+          skirtVerts.push(
+            p0x, p0y, p0z,
+            p1x, p1y, p1z,
+            p2x, p2y, p2z,
+            p3x, p3y, p3z,
+            p4x, p4y, p4z,
+          );
+          skirtUvs.push(
+            u0, uvAlong,
+            u1, uvAlong,
+            u2, uvAlong,
+            u3, uvAlong,
+            u4, uvAlong,
+          );
+
+          const strata = isGasGiantTrack ? 1.0 : r.strataShade;
+          const ptsY = [p0y, p1y, p2y, p3y, p4y];
+          for (let k = 0; k < 5; k++) {
+            const baseC = pal[k];
+            const band = isGasGiantTrack ? 1.0 : 0.92 + 0.14 * Math.sin(ptsY[k] * 0.55 + r.bandPhase);
+            const m = k === 0 ? 1.0 : strata * band;
+            skirtColors.push(
+              Math.min(1, baseC.r * m),
+              Math.min(1, baseC.g * m),
+              Math.min(1, baseC.b * m),
+            );
+          }
+        };
+
+        emitScSide(-1, clx, cly, clz);
+        emitScSide(1, crx, cry, crz);
+
+        // Solid underside belly plate (seals shortcut roadbed from below)
+        const ulx = clx + s.nx * (isGasGiantTrack ? 1.05 : 0.35);
+        const uly = cly - scBellyDepth;
+        const ulz = clz + s.nz * (isGasGiantTrack ? 1.05 : 0.35);
+        const urx = crx - s.nx * (isGasGiantTrack ? 1.05 : 0.35);
+        const ury = cry - scBellyDepth;
+        const urz = crz - s.nz * (isGasGiantTrack ? 1.05 : 0.35);
+        underVerts.push(ulx, uly, ulz, urx, ury, urz);
+        underUvs.push(0, uvAlong, 1, uvAlong);
+
+        // Queue concrete viaduct piers on elevated solid-planet shortcut stretches clear of main road
+        if (!isGasGiantTrack && i >= 6 && i <= scN - 7 && i % 12 === 0) {
+          const groundH = this.getTerrainHeightAt(s.x, s.z);
+          const clearance = s.y - scBellyDepth - groundH;
+          if (clearance > 6.5 && clearance < 62 && !isOverMainRoad(s.x, s.y, s.z, 5.5)) {
+            scPierList.push({
+              x: s.x,
+              y: groundH + (s.y - scBellyDepth - groundH) * 0.5 - 2.0,
+              z: s.z,
+              yaw: Math.atan2(s.tx, s.tz),
+              h: clearance + 4.5,
+              w: Math.max(7.2, hw * 1.45),
+            });
+          }
+        }
+
         if (i < scN - 1) {
           const b = i * 2;
+          const sb = i * 10;
           roadIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
-          // Skip curbs/rails at very first & last 4 samples so junction merges cleanly
+          underIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+          // Skip inner mouth curbs/rails so driving surface merges cleanly; keep outer soil skirt continuous!
           if (i >= 4 && i <= scN - 6) {
             const cb = i * 4;
             curbIdx.push(cb, cb + 1, cb + 4, cb + 1, cb + 5, cb + 4);
             curbIdx.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
             railIdx.push(cb, cb + 4, cb + 1, cb + 1, cb + 4, cb + 5);
             railIdx.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
+          }
+
+          // Emit shortcut skirt sides only where they won't poke directly through the main road deck at junction mouth
+          const sMid = sc.samples[i];
+          const emitLeftSkirt =
+            isGasGiantTrack ||
+            (i >= 3 && i <= scN - 5) ||
+            !isPointOnOrAboveMainRoad(sMid.x - sMid.nx * (hw + 2.0), sMid.y, sMid.z - sMid.nz * (hw + 2.0), 1.5);
+          const emitRightSkirt =
+            isGasGiantTrack ||
+            (i >= 3 && i <= scN - 5) ||
+            !isPointOnOrAboveMainRoad(sMid.x + sMid.nx * (hw + 2.0), sMid.y, sMid.z + sMid.nz * (hw + 2.0), 1.5);
+
+          if (emitLeftSkirt) {
+            for (let k = 0; k < 4; k++) {
+              const a = sb + k;
+              skirtIdx.push(a, a + 1, a + 10, a + 1, a + 11, a + 10);
+            }
+          }
+          if (emitRightSkirt) {
+            for (let k = 0; k < 4; k++) {
+              const a = sb + 5 + k;
+              skirtIdx.push(a, a + 10, a + 1, a + 1, a + 10, a + 11);
+            }
           }
         }
       }
@@ -8318,6 +8771,55 @@ export class RaceTrack {
       gGeo.computeVertexNormals();
       const gMesh = new THREE.Mesh(gGeo, scRailMat);
       scGroup.add(rMesh, cMesh, gMesh);
+
+      if (skirtIdx.length > 0) {
+        const sGeo = new THREE.BufferGeometry();
+        sGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtVerts, 3));
+        sGeo.setAttribute('uv', new THREE.Float32BufferAttribute(skirtUvs, 2));
+        sGeo.setAttribute('color', new THREE.Float32BufferAttribute(skirtColors, 3));
+        sGeo.setIndex(skirtIdx);
+        sGeo.computeVertexNormals();
+        const sMesh = new THREE.Mesh(sGeo, scRoadsideCfg.material);
+        sMesh.receiveShadow = true;
+        sMesh.matrixAutoUpdate = false;
+        sMesh.updateMatrix();
+        this.sharedDisposableGeos.push(sGeo);
+        scGroup.add(sMesh);
+      }
+
+      if (underIdx.length > 0) {
+        const uGeo = new THREE.BufferGeometry();
+        uGeo.setAttribute('position', new THREE.Float32BufferAttribute(underVerts, 3));
+        uGeo.setAttribute('uv', new THREE.Float32BufferAttribute(underUvs, 2));
+        uGeo.setIndex(underIdx);
+        uGeo.computeVertexNormals();
+        const uMesh = new THREE.Mesh(uGeo, scUnderMat);
+        uMesh.matrixAutoUpdate = false;
+        uMesh.updateMatrix();
+        this.sharedDisposableGeos.push(uGeo);
+        scGroup.add(uMesh);
+      }
+
+      if (scPierList.length > 0) {
+        if (!addedPierGeo) {
+          this.sharedDisposableGeos.push(scPierGeo);
+          addedPierGeo = true;
+        }
+        const scPiersInst = new THREE.InstancedMesh(scPierGeo, scPierMat, scPierList.length);
+        const pDummy = new THREE.Object3D();
+        for (let pi = 0; pi < scPierList.length; pi++) {
+          const pt = scPierList[pi];
+          pDummy.position.set(pt.x, pt.y, pt.z);
+          pDummy.rotation.set(0, pt.yaw, 0);
+          pDummy.scale.set(pt.w, pt.h, 1);
+          pDummy.updateMatrix();
+          scPiersInst.setMatrixAt(pi, pDummy.matrix);
+        }
+        scPiersInst.instanceMatrix.needsUpdate = true;
+        scPiersInst.computeBoundingSphere();
+        scPiersInst.receiveShadow = true;
+        scGroup.add(scPiersInst);
+      }
 
       // Glowing Cyan Shortcut Entry Arch near entry mouth for static shortcuts (Route Changers own their portals)
       if (!sc.isRouteChanger) {
@@ -8386,6 +8888,9 @@ export class RaceTrack {
       bMesh.rotation.y = Math.atan2(sBar.tx, sBar.tz);
       scGroup.add(bMesh);
       this.destructibles.push({ x: bx, y: sBar.y, z: bz, mesh: bMesh, respawnTimer: 0 });
+    }
+    if (!addedPierGeo) {
+      scPierGeo.dispose();
     }
   }
 
