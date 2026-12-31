@@ -506,6 +506,9 @@ const RadialBlurShader = {
     uLensBoost: { value: 0.0 },
     uLensBoostColor: { value: new THREE.Vector3(1.0, 0.85, 0.65) },
     uLensSpark: { value: 0.0 },
+    uHeavyFogVeil: { value: 0.0 },
+    uHeavyFogColor: { value: new THREE.Vector3(0.28, 0.34, 0.42) },
+    uHeavyFogScroll: { value: 0.0 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -533,6 +536,9 @@ const RadialBlurShader = {
     uniform float uLensBoost;
     uniform vec3 uLensBoostColor;
     uniform float uLensSpark;
+    uniform float uHeavyFogVeil;
+    uniform vec3 uHeavyFogColor;
+    uniform float uHeavyFogScroll;
     varying vec2 vUv;
 
     void main() {
@@ -543,7 +549,8 @@ const RadialBlurShader = {
         uSirenChroma <= 0.0001 &&
         uLensStrength <= 0.0001 &&
         uLensSplatter <= 0.0001 &&
-        uLensSpark <= 0.0001
+        uLensSpark <= 0.0001 &&
+        uHeavyFogVeil <= 0.0001
       ) {
         gl_FragColor = texture2D(tDiffuse, vUv);
         return;
@@ -654,6 +661,24 @@ const RadialBlurShader = {
         }
       }
 
+      // Tier 2 Heavy Fog: immersive peripheral moisture wisps (zero extra texture fetches, center road stays sharp)
+      if (uHeavyFogVeil > 0.0001) {
+        float periph = smoothstep(0.10, 0.72, dist);
+        float horizonBand = 1.0 - smoothstep(0.22, 0.92, abs(vUv.y - 0.42));
+        float lowerMist = 1.0 - smoothstep(0.0, 0.62, vUv.y);
+        vec2 radUv = aspectDir / max(dist, 0.08);
+        float flowA = sin(radUv.x * 4.2 + dist * 6.5 - uHeavyFogScroll * 1.8) *
+                      cos(radUv.y * 3.6 - dist * 5.0 + uHeavyFogScroll * 1.2);
+        float flowB = sin((radUv.x - radUv.y) * 5.4 + dist * 9.0 - uHeavyFogScroll * 2.5);
+        float wisps = 0.60 + 0.40 * (0.62 * flowA + 0.38 * flowB);
+        float veilShape = clamp(periph * 0.85 + lowerMist * 0.35 + horizonBand * 0.14, 0.0, 1.0);
+        float veilAlpha = clamp(uHeavyFogVeil * veilShape * clamp(wisps, 0.25, 1.0), 0.0, 0.28);
+        // Physical optical softening toward ambient scattered fog hue (preserves bright taillights & headlights)
+        float luma = dot(outCol.rgb, vec3(0.299, 0.587, 0.114));
+        float lightPunch = 1.0 - smoothstep(0.35, 1.15, luma) * 0.58;
+        outCol.rgb = mix(outCol.rgb, uHeavyFogColor, veilAlpha * lightPunch);
+      }
+
       gl_FragColor = outCol;
     }
   `,
@@ -689,6 +714,21 @@ export class RockRacingEngine {
   private radialBlurIntensity = 0;
   private nitroChromaIntensity = 0;
   private nitroVibeAmp = 0;
+  private fogBaseDensity = 0.002;
+  private fogBaseColor = new THREE.Color(0x0b1220);
+  private fogProfile = {
+    minY: 0,
+    midY: 0,
+    maxY: 0,
+    spanY: 1,
+    isFoggy: false,
+    isHeavyFogTrack: false,
+  };
+  private heavyFogDensityFactor = 1.0;
+  private heavyFogVeil = 0.0;
+  private heavyFogScroll = 0.0;
+  private _heavyFogScatterTarget = new THREE.Color(0x4b5c70);
+  private _heavyFogColorVec = new THREE.Vector3(0.28, 0.34, 0.42);
   private windStreaksMesh!: THREE.InstancedMesh;
   private windStreakGeo!: THREE.PlaneGeometry;
   private windStreakMat!: THREE.MeshBasicMaterial;
@@ -3167,6 +3207,36 @@ export class RockRacingEngine {
 
     this.track = new RaceTrack(planet, this.textures);
     this.scene.add(this.track.group);
+    // Tier 2 Heavy Fog initialization: capture baseline fog + barometric elevation profile
+    this.fogProfile = this.track.getFogElevationProfile();
+    this.heavyFogDensityFactor = 1.0;
+    this.heavyFogVeil = 0.0;
+    this.heavyFogScroll = 0.0;
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.fogBaseDensity = this.scene.fog.density;
+      this.fogBaseColor.copy(this.scene.fog.color);
+    } else {
+      this.fogBaseDensity = planet.fogDensity || 0.002;
+      this.fogBaseColor.setHex(planet.skyHex);
+    }
+    const baseLum =
+      this.fogBaseColor.r * 0.299 +
+      this.fogBaseColor.g * 0.587 +
+      this.fogBaseColor.b * 0.114;
+    const liftAmt = baseLum < 0.18 ? 0.22 : 0.10;
+    this._heavyFogScatterTarget
+      .copy(this.fogBaseColor)
+      .lerp(new THREE.Color(0x7c8ea3), liftAmt);
+    this._heavyFogColorVec.set(
+      this._heavyFogScatterTarget.r,
+      this._heavyFogScatterTarget.g,
+      this._heavyFogScatterTarget.b,
+    );
+    if (this.radialBlurPass) {
+      this.radialBlurPass.uniforms.uHeavyFogVeil.value = 0.0;
+      this.radialBlurPass.uniforms.uHeavyFogColor.value.copy(this._heavyFogColorVec);
+      this.radialBlurPass.uniforms.uHeavyFogScroll.value = 0.0;
+    }
     this.collapsingTrack = new CollapsingTrackManager(this.track.collapsingSpecs, this.textures);
     this.scene.add(this.collapsingTrack.group);
     this.highwayOverpass = new HighwayOverpassSystem(
@@ -3507,7 +3577,7 @@ export class RockRacingEngine {
       frontWeapon: frontSpec.id,
       rearWeapon: rearSpec.id,
       fireCooldown: 0,
-      lap: 1,
+      lap: 0,
       lastT: pT,
       totalProgress: pT - 1,
       finished: false,
@@ -3636,7 +3706,7 @@ export class RockRacingEngine {
         frontWeapon: rc.fw,
         rearWeapon: rc.rw,
         fireCooldown: 0,
-        lap: 1,
+        lap: 0,
         lastT: rc.tOffset,
         totalProgress: rc.tOffset - 1,
         finished: false,
@@ -6576,7 +6646,7 @@ export class RockRacingEngine {
     if (deltaT < -0.5) {
       deltaT += 1;
       r.lap += 1;
-      if (r.isPlayer && r.lap <= this.planet.laps) {
+      if (r.isPlayer && r.lap > 1 && r.lap <= this.planet.laps) {
         const isFinal = r.lap === this.planet.laps;
         const uk = this.saveState.language === 'uk';
         soundEngine.playPickup('lap', isFinal);
@@ -10509,6 +10579,65 @@ export class RockRacingEngine {
       this.lensSplatterIntensity = THREE.MathUtils.clamp(this.lensSplatterIntensity, 0, 1);
     }
 
+    // Tier 2 Heavy Fog: barometric altitude stratification + drifting spatial fog pockets + first-person veil
+    if (
+      this.fogProfile.isFoggy &&
+      this.devSavedFogDensity === null &&
+      this.scene.fog instanceof THREE.FogExp2
+    ) {
+      let targetFogFactor = 1.0;
+      let targetVeil = 0.0;
+      let backscatter = 0.0;
+      if (inActiveRace && player && player.respawnTimer <= 0) {
+        const spanY = this.fogProfile.spanY;
+        const relHeight =
+          spanY >= 6.0
+            ? THREE.MathUtils.clamp((player.y - this.fogProfile.minY) / spanY, 0, 1)
+            : 0.35;
+        // Real barometric exponential decay: thick dense fog low in valleys, lighter/clear on ridges
+        const altFactor = Math.exp(-relHeight * 2.15);
+        // Drifting spatial fog pockets across world coordinates so density ebbs & surges naturally
+        const pocket =
+          0.5 +
+          0.5 *
+            Math.sin(player.x * 0.0085 + this.elapsed * 0.14) *
+            Math.cos(player.z * 0.0092 - this.elapsed * 0.11);
+        const pocketStrong = pocket * pocket;
+        const isHeavy = this.fogProfile.isHeavyFogTrack;
+        const depthMix = THREE.MathUtils.clamp(
+          altFactor * 0.72 + pocketStrong * 0.55 + (isHeavy ? 0.18 : 0.0) - 0.12,
+          0,
+          1,
+        );
+        targetFogFactor = isHeavy
+          ? 0.95 + altFactor * 0.95 + pocketStrong * 0.72
+          : 0.85 + altFactor * 0.78 + pocketStrong * 0.58;
+        backscatter = depthMix * 0.12;
+        const isFirstPerson = this.cameraMode === 'cockpit' || this.cameraMode === 'hood';
+        const viewMult = isFirstPerson ? 1.28 : 0.78;
+        targetVeil = Math.min(
+          0.28,
+          Math.max(0, depthMix - 0.08) * 0.28 * viewMult * (isHeavy ? 1.15 : 0.95),
+        );
+        const fogSpeedKmh = Math.hypot(player.vx, player.vz) * 3.4;
+        this.heavyFogScroll += dt * (0.25 + fogSpeedKmh / 240);
+      }
+      this.heavyFogDensityFactor = THREE.MathUtils.damp(
+        this.heavyFogDensityFactor,
+        targetFogFactor,
+        2.0,
+        dt,
+      );
+      this.scene.fog.density = Math.min(0.022, this.fogBaseDensity * this.heavyFogDensityFactor);
+      this.scene.fog.color.copy(this.fogBaseColor).lerp(this._heavyFogScatterTarget, backscatter);
+      this.heavyFogVeil = THREE.MathUtils.damp(this.heavyFogVeil, targetVeil, 2.4, dt);
+      if (this.heavyFogVeil < 0.0005 && targetVeil === 0) {
+        this.heavyFogVeil = 0;
+      }
+    } else if (this.heavyFogVeil !== 0) {
+      this.heavyFogVeil = 0;
+    }
+
     if (this.radialBlurPass) {
       this.radialBlurPass.uniforms.uIntensity.value = this.radialBlurIntensity;
       this.radialBlurPass.uniforms.uChroma.value = this.nitroChromaIntensity;
@@ -10522,6 +10651,9 @@ export class RockRacingEngine {
       this.radialBlurPass.uniforms.uLensSpark.value = this.lensSparkGlint;
       this.radialBlurPass.uniforms.uLensBoostColor.value.copy(this._lensBoostColorVec);
       this.radialBlurPass.uniforms.uLensSplatterTint.value.copy(this._lensSplatterTintVec);
+      this.radialBlurPass.uniforms.uHeavyFogVeil.value = this.heavyFogVeil;
+      this.radialBlurPass.uniforms.uHeavyFogColor.value.copy(this._heavyFogColorVec);
+      this.radialBlurPass.uniforms.uHeavyFogScroll.value = this.heavyFogScroll;
     }
 
     // Update single InstancedMesh for pooled 3D peripheral wind slipstream streaks (1 draw call total)

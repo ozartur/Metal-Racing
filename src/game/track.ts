@@ -3768,6 +3768,16 @@ export class RaceTrack {
   private weatherKind: 'none' | 'blizzard' | 'sandstorm' = 'none';
   private mistLayer: THREE.Group | null = null;
   private mistShaderUniforms: { uTime: { value: number } } | null = null;
+  private heavyFogLayer: THREE.Group | null = null;
+  private heavyFogUniforms: { uTime: { value: number } } | null = null;
+  private fogElevationProfile = {
+    minY: 0,
+    midY: 0,
+    maxY: 0,
+    spanY: 1,
+    isFoggy: false,
+    isHeavyFogTrack: false,
+  };
   private orbitalRingGroup: THREE.Group | null = null;
   private orbitalShuttlesGroup: THREE.Group | null = null;
   private shipAudioAnchors: Array<{ obj: THREE.Object3D; maxRange: number; gainScale: number }> = [];
@@ -3777,6 +3787,17 @@ export class RaceTrack {
 
   public getShipAudioAnchors(): ReadonlyArray<{ obj: THREE.Object3D; maxRange: number; gainScale: number }> {
     return this.shipAudioAnchors;
+  }
+
+  public getFogElevationProfile(): {
+    minY: number;
+    midY: number;
+    maxY: number;
+    spanY: number;
+    isFoggy: boolean;
+    isHeavyFogTrack: boolean;
+  } {
+    return this.fogElevationProfile;
   }
 
   constructor(planet: PlanetConfig, textures: ProceduralTextures) {
@@ -4581,6 +4602,9 @@ export class RaceTrack {
     } else if (this.mistLayer) {
       this.mistLayer.rotation.y += dt * 0.025;
       this.mistLayer.position.y = Math.sin(elapsed * 0.35) * 1.4;
+    }
+    if (this.heavyFogUniforms) {
+      this.heavyFogUniforms.uTime.value = elapsed;
     }
     if (this.orbitalRingGroup) {
       this.orbitalRingGroup.rotation.y += dt * 0.008;
@@ -5418,6 +5442,33 @@ export class RaceTrack {
       }
       this.mistLayer = mistGroup;
       this.group.add(mistGroup);
+
+      // Tier 2 Heavy Fog: barometric elevation profile + dense low-valley fog banks (leaves Tier 1 light mist untouched)
+      if (!isSandstorm && !isDiamondVolcanoHaze && !isGlaciusCrystalHaze) {
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (let i = 0; i < this.samples.length; i++) {
+          const sy = this.samples[i].y;
+          if (sy < minY) minY = sy;
+          if (sy > maxY) maxY = sy;
+        }
+        if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
+          minY = 0;
+          maxY = 1;
+        }
+        const midY = (minY + maxY) * 0.5;
+        const spanY = Math.max(1, maxY - minY);
+        const isHeavyFogTrack = (planet.fogDensity || 0) >= 0.0045;
+        this.fogElevationProfile = {
+          minY,
+          midY,
+          maxY,
+          spanY,
+          isFoggy: true,
+          isHeavyFogTrack,
+        };
+        this.buildHeavyFogBanks(planet, isLuna, isCity, isForest, isFrost, isVolcano, isKronos, isNight, mistColor, minY, midY, spanY, isHeavyFogTrack);
+      }
     }
 
     if (isLuna) {
@@ -11339,6 +11390,256 @@ export class RaceTrack {
       onShortcut: false,
       shortcutId: null,
     };
+  }
+
+  /**
+   * Tier 2 Heavy Fog banks: dense rolling low-elevation fog pockets rendered in a single
+   * InstancedMesh draw call. Kept strictly separate from Tier 1 mistLayer so both systems
+   * coexist cleanly without modifying Tier 1 visuals.
+   */
+  private buildHeavyFogBanks(
+    planet: PlanetConfig,
+    isLuna: boolean,
+    isCity: boolean,
+    isForest: boolean,
+    isFrost: boolean,
+    isVolcano: boolean,
+    isKronos: boolean,
+    isNight: boolean,
+    mistColor: number,
+    minY: number,
+    midY: number,
+    spanY: number,
+    isHeavyFogTrack: boolean,
+  ): void {
+    const bankGroup = new THREE.Group();
+    const baseCol = isLuna
+      ? new THREE.Color(isNight ? 0x262c3d : 0x475166)
+      : isCity
+      ? new THREE.Color(isNight ? 0x1a2638 : 0x334459)
+      : isForest
+      ? new THREE.Color(isNight ? 0x23332d : 0x3f544b)
+      : isFrost
+      ? new THREE.Color(isNight ? 0x314a66 : 0x6f8ca8)
+      : isVolcano
+      ? new THREE.Color(isNight ? 0x341f1c : 0x5c382f)
+      : isKronos
+      ? new THREE.Color(0x231738)
+      : new THREE.Color(mistColor).multiplyScalar(isNight ? 0.56 : 0.80);
+
+    const accentTint = new THREE.Color(planet.accentHex);
+    const scatterCol = baseCol.clone().lerp(
+      isLuna
+        ? accentTint.clone().lerp(new THREE.Color(0xa6b6c9), 0.48)
+        : isCity
+        ? new THREE.Color(0x557196).lerp(accentTint, 0.22)
+        : isForest
+        ? new THREE.Color(0x7c9688)
+        : isFrost
+        ? new THREE.Color(0xadd0ee)
+        : isVolcano
+        ? new THREE.Color(0x9b5d46)
+        : isKronos
+        ? new THREE.Color(0x7c55b0)
+        : accentTint.clone().lerp(baseCol, 0.48),
+      0.52,
+    );
+
+    const heavyUniforms = {
+      uTime: { value: 0 },
+      uFogBase: { value: baseCol },
+      uFogScatter: { value: scatterCol },
+      uLightDir: { value: new THREE.Vector3(0.45, 0.30, 0.84).normalize() },
+    };
+    this.heavyFogUniforms = heavyUniforms;
+
+    const bankMat = new THREE.ShaderMaterial({
+      uniforms: heavyUniforms,
+      vertexShader: /* glsl */ `
+        attribute float aBankSeed;
+        attribute float aBankOpacity;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        varying float vSeed;
+        varying float vOp;
+        void main() {
+          vUv = uv;
+          vSeed = aBankSeed;
+          vOp = aBankOpacity;
+          vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uFogBase;
+        uniform vec3 uFogScatter;
+        uniform vec3 uLightDir;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNormal;
+        varying float vSeed;
+        varying float vOp;
+
+        float hfHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float hfNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hfHash(i);
+          float b = hfHash(i + vec2(1.0, 0.0));
+          float c = hfHash(i + vec2(0.0, 1.0));
+          float d = hfHash(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+        float hfFbm(vec2 p) {
+          float v = 0.58 * hfNoise(p);
+          p = p * 1.98 + vec2(13.7, 7.9);
+          v += 0.30 * hfNoise(p);
+          return v;
+        }
+
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r2 = dot(p, p);
+          if (r2 >= 1.0) discard;
+
+          // Smooth Gaussian radial falloff -> zero visible card edges
+          float edgeEnv = pow(max(1.0 - r2, 0.0), 2.30);
+
+          // Slower, denser rolling valley fog billows with domain warp
+          vec2 flowUv = vUv * 2.15 + vec2(uTime * 0.024 + vSeed, -uTime * 0.011 + vSeed * 0.51);
+          float warp = hfNoise(flowUv * 0.72 + vec2(uTime * 0.012, -uTime * 0.009));
+          float billow = hfFbm(flowUv + vec2(warp * 0.65, -warp * 0.42));
+          float density = smoothstep(0.14, 0.76, billow);
+
+          // Barometric stratification inside each bank: heavier near bottom, wispy at top
+          float verticalPool = mix(1.0, 0.55, smoothstep(-0.55, 0.85, p.y));
+
+          vec3 toCam = cameraPosition - vWorldPos;
+          float camDist = length(toCam);
+          vec3 viewDir = toCam / max(camDist, 0.001);
+
+          // Soft camera-proximity & grazing-angle dissolve (never slices across cockpit/hood)
+          float nearFade = smoothstep(14.0, 44.0, camDist);
+          float ndotv = abs(dot(normalize(vWorldNormal), viewDir));
+          float angleFade = smoothstep(0.06, 0.42, ndotv);
+
+          // Subtle Mie forward-scattering toward horizon glow
+          float forward = pow(max(dot(-viewDir, normalize(uLightDir)), 0.0), 3.6);
+          float topRim = smoothstep(-0.2, 0.9, p.y);
+          vec3 col = mix(uFogBase, uFogScatter, clamp(forward * 0.48 + topRim * 0.24, 0.0, 0.68));
+
+          float farFade = 1.0 - smoothstep(200.0, 460.0, camDist);
+          float alpha = vOp * edgeEnv * density * verticalPool * nearFade * angleFade * farFade;
+          if (alpha < 0.002) discard;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: true,
+    });
+
+    const nSamp = this.samples.length;
+    const sampleStride = Math.max(1, Math.floor(nSamp / 90));
+    const isClearOfAllRoadLoops = (px: number, pz: number, minPad: number): boolean => {
+      for (let j = 0; j < nSamp; j += sampleStride) {
+        const rs = this.samples[j];
+        const minD = rs.halfWidth + minPad;
+        const dx = px - rs.x;
+        const dz = pz - rs.z;
+        if (dx * dx + dz * dz < minD * minD) return false;
+      }
+      return true;
+    };
+
+    const placements: Array<{
+      pos: THREE.Vector3;
+      rotX: number;
+      rotY: number;
+      scaleX: number;
+      scaleY: number;
+      seed: number;
+      opacity: number;
+    }> = [];
+    const hasRelief = spanY >= 6.0;
+    const maxBankElevation = midY + spanY * 0.22;
+    const maxInstances = 36;
+    const attemptCount = 68;
+    const densityBoost = THREE.MathUtils.clamp(
+      (planet.fogDensity || 0.004) / 0.0055,
+      0.85,
+      1.30,
+    ) * (isHeavyFogTrack ? 1.12 : 0.96);
+
+    for (let m = 0; m < attemptCount && placements.length < maxInstances; m++) {
+      const sIdx = Math.floor((m / attemptCount) * nSamp) % nSamp;
+      const s = this.samples[sIdx];
+      // Cluster banks in low-elevation troughs (or periodic pockets on flatter tracks)
+      if (hasRelief) {
+        if (s.y > maxBankElevation) continue;
+      } else {
+        const pocketWave = Math.sin((m / attemptCount) * Math.PI * 6.0 + 0.7);
+        if (pocketWave < -0.15) continue;
+      }
+
+      const side = m % 2 === 0 ? 1 : -1;
+      const distOut = s.halfWidth + 28 + ((m * 19) % 72);
+      const px = s.x + s.nx * side * distOut;
+      const pz = s.z + s.nz * side * distOut;
+      if (!isClearOfAllRoadLoops(px, pz, 22)) continue;
+
+      const relLow = hasRelief ? 1.0 - THREE.MathUtils.clamp((s.y - minY) / spanY, 0, 1) : 0.75;
+      const py = s.y + 1.2 + (m % 3) * 3.2;
+      const roadYaw = Math.atan2(s.x - px, s.z - pz);
+      placements.push({
+        pos: new THREE.Vector3(px, py, pz),
+        rotX: -0.68 + (m % 3) * 0.16,
+        rotY: roadYaw + ((m % 5) - 2) * 0.22,
+        scaleX: 108 + (m % 4) * 24,
+        scaleY: 64 + (m % 3) * 18,
+        seed: (m * 5.137 + 19.4) % 100.0,
+        opacity: THREE.MathUtils.clamp((0.22 + relLow * 0.12) * densityBoost, 0.20, 0.34),
+      });
+    }
+
+    if (placements.length > 0) {
+      const bankGeo = new THREE.PlaneGeometry(1, 1);
+      const seeds = new Float32Array(placements.length);
+      const opacities = new Float32Array(placements.length);
+      const bankMesh = new THREE.InstancedMesh(bankGeo, bankMat, placements.length);
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < placements.length; i++) {
+        const pl = placements[i];
+        dummy.position.copy(pl.pos);
+        dummy.rotation.set(pl.rotX, pl.rotY, 0, 'YXZ');
+        dummy.scale.set(pl.scaleX, pl.scaleY, 1);
+        dummy.updateMatrix();
+        bankMesh.setMatrixAt(i, dummy.matrix);
+        seeds[i] = pl.seed;
+        opacities[i] = pl.opacity;
+      }
+      bankGeo.setAttribute('aBankSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+      bankGeo.setAttribute('aBankOpacity', new THREE.InstancedBufferAttribute(opacities, 1));
+      bankMesh.instanceMatrix.needsUpdate = true;
+      bankMesh.frustumCulled = false;
+      bankMesh.renderOrder = 3;
+      bankGroup.add(bankMesh);
+      this.sharedDisposableGeos.push(bankGeo);
+      this.sharedDisposableMats.push(bankMat);
+      this.heavyFogLayer = bankGroup;
+      this.group.add(bankGroup);
+    } else {
+      bankMat.dispose();
+      this.heavyFogUniforms = null;
+    }
   }
 
   public dispose(): void {
