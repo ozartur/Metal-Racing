@@ -8,6 +8,8 @@ export interface ProceduralTextures {
   curbStripe: THREE.CanvasTexture;
   hazardStripe: THREE.CanvasTexture;
   barrierSide: THREE.CanvasTexture;
+  barrierBump: THREE.CanvasTexture;
+  barrierRoughness: THREE.CanvasTexture;
   metalPanel: THREE.CanvasTexture;
   metalBump: THREE.CanvasTexture;
   ventGrate: THREE.CanvasTexture;
@@ -342,27 +344,96 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   trackRoadRoughness.wrapT = THREE.RepeatWrapping;
   trackRoadRoughness.anisotropy = maxAnisotropy;
 
-  // 2. Weathered Concrete Rumble-Curb Texture (muted realistic slate + scuffed off-white blocks)
-  const [curbCanvas, cbCtx] = makeCanvas(256, 256);
-  cbCtx.fillStyle = '#1b1f28';
-  cbCtx.fillRect(0, 0, 256, 256);
-  for (let y = -128; y < 384; y += 64) {
-    cbCtx.fillStyle = '#9aa4b2';
+  // 2. Weathered FIA Concrete Rumble-Curb Texture (512x512 beveled slabs, tire scuffs, grime AO)
+  const [curbCanvas, cbCtx] = makeCanvas(512, 512);
+  let cSeed = 88412;
+  const cRand = () => {
+    cSeed = (cSeed * 1664525 + 1013904223) >>> 0;
+    return cSeed / 4294967296;
+  };
+  cbCtx.fillStyle = '#2d333d';
+  cbCtx.fillRect(0, 0, 512, 512);
+
+  // Molded concrete block courses (4 alternating muted concrete/painted-white blocks per tile)
+  const blockH = 128;
+  for (let b = 0; b < 4; b++) {
+    const y0 = b * blockH;
+    const isLight = b % 2 === 0;
+    const baseGrad = cbCtx.createLinearGradient(0, y0, 512, y0);
+    if (isLight) {
+      baseGrad.addColorStop(0.0, '#7d8590');
+      baseGrad.addColorStop(0.16, '#aeb6c1');
+      baseGrad.addColorStop(0.62, '#a3abb6');
+      baseGrad.addColorStop(0.92, '#8b929d');
+      baseGrad.addColorStop(1.0, '#6a7079');
+    } else {
+      baseGrad.addColorStop(0.0, '#1e232c');
+      baseGrad.addColorStop(0.22, '#343b46');
+      baseGrad.addColorStop(0.75, '#2b313b');
+      baseGrad.addColorStop(1.0, '#1c2129');
+    }
+    cbCtx.fillStyle = baseGrad;
+    cbCtx.fillRect(0, y0, 512, blockH);
+
+    // Chipped paint edge & aggregate reveal along block borders
+    for (let k = 0; k < 28; k++) {
+      const ex = cRand() * 512;
+      const ey = y0 + (cRand() < 0.5 ? cRand() * 14 : blockH - cRand() * 14);
+      cbCtx.fillStyle = isLight ? 'rgba(62, 68, 78, 0.42)' : 'rgba(130, 140, 152, 0.16)';
+      cbCtx.fillRect(ex, ey, 6 + cRand() * 18, 3 + cRand() * 7);
+    }
+
+    // Beveled concrete expansion joint groove between slabs
+    cbCtx.fillStyle = 'rgba(8, 10, 14, 0.72)';
+    cbCtx.fillRect(0, y0, 512, 4);
+    cbCtx.fillStyle = 'rgba(210, 220, 232, 0.14)';
+    cbCtx.fillRect(0, y0 + 4, 512, 2);
+    cbCtx.fillStyle = 'rgba(10, 13, 18, 0.35)';
+    cbCtx.fillRect(0, y0 + blockH - 3, 512, 3);
+
+    // Faint longitudinal molded rumble ribs (real apex curb feel)
+    for (let r = 0; r < 512; r += 64) {
+      cbCtx.fillStyle = 'rgba(0, 0, 0, 0.11)';
+      cbCtx.fillRect(r, y0 + 5, 3, blockH - 8);
+    }
+  }
+
+  // Diagonal asphalt rubber tire-clip scuff streaks smeared along the racing edge
+  for (let i = 0; i < 42; i++) {
+    const sy = cRand() * 512;
+    const sx = 220 + cRand() * 290;
+    const len = 32 + cRand() * 96;
+    cbCtx.strokeStyle = `rgba(12, 15, 20, ${0.14 + cRand() * 0.24})`;
+    cbCtx.lineWidth = 4 + cRand() * 9;
     cbCtx.beginPath();
-    cbCtx.moveTo(0, y);
-    cbCtx.lineTo(256, y + 32);
-    cbCtx.lineTo(256, y + 64);
-    cbCtx.lineTo(0, y + 32);
-    cbCtx.closePath();
-    cbCtx.fill();
+    cbCtx.moveTo(sx, sy);
+    cbCtx.lineTo(sx - len * 0.55, sy + len);
+    cbCtx.stroke();
   }
-  // Road salt, grime & tire scuffs
-  for (let i = 0; i < 1200; i++) {
-    cbCtx.fillStyle = i % 3 === 0 ? 'rgba(8, 12, 18, 0.35)' : 'rgba(100, 116, 139, 0.22)';
-    cbCtx.fillRect(Math.random() * 256, Math.random() * 256, 4, 2);
+
+  // Fine mineral concrete aggregate speckle & weathering patina
+  for (let i = 0; i < 6500; i++) {
+    const px = cRand() * 512;
+    const py = cRand() * 512;
+    cbCtx.fillStyle =
+      i % 3 === 0
+        ? `rgba(10, 13, 18, ${0.14 + cRand() * 0.22})`
+        : `rgba(195, 205, 218, ${0.08 + cRand() * 0.14})`;
+    cbCtx.fillRect(px, py, 1 + cRand() * 2.5, 1 + cRand() * 2.5);
   }
-  cbCtx.fillStyle = 'rgba(15, 23, 42, 0.45)';
-  cbCtx.fillRect(0, 0, 22, 256);
+
+  // Damp contact AO along both guardrail foot (left, U=0) and asphalt seam (right, U=1)
+  const aoLeft = cbCtx.createLinearGradient(0, 0, 74, 0);
+  aoLeft.addColorStop(0, 'rgba(6, 9, 14, 0.68)');
+  aoLeft.addColorStop(1, 'rgba(6, 9, 14, 0)');
+  cbCtx.fillStyle = aoLeft;
+  cbCtx.fillRect(0, 0, 74, 512);
+  const aoRight = cbCtx.createLinearGradient(448, 0, 512, 0);
+  aoRight.addColorStop(0, 'rgba(6, 9, 14, 0)');
+  aoRight.addColorStop(1, 'rgba(6, 9, 14, 0.45)');
+  cbCtx.fillStyle = aoRight;
+  cbCtx.fillRect(448, 0, 64, 512);
+
   const curbStripe = new THREE.CanvasTexture(curbCanvas);
   curbStripe.colorSpace = THREE.SRGBColorSpace;
   curbStripe.wrapS = THREE.ClampToEdgeWrapping;
@@ -393,40 +464,196 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   hazardStripe.wrapT = THREE.RepeatWrapping;
   hazardStripe.anisotropy = maxAnisotropy;
 
-  // 4. Weathered Galvanized Steel W-Beam Guardrail (dark rust streaks + grime + amber reflectors)
-  const [barCanvas, brCtx] = makeCanvas(256, 128);
-  const barGrad = brCtx.createLinearGradient(0, 0, 0, 128);
-  barGrad.addColorStop(0.0, '#2b3340');
-  barGrad.addColorStop(0.22, '#6c7788');
-  barGrad.addColorStop(0.5, '#1e2530');
-  barGrad.addColorStop(0.76, '#586374');
-  barGrad.addColorStop(1.0, '#141922');
+  // 4. AAA Weathered Hot-Dip Galvanized Steel W-Beam Guardrail PBR Set (1024x512 Albedo + Bump + Roughness)
+  const [barCanvas, brCtx] = makeCanvas(1024, 512);
+  const [barBumpCanvas, bbCtx] = makeCanvas(1024, 512);
+  const [barRoughCanvas, brmCtx] = makeCanvas(1024, 512);
+  let gSeed = 409211;
+  const gRand = () => {
+    gSeed = (gSeed * 1664525 + 1013904223) >>> 0;
+    return gSeed / 4294967296;
+  };
+
+  // Profile shading matches 6-point 3D W-beam cross-section:
+  // 0.00 top lip | 0.22 upper crest | 0.42..0.58 recessed center LED channel | 0.78 lower crest | 1.00 bottom lip
+  const barGrad = brCtx.createLinearGradient(0, 0, 0, 512);
+  barGrad.addColorStop(0.0, '#444c58');
+  barGrad.addColorStop(0.08, '#6f7986');
+  barGrad.addColorStop(0.22, '#99a3b0');
+  barGrad.addColorStop(0.35, '#596370');
+  barGrad.addColorStop(0.41, '#1d232c');
+  barGrad.addColorStop(0.5, '#13171f');
+  barGrad.addColorStop(0.59, '#1d232c');
+  barGrad.addColorStop(0.65, '#545e6c');
+  barGrad.addColorStop(0.78, '#8a94a2');
+  barGrad.addColorStop(0.92, '#4a525e');
+  barGrad.addColorStop(1.0, '#2a303a');
   brCtx.fillStyle = barGrad;
-  brCtx.fillRect(0, 0, 256, 128);
-  // Splash grime near bottom & light rust patches
-  for (let i = 0; i < 420; i++) {
-    const x = Math.random() * 256;
-    const y = Math.random() * 128;
-    brCtx.fillStyle = i % 4 === 0 ? 'rgba(124, 52, 24, 0.28)' : 'rgba(10, 14, 22, 0.34)';
-    brCtx.fillRect(x, y, 5 + Math.random() * 14, 2 + Math.random() * 3);
+  brCtx.fillRect(0, 0, 1024, 512);
+
+  // Neutral bump height (bright = raised ridge, dark = recessed trough/seams)
+  const bbGrad = bbCtx.createLinearGradient(0, 0, 0, 512);
+  bbGrad.addColorStop(0.0, '#707070');
+  bbGrad.addColorStop(0.22, '#cfcfcf');
+  bbGrad.addColorStop(0.39, '#888888');
+  bbGrad.addColorStop(0.42, '#222222');
+  bbGrad.addColorStop(0.58, '#222222');
+  bbGrad.addColorStop(0.61, '#888888');
+  bbGrad.addColorStop(0.78, '#cfcfcf');
+  bbGrad.addColorStop(1.0, '#5a5a5a');
+  bbCtx.fillStyle = bbGrad;
+  bbCtx.fillRect(0, 0, 1024, 512);
+
+  // Base metallic roughness (0.34 bright crests -> 0.56 weathered flats -> 0.78 grime lip)
+  const roughGrad = brmCtx.createLinearGradient(0, 0, 0, 512);
+  roughGrad.addColorStop(0.0, '#808080');
+  roughGrad.addColorStop(0.22, '#626262');
+  roughGrad.addColorStop(0.42, '#b0b0b0');
+  roughGrad.addColorStop(0.58, '#b0b0b0');
+  roughGrad.addColorStop(0.78, '#6c6c6c');
+  roughGrad.addColorStop(1.0, '#c8c8c8');
+  brmCtx.fillStyle = roughGrad;
+  brmCtx.fillRect(0, 0, 1024, 512);
+
+  // Hot-dip galvanized zinc crystalline spangle micro-grain
+  for (let i = 0; i < 4200; i++) {
+    const x = gRand() * 1024;
+    const y = gRand() * 512;
+    const w = 6 + gRand() * 18;
+    const h = 4 + gRand() * 11;
+    const light = gRand() > 0.5;
+    brCtx.fillStyle = light ? `rgba(215, 224, 236, ${0.03 + gRand() * 0.06})` : `rgba(38, 44, 54, ${0.05 + gRand() * 0.08})`;
+    brCtx.fillRect(x, y, w, h);
+    brmCtx.fillStyle = light ? 'rgba(72, 72, 72, 0.25)' : 'rgba(135, 135, 135, 0.22)';
+    brmCtx.fillRect(x, y, w, h);
   }
-  brCtx.fillStyle = '#0d111a';
-  brCtx.fillRect(0, 0, 6, 128);
-  brCtx.fillRect(125, 0, 6, 128);
-  for (let x = 22; x < 256; x += 64) {
-    brCtx.fillStyle = '#94a3b8';
-    brCtx.fillRect(x, 22, 6, 6);
-    brCtx.fillRect(x, 96, 6, 6);
+
+  // Horizontal rolled steel brushing micro-lines
+  for (let y = 0; y < 512; y += 2) {
+    brCtx.fillStyle = gRand() > 0.5 ? `rgba(230,236,245,${0.015 + gRand() * 0.03})` : `rgba(18,22,28,${0.02 + gRand() * 0.035})`;
+    brCtx.fillRect(0, y, 1024, 1);
   }
-  // Small amber roadside reflector strips along rail center
-  brCtx.fillStyle = '#f59e0b';
-  brCtx.fillRect(58, 56, 12, 16);
-  brCtx.fillRect(186, 56, 12, 16);
+
+  // High-speed car scrape scuffs & bright rubbed bare steel scars + black rubber rubs
+  for (let i = 0; i < 65; i++) {
+    const x = gRand() * 980;
+    const y = gRand() > 0.5 ? 70 + gRand() * 95 : 345 + gRand() * 95;
+    const len = 35 + gRand() * 190;
+    const thick = 2 + gRand() * 7;
+    if (i % 3 === 0) {
+      // Bright bare steel scrape -> smooth shiny roughness!
+      brCtx.fillStyle = `rgba(205, 214, 226, ${0.18 + gRand() * 0.22})`;
+      brCtx.fillRect(x, y, len, thick);
+      bbCtx.fillStyle = 'rgba(220, 220, 220, 0.35)';
+      bbCtx.fillRect(x, y, len, Math.max(1, thick * 0.6));
+      brmCtx.fillStyle = 'rgba(58, 58, 58, 0.65)';
+      brmCtx.fillRect(x, y, len, thick);
+    } else if (i % 3 === 1) {
+      // Dark tire rubber scuff smear -> matte rubber roughness!
+      brCtx.fillStyle = `rgba(14, 17, 22, ${0.22 + gRand() * 0.28})`;
+      brCtx.fillRect(x, y, len * 0.7, thick + 2);
+      brmCtx.fillStyle = 'rgba(210, 210, 210, 0.55)';
+      brmCtx.fillRect(x, y, len * 0.7, thick + 2);
+    } else {
+      // Subtle oxidized iron patina patch
+      brCtx.fillStyle = `rgba(102, 54, 30, ${0.14 + gRand() * 0.18})`;
+      brCtx.fillRect(x, y, 16 + gRand() * 52, 4 + gRand() * 10);
+      brmCtx.fillStyle = 'rgba(225, 225, 225, 0.55)';
+      brmCtx.fillRect(x, y, 16 + gRand() * 52, 4 + gRand() * 10);
+    }
+  }
+
+  // Lower-edge road splash grime & damp dust spray
+  const splashGrad = brCtx.createLinearGradient(0, 390, 0, 512);
+  splashGrad.addColorStop(0, 'rgba(20, 18, 16, 0)');
+  splashGrad.addColorStop(1, 'rgba(18, 16, 14, 0.52)');
+  brCtx.fillStyle = splashGrad;
+  brCtx.fillRect(0, 390, 1024, 122);
+
+  // Subtle recessed dark bezel framing the center LED channel (40..42% & 58..60%)
+  brCtx.fillStyle = '#0c1016';
+  brCtx.fillRect(0, 200, 1024, 14);
+  brCtx.fillRect(0, 298, 1024, 14);
+  brCtx.fillStyle = 'rgba(180, 195, 215, 0.18)';
+  brCtx.fillRect(0, 198, 1024, 2);
+  brCtx.fillRect(0, 312, 1024, 2);
+
+  // Vertical overlapping lap-joint splice seams & machined bolt plates (every 512px = 2.1m bay)
+  for (const seamX of [0, 512]) {
+    brCtx.fillStyle = 'rgba(8, 11, 16, 0.85)';
+    brCtx.fillRect(seamX, 0, 8, 512);
+    brCtx.fillStyle = 'rgba(205, 215, 228, 0.28)';
+    brCtx.fillRect(seamX + 8, 0, 4, 512);
+    bbCtx.fillStyle = '#121212';
+    bbCtx.fillRect(seamX, 0, 10, 512);
+    bbCtx.fillStyle = '#ebebeb';
+    bbCtx.fillRect(seamX + 10, 0, 5, 512);
+  }
+
+  // Carriage bolts + washers + subtle vertical rust drip beneath each bolt
+  const boltYs = [54, 128, 384, 458];
+  for (const bx of [26, 486, 538, 998]) {
+    for (const by of boltYs) {
+      // Subtle rust drip streak downward
+      const dripGrad = brCtx.createLinearGradient(bx, by, bx, by + 34);
+      dripGrad.addColorStop(0, 'rgba(98, 48, 22, 0.42)');
+      dripGrad.addColorStop(1, 'rgba(98, 48, 22, 0)');
+      brCtx.fillStyle = dripGrad;
+      brCtx.fillRect(bx - 3, by + 5, 6, 30);
+
+      // Washer AO ring
+      brCtx.fillStyle = 'rgba(12, 15, 20, 0.65)';
+      brCtx.beginPath();
+      brCtx.arc(bx, by, 10, 0, Math.PI * 2);
+      brCtx.fill();
+      // Raised steel bolt head
+      brCtx.fillStyle = '#b4becb';
+      brCtx.beginPath();
+      brCtx.arc(bx, by, 6.5, 0, Math.PI * 2);
+      brCtx.fill();
+      brCtx.fillStyle = '#e5ebf2';
+      brCtx.beginPath();
+      brCtx.arc(bx - 1.5, by - 1.5, 2.8, 0, Math.PI * 2);
+      brCtx.fill();
+
+      bbCtx.fillStyle = '#ffffff';
+      bbCtx.beginPath();
+      bbCtx.arc(bx, by, 8, 0, Math.PI * 2);
+      bbCtx.fill();
+      brmCtx.fillStyle = '#404040';
+      brmCtx.beginPath();
+      brmCtx.arc(bx, by, 7, 0, Math.PI * 2);
+      brmCtx.fill();
+    }
+  }
+
+  // Subtle retro-reflective amber/white bracket tabs bolted along upper ridge
+  for (const tabX of [256, 768]) {
+    brCtx.fillStyle = '#181e28';
+    brCtx.fillRect(tabX - 18, 94, 36, 44);
+    brCtx.fillStyle = '#cbd5e1';
+    brCtx.fillRect(tabX - 11, 102, 22, 28);
+    bbCtx.fillStyle = '#e8e8e8';
+    bbCtx.fillRect(tabX - 18, 94, 36, 44);
+    brmCtx.fillStyle = '#363636';
+    brmCtx.fillRect(tabX - 11, 102, 22, 28);
+  }
+
   const barrierSide = new THREE.CanvasTexture(barCanvas);
   barrierSide.colorSpace = THREE.SRGBColorSpace;
   barrierSide.wrapS = THREE.RepeatWrapping;
   barrierSide.wrapT = THREE.ClampToEdgeWrapping;
   barrierSide.anisotropy = maxAnisotropy;
+
+  const barrierBump = new THREE.CanvasTexture(barBumpCanvas);
+  barrierBump.wrapS = THREE.RepeatWrapping;
+  barrierBump.wrapT = THREE.ClampToEdgeWrapping;
+  barrierBump.anisotropy = maxAnisotropy;
+
+  const barrierRoughness = new THREE.CanvasTexture(barRoughCanvas);
+  barrierRoughness.wrapS = THREE.RepeatWrapping;
+  barrierRoughness.wrapT = THREE.ClampToEdgeWrapping;
+  barrierRoughness.anisotropy = maxAnisotropy;
 
   // Industrial Metal Plate + Bump
   const [metalCanvas, mCtx] = makeCanvas(256, 256);
@@ -1003,6 +1230,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     curbStripe,
     hazardStripe,
     barrierSide,
+    barrierBump,
+    barrierRoughness,
     metalPanel,
     metalBump,
     ventGrate,
@@ -1034,6 +1263,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     curbStripe,
     hazardStripe,
     barrierSide,
+    barrierBump,
+    barrierRoughness,
     metalPanel,
     metalBump,
     ventGrate,
@@ -1060,6 +1291,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       curbStripe.dispose();
       hazardStripe.dispose();
       barrierSide.dispose();
+      barrierBump.dispose();
+      barrierRoughness.dispose();
       metalPanel.dispose();
       metalBump.dispose();
       ventGrate.dispose();

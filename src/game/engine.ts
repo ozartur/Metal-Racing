@@ -353,6 +353,7 @@ interface ActiveArtillery {
   timer: number;
   fired: boolean;
   muzzleFlashTimer: number;
+  foundationPad?: { dispose: () => void } | null;
 }
 
 interface ActiveStrikeDrone {
@@ -2812,6 +2813,7 @@ export class RockRacingEngine {
     this.clusterDrops = [];
 
     if (this.activeArtillery) {
+      this.activeArtillery.foundationPad?.dispose();
       this.scene.remove(this.activeArtillery.rig.root);
       disposeObject3D(this.activeArtillery.rig.root);
       this.activeArtillery = null;
@@ -9272,6 +9274,12 @@ export class RockRacingEngine {
     rig.root.position.set(ax, ay, az);
     rig.root.rotation.y = Math.atan2(aimSample.x - ax, aimSample.z - az) * 0.35 + Math.atan2(artSample.tx, artSample.tz) * 0.65;
     this.scene.add(rig.root);
+    const foundationPad = this.track.createDynamicFoundationForRig(
+      rig.root,
+      artSample,
+      side as -1 | 1,
+      { alwaysBuildPad: true, padMargin: 1.85, label: 'mlrs_turret' },
+    );
 
     this.activeArtillery = {
       rig,
@@ -9291,6 +9299,7 @@ export class RockRacingEngine {
       timer: 1.65,
       fired: false,
       muzzleFlashTimer: 0,
+      foundationPad,
     };
 
     const tHud = getLocale(this.saveState.language).hud;
@@ -9361,6 +9370,7 @@ export class RockRacingEngine {
         this.spawnSiegeMissile(muzzlePos.x, muzzlePos.y, muzzlePos.z, sample, lat, 'mlrs_artillery');
       }
     } else if (art.phase === 'cooldown' && art.timer <= 0) {
+      art.foundationPad?.dispose();
       this.scene.remove(art.rig.root);
       disposeObject3D(art.rig.root);
       this.activeArtillery = null;

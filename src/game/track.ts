@@ -71,13 +71,17 @@ import {
   updateOpticalBeacon,
 } from './models';
 import { CollapsingSegmentSpec } from './collapsingTrack';
-import { RoadsideFoundationManager } from './roadsideFoundations';
+import { RoadsideFoundationEnv, RoadsideFoundationManager } from './roadsideFoundations';
 import { getActiveGraphicsSettings } from './graphicsSettings';
 import { ProceduralTextures } from './textures';
 import { updateGantryTime } from './realisticGantry';
 import { PlanetConfig, PlanetId } from './types';
 
 const compositedAsphaltCanvasCache = new Map<string, HTMLCanvasElement>();
+const compositedCurbCanvasCache = new Map<string, HTMLCanvasElement>();
+const compositedGuardrailCanvasCache = new Map<string, HTMLCanvasElement>();
+const rotatedNormal90CanvasCache = new Map<string, HTMLCanvasElement>();
+const rotatedGray90CanvasCache = new Map<string, HTMLCanvasElement>();
 
 export const MAJOR_COLLAPSE_IDS = new Set<string>([
   'boss_rc_overpass',
@@ -3712,6 +3716,7 @@ export class RaceTrack {
   public streetLampLights: StreetLampLightData[] = [];
   public lensLightNodes: LensLightNode[] = [];
   private foundations: RoadsideFoundationManager | null = null;
+  private foundationEnv: RoadsideFoundationEnv | null = null;
   private disposed = false;
   private isMarsCanyonFloor = false;
   private minX = -240;
@@ -7098,6 +7103,7 @@ export class RaceTrack {
     const railIndices: number[] = [];
 
     const neonVerts: number[] = [];
+    const neonUvs: number[] = [];
     const neonIndices: number[] = [];
 
     const skirtVerts: number[] = [];
@@ -7143,13 +7149,21 @@ export class RaceTrack {
 
     const curbTex = textures.curbStripe.clone();
     curbTex.needsUpdate = true;
-    curbTex.repeat.set(1, Math.round(this.totalLength / 10));
+    curbTex.repeat.set(1, Math.max(40, Math.round(this.totalLength / 4.5)));
 
     const railTex = textures.barrierSide.clone();
     railTex.needsUpdate = true;
-    railTex.repeat.set(Math.round(this.totalLength / 12), 1);
+    railTex.repeat.set(1, 1);
 
-    this.ownedTextures.push(roadTex, roadBumpTex, roadRoughTex, curbTex, railTex);
+    const railBumpTex = textures.barrierBump.clone();
+    railBumpTex.needsUpdate = true;
+    railBumpTex.repeat.set(1, 1);
+
+    const railRoughTex = textures.barrierRoughness.clone();
+    railRoughTex.needsUpdate = true;
+    railRoughTex.repeat.set(1, 1);
+
+    this.ownedTextures.push(roadTex, roadBumpTex, roadRoughTex, curbTex, railTex, railBumpTex, railRoughTex);
 
     const curbWidth = 1.3;
     const curbHeight = 0.28;
@@ -7190,55 +7204,62 @@ export class RaceTrack {
       curbVerts.push(clx, cly, clz, lx, ly + 0.02, lz, rx, ry + 0.02, rz, crx, cry, crz);
       curbUvs.push(0, i / n, 1, i / n, 1, i / n, 0, i / n);
 
-      // Continuous Armco double-wall guardrail ribbons
-      const railTop = 1.38;
-      const railBot = 0.42;
-      railVerts.push(
-        clx,
-        cly + railBot,
-        clz,
-        clx,
-        cly + railTop,
-        clz,
-        crx,
-        cry + railBot,
-        crz,
-        crx,
-        cry + railTop,
-        crz,
-      );
-      railUvs.push(i / n, 0, i / n, 1, i / n, 0, i / n, 1);
-
-      // Continuous glowing energy cross-bar along inner face of barrier
-      const nlx = s.x - s.nx * (railOffset - 0.14);
-      const nly = cly + 0.9;
-      const nlz = s.z - s.nz * (railOffset - 0.14);
-      const nrx = s.x + s.nx * (railOffset - 0.14);
-      const nry = cry + 0.9;
-      const nrz = s.z + s.nz * (railOffset - 0.14);
-      neonVerts.push(
-        nlx,
-        nly - 0.1,
-        nlz,
-        nlx,
-        nly + 0.1,
-        nlz,
-        nrx,
-        nry - 0.1,
-        nrz,
-        nrx,
-        nry + 0.1,
-        nrz,
-      );
-
-      // AAA 5-point biome-aware roadside cross-section per side:
-      // - Solid planets: guardrail AO base -> gravel verge -> wind-pushed earthen berm lip -> mid-slope rocky shelf -> flared talus toe buried in terrain
-      // - Gas giant (kronos): stepped concrete/steel box-girder viaduct (catwalk -> cornice lip -> recessed girder web -> bottom flange)
       const vLen = i > 0
         ? Math.hypot(s.x - this.samples[(i - 1) % n].x, s.z - this.samples[(i - 1) % n].z)
         : 0;
       roadDistAccum += vLen;
       const uvAlong = roadDistAccum / 12.0;
+      const uRailWorld = roadDistAccum / 4.2;
+
+      // Sculpted 6-point 3D corrugated steel W-beam cross-section (AASHTO M180 inspired):
+      // [bottom lip, lower bulge, lower valley, upper valley, upper bulge, top lip]
+      const wProfile: ReadonlyArray<readonly [number, number, number]> = [
+        [0.0, 0.38, 0.0],
+        [0.16, 0.56, 0.22],
+        [0.03, 0.77, 0.42],
+        [0.03, 0.99, 0.58],
+        [0.16, 1.2, 0.78],
+        [0.0, 1.38, 1.0],
+      ];
+      for (let p = 0; p < 6; p++) {
+        const [inset, hOff, vCoord] = wProfile[p];
+        const offL = railOffset - inset;
+        railVerts.push(s.x - s.nx * offL, cly + hOff, s.z - s.nz * offL);
+        railUvs.push(uRailWorld, vCoord);
+      }
+      for (let p = 0; p < 6; p++) {
+        const [inset, hOff, vCoord] = wProfile[p];
+        const offR = railOffset - inset;
+        railVerts.push(s.x + s.nx * offR, cry + hOff, s.z + s.nz * offR);
+        railUvs.push(uRailWorld, vCoord);
+      }
+
+      // Recessed slim cyberpunk LED light bar nestled snugly inside the W-beam central concave trough
+      const nlx = s.x - s.nx * (railOffset - 0.055);
+      const nly = cly + 0.88;
+      const nlz = s.z - s.nz * (railOffset - 0.055);
+      const nrx = s.x + s.nx * (railOffset - 0.055);
+      const nry = cry + 0.88;
+      const nrz = s.z + s.nz * (railOffset - 0.055);
+      neonVerts.push(
+        nlx,
+        nly - 0.058,
+        nlz,
+        nlx,
+        nly + 0.058,
+        nlz,
+        nrx,
+        nry - 0.058,
+        nrz,
+        nrx,
+        nry + 0.058,
+        nrz,
+      );
+      neonUvs.push(uRailWorld, 0, uRailWorld, 1, uRailWorld, 0, uRailWorld, 1);
+
+      // AAA 5-point biome-aware roadside cross-section per side:
+      // - Solid planets: guardrail AO base -> gravel verge -> wind-pushed earthen berm lip -> mid-slope rocky shelf -> flared talus toe buried in terrain
+      // - Gas giant (kronos): stepped concrete/steel box-girder viaduct (catwalk -> cornice lip -> recessed girder web -> bottom flange)
 
       const emitMainSide = (sideSign: -1 | 1, ax: number, ay: number, az: number): void => {
         const ox = s.nx * sideSign;
@@ -7400,6 +7421,7 @@ export class RaceTrack {
           underDeckIndices.push(ub, ub + 2, ub + 1, ub + 1, ub + 2, ub + 3);
         }
 
+        const rb = i * 12;
         if (!leftOpen) {
           if (!isCollapsingCutout && gapKind !== 'left') {
             curbIndices.push(cb, cb + 1, cb + 4, cb + 1, cb + 5, cb + 4);
@@ -7409,7 +7431,11 @@ export class RaceTrack {
               skirtIndices.push(a, a + 1, a + 10, a + 1, a + 11, a + 10);
             }
           }
-          railIndices.push(cb, cb + 4, cb + 1, cb + 1, cb + 4, cb + 5);
+          // 5 connected corrugated quads forming the sculpted 3D W-beam steel rail
+          for (let k = 0; k < 5; k++) {
+            const a = rb + k;
+            railIndices.push(a, a + 12, a + 1, a + 1, a + 12, a + 13);
+          }
           neonIndices.push(cb, cb + 4, cb + 1, cb + 1, cb + 4, cb + 5);
         }
 
@@ -7422,7 +7448,10 @@ export class RaceTrack {
               skirtIndices.push(a, a + 10, a + 1, a + 1, a + 10, a + 11);
             }
           }
-          railIndices.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
+          for (let k = 0; k < 5; k++) {
+            const a = rb + 6 + k;
+            railIndices.push(a, a + 1, a + 12, a + 1, a + 13, a + 12);
+          }
           neonIndices.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
         }
       }
@@ -7552,15 +7581,57 @@ export class RaceTrack {
     curbGeo.setIndex(curbIndices);
     curbGeo.computeVertexNormals();
 
-    const curbMesh = new THREE.Mesh(
-      curbGeo,
-      new THREE.MeshStandardMaterial({
-        map: curbTex,
-        color: planet.biomeTheme === 'kronos' ? planet.accentHex : 0xb8c4d4,
-        roughness: isWetTrack ? 0.42 : 0.74,
-        metalness: 0.22,
-      }),
-    );
+    const curbRepeatY = Math.max(40, Math.round(this.totalLength / 4.5));
+    const curbNorUrl = '/3d/textures/painted_concrete_02_nor_gl_2k.jpg';
+    const curbRoughUrl = '/3d/textures/painted_concrete_02_rough_2k.jpg';
+    const curbDiffUrl = '/3d/textures/painted_concrete_02_diff_2k.jpg';
+    const curbNor = loadCachedPbrTextureClone(curbNorUrl, {
+      srgb: false,
+      repeatX: 1,
+      repeatY: curbRepeatY,
+      anisotropy: roadAniso,
+    });
+    const curbRough = loadCachedPbrTextureClone(curbRoughUrl, {
+      srgb: false,
+      repeatX: 1,
+      repeatY: curbRepeatY,
+      anisotropy: roadAniso,
+    });
+    this.ownedTextures.push(curbNor, curbRough);
+
+    const curbMat = new THREE.MeshStandardMaterial({
+      map: curbTex,
+      normalMap: curbNor,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: curbRough,
+      color: planet.biomeTheme === 'kronos' ? planet.accentHex : 0xcad3df,
+      roughness: isWetTrack ? 0.56 : 0.94,
+      metalness: 0.06,
+    });
+    void loadPbrTexturePromise(curbDiffUrl).then((loaded) => {
+      if (!loaded || !loaded.image || this.disposed) return;
+      const compCanvas = createCompositedCurbCanvas(
+        loaded.image as CanvasImageSource,
+        textures.curbStripe.image as CanvasImageSource,
+        isWetTrack,
+      );
+      if (!compCanvas) return;
+      const compTex = new THREE.CanvasTexture(compCanvas);
+      compTex.colorSpace = THREE.SRGBColorSpace;
+      compTex.wrapS = THREE.RepeatWrapping;
+      compTex.wrapT = THREE.RepeatWrapping;
+      compTex.repeat.set(1, curbRepeatY);
+      compTex.generateMipmaps = true;
+      compTex.minFilter = THREE.LinearMipmapLinearFilter;
+      compTex.magFilter = THREE.LinearFilter;
+      compTex.anisotropy = roadAniso;
+      compTex.needsUpdate = true;
+      this.ownedTextures.push(compTex);
+      curbMat.map = compTex;
+      curbMat.needsUpdate = true;
+    });
+
+    const curbMesh = new THREE.Mesh(curbGeo, curbMat);
     curbMesh.receiveShadow = true;
     curbMesh.matrixAutoUpdate = false;
     curbMesh.updateMatrix();
@@ -7582,13 +7653,95 @@ export class RaceTrack {
 
     const railMat = new THREE.MeshStandardMaterial({
       map: railTex,
-      bumpMap: textures.metalBump,
+      bumpMap: railBumpTex,
       bumpScale: 0.045,
-      roughness: 0.65,
+      roughnessMap: railRoughTex,
+      roughness: isWetTrack ? 0.64 : 0.94,
       metalness: 0.86,
-      envMapIntensity: 0.3,
+      envMapIntensity: 0.92,
       side: THREE.DoubleSide,
     });
+
+    const railRustStrength =
+      planet.biomeTheme === 'kronos'
+        ? 0.14
+        : planet.biomeTheme === 'mars' || planet.envBiome === 'desert'
+        ? 0.44
+        : 0.26;
+    const zincDiffUrl = '/3d/textures/corrugated_iron_diff_2k.jpg';
+    const zincNorUrl = '/3d/textures/corrugated_iron_nor_gl_2k.jpg';
+    const zincRoughUrl = '/3d/textures/corrugated_iron_rough_2k.jpg';
+    const rustDiffUrl = '/3d/textures/rusty_metal_04_diff_2k.jpg';
+
+    void Promise.all([
+      loadPbrTexturePromise(zincDiffUrl),
+      loadPbrTexturePromise(zincNorUrl),
+      loadPbrTexturePromise(zincRoughUrl),
+      loadPbrTexturePromise(rustDiffUrl),
+    ]).then(([zincDiffLoaded, zincNorLoaded, zincRoughLoaded, rustDiffLoaded]) => {
+      if (this.disposed) return;
+
+      if (zincDiffLoaded?.image) {
+        const compRailCanvas = createCompositedGuardrailCanvas(
+          zincDiffLoaded.image as CanvasImageSource,
+          rustDiffLoaded?.image ? (rustDiffLoaded.image as CanvasImageSource) : null,
+          textures.barrierSide.image as CanvasImageSource,
+          railRustStrength,
+          isWetTrack,
+        );
+        if (compRailCanvas) {
+          const compRailTex = new THREE.CanvasTexture(compRailCanvas);
+          compRailTex.colorSpace = THREE.SRGBColorSpace;
+          compRailTex.wrapS = THREE.RepeatWrapping;
+          compRailTex.wrapT = THREE.ClampToEdgeWrapping;
+          compRailTex.generateMipmaps = true;
+          compRailTex.minFilter = THREE.LinearMipmapLinearFilter;
+          compRailTex.magFilter = THREE.LinearFilter;
+          compRailTex.anisotropy = roadAniso;
+          compRailTex.needsUpdate = true;
+          this.ownedTextures.push(compRailTex);
+          railMat.map = compRailTex;
+        }
+      }
+
+      if (zincNorLoaded?.image) {
+        const rotNorCanvas = createRotated90NormalCanvas(zincNorLoaded.image as CanvasImageSource, zincNorUrl);
+        if (rotNorCanvas) {
+          const rotNorTex = new THREE.CanvasTexture(rotNorCanvas);
+          rotNorTex.colorSpace = THREE.NoColorSpace;
+          rotNorTex.wrapS = THREE.RepeatWrapping;
+          rotNorTex.wrapT = THREE.RepeatWrapping;
+          rotNorTex.generateMipmaps = true;
+          rotNorTex.minFilter = THREE.LinearMipmapLinearFilter;
+          rotNorTex.magFilter = THREE.LinearFilter;
+          rotNorTex.anisotropy = roadAniso;
+          rotNorTex.needsUpdate = true;
+          this.ownedTextures.push(rotNorTex);
+          railMat.normalMap = rotNorTex;
+          railMat.normalScale = new THREE.Vector2(0.32, 0.32);
+        }
+      }
+
+      if (zincRoughLoaded?.image) {
+        const rotRoughCanvas = createRotated90GrayCanvas(zincRoughLoaded.image as CanvasImageSource, zincRoughUrl);
+        if (rotRoughCanvas) {
+          const rotRoughTex = new THREE.CanvasTexture(rotRoughCanvas);
+          rotRoughTex.colorSpace = THREE.NoColorSpace;
+          rotRoughTex.wrapS = THREE.RepeatWrapping;
+          rotRoughTex.wrapT = THREE.RepeatWrapping;
+          rotRoughTex.generateMipmaps = true;
+          rotRoughTex.minFilter = THREE.LinearMipmapLinearFilter;
+          rotRoughTex.magFilter = THREE.LinearFilter;
+          rotRoughTex.anisotropy = roadAniso;
+          rotRoughTex.needsUpdate = true;
+          this.ownedTextures.push(rotRoughTex);
+          railMat.roughnessMap = rotRoughTex;
+        }
+      }
+
+      railMat.needsUpdate = true;
+    });
+
     if (isLowVisTrack) {
       railMat.customProgramCacheKey = () => 'mr_rail_close_glare_v1';
       railMat.onBeforeCompile = (shader) => {
@@ -7628,6 +7781,7 @@ export class RaceTrack {
 
     const neonGeo = new THREE.BufferGeometry();
     neonGeo.setAttribute('position', new THREE.Float32BufferAttribute(neonVerts, 3));
+    neonGeo.setAttribute('uv', new THREE.Float32BufferAttribute(neonUvs, 2));
     neonGeo.setIndex(neonIndices);
     neonGeo.computeVertexNormals();
     const guardrailAccentMat = createGuardrailAccentMaterial(
@@ -7654,7 +7808,7 @@ export class RaceTrack {
     this.group.add(skirtMesh);
 
     // Initialize shared adaptive foundation manager reusing the exact same 2K PBR biome material & organic relief
-    this.foundations = new RoadsideFoundationManager({
+    this.foundationEnv = {
       isGasGiant: isGasGiantTrack,
       biomeMat: roadsideCfg.material,
       palette: roadsideCfg.palette,
@@ -7673,7 +7827,8 @@ export class RaceTrack {
         }
         return false;
       },
-    });
+    };
+    this.foundations = new RoadsideFoundationManager(this.foundationEnv);
     this.group.add(this.foundations.group);
 
     if (underDeckIndices.length > 0) {
@@ -12606,6 +12761,44 @@ export class RaceTrack {
     this.ownedTextures = [];
     this.foundations?.dispose();
     this.foundations = null;
+    this.foundationEnv = null;
+  }
+
+  /**
+   * Builds a live adaptive foundation pad, road apron extension, and organic 2K PBR embankment
+   * beneath any dynamically spawned roadside rig (e.g. random MLRS artillery turret).
+   * Auto-refits if/when a GLB finishes mounting on the rig; call dispose() when despawning.
+   */
+  public createDynamicFoundationForRig(
+    rig: THREE.Object3D,
+    sample: TrackSample,
+    side: -1 | 1,
+    opts?: { alwaysBuildPad?: boolean; padMargin?: number; label?: string },
+  ): { dispose: () => void } | null {
+    if (!this.foundationEnv) return null;
+    const mgr = new RoadsideFoundationManager(this.foundationEnv);
+    mgr.registerProp(rig, {
+      tier: 'auto',
+      alwaysBuildPad: opts?.alwaysBuildPad ?? true,
+      padMargin: opts?.padMargin ?? 1.8,
+      roadAnchor: {
+        x: sample.x,
+        y: sample.y + Math.sin(sample.bankAngle) * sample.halfWidth * side,
+        z: sample.z,
+        outX: sample.nx * side,
+        outZ: sample.nz * side,
+        halfWidth: sample.halfWidth,
+      },
+      label: opts?.label ?? 'dynamic_turret',
+    });
+    mgr.flush();
+    this.group.add(mgr.group);
+    return {
+      dispose: () => {
+        this.group.remove(mgr.group);
+        mgr.dispose();
+      },
+    };
   }
 }
 
@@ -12813,6 +13006,220 @@ export function createCompositedAsphaltCanvas(
   return c;
 }
 
+function createRotated90NormalCanvas(
+  image: CanvasImageSource,
+  cacheKey: string,
+): HTMLCanvasElement | null {
+  const cached = rotatedNormal90CanvasCache.get(cacheKey);
+  if (cached) return cached;
+
+  const size = 1024;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.save();
+  ctx.translate(0, size);
+  ctx.rotate(-Math.PI / 2);
+  ctx.drawImage(image, 0, 0, size, size);
+  ctx.restore();
+
+  // Rotate tangent-space normal vector XY 90° CCW so shading matches rotated texels: (nx, ny) -> (-ny, nx)
+  const imgData = ctx.getImageData(0, 0, size, size);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i];
+    const g = d[i + 1];
+    d[i] = 255 - g;
+    d[i + 1] = r;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  rotatedNormal90CanvasCache.set(cacheKey, c);
+  return c;
+}
+
+function createRotated90GrayCanvas(
+  image: CanvasImageSource,
+  cacheKey: string,
+): HTMLCanvasElement | null {
+  const cached = rotatedGray90CanvasCache.get(cacheKey);
+  if (cached) return cached;
+
+  const size = 1024;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.save();
+  ctx.translate(0, size);
+  ctx.rotate(-Math.PI / 2);
+  ctx.drawImage(image, 0, 0, size, size);
+  ctx.restore();
+
+  rotatedGray90CanvasCache.set(cacheKey, c);
+  return c;
+}
+
+function createCompositedCurbCanvas(
+  concreteImg: CanvasImageSource,
+  curbOverlayImg: CanvasImageSource,
+  isWetTrack: boolean,
+): HTMLCanvasElement | null {
+  const cacheKey = isWetTrack ? 'wet' : 'dry';
+  const cached = compositedCurbCanvasCache.get(cacheKey);
+  if (cached) return cached;
+
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  // Base FIA concrete block layout with expansion joints, chipped edges, tire scuffs & contact AO
+  ctx.drawImage(curbOverlayImg, 0, 0, size, size);
+
+  // Stamp real 2K Poly Haven painted_concrete_02 micro-grain & cracks over both painted and exposed blocks
+  ctx.save();
+  ctx.globalCompositeOperation = 'overlay';
+  ctx.globalAlpha = 0.72;
+  ctx.drawImage(concreteImg, 0, 0, size, size);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = 0.24;
+  ctx.drawImage(concreteImg, 0, 0, size, size);
+  ctx.restore();
+
+  if (isWetTrack) {
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.22)';
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  compositedCurbCanvasCache.set(cacheKey, c);
+  return c;
+}
+
+function createCompositedGuardrailCanvas(
+  zincImg: CanvasImageSource,
+  rustImg: CanvasImageSource | null,
+  railOverlayImg: CanvasImageSource,
+  rustStrength: number,
+  isWetTrack: boolean,
+): HTMLCanvasElement | null {
+  const cacheKey = `${rustStrength.toFixed(2)}|${isWetTrack ? 'wet' : 'dry'}|${rustImg ? 'r1' : 'r0'}`;
+  const cached = compositedGuardrailCanvasCache.get(cacheKey);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 512;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  // 1. Tile galvanized corrugated_iron photo rotated 90° CCW twice across 1024x512 (1:1 aspect, zero stretch)
+  for (let tile = 0; tile < 2; tile++) {
+    ctx.save();
+    ctx.translate(tile * 512, H);
+    ctx.rotate(-Math.PI / 2);
+    ctx.drawImage(zincImg, 0, 0, H, 512);
+    ctx.restore();
+  }
+
+  // Slight metallic brightness/coolness balance so steel reads crisp under night headlights & daylight
+  ctx.fillStyle = isWetTrack ? 'rgba(12, 18, 28, 0.20)' : 'rgba(205, 214, 226, 0.08)';
+  ctx.fillRect(0, 0, W, H);
+
+  // 2. Subtle biome-scaled rusty_metal_04 weathering masked near bottom splash band & bolt stations
+  if (rustImg && rustStrength > 0.01) {
+    const rCanvas = document.createElement('canvas');
+    rCanvas.width = W;
+    rCanvas.height = H;
+    const rCtx = rCanvas.getContext('2d');
+    if (rCtx) {
+      // Build combined alpha mask first (bottom road-splash band + bolt stations), then mask rustImg via source-in
+      const bottomMask = rCtx.createLinearGradient(0, 0, 0, H);
+      bottomMask.addColorStop(0.0, 'rgba(255,255,255,0.08)');
+      bottomMask.addColorStop(0.32, 'rgba(255,255,255,0.03)');
+      bottomMask.addColorStop(0.68, 'rgba(255,255,255,0.08)');
+      bottomMask.addColorStop(0.86, 'rgba(255,255,255,0.45)');
+      bottomMask.addColorStop(1.0, 'rgba(255,255,255,0.88)');
+      rCtx.fillStyle = bottomMask;
+      rCtx.fillRect(0, 0, W, H);
+
+      for (const bx of [22, 490, 534, 1002]) {
+        for (const by of [H * 0.2, H * 0.8]) {
+          const g = rCtx.createRadialGradient(bx, by, 4, bx, by, 64);
+          g.addColorStop(0, 'rgba(255,255,255,0.72)');
+          g.addColorStop(1, 'rgba(255,255,255,0)');
+          rCtx.fillStyle = g;
+          rCtx.fillRect(bx - 66, Math.max(0, by - 66), 132, 132);
+        }
+      }
+
+      rCtx.globalCompositeOperation = 'source-in';
+      rCtx.drawImage(rustImg, 0, 0, W, H);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = Math.min(0.65, rustStrength * 1.15);
+      ctx.drawImage(rCanvas, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = Math.min(0.42, rustStrength * 0.72);
+      ctx.drawImage(rCanvas, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  // 3. Layer procedural engineering details (bolts, lap seams, scrape marks, tire smears, splash grime)
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = 0.62;
+  ctx.drawImage(railOverlayImg, 0, 0, W, H);
+  ctx.restore();
+
+  // 4. Re-stamp razor-sharp recessed dark anodized LED channel bezel along W-beam valley (40..60% H)
+  const chTop = Math.round(H * 0.40);
+  const chBot = Math.round(H * 0.60);
+  ctx.fillStyle = '#0d1118';
+  ctx.fillRect(0, chTop, W, chBot - chTop);
+  ctx.fillStyle = 'rgba(220, 232, 248, 0.28)';
+  ctx.fillRect(0, chTop - 2, W, 2);
+  ctx.fillRect(0, chBot, W, 2);
+
+  // Subtle vertical lap-joint seams & crisp bolt heads on top of the zinc photo
+  for (const sx of [0, 512]) {
+    ctx.fillStyle = 'rgba(6, 9, 14, 0.72)';
+    ctx.fillRect(sx, 0, 4, H);
+    ctx.fillStyle = 'rgba(235, 242, 250, 0.30)';
+    ctx.fillRect(sx + 4, 0, 2, H);
+  }
+  const boltYs = [Math.round(H * 0.20), Math.round(H * 0.80)];
+  for (const bx of [22, 490, 534, 1002]) {
+    for (const by of boltYs) {
+      ctx.fillStyle = 'rgba(12, 16, 22, 0.62)';
+      ctx.beginPath();
+      ctx.arc(bx, by, 10, 0, Math.PI * 2);
+      ctx.fill();
+      const bg = ctx.createRadialGradient(bx - 2, by - 2, 1, bx, by, 7);
+      bg.addColorStop(0, '#c8d2de');
+      bg.addColorStop(1, '#4b5563');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(bx, by, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  compositedGuardrailCanvasCache.set(cacheKey, c);
+  return c;
+}
+
 export function createGuardrailAccentMaterial(
   uPlayerPos: { value: THREE.Vector3 },
   uPlayerFwd: { value: THREE.Vector2 },
@@ -12829,10 +13236,12 @@ export function createGuardrailAccentMaterial(
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
+      varying vec2 vRailUv;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vRailUv = uv;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -12843,6 +13252,7 @@ export function createGuardrailAccentMaterial(
       uniform float uLowVis;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
+      varying vec2 vRailUv;
       void main() {
         vec3 toFrag = vWorldPos - uPlayerPos;
         float dist = length(toFrag);
@@ -12860,21 +13270,33 @@ export function createGuardrailAccentMaterial(
         float closeSweep = 1.0 - smoothstep(2.0, 28.0, dist);
         float beam = inCone * distFall;
 
+        // Recessed machined LED housing inside the W-beam trough:
+        // dark bezel edges top/bottom + crisp optical fiber core along center + segmented aluminum dividers every ~2.1m
+        float coreProfile = smoothstep(0.0, 0.28, vRailUv.y) * smoothstep(1.0, 0.72, vRailUv.y);
+        float hotCore = exp(-pow((vRailUv.y - 0.5) * 4.2, 2.0));
+        float modPhase = fract(vRailUv.x * 2.0);
+        float mullionGap = smoothstep(0.025, 0.06, modPhase) * smoothstep(0.975, 0.94, modPhase);
+        float dustVar = 0.80 + 0.20 * sin(vRailUv.x * 7.3 + sin(vRailUv.x * 2.1));
+
         // Subtle architectural shadow modulation from passing canyon walls / overhead gantries
         float shadowBand = 0.72 + 0.28 * smoothstep(-0.35, 0.55, sin(vWorldPos.x * 0.085 + vWorldPos.z * 0.085));
-        // Grazing-angle retro-reflection boost (glass-bead highway tape bounces light back to the driver)
+        // Grazing-angle retro-reflection boost
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         float grazing = pow(1.0 - abs(dot(normalize(vWorldNormal), viewDir)), 1.6);
 
-        float dayBase = 0.86 * shadowBand;
-        float nightBase = 0.16 * shadowBand;
+        float dayBase = 0.72 * shadowBand;
+        float nightBase = 0.14 * shadowBand;
         float baseLevel = mix(dayBase, nightBase, uLowVis);
 
-        float headlightBounce = beam * (0.98 + closeSweep * 0.78 + grazing * 0.42) * uLowVis;
-        vec3 col = uAccentColor * (baseLevel + headlightBounce);
-        // Subtle crisp white-gold specular glint strictly inside the brightest headlight sweep
-        col += vec3(1.0, 0.94, 0.84) * (pow(max(beam, 0.0), 2.1) * (0.18 + grazing * 0.22) * uLowVis);
-        // Hue-preserving soft-knee roll-off ONLY at point-blank 2.5–5.0m in low-vis so glare stays visible without blinding whiteout
+        float headlightBounce = beam * (0.95 + closeSweep * 0.72 + grazing * 0.38) * uLowVis;
+        float energy = (baseLevel + headlightBounce) * coreProfile * mullionGap * dustVar;
+        vec3 bezelCol = vec3(0.04, 0.05, 0.07);
+        vec3 col = mix(bezelCol, uAccentColor * (0.72 + 0.58 * hotCore), clamp(energy, 0.0, 1.4));
+        // Subtle crisp white-cyan fiber-optic filament sheen inside center diffuser
+        col += vec3(0.88, 0.96, 1.0) * (hotCore * mullionGap * energy * 0.24);
+        // Subtle specular glint strictly inside the brightest headlight sweep
+        col += vec3(1.0, 0.94, 0.84) * (pow(max(beam, 0.0), 2.1) * (0.16 + grazing * 0.2) * uLowVis * mullionGap);
+        // Hue-preserving soft-knee roll-off ONLY at point-blank 2.5–5.0m in low-vis so glare stays crisp without whiteout
         float closeBlindZone = (1.0 - smoothstep(2.5, 5.0, dist)) * uLowVis;
         float colPeak = max(col.r, max(col.g, col.b));
         if (closeBlindZone > 0.001 && colPeak > 0.78) {
