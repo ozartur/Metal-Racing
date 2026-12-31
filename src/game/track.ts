@@ -7424,13 +7424,34 @@ export class RaceTrack {
       envMapIntensity: isWetTrack ? 0.36 : 0.26,
     });
 
-    // Composite the real 2K asphalt diffuse photo underneath weathered lane boundary markings (cached per URL + wetness).
+    const isRoadFrost =
+      planet.envBiome === 'snow' ||
+      planet.envBiome === 'mars_polar' ||
+      planet.id === 'drakonis' ||
+      planet.id === 'cryo_spire' ||
+      planet.id === 'aegir_ice_canyon' ||
+      planet.id === 'cryo_rift' ||
+      planet.id === 'midnight_glacier' ||
+      planet.id === 'tharsis_frost_rev';
+    const roadSurfaceTheme: 'terra' | 'luna' | 'mars' | 'frost' | 'kronos' =
+      planet.biomeTheme === 'kronos'
+        ? 'kronos'
+        : isRoadFrost
+        ? 'frost'
+        : planet.biomeTheme === 'luna'
+        ? 'luna'
+        : planet.biomeTheme === 'mars'
+        ? 'mars'
+        : 'terra';
+
+    // Composite the real 2K asphalt diffuse photo underneath biome-aware weathered roadbed details (cached per URL + wetness + theme).
     void loadPbrTexturePromise(roadDiffUrl).then((loaded) => {
       if (!loaded || !loaded.image || this.disposed) return;
       const canvas = createCompositedAsphaltCanvas(
         loaded.image as CanvasImageSource,
         roadDiffUrl,
         isWetTrack,
+        roadSurfaceTheme,
       );
       if (!canvas) return;
 
@@ -11905,12 +11926,15 @@ export class RaceTrack {
   }
 }
 
+export type RoadSurfaceTheme = 'terra' | 'luna' | 'mars' | 'frost' | 'kronos';
+
 export function createCompositedAsphaltCanvas(
   image: CanvasImageSource,
   roadDiffUrl: string,
   isWetTrack: boolean,
+  surfaceTheme: RoadSurfaceTheme = 'terra',
 ): HTMLCanvasElement | null {
-  const cacheKey = `${roadDiffUrl}|${isWetTrack ? 'wet' : 'dry'}`;
+  const cacheKey = `${roadDiffUrl}|${isWetTrack ? 'wet' : 'dry'}|${surfaceTheme}`;
   const cached = compositedAsphaltCanvasCache.get(cacheKey);
   if (cached) return cached;
 
@@ -11921,41 +11945,185 @@ export function createCompositedAsphaltCanvas(
   if (!ctx) return null;
   ctx.drawImage(image, 0, 0, 1024, 1024);
 
+  // Deterministic PRNG so road aging is crisp, seamless, and identical every load
+  let seed = 133791;
+  const rand = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
   if (isWetTrack) {
     ctx.fillStyle = 'rgba(10, 14, 22, 0.28)';
     ctx.fillRect(0, 0, 1024, 1024);
   }
 
-  // Subtle tire-wear rubber tracks down both lanes
-  for (const laneX of [245, 365, 659, 779]) {
-    const wear = ctx.createLinearGradient(laneX - 48, 0, laneX + 48, 0);
-    wear.addColorStop(0.0, 'rgba(10, 12, 16, 0.0)');
-    wear.addColorStop(0.5, isWetTrack ? 'rgba(6, 8, 12, 0.30)' : 'rgba(12, 14, 18, 0.22)');
-    wear.addColorStop(1.0, 'rgba(10, 12, 16, 0.0)');
-    ctx.fillStyle = wear;
-    ctx.fillRect(laneX - 48, 0, 96, 1024);
+  // 1. Subtle architectural concrete/bridge expansion joints (cleanest rhythm on Kronos decks)
+  const jointCount = surfaceTheme === 'kronos' ? 4 : 2;
+  for (let j = 0; j < jointCount; j++) {
+    const jy = Math.round(((j + 0.5) / jointCount) * 1024);
+    ctx.fillStyle =
+      surfaceTheme === 'kronos'
+        ? 'rgba(8, 12, 18, 0.48)'
+        : 'rgba(14, 16, 20, 0.24)';
+    ctx.fillRect(0, jy, 1024, surfaceTheme === 'kronos' ? 6 : 3);
+    ctx.fillStyle =
+      surfaceTheme === 'kronos'
+        ? 'rgba(165, 185, 210, 0.14)'
+        : 'rgba(200, 208, 218, 0.08)';
+    ctx.fillRect(0, jy + (surfaceTheme === 'kronos' ? 6 : 3), 1024, 2);
   }
 
-  // Soft weathered dashed centerline
-  ctx.fillStyle = isWetTrack ? 'rgba(218, 226, 238, 0.52)' : 'rgba(226, 232, 240, 0.62)';
+  // 2. Organic multi-pass rubberized racing-line grooves (center slightly worn, edges darker vulcanized polish)
+  const wheelTracks = [
+    { x: 222, w: 66, op: isWetTrack ? 0.34 : 0.25 },
+    { x: 382, w: 62, op: isWetTrack ? 0.28 : 0.21 },
+    { x: 642, w: 62, op: isWetTrack ? 0.28 : 0.21 },
+    { x: 802, w: 66, op: isWetTrack ? 0.34 : 0.25 },
+  ];
+  for (const wt of wheelTracks) {
+    const wear = ctx.createLinearGradient(wt.x - wt.w, 0, wt.x + wt.w, 0);
+    wear.addColorStop(0.0, 'rgba(8, 10, 14, 0.0)');
+    wear.addColorStop(0.32, `rgba(10, 12, 16, ${wt.op * 0.72})`);
+    wear.addColorStop(0.5, `rgba(6, 8, 12, ${wt.op})`);
+    wear.addColorStop(0.68, `rgba(10, 12, 16, ${wt.op * 0.72})`);
+    wear.addColorStop(1.0, 'rgba(8, 10, 14, 0.0)');
+    ctx.fillStyle = wear;
+    ctx.fillRect(wt.x - wt.w, 0, wt.w * 2, 1024);
+
+    // Subtle longitudinal tread scuff hairlines inside each worn track
+    for (let s = 0; s < 14; s++) {
+      const sx = wt.x + (rand() - 0.5) * wt.w * 1.1;
+      const sy = rand() * 1024;
+      const sh = 60 + rand() * 210;
+      ctx.fillStyle = `rgba(6, 7, 10, ${0.05 + rand() * 0.08})`;
+      ctx.fillRect(sx, sy, 1.5 + rand() * 2.5, sh);
+    }
+  }
+
+  // 3. Vulcanized rubber "marbles" scattered outside the racing grooves
+  for (let m = 0; m < 420; m++) {
+    const sideBand = rand();
+    let mx: number;
+    if (sideBand < 0.35) mx = 52 + rand() * 110;
+    else if (sideBand < 0.65) mx = 445 + rand() * 134;
+    else mx = 862 + rand() * 110;
+    const my = rand() * 1024;
+    const r = 1.0 + rand() * 2.3;
+    ctx.fillStyle = `rgba(8, 9, 12, ${0.18 + rand() * 0.28})`;
+    ctx.fillRect(mx, my, r, r * (0.8 + rand() * 0.8));
+  }
+
+  // 4. Tar-sealed meandering asphalt cracks (authentic patched highway seams; lighter on Kronos bridges)
+  const crackCount = surfaceTheme === 'kronos' ? 2 : surfaceTheme === 'mars' ? 7 : 5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let k = 0; k < crackCount; k++) {
+    let cx = 80 + rand() * 864;
+    let cy = rand() * 1024;
+    const segs = 12 + Math.floor(rand() * 14);
+    const dxBias = (rand() - 0.5) * 18;
+    const dyStep = 24 + rand() * 28;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    const pts: Array<[number, number]> = [[cx, cy]];
+    for (let s = 0; s < segs; s++) {
+      cx += dxBias + (rand() - 0.5) * 28;
+      cy += dyStep;
+      pts.push([cx, cy]);
+      ctx.lineTo(cx, cy);
+    }
+    // Glossy dark bitumen crack sealant
+    ctx.strokeStyle = isWetTrack ? 'rgba(6, 8, 12, 0.52)' : 'rgba(14, 15, 18, 0.42)';
+    ctx.lineWidth = surfaceTheme === 'kronos' ? 2.5 : 4.2 + rand() * 2.8;
+    ctx.stroke();
+
+    // Fine fracture hairline down the center of the sealant
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0] + 0.5, pts[0][1]);
+    for (let p = 1; p < pts.length; p++) {
+      ctx.lineTo(pts[p][0] + 0.5, pts[p][1]);
+    }
+    ctx.strokeStyle = 'rgba(205, 212, 224, 0.08)';
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
+  }
+
+  // 5. Biome-aware shoulder bleed-in (dust / regolith / gravel / frost accumulating along curbs)
+  const shoulderColor =
+    surfaceTheme === 'mars'
+      ? [118, 66, 42]
+      : surfaceTheme === 'luna'
+      ? [118, 124, 138]
+      : surfaceTheme === 'frost'
+      ? [164, 192, 216]
+      : surfaceTheme === 'kronos'
+      ? [18, 22, 30]
+      : [76, 72, 62];
+  const shoulderStrength =
+    surfaceTheme === 'frost' ? 0.34 : surfaceTheme === 'mars' ? 0.32 : surfaceTheme === 'luna' ? 0.24 : 0.22;
+
+  const leftBleed = ctx.createLinearGradient(0, 0, 148, 0);
+  leftBleed.addColorStop(0.0, `rgba(${shoulderColor[0]}, ${shoulderColor[1]}, ${shoulderColor[2]}, ${shoulderStrength})`);
+  leftBleed.addColorStop(0.45, `rgba(${shoulderColor[0]}, ${shoulderColor[1]}, ${shoulderColor[2]}, ${shoulderStrength * 0.38})`);
+  leftBleed.addColorStop(1.0, `rgba(${shoulderColor[0]}, ${shoulderColor[1]}, ${shoulderColor[2]}, 0.0)`);
+  ctx.fillStyle = leftBleed;
+  ctx.fillRect(0, 0, 148, 1024);
+
+  const rightBleed = ctx.createLinearGradient(1024, 0, 1024 - 148, 0);
+  rightBleed.addColorStop(0.0, `rgba(${shoulderColor[0]}, ${shoulderColor[1]}, ${shoulderColor[2]}, ${shoulderStrength})`);
+  rightBleed.addColorStop(0.45, `rgba(${shoulderColor[0]}, ${shoulderColor[1]}, ${shoulderColor[2]}, ${shoulderStrength * 0.38})`);
+  rightBleed.addColorStop(1.0, `rgba(${shoulderColor[0]}, ${shoulderColor[1]}, ${shoulderColor[2]}, 0.0)`);
+  ctx.fillStyle = rightBleed;
+  ctx.fillRect(1024 - 148, 0, 148, 1024);
+
+  // Fine mineral grit / frost speckles scattered organically along both curb aprons
+  for (let g = 0; g < 680; g++) {
+    const isLeft = g % 2 === 0;
+    const dist = Math.pow(rand(), 1.8) * 135;
+    const gx = isLeft ? dist : 1024 - dist;
+    const gy = rand() * 1024;
+    const sz = 1.0 + rand() * 2.8;
+    const bright = rand() > 0.45 ? 1.12 : 0.78;
+    const rr = Math.min(255, Math.round(shoulderColor[0] * bright));
+    const gg = Math.min(255, Math.round(shoulderColor[1] * bright));
+    const bb = Math.min(255, Math.round(shoulderColor[2] * bright));
+    ctx.fillStyle = `rgba(${rr}, ${gg}, ${bb}, ${0.14 + rand() * 0.28})`;
+    ctx.fillRect(gx, gy, sz, sz * (0.8 + rand() * 0.9));
+  }
+
+  // 6. Weathered dashed centerline & crisp shoulder boundary stripes aligned to curbs
+  ctx.fillStyle = isWetTrack ? 'rgba(218, 226, 238, 0.50)' : 'rgba(226, 232, 240, 0.60)';
   for (let y = 32; y < 1024; y += 256) {
     ctx.fillRect(507, y, 10, 128);
   }
-
-  // Crisp weathered racing shoulder edge stripes aligned to curbs
-  ctx.fillStyle = isWetTrack ? 'rgba(222, 228, 238, 0.72)' : 'rgba(228, 232, 238, 0.80)';
+  ctx.fillStyle = isWetTrack ? 'rgba(222, 228, 238, 0.70)' : 'rgba(228, 232, 238, 0.78)';
   ctx.fillRect(28, 0, 14, 1024);
   ctx.fillRect(1024 - 42, 0, 14, 1024);
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+  ctx.fillStyle = surfaceTheme === 'frost' ? 'rgba(125, 211, 252, 0.30)' : 'rgba(245, 158, 11, 0.30)';
   ctx.fillRect(50, 0, 5, 1024);
   ctx.fillRect(1024 - 55, 0, 5, 1024);
 
-  // Micro grime scuffs so stripes integrate naturally into the photo asphalt
-  ctx.fillStyle = 'rgba(18, 22, 28, 0.38)';
-  for (let i = 0; i < 84; i++) {
-    const sy = (i * 113) % 1024;
-    ctx.fillRect(26, sy, 18, 4 + (i % 7));
-    ctx.fillRect(1024 - 44, (sy + 41) % 1024, 18, 4 + (i % 6));
+  // 7. Organic paint chipping & tire scuff erosion across lane markings (replaces crude uniform blocks)
+  for (let i = 0; i < 240; i++) {
+    const sy = rand() * 1024;
+    const w = 2 + rand() * 12;
+    const h = 2 + rand() * 10;
+    const alpha = 0.22 + rand() * 0.36;
+    ctx.fillStyle = `rgba(18, 22, 28, ${alpha})`;
+    if (i % 3 === 0) ctx.fillRect(26 + rand() * 16, sy, w, h);
+    else if (i % 3 === 1) ctx.fillRect(1024 - 44 + rand() * 16, sy, w, h);
+    else ctx.fillRect(506 + rand() * 12, sy, Math.min(8, w), h);
+  }
+
+  // Faint diagonal tire smear crossing center paint near worn sections
+  ctx.strokeStyle = 'rgba(12, 14, 18, 0.16)';
+  for (let st = 0; st < 16; st++) {
+    const sy = rand() * 1024;
+    ctx.lineWidth = 4 + rand() * 8;
+    ctx.beginPath();
+    ctx.moveTo(460 + rand() * 40, sy);
+    ctx.lineTo(540 + rand() * 40, sy + 60 + rand() * 90);
+    ctx.stroke();
   }
 
   compositedAsphaltCanvasCache.set(cacheKey, c);

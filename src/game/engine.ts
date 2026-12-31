@@ -483,7 +483,7 @@ interface LaserBeamEffect {
 
 const MAX_PARTICLES = 480;
 const MAX_GUARDRAIL_SPARKS = 180;
-const MAX_SKIDMARKS = 360;
+const MAX_SKIDMARKS = 720;
 const MAX_DEBRIS = 96;
 
 const RadialBlurShader = {
@@ -871,6 +871,11 @@ export class RockRacingEngine {
   private skidMesh!: THREE.InstancedMesh;
   private skidCursor = 0;
   private skidDummy = new THREE.Object3D();
+  private skidPrevMap = new Map<
+    string,
+    { lx: number; ly: number; lz: number; rx: number; ry: number; rz: number; t: number }
+  >();
+  private _skidColorTmp = new THREE.Color();
 
   private debrisPool: DebrisChunk[] = [];
   private debrisCursor = 0;
@@ -1423,16 +1428,81 @@ export class RockRacingEngine {
     sparkPoints.layers.set(LAYER_PLAYER_VFX);
     this.scene.add(sparkPoints);
 
-    // Instanced 3D Tire Skidmarks Pool
-    const skidGeo = new THREE.PlaneGeometry(0.46, 1.05);
+    // Instanced AAA Continuous 4-Rib Tire-Tread Skidmarks Pool (1 draw call total)
+    const skidCanvas = document.createElement('canvas');
+    skidCanvas.width = 256;
+    skidCanvas.height = 512;
+    const sctx = skidCanvas.getContext('2d');
+    if (sctx) {
+      sctx.clearRect(0, 0, 256, 512);
+      // 4 rubber tread ribs separated by 3 crisp drainage channels (zero flat rectangle look)
+      const ribs: Array<[number, number, number]> = [
+        [24, 52, 0.72],
+        [72, 108, 0.96],
+        [124, 162, 0.96],
+        [178, 212, 0.78],
+      ];
+      for (let r = 0; r < ribs.length; r++) {
+        const [x0, x1, baseOp] = ribs[r];
+        const w = x1 - x0;
+        const gradX = sctx.createLinearGradient(x0, 0, x1, 0);
+        gradX.addColorStop(0.0, `rgba(255,255,255,${baseOp * 0.45})`);
+        gradX.addColorStop(0.2, `rgba(255,255,255,${baseOp})`);
+        gradX.addColorStop(0.8, `rgba(255,255,255,${baseOp})`);
+        gradX.addColorStop(1.0, `rgba(255,255,255,${baseOp * 0.45})`);
+        sctx.fillStyle = gradX;
+        sctx.fillRect(x0, 0, w, 512);
+
+        // Angled micro-sipes & rubber shear streaks inside each rib
+        sctx.save();
+        sctx.globalCompositeOperation = 'destination-out';
+        for (let y = 14; y < 512; y += 34) {
+          sctx.fillStyle = 'rgba(0,0,0,0.42)';
+          sctx.beginPath();
+          sctx.moveTo(x0, y);
+          sctx.lineTo(x1, y + (r < 2 ? -6 : 6));
+          sctx.lineTo(x1, y + (r < 2 ? -2 : 10));
+          sctx.lineTo(x0, y + 4);
+          sctx.closePath();
+          sctx.fill();
+        }
+        sctx.restore();
+      }
+      // Subtle burnt-rubber scrub speckle across tread grooves
+      for (let i = 0; i < 380; i++) {
+        const px = 22 + ((i * 73) % 192);
+        const py = (i * 137) % 512;
+        sctx.fillStyle = 'rgba(255,255,255,0.20)';
+        sctx.fillRect(px, py, 2 + (i % 3), 10 + (i % 24));
+      }
+      // Soft longitudinal head & tail feather so overlapping segments blend seamlessly into continuous ribbons
+      sctx.save();
+      sctx.globalCompositeOperation = 'destination-in';
+      const fadeY = sctx.createLinearGradient(0, 0, 0, 512);
+      fadeY.addColorStop(0.0, 'rgba(0,0,0,0.0)');
+      fadeY.addColorStop(0.14, 'rgba(0,0,0,1.0)');
+      fadeY.addColorStop(0.86, 'rgba(0,0,0,1.0)');
+      fadeY.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+      sctx.fillStyle = fadeY;
+      sctx.fillRect(0, 0, 256, 512);
+      sctx.restore();
+    }
+    const skidTex = new THREE.CanvasTexture(skidCanvas);
+    skidTex.colorSpace = THREE.SRGBColorSpace;
+    skidTex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    skidTex.needsUpdate = true;
+
+    const skidGeo = new THREE.PlaneGeometry(0.42, 1.0);
     skidGeo.rotateX(-Math.PI / 2);
     const skidMat = new THREE.MeshBasicMaterial({
-      color: 0x090b10,
+      map: skidTex,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.72,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, MAX_SKIDMARKS);
     this.skidMesh.frustumCulled = false;
@@ -1440,10 +1510,13 @@ export class RockRacingEngine {
     this.skidDummy.position.set(0, -140, 0);
     this.skidDummy.scale.set(0.001, 0.001, 0.001);
     this.skidDummy.updateMatrix();
+    this._skidColorTmp.setHex(0x0b0d12);
     for (let i = 0; i < MAX_SKIDMARKS; i++) {
       this.skidMesh.setMatrixAt(i, this.skidDummy.matrix);
+      this.skidMesh.setColorAt(i, this._skidColorTmp);
     }
     this.skidMesh.instanceMatrix.needsUpdate = true;
+    if (this.skidMesh.instanceColor) this.skidMesh.instanceColor.needsUpdate = true;
     this.scene.add(this.skidMesh);
 
     // Instanced 3D Wreckage Debris Pool
@@ -4070,6 +4143,7 @@ export class RockRacingEngine {
   }
 
   private clearSkidmarksAndDebris(): void {
+    this.skidPrevMap.clear();
     this.skidDummy.position.set(0, -140, 0);
     this.skidDummy.scale.set(0.001, 0.001, 0.001);
     this.skidDummy.updateMatrix();
@@ -4250,26 +4324,133 @@ export class RockRacingEngine {
     }
   }
 
-  private spawnSkidmarkPair(r: RacerState, groundY: number, pitch: number, bankRoll: number): void {
+  private spawnSkidmarkPair(
+    r: RacerState,
+    groundY: number,
+    pitch: number,
+    bankRoll: number,
+    intensity = 1.0,
+  ): void {
     const fx = Math.sin(r.heading);
     const fz = Math.cos(r.heading);
     const rx = Math.cos(r.heading);
     const rz = -Math.sin(r.heading);
 
-    [-1.08, 1.08].forEach((side) => {
-      const idx = this.skidCursor;
-      this.skidCursor = (this.skidCursor + 1) % MAX_SKIDMARKS;
-      const sx = r.x - fx * 1.35 + rx * side;
-      const sz = r.z - fz * 1.35 + rz * side;
-      const sy = groundY + Math.sin(bankRoll) * side + 0.08;
-      this.skidDummy.position.set(sx, sy, sz);
-      this.skidDummy.rotation.order = 'YXZ';
-      this.skidDummy.rotation.set(pitch, r.heading, -bankRoll);
-      this.skidDummy.scale.set(1, 1, 1.2);
-      this.skidDummy.updateMatrix();
-      this.skidMesh.setMatrixAt(idx, this.skidDummy.matrix);
-    });
-    this.skidMesh.instanceMatrix.needsUpdate = true;
+    const lx = r.x - fx * 1.32 - rx * 1.04;
+    const ly = groundY - Math.sin(bankRoll) * 1.04 + 0.025;
+    const lz = r.z - fz * 1.32 - rz * 1.04;
+    const rwx = r.x - fx * 1.32 + rx * 1.04;
+    const rwy = groundY + Math.sin(bankRoll) * 1.04 + 0.025;
+    const rwz = r.z - fz * 1.32 + rz * 1.04;
+
+    const prev = this.skidPrevMap.get(r.id);
+    const freshGap = !prev || this.elapsed - prev.t > 0.22;
+
+    // Biome-aware vulcanized rubber / slush / dust rut shading
+    const isSnowIce =
+      this.planet.envBiome === 'snow' ||
+      this.planet.envBiome === 'mars_polar' ||
+      this.planet.id === 'drakonis' ||
+      this.planet.id === 'cryo_spire' ||
+      this.planet.id === 'aegir_ice_canyon' ||
+      this.planet.id === 'cryo_rift' ||
+      this.planet.id === 'midnight_glacier' ||
+      this.planet.id === 'tharsis_frost_rev';
+    if (isSnowIce) {
+      this._skidColorTmp.setHex(0x36475a);
+    } else if (this.planet.biomeTheme === 'mars') {
+      this._skidColorTmp.setHex(0x241814);
+    } else if (this.planet.biomeTheme === 'luna') {
+      this._skidColorTmp.setHex(0x141720);
+    } else {
+      // Slight warm carbon tone when tire is heavily scrubbed in a high-load drift
+      const heat = THREE.MathUtils.clamp((intensity - 0.65) * 0.7, 0, 1);
+      this._skidColorTmp.setRGB(
+        0.04 + heat * 0.045,
+        0.044 + heat * 0.022,
+        0.056 + heat * 0.008,
+      );
+    }
+
+    const widthScale = THREE.MathUtils.clamp(0.92 + intensity * 0.34, 0.90, 1.34);
+
+    if (!freshGap && prev) {
+      const wheels: Array<[number, number, number, number, number, number]> = [
+        [prev.lx, prev.ly, prev.lz, lx, ly, lz],
+        [prev.rx, prev.ry, prev.rz, rwx, rwy, rwz],
+      ];
+      let wroteAny = false;
+      for (let wi = 0; wi < 2; wi++) {
+        const [px, py, pz, cx, cy, cz] = wheels[wi];
+        const dx = cx - px;
+        const dy = cy - py;
+        const dz = cz - pz;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 0.35 || segLen > 14.0) continue;
+
+        const idx = this.skidCursor;
+        this.skidCursor = (this.skidCursor + 1) % MAX_SKIDMARKS;
+        const yaw = Math.atan2(dx, dz);
+        const segPitch = -Math.atan2(dy, Math.max(0.01, segLen));
+
+        this.skidDummy.position.set((px + cx) * 0.5, (py + cy) * 0.5, (pz + cz) * 0.5);
+        this.skidDummy.rotation.order = 'YXZ';
+        this.skidDummy.rotation.set(
+          THREE.MathUtils.clamp(segPitch, -0.5, 0.5),
+          yaw,
+          -bankRoll,
+        );
+        // Overlap slightly (1.28×) so feathered longitudinal edges fuse into seamless ribbons
+        this.skidDummy.scale.set(widthScale, 1, segLen * 1.28);
+        this.skidDummy.updateMatrix();
+        this.skidMesh.setMatrixAt(idx, this.skidDummy.matrix);
+        this.skidMesh.setColorAt(idx, this._skidColorTmp);
+        wroteAny = true;
+      }
+      if (wroteAny) {
+        this.skidMesh.instanceMatrix.needsUpdate = true;
+        if (this.skidMesh.instanceColor) this.skidMesh.instanceColor.needsUpdate = true;
+      }
+      prev.lx = lx;
+      prev.ly = ly;
+      prev.lz = lz;
+      prev.rx = rwx;
+      prev.ry = rwy;
+      prev.rz = rwz;
+      prev.t = this.elapsed;
+    } else {
+      // Seed ribbon anchor (next frame draws exact velocity-aligned segment)
+      if (prev) {
+        prev.lx = lx;
+        prev.ly = ly;
+        prev.lz = lz;
+        prev.rx = rwx;
+        prev.ry = rwy;
+        prev.rz = rwz;
+        prev.t = this.elapsed;
+      } else {
+        this.skidPrevMap.set(r.id, { lx, ly, lz, rx: rwx, ry: rwy, rz: rwz, t: this.elapsed });
+      }
+      // Stamp both left & right feathered contact marks symmetrically on sudden lockup/drift start
+      const seedWheels: Array<[number, number, number]> = [
+        [lx, ly, lz],
+        [rwx, rwy, rwz],
+      ];
+      for (let wi = 0; wi < 2; wi++) {
+        const [sx, sy, sz] = seedWheels[wi];
+        const idx = this.skidCursor;
+        this.skidCursor = (this.skidCursor + 1) % MAX_SKIDMARKS;
+        this.skidDummy.position.set(sx, sy, sz);
+        this.skidDummy.rotation.order = 'YXZ';
+        this.skidDummy.rotation.set(pitch, r.heading, -bankRoll);
+        this.skidDummy.scale.set(widthScale, 1, 1.35);
+        this.skidDummy.updateMatrix();
+        this.skidMesh.setMatrixAt(idx, this.skidDummy.matrix);
+        this.skidMesh.setColorAt(idx, this._skidColorTmp);
+      }
+      this.skidMesh.instanceMatrix.needsUpdate = true;
+      if (this.skidMesh.instanceColor) this.skidMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   private triggerSlowMo(duration: number, scale = 0.28): void {
@@ -6854,12 +7035,16 @@ export class RockRacingEngine {
       }
     }
 
-    // Skidmarks & Thick Drift Tire Smoke
+    // Continuous AAA Skidmarks (drifting + hard brake lockup) & Thick Drift Tire Smoke
+    const isHardBraking = !r.airborne && accelIn < -0.55 && speed > 22;
+    if ((isDrifting || isHardBraking) && r.skidCooldown <= 0 && r.spec.hoverHeight === 0) {
+      r.skidCooldown = 0.028;
+      const slipPower = isDrifting
+        ? THREE.MathUtils.clamp(0.75 + Math.abs(lateralVel) / 18, 0.75, 1.35)
+        : THREE.MathUtils.clamp(0.65 + (speed - 22) / 55, 0.65, 1.05);
+      this.spawnSkidmarkPair(r, roadSurfaceY, targetPitch, targetBank, slipPower);
+    }
     if (isDrifting) {
-      if (r.skidCooldown <= 0 && r.spec.hoverHeight === 0) {
-        r.skidCooldown = 0.045;
-        this.spawnSkidmarkPair(r, roadSurfaceY, targetPitch, targetBank);
-      }
       if (Math.random() < 0.86) {
         const c =
           this.planet.id === 'drakonis' || this.planet.id === 'cryo_spire'
