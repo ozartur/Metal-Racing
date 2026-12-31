@@ -6267,6 +6267,7 @@ export class RockRacingEngine {
 
     const snapDownTol = !r.airborne && !overAbyss && r.vy <= 0.5 ? Math.max(2.6, speed * dt * 3.5) : 0.25;
     if (overAbyss || r.fallenIntoAbyss || r.y > groundY + snapDownTol || r.vy > 0.5) {
+      const prevY = r.y;
       r.airborne = true;
       r.airTime += dt;
       r.vy -= 30 * this.planet.gravityScale * dt;
@@ -6285,19 +6286,32 @@ export class RockRacingEngine {
         this.spawnSparks(r.x, underCeil.ceilingY - 0.15, r.z, -nfx * 6, -nfz * 6, 8, 0.7);
       }
 
-      // Case A: Car flew across a gap too low and slammed physically into the front face/lip of the oncoming road deck
-      if (r.fallenIntoAbyss && !overAbyss && !r.abyssFallTriggered && r.y < roadSurfaceY - 1.35) {
+      // Physical roadbed thickness (2.2m) + swept segment catch (prevY -> r.y) to eliminate high-speed landing tunneling
+      const deckCatchY = roadSurfaceY - 2.2;
+      const sweptDeckCatch = !overAbyss && prevY >= deckCatchY && r.y <= groundY;
+
+      // Case A: Car genuinely arrived BELOW the oncoming deck lip and slammed into its solid concrete abutment face
+      if (r.fallenIntoAbyss && !overAbyss && !r.abyssFallTriggered && !sweptDeckCatch && r.y < deckCatchY) {
         const clampedY = Math.max(solidAbyssFloorY + 0.5, r.y);
         triggerAbyssImpact(r.x, clampedY, r.z, Math.max(roadSurfaceY - 18, clampedY));
         return;
       }
 
-      // Case B (solid planets): Hit actual terrain floor underneath.
+      // Case B (solid planets): Hit actual solid terrain floor underneath (clamped so car never goes below mesh).
       // Case C (gas giant Kronos): Drop cleanly past orbital deck silhouette into consistent cloud abyss level.
       if (overAbyss && !r.abyssFallTriggered && r.y <= solidAbyssFloorY + 0.75) {
         const impactY = isGasOrVoidWorld ? roadSurfaceY - 30 : solidAbyssFloorY + 0.45;
+        r.y = Math.max(impactY, r.y);
         const focusY = Math.max(roadSurfaceY - 24, impactY);
         triggerAbyssImpact(r.x, impactY, r.z, focusY);
+        return;
+      }
+
+      // Safety net: prevent any stray extreme physics impulse from plunging infinitely under world terrain
+      if (!overAbyss && !r.abyssFallTriggered && r.y < solidAbyssFloorY - 2.0) {
+        const safeFloorY = solidAbyssFloorY + 0.45;
+        r.y = safeFloorY;
+        triggerAbyssImpact(r.x, safeFloorY, r.z, Math.max(roadSurfaceY - 24, safeFloorY));
         return;
       }
 
@@ -6335,9 +6349,19 @@ export class RockRacingEngine {
         r.airTime = 0;
         r.airPitchOffset = 0;
         r.fallenIntoAbyss = false;
-      } else if (r.fallenIntoAbyss && !overAbyss && r.y >= roadSurfaceY - 1.35 && r.y <= groundY) {
-        // Barely cleared the gap lip safely onto the road surface!
+      } else if (r.fallenIntoAbyss && sweptDeckCatch) {
+        // Swept catch: cleared the gap lip safely onto the thick 2.2m oncoming road deck (zero tunneling!)
         r.y = groundY;
+        const impactVy = -r.vy;
+        if (r.airTime > 0.24 && impactVy > 9.5) {
+          r.suspVelY -= Math.min(8.5, impactVy * 0.36);
+          this.spawnSparks(r.x, groundY + 0.25, r.z, -nfx * 10, -nfz * 10, 12, 0.95);
+          if (r.isPlayer) {
+            soundEngine.playLand(impactVy);
+            triggerRumblePreset('land', Math.min(1.2, impactVy / 16));
+            this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.65, 0.22 + impactVy * 0.02));
+          }
+        }
         r.vy = 0;
         r.airborne = false;
         r.airTime = 0;
