@@ -4229,8 +4229,18 @@ export class RockRacingEngine {
     if (this.phase === 'playing' && pDist < 42) {
       this.lastExplosiveHitAt = this.elapsed;
     }
+    const camDist = Math.hypot(
+      this.camera.position.x - x,
+      this.camera.position.y - y,
+      this.camera.position.z - z,
+    );
     const vfxScale = bigKind === 'car' ? Math.max(1.25, scale * 0.92) : bigKind === 'barrel' ? Math.max(1.15, scale * 0.95) : scale * 0.72;
-    this.explosionVfx.triggerExplosion(_blastPos.set(x, y, z), vfxScale, isNearPlayer && this.phase === 'playing');
+    this.explosionVfx.triggerExplosion(
+      _blastPos.set(x, y, z),
+      vfxScale,
+      isNearPlayer && this.phase === 'playing',
+      camDist,
+    );
     if (this.phase === 'playing' && isNearPlayer) {
       const distFactor = Math.max(0.18, 1 - pDist / 95);
       this.explosionVfx.addTrauma(THREE.MathUtils.clamp((bigKind ? 0.32 : 0.16) * distFactor, 0, 0.45));
@@ -10726,7 +10736,14 @@ export class RockRacingEngine {
         this.camera.updateProjectionMatrix();
       }
       player.rig.setCameraView('third');
-      this.updateOccluders(dt);
+      // Avoid mid-frame material.clone()/shader recompiles when the camera dives beneath the road deck
+      if (
+        this.cinematic.mode !== 'abyss_fall' &&
+        this.cinematic.mode !== 'impact_explosion' &&
+        this.cinematic.mode !== 'wrecked'
+      ) {
+        this.updateOccluders(dt);
+      }
       _sunTarget.set(player.x, player.y, player.z);
       this.sunLight.position.set(player.x + 58, player.y + 54, player.z + 38);
       this.sunLight.target.position.copy(_sunTarget);

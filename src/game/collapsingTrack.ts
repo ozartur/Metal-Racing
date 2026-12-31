@@ -27,14 +27,26 @@ export interface CollapsingSegmentSpec {
   };
 }
 
+const MAX_COLLAPSE_DEBRIS = 48;
+const _collapseDebrisDummy = new THREE.Object3D();
+
 interface DebrisChunk {
-  mesh: THREE.Mesh;
-  vx: number;
-  vy: number;
-  vz: number;
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  sz: number;
   rx: number;
   ry: number;
   rz: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  vrx: number;
+  vry: number;
+  vrz: number;
   life: number;
 }
 
@@ -273,6 +285,8 @@ export class CollapsingTrackManager {
   public readonly segments: CollapsingTrackSegment[] = [];
 
   private debrisChunks: DebrisChunk[] = [];
+  private debrisCursor = 0;
+  private debrisMesh: THREE.InstancedMesh;
   private sharedDebrisGeo: THREE.BoxGeometry;
   private sharedDebrisMat: THREE.MeshStandardMaterial;
 
@@ -284,6 +298,40 @@ export class CollapsingTrackManager {
       roughness: 0.88,
       metalness: 0.15,
     });
+    this.debrisMesh = new THREE.InstancedMesh(
+      this.sharedDebrisGeo,
+      this.sharedDebrisMat,
+      MAX_COLLAPSE_DEBRIS,
+    );
+    this.debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.debrisMesh.frustumCulled = false;
+    _collapseDebrisDummy.position.set(0, -9999, 0);
+    _collapseDebrisDummy.scale.set(0, 0, 0);
+    _collapseDebrisDummy.updateMatrix();
+    for (let i = 0; i < MAX_COLLAPSE_DEBRIS; i++) {
+      this.debrisMesh.setMatrixAt(i, _collapseDebrisDummy.matrix);
+      this.debrisChunks.push({
+        active: false,
+        x: 0,
+        y: -9999,
+        z: 0,
+        sx: 1,
+        sy: 1,
+        sz: 1,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        vrx: 0,
+        vry: 0,
+        vrz: 0,
+        life: 0,
+      });
+    }
+    this.debrisMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(this.debrisMesh);
 
     for (const spec of specs) {
       const seg = new CollapsingTrackSegment(spec, textures);
@@ -435,26 +483,26 @@ export class CollapsingTrackManager {
 
   private spawnDebris = (x: number, y: number, z: number, count: number): void => {
     for (let i = 0; i < count; i++) {
-      if (this.debrisChunks.length > 48) break;
-      const m = new THREE.Mesh(this.sharedDebrisGeo, this.sharedDebrisMat);
-      m.position.set(
-        x + (Math.random() - 0.5) * 9.5,
-        y - 0.1 + Math.random() * 0.4,
-        z + (Math.random() - 0.5) * 7.0,
-      );
+      const d = this.debrisChunks[this.debrisCursor];
+      this.debrisCursor = (this.debrisCursor + 1) % MAX_COLLAPSE_DEBRIS;
       const s = 0.55 + Math.random() * 0.95;
-      m.scale.set(s, s * (0.6 + Math.random() * 0.5), s * (0.7 + Math.random() * 0.6));
-      this.group.add(m);
-      this.debrisChunks.push({
-        mesh: m,
-        vx: (Math.random() - 0.5) * 11,
-        vy: 1.5 + Math.random() * 5.5,
-        vz: (Math.random() - 0.5) * 11,
-        rx: (Math.random() - 0.5) * 8,
-        ry: (Math.random() - 0.5) * 8,
-        rz: (Math.random() - 0.5) * 8,
-        life: 1.8 + Math.random() * 0.8,
-      });
+      d.active = true;
+      d.x = x + (Math.random() - 0.5) * 9.5;
+      d.y = y - 0.1 + Math.random() * 0.4;
+      d.z = z + (Math.random() - 0.5) * 7.0;
+      d.sx = s;
+      d.sy = s * (0.6 + Math.random() * 0.5);
+      d.sz = s * (0.7 + Math.random() * 0.6);
+      d.rx = Math.random() * Math.PI;
+      d.ry = Math.random() * Math.PI;
+      d.rz = Math.random() * Math.PI;
+      d.vx = (Math.random() - 0.5) * 11;
+      d.vy = 1.5 + Math.random() * 5.5;
+      d.vz = (Math.random() - 0.5) * 11;
+      d.vrx = (Math.random() - 0.5) * 8;
+      d.vry = (Math.random() - 0.5) * 8;
+      d.vrz = (Math.random() - 0.5) * 8;
+      d.life = 1.8 + Math.random() * 0.8;
     }
   };
 
@@ -473,20 +521,35 @@ export class CollapsingTrackManager {
       }
     }
 
-    for (let i = this.debrisChunks.length - 1; i >= 0; i--) {
+    let debrisDirty = false;
+    for (let i = 0; i < MAX_COLLAPSE_DEBRIS; i++) {
       const d = this.debrisChunks[i];
+      if (!d.active) continue;
+      debrisDirty = true;
       d.life -= dt;
-      d.vy -= 26 * dt;
-      d.mesh.position.x += d.vx * dt;
-      d.mesh.position.y += d.vy * dt;
-      d.mesh.position.z += d.vz * dt;
-      d.mesh.rotation.x += d.rx * dt;
-      d.mesh.rotation.y += d.ry * dt;
-      d.mesh.rotation.z += d.rz * dt;
       if (d.life <= 0) {
-        this.group.remove(d.mesh);
-        this.debrisChunks.splice(i, 1);
+        d.active = false;
+        _collapseDebrisDummy.position.set(0, -9999, 0);
+        _collapseDebrisDummy.scale.set(0, 0, 0);
+        _collapseDebrisDummy.updateMatrix();
+        this.debrisMesh.setMatrixAt(i, _collapseDebrisDummy.matrix);
+        continue;
       }
+      d.vy -= 26 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      d.rx += d.vrx * dt;
+      d.ry += d.vry * dt;
+      d.rz += d.vrz * dt;
+      _collapseDebrisDummy.position.set(d.x, d.y, d.z);
+      _collapseDebrisDummy.rotation.set(d.rx, d.ry, d.rz);
+      _collapseDebrisDummy.scale.set(d.sx, d.sy, d.sz);
+      _collapseDebrisDummy.updateMatrix();
+      this.debrisMesh.setMatrixAt(i, _collapseDebrisDummy.matrix);
+    }
+    if (debrisDirty) {
+      this.debrisMesh.instanceMatrix.needsUpdate = true;
     }
 
     return { anyCollapsed, playerTriggeredCollapse };
@@ -496,20 +559,22 @@ export class CollapsingTrackManager {
     for (let i = 0; i < this.segments.length; i++) {
       this.segments[i].reset();
     }
-    for (let i = 0; i < this.debrisChunks.length; i++) {
-      this.group.remove(this.debrisChunks[i].mesh);
+    _collapseDebrisDummy.position.set(0, -9999, 0);
+    _collapseDebrisDummy.scale.set(0, 0, 0);
+    _collapseDebrisDummy.updateMatrix();
+    for (let i = 0; i < MAX_COLLAPSE_DEBRIS; i++) {
+      this.debrisChunks[i].active = false;
+      this.debrisMesh.setMatrixAt(i, _collapseDebrisDummy.matrix);
     }
-    this.debrisChunks.length = 0;
+    this.debrisMesh.instanceMatrix.needsUpdate = true;
   }
 
   public dispose(): void {
     for (let i = 0; i < this.segments.length; i++) {
       this.segments[i].dispose();
     }
-    for (let i = 0; i < this.debrisChunks.length; i++) {
-      this.group.remove(this.debrisChunks[i].mesh);
-    }
-    this.debrisChunks.length = 0;
+    this.group.remove(this.debrisMesh);
+    this.debrisMesh.dispose();
     this.sharedDebrisGeo.dispose();
     this.sharedDebrisMat.dispose();
   }
