@@ -12,6 +12,7 @@ import { loadGlbSceneOnce } from './glbLoader';
  * - `metal_tool_chest` (open-lid red steel toolbox assembly)
  * - `old_military_crate` (closed / open / pair military wooden-steel crates)
  * - `security_camera_01` / `security_camera_02` (CCTV cameras + mounted pole prefab)
+ * - `worn_metal_rack` (4-shelf weathered steel workshop rack)
  *
  * Every template is loaded once, normalized to bottom-center pivot (`min.y = 0`),
  * capped to 1024px textures for 60+ FPS, and tagged with `sharedGeometry` / `sharedMaterial`
@@ -58,6 +59,7 @@ const TOOL_CHEST_URL = '/3d/metal_tool_chest/metal_tool_chest_2k.gltf';
 const MILITARY_CRATE_URL = '/3d/old_military_crate/old_military_crate_2k.gltf';
 const SECURITY_CAM_01_URL = '/3d/security_camera_01/security_camera_01_2k.gltf';
 const SECURITY_CAM_02_URL = '/3d/security_camera_02/security_camera_02_2k.gltf';
+const WORN_METAL_RACK_URL = '/3d/worn_metal_rack/worn_metal_rack_2k.gltf';
 
 export type MilitaryCrateVariant = 'closed' | 'open' | 'pair';
 export type SecurityCameraVariant = '01' | '02';
@@ -75,6 +77,7 @@ let crateRawPromise: Promise<THREE.Group | null> | null = null;
 const cratePromises = new Map<string, Promise<THREE.Group | null>>();
 const securityCamPromises = new Map<string, Promise<THREE.Group | null>>();
 const securityPolePromises = new Map<string, Promise<THREE.Group | null>>();
+const wornMetalRackPromises = new Map<number, Promise<THREE.Group | null>>();
 
 let sharedPoleMat: THREE.MeshStandardMaterial | null = null;
 let sharedRecLedMat: THREE.MeshBasicMaterial | null = null;
@@ -510,6 +513,28 @@ export function loadIndustrialStorageCartTemplate(targetHeight = 1.38): Promise<
     }).group;
   });
   storageCartPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads the 4-shelf weathered steel `worn_metal_rack` normalized to `targetHeight` (default 2.08 m).
+ */
+export function loadWornMetalRackTemplate(targetHeight = 2.08): Promise<THREE.Group | null> {
+  const key = Math.round(targetHeight * 100);
+  const existing = wornMetalRackPromises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(WORN_METAL_RACK_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    return normalizeToOrigin(raw, {
+      targetHeight,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: 'worn_metal_rack',
+    }).group;
+  });
+  wornMetalRackPromises.set(key, p);
   return p;
 }
 

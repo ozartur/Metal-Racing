@@ -9,6 +9,7 @@ import {
   loadPortableGeneratorTemplate,
   loadScannedBarrelTemplate,
   loadSecurityCameraTemplate,
+  loadWornMetalRackTemplate,
 } from './modularAssets';
 import { buildConcreteBarrierAAAAsync } from './realisticProps';
 
@@ -927,6 +928,7 @@ export function buildGarageEnvironment(options: {
     loadOldMilitaryCrateTemplate('open', 0.72),
     loadSecurityCameraTemplate('01', 0.44),
     loadSecurityCameraTemplate('02', 0.38),
+    loadWornMetalRackTemplate(2.08),
     buildConcreteBarrierAAAAsync('painted', true),
     buildConcreteBarrierAAAAsync('damaged', false),
   ]).then(
@@ -941,6 +943,7 @@ export function buildGarageEnvironment(options: {
       crateOpenTpl,
       cam01Tpl,
       cam02Tpl,
+      rackTpl,
       barrierPainted,
       barrierDamaged,
     ]) => {
@@ -988,6 +991,30 @@ export function buildGarageEnvironment(options: {
         sprays.position.set(6.68, FLOOR_Y + 0.96, -4.92);
         sprays.rotation.y = -0.62;
         propsGroup.add(sprays);
+      }
+
+      // Real Poly Haven 4-shelf worn metal racks framing the bunker armory & service bays
+      if (rackTpl) {
+        const rackR = cloneSharedTemplate(rackTpl);
+        rackR.position.set(3.18, FLOOR_Y + 0.04, -6.92);
+        rackR.rotation.y = -0.18;
+
+        // Exact GLTF shelf plane heights scaled to 2.08 m (0.46 / 0.985 / 1.53 / 2.08 m)
+        const shelfSpraysMid = buildSprayPaintCluster();
+        shelfSpraysMid.position.set(-0.12, 0.985, 0.02);
+        rackR.add(shelfSpraysMid);
+
+        const shelfSpraysTop = buildSprayPaintCluster();
+        shelfSpraysTop.position.set(0.14, 1.53, -0.02);
+        shelfSpraysTop.rotation.y = 0.85;
+        rackR.add(shelfSpraysTop);
+
+        propsGroup.add(rackR);
+
+        const rackL = cloneSharedTemplate(rackTpl);
+        rackL.position.set(-3.18, FLOOR_Y + 0.04, -6.92);
+        rackL.rotation.y = 0.18;
+        propsGroup.add(rackL);
       }
 
       // Interactive red metal tool chest perched flush on the workbench stand

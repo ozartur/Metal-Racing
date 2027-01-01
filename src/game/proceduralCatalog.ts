@@ -1307,6 +1307,26 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     loadGameAsset: () => modularAssets.loadIndustrialStorageCartTemplate(1.38),
   },
   {
+    id: 'worn_metal_rack_unit',
+    nameUk: 'Металевий стелаж (GLTF)',
+    nameEn: 'Worn Metal Rack (GLTF)',
+    category: 'road_prop',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/worn_metal_rack/worn_metal_rack_2k.gltf',
+    sourceFile: 'src/game/modularAssets.ts',
+    builderName: 'loadWornMetalRackTemplate',
+    suggestedGlbPath: 'public/3d/worn_metal_rack/worn_metal_rack_2k.gltf',
+    whereUsedUk: 'У 3D-гаражі (обабіч зони зброї та тех-відсіку з балончиками фарби на полицях).',
+    whereUsedEn: '3D garage bunker flanking the armory and tuning bay (stocked with spray cans).',
+    descriptionUk:
+      'Зношений 4-ярусний сталевий стелаж (2K PBR: diff/nor_gl/arm, 7 224 вершини, спільна геометрія/матеріали).',
+    descriptionEn:
+      'Weathered 4-shelf steel workshop rack (2K PBR: diff/nor_gl/arm, 7,224 verts, shared geometry/material).',
+    geometryHint: 'GLTF: public/3d/worn_metal_rack/worn_metal_rack_2k.gltf',
+    buildPreview: () => emptyFallbackGroup('worn_metal_rack_unit'),
+    loadGameAsset: () => modularAssets.loadWornMetalRackTemplate(2.08),
+  },
+  {
     id: 'metal_tool_chest_unit',
     nameUk: 'Металевий ящик інструментів (GLTF)',
     nameEn: 'Metal Tool Chest (GLTF)',
