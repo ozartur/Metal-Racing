@@ -1,0 +1,679 @@
+import * as THREE from 'three';
+import { loadGlbSceneOnce } from './glbLoader';
+
+/**
+ * Reusable modular 3D asset & "puzzle piece" template library for Poly Haven CC0 GLTF assets:
+ * - `modular_chainlink_fence` (2-bay fence with 3 posts, gate assembly, single panel)
+ * - `portable_generator` (4-node yellow steel-frame generator unit)
+ * - `Barrel_01` (explosive red hazard steel drum)
+ * - `barrel_03` (weathered steel drum)
+ * - `modular_fort` (22 medieval mossy stone fortress pieces + gatehouse prefab, ready for future maps)
+ * - `industrial_storage_cart` (wheeled steel utility cart)
+ * - `metal_tool_chest` (open-lid red steel toolbox assembly)
+ * - `old_military_crate` (closed / open / pair military wooden-steel crates)
+ * - `security_camera_01` / `security_camera_02` (CCTV cameras + mounted pole prefab)
+ *
+ * Every template is loaded once, normalized to bottom-center pivot (`min.y = 0`),
+ * capped to 1024px textures for 60+ FPS, and tagged with `sharedGeometry` / `sharedMaterial`
+ * so track and showroom teardowns never dispose cached GPU buffers.
+ */
+
+export type ModularFortPieceId =
+  | 'gatehouse_prefab'
+  | 'tower_round'
+  | 'gate_arch'
+  | 'wall_thick_straight'
+  | 'wall_thick_straight_02'
+  | 'wall_thick_corner'
+  | 'wall_thin_straight'
+  | 'wall_thin_corner'
+  | 'wall_stairs'
+  | 'wall_walkway'
+  | 'wall_transition'
+  | 'full_kit';
+
+const FORT_NODE_BY_PIECE: Record<
+  Exclude<ModularFortPieceId, 'gatehouse_prefab' | 'full_kit'>,
+  string
+> = {
+  tower_round: 'modular_fort_01_tower_round',
+  gate_arch: 'modular_fort_01_wall_thin_gate_01',
+  wall_thick_straight: 'modular_fort_01_wall_thick_straight_01',
+  wall_thick_straight_02: 'modular_fort_01_wall_thick_straight_02',
+  wall_thick_corner: 'modular_fort_01_wall_thick_corner_01',
+  wall_thin_straight: 'modular_fort_01_wall_thin_straight_01',
+  wall_thin_corner: 'modular_fort_01_wall_thin_corner_01',
+  wall_stairs: 'modular_fort_01_wall_stairs_straight_01',
+  wall_walkway: 'modular_fort_01_wall_walkway_straight_01',
+  wall_transition: 'modular_fort_01_wall_thick_thin_transition_01',
+};
+
+const FENCE_URL = '/3d/modular_chainlink_fence/modular_chainlink_fence_2k.gltf';
+const GENERATOR_URL = '/3d/portable_generator/portable_generator_2k.gltf';
+const BARREL_01_URL = '/3d/Barrel_01/Barrel_01_2k.gltf';
+const BARREL_03_URL = '/3d/barrel_03/barrel_03_2k.gltf';
+const FORT_URL = '/3d/modular_fort/modular_fort_01_2k.gltf';
+const STORAGE_CART_URL = '/3d/industrial_storage_cart/industrial_storage_cart_2k.gltf';
+const TOOL_CHEST_URL = '/3d/metal_tool_chest/metal_tool_chest_2k.gltf';
+const MILITARY_CRATE_URL = '/3d/old_military_crate/old_military_crate_2k.gltf';
+const SECURITY_CAM_01_URL = '/3d/security_camera_01/security_camera_01_2k.gltf';
+const SECURITY_CAM_02_URL = '/3d/security_camera_02/security_camera_02_2k.gltf';
+
+export type MilitaryCrateVariant = 'closed' | 'open' | 'pair';
+export type SecurityCameraVariant = '01' | '02';
+
+let fenceBayPromise: Promise<THREE.Group | null> | null = null;
+let fenceGatePromise: Promise<THREE.Group | null> | null = null;
+let fencePanelPromise: Promise<THREE.Group | null> | null = null;
+const generatorPromises = new Map<number, Promise<THREE.Group | null>>();
+const barrelPromises = new Map<string, Promise<THREE.Group | null>>();
+let fortRawPromise: Promise<THREE.Group | null> | null = null;
+const fortPiecePromises = new Map<ModularFortPieceId, Promise<THREE.Group | null>>();
+const storageCartPromises = new Map<number, Promise<THREE.Group | null>>();
+const toolChestPromises = new Map<number, Promise<THREE.Group | null>>();
+let crateRawPromise: Promise<THREE.Group | null> | null = null;
+const cratePromises = new Map<string, Promise<THREE.Group | null>>();
+const securityCamPromises = new Map<string, Promise<THREE.Group | null>>();
+const securityPolePromises = new Map<string, Promise<THREE.Group | null>>();
+
+let sharedPoleMat: THREE.MeshStandardMaterial | null = null;
+let sharedRecLedMat: THREE.MeshBasicMaterial | null = null;
+let sharedPoleGeo: THREE.CylinderGeometry | null = null;
+let sharedPoleBaseGeo: THREE.CylinderGeometry | null = null;
+let sharedBracketGeo: THREE.BoxGeometry | null = null;
+let sharedRecLedGeo: THREE.SphereGeometry | null = null;
+
+function getSharedPoleResources() {
+  if (!sharedPoleMat) {
+    sharedPoleMat = new THREE.MeshStandardMaterial({
+      color: 0x222c3c,
+      metalness: 0.78,
+      roughness: 0.38,
+    });
+    sharedPoleMat.userData.sharedMaterial = true;
+  }
+  if (!sharedRecLedMat) {
+    sharedRecLedMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
+    sharedRecLedMat.userData.sharedMaterial = true;
+  }
+  if (!sharedPoleGeo) {
+    sharedPoleGeo = new THREE.CylinderGeometry(0.055, 0.085, 1, 10);
+    sharedPoleGeo.userData.sharedGeometry = true;
+  }
+  if (!sharedPoleBaseGeo) {
+    sharedPoleBaseGeo = new THREE.CylinderGeometry(0.24, 0.3, 0.14, 12);
+    sharedPoleBaseGeo.userData.sharedGeometry = true;
+  }
+  if (!sharedBracketGeo) {
+    sharedBracketGeo = new THREE.BoxGeometry(0.08, 0.08, 0.42);
+    sharedBracketGeo.userData.sharedGeometry = true;
+  }
+  if (!sharedRecLedGeo) {
+    sharedRecLedGeo = new THREE.SphereGeometry(0.022, 8, 8);
+    sharedRecLedGeo.userData.sharedGeometry = true;
+  }
+  return {
+    poleMat: sharedPoleMat,
+    ledMat: sharedRecLedMat,
+    poleGeo: sharedPoleGeo,
+    baseGeo: sharedPoleBaseGeo,
+    bracketGeo: sharedBracketGeo,
+    ledGeo: sharedRecLedGeo,
+  };
+}
+
+function tagSharedMeshes(
+  root: THREE.Object3D,
+  options?: { castShadow?: boolean; receiveShadow?: boolean; alphaCutoutWire?: boolean },
+): void {
+  const castShadow = options?.castShadow ?? true;
+  const receiveShadow = options?.receiveShadow ?? true;
+  const alphaCutoutWire = options?.alphaCutoutWire ?? false;
+
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
+    mesh.userData.sharedGeometry = true;
+    mesh.userData.sharedMaterial = true;
+
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (!mat || !mat.name) continue;
+      const lower = mat.name.toLowerCase();
+      if (alphaCutoutWire && lower.includes('wire')) {
+        const sm = mat as THREE.MeshStandardMaterial;
+        // Crisp alpha-cutout wire mesh (eliminates alpha sorting glitches & overdraw at 60+ FPS)
+        sm.alphaTest = 0.42;
+        sm.transparent = false;
+        sm.depthWrite = true;
+        sm.side = THREE.DoubleSide;
+        sm.needsUpdate = true;
+      } else if (lower.includes('glass')) {
+        const gm = mat as THREE.MeshStandardMaterial;
+        // Glossy dark optical lens finish for CCTV camera glass (zero extra render pass)
+        gm.color.setHex(0x0b1524);
+        gm.metalness = 0.92;
+        gm.roughness = 0.08;
+        gm.envMapIntensity = 1.4;
+        gm.transparent = false;
+        gm.needsUpdate = true;
+      }
+    }
+  });
+}
+
+function normalizeToOrigin(
+  src: THREE.Object3D,
+  options?: {
+    targetHeight?: number;
+    castShadow?: boolean;
+    receiveShadow?: boolean;
+    alphaCutoutWire?: boolean;
+    resetTransform?: boolean;
+    groupName?: string;
+  },
+): { group: THREE.Group; size: THREE.Vector3 } {
+  const clone = src.clone(true);
+  if (options?.resetTransform !== false) {
+    clone.position.set(0, 0, 0);
+    clone.rotation.set(0, 0, 0);
+    clone.scale.set(1, 1, 1);
+  }
+  clone.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(clone);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const scale =
+    options?.targetHeight && size.y > 0.01 ? options.targetHeight / size.y : 1;
+  clone.scale.multiplyScalar(scale);
+  clone.position.x -= center.x * scale;
+  clone.position.y -= box.min.y * scale;
+  clone.position.z -= center.z * scale;
+
+  tagSharedMeshes(clone, {
+    castShadow: options?.castShadow ?? true,
+    receiveShadow: options?.receiveShadow ?? true,
+    alphaCutoutWire: options?.alphaCutoutWire ?? false,
+  });
+
+  const wrapper = new THREE.Group();
+  if (options?.groupName) wrapper.name = options.groupName;
+  wrapper.add(clone);
+  size.multiplyScalar(scale);
+  return { group: wrapper, size };
+}
+
+export function cloneSharedTemplate(tpl: THREE.Group): THREE.Group {
+  const clone = tpl.clone(true);
+  clone.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.userData.sharedGeometry = true;
+    mesh.userData.sharedMaterial = true;
+  });
+  return clone;
+}
+
+/**
+ * Loads a clean 2-bay chainlink fence with 3 posts and alphaTest wire cutout.
+ */
+export function loadChainlinkFenceBayTemplate(): Promise<THREE.Group | null> {
+  if (!fenceBayPromise) {
+    fenceBayPromise = loadGlbSceneOnce(FENCE_URL, { maxTextureSize: 1024 }).then((raw) => {
+      if (!raw) return null;
+      let doublePanelSrc: THREE.Object3D | null = null;
+      let postSrc: THREE.Object3D | null = null;
+      raw.traverse((obj) => {
+        if (obj.name === 'modular_chainlink_fence_double') doublePanelSrc = obj;
+        else if (obj.name === 'modular_chainlink_fence_post') postSrc = obj;
+      });
+      if (!doublePanelSrc) return null;
+
+      const panelInfo = normalizeToOrigin(doublePanelSrc, {
+        castShadow: false,
+        receiveShadow: true,
+        alphaCutoutWire: true,
+      });
+      const panelW = Math.max(1.5, panelInfo.size.x);
+      const bay = new THREE.Group();
+      bay.name = 'chainlink_fence_2bay';
+
+      [-panelW * 0.5, panelW * 0.5].forEach((px) => {
+        const p = cloneSharedTemplate(panelInfo.group);
+        p.position.set(px, 0, 0);
+        bay.add(p);
+      });
+
+      if (postSrc) {
+        const postInfo = normalizeToOrigin(postSrc, {
+          castShadow: false,
+          receiveShadow: true,
+          alphaCutoutWire: true,
+        });
+        [-panelW, 0, panelW].forEach((px) => {
+          const post = cloneSharedTemplate(postInfo.group);
+          post.position.set(px, 0, 0);
+          bay.add(post);
+        });
+      }
+
+      // Subtle ~1.18x boost so perimeter fencing reads cleanly beside wide race cars
+      bay.scale.setScalar(1.18);
+      return bay;
+    });
+  }
+  return fenceBayPromise;
+}
+
+/**
+ * Loads the assembled chainlink door frame + swinging gate + latch preserving exact GLTF offsets.
+ */
+export function loadChainlinkFenceGateTemplate(): Promise<THREE.Group | null> {
+  if (!fenceGatePromise) {
+    fenceGatePromise = loadGlbSceneOnce(FENCE_URL, { maxTextureSize: 1024 }).then((raw) => {
+      if (!raw) return null;
+      const wanted = new Set([
+        'modular_chainlink_fence_door_frame',
+        'modular_chainlink_fence_door_gate',
+        'modular_chainlink_fence_door_latch',
+      ]);
+      const assembly = new THREE.Group();
+      raw.traverse((obj) => {
+        if (wanted.has(obj.name)) {
+          assembly.add(obj.clone(true));
+        }
+      });
+      if (assembly.children.length === 0) return null;
+      return normalizeToOrigin(assembly, {
+        castShadow: true,
+        receiveShadow: true,
+        alphaCutoutWire: true,
+        resetTransform: false,
+        groupName: 'chainlink_fence_gate_assembly',
+      }).group;
+    });
+  }
+  return fenceGatePromise;
+}
+
+/**
+ * Loads a single chainlink fence panel framed by two end posts.
+ */
+export function loadChainlinkFencePanelTemplate(): Promise<THREE.Group | null> {
+  if (!fencePanelPromise) {
+    fencePanelPromise = loadGlbSceneOnce(FENCE_URL, { maxTextureSize: 1024 }).then((raw) => {
+      if (!raw) return null;
+      let panelSrc: THREE.Object3D | null = null;
+      let postSrc: THREE.Object3D | null = null;
+      raw.traverse((obj) => {
+        if (obj.name === 'modular_chainlink_fence') panelSrc = obj;
+        else if (obj.name === 'modular_chainlink_fence_post') postSrc = obj;
+      });
+      if (!panelSrc) return null;
+
+      const panelInfo = normalizeToOrigin(panelSrc, {
+        castShadow: true,
+        receiveShadow: true,
+        alphaCutoutWire: true,
+      });
+      const out = new THREE.Group();
+      out.name = 'chainlink_fence_single_panel';
+      out.add(cloneSharedTemplate(panelInfo.group));
+      if (postSrc) {
+        const postInfo = normalizeToOrigin(postSrc, {
+          castShadow: true,
+          receiveShadow: true,
+          alphaCutoutWire: true,
+        });
+        [-panelInfo.size.x * 0.5, panelInfo.size.x * 0.5].forEach((px) => {
+          const post = cloneSharedTemplate(postInfo.group);
+          post.position.set(px, 0, 0);
+          out.add(post);
+        });
+      }
+      return out;
+    });
+  }
+  return fencePanelPromise;
+}
+
+/**
+ * Loads the complete 4-node portable generator normalized to `targetHeight` (default 1.45 m).
+ */
+export function loadPortableGeneratorTemplate(targetHeight = 1.45): Promise<THREE.Group | null> {
+  const key = Math.round(targetHeight * 100);
+  const existing = generatorPromises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(GENERATOR_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    return normalizeToOrigin(raw, {
+      targetHeight,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: 'portable_generator_unit',
+    }).group;
+  });
+  generatorPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads either scanned steel barrel (`Barrel_01` explosive red or `barrel_03` weathered metal).
+ */
+export function loadScannedBarrelTemplate(
+  kind: 'explosive' | 'weathered',
+  targetHeight = 1.485,
+): Promise<THREE.Group | null> {
+  const key = `${kind}_${Math.round(targetHeight * 1000)}`;
+  const existing = barrelPromises.get(key);
+  if (existing) return existing;
+
+  const url = kind === 'explosive' ? BARREL_01_URL : BARREL_03_URL;
+  const p = loadGlbSceneOnce(url, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    return normalizeToOrigin(raw, {
+      targetHeight,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: kind === 'explosive' ? 'barrel_01_explosive' : 'barrel_03_weathered',
+    }).group;
+  });
+  barrelPromises.set(key, p);
+  return p;
+}
+
+function getModularFortRaw(): Promise<THREE.Group | null> {
+  if (!fortRawPromise) {
+    fortRawPromise = loadGlbSceneOnce(FORT_URL, { maxTextureSize: 1024 });
+  }
+  return fortRawPromise;
+}
+
+/**
+ * Loads any reusable `modular_fort` puzzle piece (or the composite gatehouse prefab / full kit)
+ * normalized to ground (`min.y = 0`) and ready to drop into a future map.
+ */
+export function loadModularFortPiece(pieceId: ModularFortPieceId): Promise<THREE.Group | null> {
+  const existing = fortPiecePromises.get(pieceId);
+  if (existing) return existing;
+
+  const p = getModularFortRaw().then((raw) => {
+    if (!raw) return null;
+
+    if (pieceId === 'full_kit') {
+      return normalizeToOrigin(raw, {
+        castShadow: true,
+        receiveShadow: true,
+        resetTransform: false,
+        groupName: 'modular_fort_full_kit',
+      }).group;
+    }
+
+    const findNode = (name: string): THREE.Object3D | null => {
+      let found: THREE.Object3D | null = null;
+      raw.traverse((obj) => {
+        if (!found && obj.name === name) found = obj;
+      });
+      return found;
+    };
+
+    if (pieceId === 'gatehouse_prefab') {
+      const gateSrc = findNode('modular_fort_01_wall_thin_gate_01');
+      const wall1Src = findNode('modular_fort_01_wall_thin_straight_01');
+      const wall2Src = findNode('modular_fort_01_wall_thin_straight_02');
+      const towerSrc = findNode('modular_fort_01_tower_round');
+      if (!gateSrc || !wall1Src || !towerSrc) return null;
+
+      const gate = normalizeToOrigin(gateSrc);
+      const wallL = normalizeToOrigin(wall1Src);
+      const wallR = normalizeToOrigin(wall2Src ?? wall1Src);
+      const tower = normalizeToOrigin(towerSrc);
+
+      const assembly = new THREE.Group();
+      assembly.name = 'modular_fort_gatehouse_prefab';
+
+      // Exact Z-axis wall span snapping from GLTF accessor bounds (gate Z=7.41, wall Z=14.82, tower r=7.92)
+      const gateHalfZ = gate.size.z * 0.5;
+      const wallHalfZ = wallL.size.z * 0.5;
+      const wallCenterZ = gateHalfZ + wallHalfZ;
+      const towerCenterZ = gateHalfZ + wallL.size.z + tower.size.z * 0.37;
+
+      const gateInstance = cloneSharedTemplate(gate.group);
+      assembly.add(gateInstance);
+
+      const leftWall = cloneSharedTemplate(wallL.group);
+      leftWall.position.set(0, 0, -wallCenterZ);
+      assembly.add(leftWall);
+
+      const rightWall = cloneSharedTemplate(wallR.group);
+      rightWall.position.set(0, 0, wallCenterZ);
+      assembly.add(rightWall);
+
+      const leftTower = cloneSharedTemplate(tower.group);
+      leftTower.position.set(0, 0, -towerCenterZ);
+      assembly.add(leftTower);
+
+      const rightTower = cloneSharedTemplate(tower.group);
+      rightTower.position.set(0, 0, towerCenterZ);
+      rightTower.rotation.y = Math.PI;
+      assembly.add(rightTower);
+
+      // Rotate so the gate archway faces +Z toward the camera
+      assembly.rotation.y = Math.PI * 0.5;
+      return normalizeToOrigin(assembly, {
+        castShadow: true,
+        receiveShadow: true,
+        resetTransform: false,
+        groupName: 'modular_fort_gatehouse_prefab',
+      }).group;
+    }
+
+    const nodeName = FORT_NODE_BY_PIECE[pieceId];
+    const src = findNode(nodeName);
+    if (!src) return null;
+    return normalizeToOrigin(src, {
+      castShadow: true,
+      receiveShadow: true,
+      groupName: `modular_fort_${pieceId}`,
+    }).group;
+  });
+
+  fortPiecePromises.set(pieceId, p);
+  return p;
+}
+
+/**
+ * Loads the wheeled steel `industrial_storage_cart` normalized to `targetHeight` (default 1.38 m).
+ */
+export function loadIndustrialStorageCartTemplate(targetHeight = 1.38): Promise<THREE.Group | null> {
+  const key = Math.round(targetHeight * 100);
+  const existing = storageCartPromises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(STORAGE_CART_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    return normalizeToOrigin(raw, {
+      targetHeight,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: 'industrial_storage_cart',
+    }).group;
+  });
+  storageCartPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads the 7-node open-lid `metal_tool_chest` preserving exact hinge/lid/handle/lock offsets.
+ */
+export function loadMetalToolChestTemplate(targetHeight = 0.62): Promise<THREE.Group | null> {
+  const key = Math.round(targetHeight * 100);
+  const existing = toolChestPromises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(TOOL_CHEST_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    return normalizeToOrigin(raw, {
+      targetHeight,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: 'metal_tool_chest',
+    }).group;
+  });
+  toolChestPromises.set(key, p);
+  return p;
+}
+
+function getMilitaryCrateRaw(): Promise<THREE.Group | null> {
+  if (!crateRawPromise) {
+    crateRawPromise = loadGlbSceneOnce(MILITARY_CRATE_URL, { maxTextureSize: 1024 });
+  }
+  return crateRawPromise;
+}
+
+/**
+ * Loads `old_military_crate` as `'closed'` (`_a`), `'open'` (`_b`), or `'pair'` (both crates).
+ */
+export function loadOldMilitaryCrateTemplate(
+  variant: MilitaryCrateVariant = 'closed',
+  targetHeight = 0.48,
+): Promise<THREE.Group | null> {
+  const key = `${variant}_${Math.round(targetHeight * 100)}`;
+  const existing = cratePromises.get(key);
+  if (existing) return existing;
+
+  const p = getMilitaryCrateRaw().then((raw) => {
+    if (!raw) return null;
+    if (variant === 'pair') {
+      return normalizeToOrigin(raw, {
+        targetHeight,
+        castShadow: true,
+        receiveShadow: true,
+        resetTransform: false,
+        groupName: 'old_military_crate_pair',
+      }).group;
+    }
+
+    const suffix = variant === 'closed' ? '_a' : '_b';
+    const assembly = new THREE.Group();
+    raw.traverse((obj) => {
+      if (obj.name && obj.name.startsWith('old_military_crate') && obj.name.endsWith(suffix)) {
+        assembly.add(obj.clone(true));
+      }
+    });
+    if (assembly.children.length === 0) return null;
+    return normalizeToOrigin(assembly, {
+      targetHeight,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: `old_military_crate_${variant}`,
+    }).group;
+  });
+  cratePromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads either `security_camera_01` (classic box cam) or `security_camera_02` (compact turret cam).
+ */
+export function loadSecurityCameraTemplate(
+  variant: SecurityCameraVariant = '01',
+  targetHeight = 0.36,
+): Promise<THREE.Group | null> {
+  const key = `${variant}_${Math.round(targetHeight * 100)}`;
+  const existing = securityCamPromises.get(key);
+  if (existing) return existing;
+
+  const url = variant === '01' ? SECURITY_CAM_01_URL : SECURITY_CAM_02_URL;
+  const p = loadGlbSceneOnce(url, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    const grp = normalizeToOrigin(raw, {
+      targetHeight,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: `security_camera_${variant}`,
+    }).group;
+
+    // Tiny unlit red REC status LED on the camera housing front (zero PointLight cost)
+    const { ledGeo, ledMat } = getSharedPoleResources();
+    const box = new THREE.Box3().setFromObject(grp);
+    const sz = new THREE.Vector3();
+    box.getSize(sz);
+    const led = new THREE.Mesh(ledGeo, ledMat);
+    led.position.set(sz.x * 0.24, sz.y * 0.68, box.max.z - sz.z * 0.06);
+    led.scale.setScalar(Math.max(0.65, targetHeight * 2.1));
+    led.userData.sharedGeometry = true;
+    led.userData.sharedMaterial = true;
+    grp.add(led);
+
+    return grp;
+  });
+  securityCamPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Ready-to-place trackside CCTV pole combining a grounded steel mast, arm bracket,
+ * and either `security_camera_01` or `security_camera_02` aimed along +Z.
+ */
+export function loadTracksideSecurityPoleTemplate(
+  variant: SecurityCameraVariant = '01',
+  poleHeight = 4.6,
+): Promise<THREE.Group | null> {
+  const key = `${variant}_${Math.round(poleHeight * 10)}`;
+  const existing = securityPolePromises.get(key);
+  if (existing) return existing;
+
+  const camHeight = variant === '01' ? 0.56 : 0.44;
+  const p = loadSecurityCameraTemplate(variant, camHeight).then((camTpl) => {
+    if (!camTpl) return null;
+    const res = getSharedPoleResources();
+    const rig = new THREE.Group();
+    rig.name = `security_camera_pole_${variant}`;
+
+    const base = new THREE.Mesh(res.baseGeo, res.poleMat);
+    base.position.set(0, 0.07, 0);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    base.userData.sharedGeometry = true;
+    base.userData.sharedMaterial = true;
+    rig.add(base);
+
+    const pole = new THREE.Mesh(res.poleGeo, res.poleMat);
+    pole.scale.set(1, poleHeight, 1);
+    pole.position.set(0, poleHeight * 0.5, 0);
+    pole.castShadow = true;
+    pole.receiveShadow = true;
+    pole.userData.sharedGeometry = true;
+    pole.userData.sharedMaterial = true;
+    rig.add(pole);
+
+    const bracket = new THREE.Mesh(res.bracketGeo, res.poleMat);
+    bracket.position.set(0, poleHeight - 0.14, 0.18);
+    bracket.userData.sharedGeometry = true;
+    bracket.userData.sharedMaterial = true;
+    rig.add(bracket);
+
+    const cam = cloneSharedTemplate(camTpl);
+    cam.position.set(0, poleHeight - 0.24, 0.42);
+    cam.rotation.x = 0.22; // tilted slightly down toward the road surface
+    rig.add(cam);
+
+    return rig;
+  });
+  securityPolePromises.set(key, p);
+  return p;
+}

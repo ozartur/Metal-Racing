@@ -777,7 +777,9 @@ export const ProceduralAssetShowcase3D: React.FC<ProceduralAssetShowcase3DProps>
 
     const shouldLoadGlb = Boolean((resolvedGlbUrl || asset.loadGameAsset) && viewMode === 'glb');
 
-    if (shouldLoadGlb && asset.boundGlbUrl) {
+    if (shouldLoadGlb && asset.boundGlbUrl && asset.loadGameAsset) {
+      loadFromGameAsset(resolvedGlbUrl);
+    } else if (shouldLoadGlb && asset.boundGlbUrl) {
       let builtObj: THREE.Object3D | null = null;
       try {
         builtObj = withPbrPreviewGraphics(() => asset.buildPreview(runtime.textures));

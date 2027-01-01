@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { loadGlbSceneOnce } from './glbLoader';
+import { cloneSharedTemplate, loadScannedBarrelTemplate } from './modularAssets';
 
 /**
  * Shared AAA procedural PBR asset library for small trackside props:
@@ -1495,51 +1495,41 @@ interface ScannedBarrelTemplates {
 
 let barrelTemplatesPromise: Promise<ScannedBarrelTemplates> | null = null;
 
-function prepareScannedBarrelTemplate(raw: THREE.Group | null, targetHeight: number): THREE.Group | null {
-  if (!raw) return null;
-  const tpl = new THREE.Group();
-  const inner = raw.clone(true);
-  inner.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(inner);
-  const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
-  box.getSize(size);
-  box.getCenter(center);
-  const scale = size.y > 0.01 ? targetHeight / size.y : 1;
-  inner.scale.setScalar(scale);
-  inner.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-  inner.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.userData.sharedGeometry = true;
-    mesh.userData.sharedMaterial = true;
-  });
-  tpl.add(inner);
-  return tpl;
-}
-
 function getScannedBarrelTemplates(): Promise<ScannedBarrelTemplates> {
   if (!barrelTemplatesPromise) {
     barrelTemplatesPromise = Promise.all([
-      loadGlbSceneOnce('/3d/Barrel_01/Barrel_01_2k.gltf', { maxTextureSize: 1024 }),
-      loadGlbSceneOnce('/3d/barrel_03/barrel_03_2k.gltf', { maxTextureSize: 1024 }),
-    ]).then(([expRaw, weaRaw]) => ({
-      explosive: prepareScannedBarrelTemplate(expRaw, 1.485),
-      weathered: prepareScannedBarrelTemplate(weaRaw, 1.485),
-    }));
+      loadScannedBarrelTemplate('explosive', 1.485),
+      loadScannedBarrelTemplate('weathered', 1.485),
+    ]).then(([explosive, weathered]) => ({ explosive, weathered }));
   }
   return barrelTemplatesPromise;
 }
 
-/**
- * AAA Full-Lane Explosive Fuel Barrel Barricade (7 staggered steel 200L drums).
- * Spans ~4.1m wide across an entire driving lane so players must steer around or detonate it!
- * Renders procedural steel drums immediately at frame 0 and upgrades seamlessly to scanned
- * Poly Haven Barrel_01 / barrel_03 2K PBR GLTF meshes with shared geometry & materials.
- */
-export function buildExplosiveBarrelClusterAAA(): THREE.Group {
+function swapDrumSlotsWithTemplates(
+  drumSlots: Array<{
+    wrapper: THREE.Group;
+    fallback: THREE.Group;
+    role: 'explosive' | 'weathered';
+  }>,
+  tpls: ScannedBarrelTemplates,
+): void {
+  if (!tpls.explosive && !tpls.weathered) return;
+  for (const slot of drumSlots) {
+    const tpl =
+      slot.role === 'explosive'
+        ? (tpls.explosive ?? tpls.weathered)
+        : (tpls.weathered ?? tpls.explosive);
+    if (!tpl) continue;
+    const clone = cloneSharedTemplate(tpl);
+    slot.fallback.visible = false;
+    slot.wrapper.add(clone);
+  }
+}
+
+function buildExplosiveBarrelClusterInternal(
+  skipGlbUpgrade: boolean,
+  preloadedTemplates?: ScannedBarrelTemplates,
+): THREE.Group {
   const cache = getPropCache();
   const g = new THREE.Group();
 
@@ -1574,7 +1564,6 @@ export function buildExplosiveBarrelClusterAAA(): THREE.Group {
     wrapper: THREE.Group;
     fallback: THREE.Group;
     role: 'explosive' | 'weathered';
-    lead: boolean;
   }> = [];
 
   placements.forEach((p) => {
@@ -1584,29 +1573,17 @@ export function buildExplosiveBarrelClusterAAA(): THREE.Group {
     const fallback = buildSingleSteelDrum(cache, cache.explosiveDrumMat, !!p.lead);
     wrapper.add(fallback);
     g.add(wrapper);
-    drumSlots.push({ wrapper, fallback, role: p.role, lead: !!p.lead });
+    drumSlots.push({ wrapper, fallback, role: p.role });
   });
 
-  // Seamless async upgrade to scanned Poly Haven Barrel_01 / barrel_03 (cached once globally!)
-  void getScannedBarrelTemplates().then((tpls) => {
-    if (!tpls.explosive && !tpls.weathered) return;
-    for (const slot of drumSlots) {
-      const tpl =
-        slot.role === 'explosive'
-          ? (tpls.explosive ?? tpls.weathered)
-          : (tpls.weathered ?? tpls.explosive);
-      if (!tpl) continue;
-      const clone = tpl.clone(true);
-      clone.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        mesh.userData.sharedGeometry = true;
-        mesh.userData.sharedMaterial = true;
-      });
-      slot.fallback.visible = false;
-      slot.wrapper.add(clone);
-    }
-  });
+  if (preloadedTemplates) {
+    swapDrumSlotsWithTemplates(drumSlots, preloadedTemplates);
+  } else if (!skipGlbUpgrade) {
+    // Seamless async upgrade to scanned Poly Haven Barrel_01 / barrel_03 (cached once globally!)
+    void getScannedBarrelTemplates().then((tpls) => {
+      swapDrumSlotsWithTemplates(drumSlots, tpls);
+    });
+  }
 
   // Heavy steel containment strap bands wrapping tightly around the full 7-drum perimeter
   const strapR = 0.49;
@@ -1691,9 +1668,27 @@ export function buildExplosiveBarrelClusterAAA(): THREE.Group {
 }
 
 /**
- * AAA Shoulder Industrial Barrel Pallet (replaces flat box pallet + 3 smooth cylinders).
+ * AAA Full-Lane Explosive Fuel Barrel Barricade (7 staggered steel 200L drums).
+ * Renders procedural steel drums immediately at frame 0 and upgrades seamlessly to scanned
+ * Poly Haven Barrel_01 / barrel_03 2K PBR GLTF meshes with shared geometry & materials.
  */
-export function buildShoulderBarrelPalletAAA(): THREE.Group {
+export function buildExplosiveBarrelClusterAAA(skipGlbUpgrade = false): THREE.Group {
+  return buildExplosiveBarrelClusterInternal(skipGlbUpgrade);
+}
+
+/**
+ * Awaits scanned Poly Haven Barrel_01 / barrel_03 templates so Dev Mode previews show
+ * the complete upgraded barricade (drums + oil decal + steel straps + buckles + wires + strobes).
+ */
+export async function buildExplosiveBarrelClusterAAAAsync(): Promise<THREE.Group> {
+  const tpls = await getScannedBarrelTemplates();
+  return buildExplosiveBarrelClusterInternal(true, tpls);
+}
+
+function buildShoulderBarrelPalletInternal(
+  skipGlbUpgrade: boolean,
+  preloadedTemplates?: ScannedBarrelTemplates,
+): THREE.Group {
   const cache = getPropCache();
   const g = new THREE.Group();
 
@@ -1742,25 +1737,48 @@ export function buildShoulderBarrelPalletAAA(): THREE.Group {
   });
   g.add(pallet);
 
+  const drumSlots: Array<{
+    wrapper: THREE.Group;
+    fallback: THREE.Group;
+    role: 'explosive' | 'weathered';
+  }> = [];
+
   // Two upright 55-gal drums resting flush on top deck planks (y = 0.17)
+  const redWrap = new THREE.Group();
+  redWrap.position.set(-0.56, 0.17, -0.34);
+  redWrap.rotation.y = 0.42;
+  redWrap.scale.setScalar(0.95);
   const redDrum = buildSingleSteelDrum(cache, cache.shoulderDrumMats[0]);
-  redDrum.position.set(-0.56, 0.17, -0.34);
-  redDrum.rotation.y = 0.42;
-  redDrum.scale.setScalar(0.95);
-  g.add(redDrum);
+  redWrap.add(redDrum);
+  g.add(redWrap);
+  drumSlots.push({ wrapper: redWrap, fallback: redDrum, role: 'explosive' });
 
+  const hazWrap = new THREE.Group();
+  hazWrap.position.set(0.54, 0.17, -0.38);
+  hazWrap.rotation.y = -0.85;
+  hazWrap.scale.setScalar(0.95);
   const hazDrum = buildSingleSteelDrum(cache, cache.shoulderDrumMats[1]);
-  hazDrum.position.set(0.54, 0.17, -0.38);
-  hazDrum.rotation.y = -0.85;
-  hazDrum.scale.setScalar(0.95);
-  g.add(hazDrum);
+  hazWrap.add(hazDrum);
+  g.add(hazWrap);
+  drumSlots.push({ wrapper: hazWrap, fallback: hazDrum, role: 'weathered' });
 
-  // Horizontal tipped/resting blue coolant drum on pallet front edge (dynamic realism!)
+  // Horizontal tipped/resting drum on pallet front edge (dynamic realism!)
+  const blueWrap = new THREE.Group();
+  blueWrap.scale.setScalar(0.9);
+  blueWrap.rotation.set(0.14, 0.32, Math.PI * 0.47);
+  blueWrap.position.set(0.66, 0.56, 0.58);
   const blueDrum = buildSingleSteelDrum(cache, cache.shoulderDrumMats[2]);
-  blueDrum.scale.setScalar(0.9);
-  blueDrum.rotation.set(0.14, 0.32, Math.PI * 0.47);
-  blueDrum.position.set(0.66, 0.56, 0.58);
-  g.add(blueDrum);
+  blueWrap.add(blueDrum);
+  g.add(blueWrap);
+  drumSlots.push({ wrapper: blueWrap, fallback: blueDrum, role: 'weathered' });
+
+  if (preloadedTemplates) {
+    swapDrumSlotsWithTemplates(drumSlots, preloadedTemplates);
+  } else if (!skipGlbUpgrade) {
+    void getScannedBarrelTemplates().then((tpls) => {
+      swapDrumSlotsWithTemplates(drumSlots, tpls);
+    });
+  }
 
   // Steel wedge wheel chock stopping the tipped drum from rolling away
   const chock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.36), cache.gunmetalMat);
@@ -1789,6 +1807,21 @@ export function buildShoulderBarrelPalletAAA(): THREE.Group {
   // Real-world industrial Euro-pallet (~1.5m × 1.38m) & 200L steel drums (~0.58m Ø × 0.92m tall)
   g.scale.setScalar(0.64);
   return g;
+}
+
+/**
+ * AAA Shoulder Industrial Barrel Pallet (upgraded asynchronously with scanned Barrel_01 / barrel_03).
+ */
+export function buildShoulderBarrelPalletAAA(skipGlbUpgrade = false): THREE.Group {
+  return buildShoulderBarrelPalletInternal(skipGlbUpgrade);
+}
+
+/**
+ * Awaits scanned Poly Haven barrel templates for crisp Dev Mode preview.
+ */
+export async function buildShoulderBarrelPalletAAAAsync(): Promise<THREE.Group> {
+  const tpls = await getScannedBarrelTemplates();
+  return buildShoulderBarrelPalletInternal(true, tpls);
 }
 
 /**

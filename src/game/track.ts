@@ -2,9 +2,17 @@ import * as THREE from 'three';
 import {
   getOptimalPbrAnisotropy,
   loadCachedPbrTextureClone,
-  loadGlbSceneOnce,
   loadPbrTexturePromise,
 } from './glbLoader';
+import {
+  cloneSharedTemplate,
+  loadChainlinkFenceBayTemplate,
+  loadIndustrialStorageCartTemplate,
+  loadMetalToolChestTemplate,
+  loadOldMilitaryCrateTemplate,
+  loadPortableGeneratorTemplate,
+  loadTracksideSecurityPoleTemplate,
+} from './modularAssets';
 import { buildHazardBeaconLampAAA, buildTireBarrierStackAAA } from './realisticProps';
 import {
   buildBrakingMarkerSignAAA,
@@ -10601,121 +10609,6 @@ varying vec2 vMrRoadUv;`,
     });
   }
 
-  private static fenceBayTemplatePromise: Promise<THREE.Group | null> | null = null;
-  private static portableGenTemplatePromise: Promise<THREE.Group | null> | null = null;
-
-  private static getChainlinkFenceBayTemplate(): Promise<THREE.Group | null> {
-    if (!RaceTrack.fenceBayTemplatePromise) {
-      RaceTrack.fenceBayTemplatePromise = loadGlbSceneOnce(
-        '/3d/modular_chainlink_fence/modular_chainlink_fence_2k.gltf',
-        { maxTextureSize: 1024 },
-      ).then((raw) => {
-        if (!raw) return null;
-        let doublePanelSrc: THREE.Object3D | null = null;
-        let postSrc: THREE.Object3D | null = null;
-        raw.traverse((obj) => {
-          if (obj.name === 'modular_chainlink_fence_double') doublePanelSrc = obj;
-          else if (obj.name === 'modular_chainlink_fence_post') postSrc = obj;
-        });
-        if (!doublePanelSrc) return null;
-
-        const normalizePiece = (src: THREE.Object3D): { group: THREE.Group; size: THREE.Vector3 } => {
-          const clone = src.clone(true);
-          clone.position.set(0, 0, 0);
-          clone.rotation.set(0, 0, 0);
-          clone.scale.set(1, 1, 1);
-          clone.updateMatrixWorld(true);
-          const box = new THREE.Box3().setFromObject(clone);
-          const size = new THREE.Vector3();
-          const center = new THREE.Vector3();
-          box.getSize(size);
-          box.getCenter(center);
-          clone.position.set(-center.x, -box.min.y, -center.z);
-          clone.traverse((child) => {
-            const mesh = child as THREE.Mesh;
-            if (!mesh.isMesh) return;
-            mesh.castShadow = false;
-            mesh.receiveShadow = true;
-            mesh.userData.sharedGeometry = true;
-            mesh.userData.sharedMaterial = true;
-            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-            for (const mat of mats) {
-              if (mat && mat.name && mat.name.toLowerCase().includes('wire')) {
-                const sm = mat as THREE.MeshStandardMaterial;
-                // Crisp alpha-cutout wire mesh (eliminates alpha sorting glitches & overdraw at 60+ FPS)
-                sm.alphaTest = 0.42;
-                sm.transparent = false;
-                sm.depthWrite = true;
-                sm.side = THREE.DoubleSide;
-                sm.needsUpdate = true;
-              }
-            }
-          });
-          const wrapper = new THREE.Group();
-          wrapper.add(clone);
-          return { group: wrapper, size };
-        };
-
-        const panelInfo = normalizePiece(doublePanelSrc);
-        const panelW = Math.max(1.5, panelInfo.size.x);
-        const bay = new THREE.Group();
-        bay.name = 'chainlink_fence_2bay';
-
-        [-panelW * 0.5, panelW * 0.5].forEach((px) => {
-          const p = panelInfo.group.clone(true);
-          p.position.set(px, 0, 0);
-          bay.add(p);
-        });
-        if (postSrc) {
-          const postInfo = normalizePiece(postSrc);
-          [-panelW, 0, panelW].forEach((px) => {
-            const post = postInfo.group.clone(true);
-            post.position.set(px, 0, 0);
-            bay.add(post);
-          });
-        }
-        // Subtle ~1.18x boost so perimeter fencing reads cleanly beside wide race cars
-        bay.scale.setScalar(1.18);
-        return bay;
-      });
-    }
-    return RaceTrack.fenceBayTemplatePromise;
-  }
-
-  private static getPortableGeneratorTemplate(): Promise<THREE.Group | null> {
-    if (!RaceTrack.portableGenTemplatePromise) {
-      RaceTrack.portableGenTemplatePromise = loadGlbSceneOnce(
-        '/3d/portable_generator/portable_generator_2k.gltf',
-        { maxTextureSize: 1024 },
-      ).then((raw) => {
-        if (!raw) return null;
-        const inner = raw.clone(true);
-        inner.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(inner);
-        const size = new THREE.Vector3();
-        const center = new THREE.Vector3();
-        box.getSize(size);
-        box.getCenter(center);
-        const scale = size.y > 0.01 ? 1.45 / size.y : 1;
-        inner.scale.setScalar(scale);
-        inner.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-        inner.traverse((obj) => {
-          const mesh = obj as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          mesh.userData.sharedGeometry = true;
-          mesh.userData.sharedMaterial = true;
-        });
-        const tpl = new THREE.Group();
-        tpl.name = 'portable_generator_unit';
-        tpl.add(inner);
-        return tpl;
-      });
-    }
-    return RaceTrack.portableGenTemplatePromise;
-  }
-
   private mountIndustrialPerimeterProps(planet: PlanetConfig): void {
     const spots: Array<{
       x: number;
@@ -10724,11 +10617,14 @@ varying vec2 vMrRoadUv;`,
       yaw: number;
       outX: number;
       outZ: number;
+      tanX: number;
+      tanZ: number;
       roadX: number;
       roadY: number;
       roadZ: number;
       halfWidth: number;
       withGenerator: boolean;
+      index: number;
       label: string;
     }> = [];
 
@@ -10750,11 +10646,14 @@ varying vec2 vMrRoadUv;`,
         yaw: Math.atan2(s.tx, s.tz) + Math.PI * 0.5,
         outX: s.nx * side,
         outZ: s.nz * side,
+        tanX: s.tx,
+        tanZ: s.tz,
         roadX: s.x,
         roadY: s.y,
         roadZ: s.z,
         halfWidth: s.halfWidth,
         withGenerator: true,
+        index: spots.length,
         label: 'cutaway_fence',
       });
     }
@@ -10779,41 +10678,54 @@ varying vec2 vMrRoadUv;`,
         yaw: Math.atan2(s.tx, s.tz) + Math.PI * 0.5,
         outX: s.nx * side,
         outZ: s.nz * side,
+        tanX: s.tx,
+        tanZ: s.tz,
         roadX: s.x,
         roadY: s.y,
         roadZ: s.z,
         halfWidth: s.halfWidth,
         withGenerator: i % 2 === 0,
+        index: spots.length,
         label: 'service_fence',
       });
     }
-
-    if (spots.length === 0) return;
 
     const notifyRefit = (rig: THREE.Object3D) => {
       const cbs = rig.userData.__onGlbPlacedCallbacks as Array<() => void> | undefined;
       if (cbs) for (const cb of cbs) cb();
     };
 
-    void RaceTrack.getChainlinkFenceBayTemplate().then((fenceTpl) => {
-      if (!fenceTpl || this.disposed) return;
-      for (const sp of spots) {
-        const rig = new THREE.Group();
-        rig.name = 'custom_glb_prop_model';
-        rig.position.set(sp.x, sp.y, sp.z);
-        rig.rotation.y = sp.yaw;
-        const clone = fenceTpl.clone(true);
-        clone.traverse((obj) => {
-          const m = obj as THREE.Mesh;
-          if (!m.isMesh) return;
-          m.userData.sharedGeometry = true;
-          m.userData.sharedMaterial = true;
-        });
-        rig.add(clone);
-        this.group.add(rig);
+    const placeGrounded = (
+      tpl: THREE.Group,
+      px: number,
+      pz: number,
+      rotY: number,
+      sp: {
+        y: number;
+        outX: number;
+        outZ: number;
+        roadX: number;
+        roadY: number;
+        roadZ: number;
+        halfWidth: number;
+      },
+      tier: 'tower' | 'pole',
+      padMargin: number,
+      label: string,
+      yOffset = 0,
+    ) => {
+      const rig = new THREE.Group();
+      rig.name = 'custom_glb_prop_model';
+      const pProj = this.projectDrivingSurface(px, pz);
+      const py = (planet.biomeTheme === 'kronos' ? sp.y : this.getTerrainFloorAt(px, pz, pProj)) + yOffset;
+      rig.position.set(px, py, pz);
+      rig.rotation.y = rotY;
+      rig.add(cloneSharedTemplate(tpl));
+      this.group.add(rig);
+      if (yOffset === 0) {
         this.foundations?.registerProp(rig, {
-          tier: 'tower',
-          padMargin: 0.65,
+          tier,
+          padMargin,
           alwaysBuildPad: true,
           roadAnchor: {
             x: sp.roadX,
@@ -10823,48 +10735,133 @@ varying vec2 vMrRoadUv;`,
             outZ: sp.outZ,
             halfWidth: sp.halfWidth,
           },
-          label: sp.label,
+          label,
         });
         notifyRefit(rig);
       }
-    });
+      return py;
+    };
 
-    void RaceTrack.getPortableGeneratorTemplate().then((genTpl) => {
-      if (!genTpl || this.disposed) return;
+    // Lightweight CCTV poles even on non-industrial tracks (2 per track at sector flanks)
+    const cctvStandaloneSpots: Array<{
+      x: number;
+      y: number;
+      z: number;
+      outX: number;
+      outZ: number;
+      roadX: number;
+      roadY: number;
+      roadZ: number;
+      halfWidth: number;
+      variant: '01' | '02';
+    }> = [];
+    if (spots.length === 0) {
+      [0.14, 0.62].forEach((tVal, idx) => {
+        const s = this.getSampleAtT(tVal);
+        const side = idx % 2 === 0 ? 1 : -1;
+        const dist = s.halfWidth + 4.8;
+        const px = s.x + s.nx * dist * side;
+        const pz = s.z + s.nz * dist * side;
+        const proj = this.projectDrivingSurface(px, pz);
+        if (proj.distSq < (proj.sample.halfWidth + 2.8) ** 2) return;
+        const baseY = planet.biomeTheme === 'kronos' ? s.y : this.getTerrainFloorAt(px, pz, proj);
+        cctvStandaloneSpots.push({
+          x: px,
+          y: baseY,
+          z: pz,
+          outX: s.nx * side,
+          outZ: s.nz * side,
+          roadX: s.x,
+          roadY: s.y,
+          roadZ: s.z,
+          halfWidth: s.halfWidth,
+          variant: idx % 2 === 0 ? '01' : '02',
+        });
+      });
+    }
+
+    if (spots.length > 0) {
+      void loadChainlinkFenceBayTemplate().then((fenceTpl) => {
+        if (!fenceTpl || this.disposed) return;
+        for (const sp of spots) {
+          placeGrounded(fenceTpl, sp.x, sp.z, sp.yaw, sp, 'tower', 0.65, sp.label);
+        }
+      });
+
+      void loadPortableGeneratorTemplate(1.45).then((genTpl) => {
+        if (!genTpl || this.disposed) return;
+        for (const sp of spots) {
+          if (!sp.withGenerator) continue;
+          const gx = sp.x + sp.outX * 2.1;
+          const gz = sp.z + sp.outZ * 2.1;
+          placeGrounded(genTpl, gx, gz, sp.yaw + Math.PI, sp, 'pole', 0.55, 'portable_generator');
+        }
+      });
+
+      void loadIndustrialStorageCartTemplate(1.38).then((cartTpl) => {
+        if (!cartTpl || this.disposed) return;
+        for (const sp of spots) {
+          if (!sp.withGenerator) continue;
+          const cx = sp.x + sp.outX * 2.0 + sp.tanX * 2.4;
+          const cz = sp.z + sp.outZ * 2.0 + sp.tanZ * 2.4;
+          placeGrounded(cartTpl, cx, cz, sp.yaw + 0.4, sp, 'pole', 0.45, 'industrial_storage_cart');
+        }
+      });
+
+      void Promise.all([
+        loadOldMilitaryCrateTemplate('closed', 0.52),
+        loadOldMilitaryCrateTemplate('open', 0.58),
+        loadMetalToolChestTemplate(0.56),
+      ]).then(([closedTpl, openTpl, chestTpl]) => {
+        if (this.disposed) return;
+        for (const sp of spots) {
+          const kx = sp.x + sp.outX * 2.1 - sp.tanX * 2.25;
+          const kz = sp.z + sp.outZ * 2.1 - sp.tanZ * 2.25;
+          const crateTpl = sp.index % 2 === 0 ? closedTpl : openTpl;
+          if (crateTpl) {
+            placeGrounded(crateTpl, kx, kz, sp.yaw - 0.35, sp, 'pole', 0.4, 'old_military_crate');
+          }
+          // Stack metal tool chest flush atop closed military crates
+          if (sp.index % 2 === 0 && closedTpl && chestTpl) {
+            placeGrounded(
+              chestTpl,
+              kx,
+              kz,
+              sp.yaw - 0.2,
+              sp,
+              'pole',
+              0.3,
+              'metal_tool_chest',
+              0.51,
+            );
+          } else if (chestTpl && sp.withGenerator) {
+            const tx = kx + sp.tanX * 0.95;
+            const tz = kz + sp.tanZ * 0.95;
+            placeGrounded(chestTpl, tx, tz, sp.yaw + 0.22, sp, 'pole', 0.32, 'metal_tool_chest');
+          }
+        }
+      });
+    }
+
+    // Mount alternating CCTV surveillance poles (`security_camera_01` & `security_camera_02`) aimed at the road
+    void Promise.all([
+      loadTracksideSecurityPoleTemplate('01', 4.6),
+      loadTracksideSecurityPoleTemplate('02', 4.2),
+    ]).then(([pole01, pole02]) => {
+      if (this.disposed) return;
       for (const sp of spots) {
-        if (!sp.withGenerator) continue;
-        const rig = new THREE.Group();
-        rig.name = 'custom_glb_prop_model';
-        const gx = sp.x + sp.outX * 2.1;
-        const gz = sp.z + sp.outZ * 2.1;
-        const gProj = this.projectDrivingSurface(gx, gz);
-        const gy = planet.biomeTheme === 'kronos' ? sp.y : this.getTerrainFloorAt(gx, gz, gProj);
-        rig.position.set(gx, gy, gz);
-        rig.rotation.y = sp.yaw + Math.PI;
-        const clone = genTpl.clone(true);
-        clone.traverse((obj) => {
-          const m = obj as THREE.Mesh;
-          if (!m.isMesh) return;
-          m.userData.sharedGeometry = true;
-          m.userData.sharedMaterial = true;
-        });
-        rig.add(clone);
-        this.group.add(rig);
-        this.foundations?.registerProp(rig, {
-          tier: 'pole',
-          padMargin: 0.55,
-          alwaysBuildPad: true,
-          roadAnchor: {
-            x: sp.roadX,
-            y: sp.roadY,
-            z: sp.roadZ,
-            outX: sp.outX,
-            outZ: sp.outZ,
-            halfWidth: sp.halfWidth,
-          },
-          label: 'portable_generator',
-        });
-        notifyRefit(rig);
+        const poleTpl = sp.index % 2 === 0 ? pole01 : pole02;
+        if (!poleTpl) continue;
+        const px = sp.x - sp.outX * 0.9 - sp.tanX * 3.4;
+        const pz = sp.z - sp.outZ * 0.9 - sp.tanZ * 3.4;
+        const aimRoadYaw = Math.atan2(-sp.outX, -sp.outZ);
+        placeGrounded(poleTpl, px, pz, aimRoadYaw, sp, 'pole', 0.35, 'security_camera_pole');
+      }
+      for (const sp of cctvStandaloneSpots) {
+        const poleTpl = sp.variant === '01' ? pole01 : pole02;
+        if (!poleTpl) continue;
+        const aimRoadYaw = Math.atan2(-sp.outX, -sp.outZ);
+        placeGrounded(poleTpl, sp.x, sp.z, aimRoadYaw, sp, 'pole', 0.35, 'security_camera_pole');
       }
     });
   }

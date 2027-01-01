@@ -22,6 +22,16 @@ import {
   getEffectivePixelRatio,
   getEffectiveShadowMapSize,
 } from '../game/graphicsSettings';
+import {
+  cloneSharedTemplate,
+  loadChainlinkFenceBayTemplate,
+  loadIndustrialStorageCartTemplate,
+  loadMetalToolChestTemplate,
+  loadOldMilitaryCrateTemplate,
+  loadPortableGeneratorTemplate,
+  loadScannedBarrelTemplate,
+  loadSecurityCameraTemplate,
+} from '../game/modularAssets';
 
 export type { HullFinish };
 
@@ -599,6 +609,104 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     turntableGroup.add(deck, bezelRing, rimRing, outerCyanRing, omegaFloorGlow, floor);
     scene.add(turntableGroup);
 
+    // Hangar service bay (portable generator + spare scanned barrels + chainlink fence backdrop)
+    // Positioned behind-right of the opening 3/4 view and kept outside the camera orbit radius.
+    const SERVICE_BAY_ANGLE = 0.65 + Math.PI - 0.42;
+    const serviceBayGroup = new THREE.Group();
+    serviceBayGroup.name = 'garage_service_bay';
+    const placeServiceBay = (tScale: number, orbitZoom: number) => {
+      const bayDist = THREE.MathUtils.clamp(
+        Math.max(15.2, 4.18 * tScale + 2.8, orbitZoom + MAX_USER_DIST_OFFSET + 1.8),
+        15.2,
+        29.0,
+      );
+      serviceBayGroup.position.set(
+        Math.sin(SERVICE_BAY_ANGLE) * bayDist,
+        -0.34,
+        Math.cos(SERVICE_BAY_ANGLE) * bayDist,
+      );
+      serviceBayGroup.lookAt(0, -0.34, 0);
+    };
+    placeServiceBay(1.0, targetDistRef.current);
+
+    const bayPadMat = new THREE.MeshStandardMaterial({
+      color: 0x111722,
+      metalness: 0.32,
+      roughness: 0.86,
+      envMapIntensity: 0.35,
+    });
+    const bayPad = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.04, 3.5), bayPadMat);
+    bayPad.position.set(0, 0.02, 0);
+    bayPad.receiveShadow = true;
+    serviceBayGroup.add(bayPad);
+
+    const bayTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.42,
+      metalness: 0.35,
+      roughness: 0.45,
+    });
+    const bayFrontTrim = new THREE.Mesh(new THREE.BoxGeometry(9.04, 0.022, 0.09), bayTrimMat);
+    bayFrontTrim.position.set(0, 0.042, 1.72);
+    serviceBayGroup.add(bayFrontTrim);
+
+    const baySteelMat = new THREE.MeshStandardMaterial({
+      color: 0x253042,
+      metalness: 0.82,
+      roughness: 0.36,
+    });
+    const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 2.75, 10), baySteelMat);
+    lampPole.position.set(-3.45, 1.41, -0.82);
+    serviceBayGroup.add(lampPole);
+
+    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.06, 12), baySteelMat);
+    lampBase.position.set(-3.45, 0.07, -0.82);
+    serviceBayGroup.add(lampBase);
+
+    const lampArm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.9), baySteelMat);
+    lampArm.position.set(-3.25, 2.76, -0.45);
+    lampArm.rotation.y = 0.42;
+    serviceBayGroup.add(lampArm);
+
+    const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.07, 0.22), baySteelMat);
+    lampHead.position.set(-3.05, 2.73, -0.05);
+    lampHead.rotation.set(0.32, 0.42, 0);
+    serviceBayGroup.add(lampHead);
+
+    const lampStripMat = new THREE.MeshBasicMaterial({ color: 0xffe4ad });
+    const lampStrip = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.14), lampStripMat);
+    lampStrip.position.set(-3.05, 2.69, -0.04);
+    lampStrip.rotation.set(Math.PI * 0.5 + 0.32, 0, -0.42);
+    serviceBayGroup.add(lampStrip);
+
+    // Opposite right CCTV mounting post flanking the fence backdrop
+    const rightCamPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 2.55, 10), baySteelMat);
+    rightCamPole.position.set(3.55, 1.31, -0.95);
+    serviceBayGroup.add(rightCamPole);
+
+    const rightCamBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.05, 12), baySteelMat);
+    rightCamBase.position.set(3.55, 0.065, -0.95);
+    serviceBayGroup.add(rightCamBase);
+
+    const leftCamBracket = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.28), baySteelMat);
+    leftCamBracket.position.set(-3.45, 2.38, -0.68);
+    serviceBayGroup.add(leftCamBracket);
+
+    const rightCamBracket = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.28), baySteelMat);
+    rightCamBracket.position.set(3.55, 2.38, -0.81);
+    serviceBayGroup.add(rightCamBracket);
+
+    // Warm local utility light so the yellow generator, cart, crates, tool chest, and drums read crisply
+    if (!isSoftwareGl) {
+      const bayLight = new THREE.PointLight(0xffcf86, 7.6, 16.5, 1.5);
+      bayLight.position.set(0.0, 2.65, 1.15);
+      bayLight.castShadow = false;
+      serviceBayGroup.add(bayLight);
+    }
+
+    scene.add(serviceBayGroup);
+
     // Crisp Additive Exhaust Sparks/Glow in Showroom (zero muddy yellow bubbles)
     const pPos = new Float32Array(MAX_SHOWCASE_PARTICLES * 3);
     const pCol = new Float32Array(MAX_SHOWCASE_PARTICLES * 3);
@@ -633,6 +741,83 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     let loadToken = 0;
     let fadeTimer = 0;
     let isPrewarming = false;
+
+    // Async mount shared modular Poly Haven props onto the service bay pad (non-blocking)
+    void Promise.all([
+      loadChainlinkFenceBayTemplate(),
+      loadPortableGeneratorTemplate(1.45),
+      loadScannedBarrelTemplate('weathered', 1.24),
+      loadScannedBarrelTemplate('explosive', 1.24),
+      loadIndustrialStorageCartTemplate(1.38),
+      loadMetalToolChestTemplate(0.56),
+      loadOldMilitaryCrateTemplate('closed', 0.48),
+      loadOldMilitaryCrateTemplate('open', 0.56),
+      loadSecurityCameraTemplate('01', 0.42),
+      loadSecurityCameraTemplate('02', 0.36),
+    ]).then(([fenceTpl, genTpl, barrel03Tpl, barrel01Tpl, cartTpl, chestTpl, crateClosedTpl, crateOpenTpl, cam01Tpl, cam02Tpl]) => {
+      if (disposed) return;
+      if (fenceTpl) {
+        const fence = cloneSharedTemplate(fenceTpl);
+        fence.scale.multiplyScalar(0.95);
+        fence.position.set(0, 0, -1.46);
+        serviceBayGroup.add(fence);
+      }
+      if (cartTpl) {
+        const cart = cloneSharedTemplate(cartTpl);
+        cart.position.set(-2.45, 0.04, 0.22);
+        cart.rotation.y = 0.46;
+        serviceBayGroup.add(cart);
+      }
+      if (genTpl) {
+        const gen = cloneSharedTemplate(genTpl);
+        gen.position.set(-0.58, 0.04, -0.2);
+        gen.rotation.y = 0.26;
+        serviceBayGroup.add(gen);
+      }
+      if (crateClosedTpl) {
+        const cClosed = cloneSharedTemplate(crateClosedTpl);
+        cClosed.position.set(1.0, 0.04, 0.28);
+        cClosed.rotation.y = -0.18;
+        serviceBayGroup.add(cClosed);
+      }
+      if (chestTpl) {
+        const chest = cloneSharedTemplate(chestTpl);
+        // Sit flush atop the closed military crate (pad 0.04 + crate height 0.48 - tiny lip seat)
+        chest.position.set(1.0, crateClosedTpl ? 0.51 : 0.04, 0.28);
+        chest.rotation.y = -0.12;
+        serviceBayGroup.add(chest);
+      }
+      if (crateOpenTpl) {
+        const cOpen = cloneSharedTemplate(crateOpenTpl);
+        cOpen.position.set(1.94, 0.04, 0.62);
+        cOpen.rotation.y = 0.44;
+        serviceBayGroup.add(cOpen);
+      }
+      if (barrel03Tpl) {
+        const b3 = cloneSharedTemplate(barrel03Tpl);
+        b3.position.set(2.62, 0.04, -0.35);
+        b3.rotation.y = -0.68;
+        serviceBayGroup.add(b3);
+      }
+      if (barrel01Tpl) {
+        const b1 = cloneSharedTemplate(barrel01Tpl);
+        b1.position.set(3.36, 0.04, 0.16);
+        b1.rotation.y = 1.12;
+        serviceBayGroup.add(b1);
+      }
+      if (cam01Tpl) {
+        const cam1 = cloneSharedTemplate(cam01Tpl);
+        cam1.position.set(-3.45, 2.34, -0.52);
+        cam1.rotation.set(0.24, 0.34, 0);
+        serviceBayGroup.add(cam1);
+      }
+      if (cam02Tpl) {
+        const cam2 = cloneSharedTemplate(cam02Tpl);
+        cam2.position.set(3.55, 2.32, -0.68);
+        cam2.rotation.set(0.26, -0.38, 0);
+        serviceBayGroup.add(cam2);
+      }
+    });
 
     const mountCarAsync = async () => {
       const token = ++loadToken;
@@ -703,6 +888,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       bezelRing.scale.set(tScale, tScale, 1);
       rimRing.scale.set(tScale, tScale, 1);
       outerCyanRing.scale.set(tScale, tScale, 1);
+      placeServiceBay(tScale, spec.showcaseZoom ?? targetDistRef.current);
       omegaFloorGlow.visible = spec.id === 'omega_archon';
       // Showroom turntable cleanup: keep studio lighting clean (no front headlight beam mist or SpotLights),
       // and wait until glbReady so taillight glow sprites & blue afterburner flames appear flush at Box3 anchors.
