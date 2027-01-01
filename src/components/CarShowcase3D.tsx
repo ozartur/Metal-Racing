@@ -32,6 +32,7 @@ import {
   loadScannedBarrelTemplate,
   loadSecurityCameraTemplate,
 } from '../game/modularAssets';
+import { loadCachedPbrTextureClone } from '../game/glbLoader';
 
 export type { HullFinish };
 
@@ -629,11 +630,33 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     };
     placeServiceBay(1.0, targetDistRef.current);
 
+    const plateDiff = loadCachedPbrTextureClone('/3d/textures/metal_plate_diff_2k.jpg', {
+      srgb: true,
+      repeatX: 4,
+      repeatY: 1.6,
+      anisotropy: maxAniso,
+    });
+    const plateNor = loadCachedPbrTextureClone('/3d/textures/metal_plate_nor_gl_2k.jpg', {
+      srgb: false,
+      repeatX: 4,
+      repeatY: 1.6,
+      anisotropy: maxAniso,
+    });
+    const plateRough = loadCachedPbrTextureClone('/3d/textures/metal_plate_rough_2k.jpg', {
+      srgb: false,
+      repeatX: 4,
+      repeatY: 1.6,
+      anisotropy: maxAniso,
+    });
     const bayPadMat = new THREE.MeshStandardMaterial({
-      color: 0x111722,
-      metalness: 0.32,
-      roughness: 0.86,
-      envMapIntensity: 0.35,
+      color: 0x3b4454,
+      map: plateDiff,
+      normalMap: plateNor,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: plateRough,
+      metalness: 0.62,
+      roughness: 0.82,
+      envMapIntensity: 0.55,
     });
     const bayPad = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.04, 3.5), bayPadMat);
     bayPad.position.set(0, 0.02, 0);

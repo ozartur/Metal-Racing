@@ -6395,12 +6395,15 @@ export class RaceTrack {
         primaryBase = '/3d/textures/leafy_grass';
         primaryDiffFile = 'leafy_grass_diff_2k.jpg';
         primaryRoughFile = 'leafy_grass_rough_2k.jpg';
-        terrainBlendBasePath = '/3d/textures/roots';
+        terrainBlendBasePath =
+          planet.weather === 'fog' || planet.timeOfDay === 'night'
+            ? '/3d/textures/mud_forest'
+            : '/3d/textures/roots';
       } else if (isTerraCliffsGround && !isTerraNightCliffs) {
         primaryBase = '/3d/textures/aerial_grass_rock';
         primaryDiffFile = 'aerial_grass_rock_diff_2k.jpg';
         primaryRoughFile = 'aerial_grass_rock_rough_2k.jpg';
-        terrainBlendBasePath = '/3d/textures/rock_face_04';
+        terrainBlendBasePath = '/3d/textures/rocky_trail_02';
       } else if (isTerraDesertGround) {
         primaryBase = '/3d/textures/gravelly_sand';
         primaryDiffFile = 'gravelly_sand_diff_2k.jpg';
@@ -6415,7 +6418,7 @@ export class RaceTrack {
         primaryBase = '/3d/textures/red_laterite_soil_stones';
         primaryDiffFile = 'red_laterite_soil_stones_diff_2k.jpg';
         primaryRoughFile = 'red_laterite_soil_stones_rough_2k.jpg';
-        terrainBlendBasePath = isMarsDustTrailGround ? '/3d/textures/dark_rock' : '/3d/textures/rock_face_04';
+        terrainBlendBasePath = isMarsDustTrailGround ? '/3d/textures/rocky_trail_02' : '/3d/textures/rock_face_04';
       } else {
         terrainBlendBasePath = '/3d/textures/snow_02';
       }
@@ -7709,7 +7712,9 @@ varying vec3 vMrTerrNorm;`,
           : planet.envBiome === 'desert'
           ? '/3d/textures/gravelly_sand_diff_2k.jpg'
           : planet.envBiome === 'forest'
-          ? '/3d/textures/forest_ground_04_diff_2k.jpg'
+          ? planet.weather === 'fog' || planet.timeOfDay === 'night'
+            ? '/3d/textures/mud_forest_diff_2k.jpg'
+            : '/3d/textures/forest_ground_04_diff_2k.jpg'
           : '/3d/textures/sandy_gravel_02_diff_2k.jpg';
       const driftTex = loadCachedPbrTextureClone(driftUrl, {
         srgb: true,

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { cloneSharedTemplate, loadScannedBarrelTemplate } from './modularAssets';
 
+export type ConcreteBarrierVariant = 'painted' | 'damaged';
+
 /**
  * Shared AAA procedural PBR asset library for small trackside props:
  * - 55-gallon weathered steel drums (explosive red cluster & 3 industrial variants)
@@ -1908,11 +1910,117 @@ export function buildTireBarrierStackAAA(accentHex: number): THREE.Group {
   return g;
 }
 
-/**
- * AAA Precast Concrete Jersey / Roadblock Barrier.
- * Exact same F-profile footprint (3.4m x 1.15m) & bottom-center pivot y = 0.
- */
-export function buildConcreteBarrierAAA(withStrobe = true): THREE.Group {
+interface ConcreteBarrierPbrMats {
+  painted: THREE.MeshStandardMaterial | null;
+  damaged: THREE.MeshStandardMaterial | null;
+}
+
+let barrierPbrPromise: Promise<ConcreteBarrierPbrMats> | null = null;
+let barrierVariantCounter = 0;
+
+function loadImageEl(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+function cropAtlasToTexture(
+  img: HTMLImageElement,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+  outW: number,
+  outH: number,
+  srgb: boolean,
+  maxAniso: number,
+  repeatX = 1,
+): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(outW, outH);
+  const sx = Math.floor(img.naturalWidth * rx);
+  const sy = Math.floor(img.naturalHeight * ry);
+  const sw = Math.max(1, Math.floor(img.naturalWidth * rw));
+  const sh = Math.max(1, Math.floor(img.naturalHeight * rh));
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = THREE.MirroredRepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(repeatX, 1);
+  tex.anisotropy = maxAniso;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function getConcreteBarrierPbrMats(): Promise<ConcreteBarrierPbrMats> {
+  if (!barrierPbrPromise) {
+    const maxAniso = getPropCache().maxAniso;
+    barrierPbrPromise = Promise.all([
+      loadImageEl('/3d/textures/concrete_road_barrier_diff_2k.jpg'),
+      loadImageEl('/3d/textures/concrete_road_barrier_nor_gl_2k.jpg'),
+      loadImageEl('/3d/textures/concrete_road_barrier_rough_2k.jpg'),
+      loadImageEl('/3d/textures/concrete_road_barrier_02_diff_2k.jpg'),
+      loadImageEl('/3d/textures/concrete_wall_008_nor_gl_2k.jpg'),
+      loadImageEl('/3d/textures/concrete_wall_008_rough_2k.jpg'),
+    ]).then(([pDiff, pNor, pRough, dDiff, wNor, wRough]) => {
+      let painted: THREE.MeshStandardMaterial | null = null;
+      if (pDiff) {
+        // Crop clean black-and-white chipped painted concrete slab (avoids atlas UV margin streaks)
+        const map = cropAtlasToTexture(pDiff, 0.045, 0.31, 0.32, 0.63, 512, 512, true, maxAniso, 2);
+        const normalMap = pNor
+          ? cropAtlasToTexture(pNor, 0.045, 0.31, 0.32, 0.63, 512, 512, false, maxAniso, 2)
+          : undefined;
+        const roughnessMap = pRough
+          ? cropAtlasToTexture(pRough, 0.045, 0.31, 0.32, 0.63, 512, 512, false, maxAniso, 2)
+          : undefined;
+        painted = new THREE.MeshStandardMaterial({
+          map,
+          normalMap,
+          normalScale: new THREE.Vector2(1.05, 1.05),
+          roughnessMap,
+          roughness: 0.88,
+          metalness: 0.04,
+        });
+        painted.userData.sharedMaterial = true;
+      }
+
+      let damaged: THREE.MeshStandardMaterial | null = null;
+      if (dDiff) {
+        // Crop clean lower weathered slab with real exposed rusty rebar along the bottom edge
+        const map = cropAtlasToTexture(dDiff, 0.22, 0.56, 0.6, 0.39, 1024, 512, true, maxAniso, 2);
+        const normalMap = wNor
+          ? cropAtlasToTexture(wNor, 0.02, 0.02, 0.96, 0.96, 512, 512, false, maxAniso, 2)
+          : undefined;
+        const roughnessMap = wRough
+          ? cropAtlasToTexture(wRough, 0.02, 0.02, 0.96, 0.96, 512, 512, false, maxAniso, 2)
+          : undefined;
+        damaged = new THREE.MeshStandardMaterial({
+          map,
+          normalMap,
+          normalScale: new THREE.Vector2(0.95, 0.95),
+          roughnessMap,
+          roughness: 0.92,
+          metalness: 0.05,
+        });
+        damaged.userData.sharedMaterial = true;
+      }
+
+      return { painted, damaged };
+    });
+  }
+  return barrierPbrPromise;
+}
+
+function buildConcreteBarrierInternal(
+  withStrobe: boolean,
+  variant: ConcreteBarrierVariant,
+  skipAsyncUpgrade: boolean,
+  preloadedMats?: ConcreteBarrierPbrMats,
+): THREE.Group {
   const cache = getPropCache();
   const g = new THREE.Group();
 
@@ -1941,21 +2049,50 @@ export function buildConcreteBarrierAAA(withStrobe = true): THREE.Group {
   });
   geo.rotateY(Math.PI / 2);
   geo.translate(-1.68, 0, 0);
-  // Tile concrete UVs cleanly along world meters
+  // Clean world-normalized UVs along the 3.36m × 1.12m F-profile so cropped PBR slabs never stretch or bleed
+  const posAttr = geo.attributes.position;
+  const normAttr = geo.attributes.normal;
   const uv = geo.attributes.uv;
-  if (uv) {
+  if (uv && posAttr && normAttr) {
     for (let i = 0; i < uv.count; i++) {
-      uv.setXY(i, uv.getX(i) * 0.35, uv.getY(i) * 0.72);
+      const nx = Math.abs(normAttr.getX(i));
+      const ny = Math.abs(normAttr.getY(i));
+      const px = posAttr.getX(i);
+      const py = posAttr.getY(i);
+      const pz = posAttr.getZ(i);
+      if (nx > 0.7) {
+        // End-cap cross-sections
+        uv.setXY(i, (pz + 0.48) / 0.96, THREE.MathUtils.clamp(py / 1.12, 0.02, 0.98));
+      } else if (ny > 0.75) {
+        // Top concrete ridge
+        uv.setXY(i, (px + 1.68) / 3.36, 0.14);
+      } else {
+        // Main front & back barrier faces (keep bottom edge near v = 0 for exposed rebar & grime)
+        uv.setXY(i, (px + 1.68) / 3.36, THREE.MathUtils.clamp(py / 1.12, 0.01, 0.99));
+      }
     }
     uv.needsUpdate = true;
   }
   geo.computeVertexNormals();
 
-  const concrete = new THREE.Mesh(geo, cache.concreteMat);
+  const initialMat =
+    preloadedMats && (variant === 'damaged' ? preloadedMats.damaged : preloadedMats.painted)
+      ? (variant === 'damaged' ? preloadedMats.damaged : preloadedMats.painted)!
+      : cache.concreteMat;
+  const concrete = new THREE.Mesh(geo, initialMat);
   concrete.userData.sharedMaterial = true;
   concrete.castShadow = true;
   concrete.receiveShadow = true;
   g.add(concrete);
+
+  if (!preloadedMats && !skipAsyncUpgrade) {
+    void getConcreteBarrierPbrMats().then((mats) => {
+      const target = variant === 'damaged' ? mats.damaged : mats.painted;
+      if (target) {
+        concrete.material = target;
+      }
+    });
+  }
 
   // Recessed bottom drainage / forklift scuppers on both sides
   const scupperGeo = new THREE.BoxGeometry(0.44, 0.16, 0.99);
@@ -2023,4 +2160,32 @@ export function buildConcreteBarrierAAA(withStrobe = true): THREE.Group {
   // Authentic highway F-shape concrete barrier proportions (~0.81m thick × 1.11m tall × 3.36m long)
   g.scale.set(1.0, 0.84, 0.84);
   return g;
+}
+
+/**
+ * AAA Precast Concrete Jersey / Roadblock Barrier.
+ * Automatically alternates between the two scanned Poly Haven PBR sets
+ * (`concrete_road_barrier` chipped B&W painted & `concrete_road_barrier_02` exposed rebar)
+ * unless a specific `variant` is requested.
+ */
+export function buildConcreteBarrierAAA(
+  withStrobe = true,
+  variant?: ConcreteBarrierVariant,
+  skipAsyncUpgrade = false,
+): THREE.Group {
+  const chosen: ConcreteBarrierVariant =
+    variant ?? (barrierVariantCounter++ % 2 === 0 ? 'painted' : 'damaged');
+  return buildConcreteBarrierInternal(withStrobe, chosen, skipAsyncUpgrade);
+}
+
+/**
+ * Awaits the cropped 2K Poly Haven concrete barrier PBR maps so Dev Mode previews
+ * display the finished scanned barrier immediately with all 3D steel hardware & beacon.
+ */
+export async function buildConcreteBarrierAAAAsync(
+  variant: ConcreteBarrierVariant = 'painted',
+  withStrobe = true,
+): Promise<THREE.Group> {
+  const mats = await getConcreteBarrierPbrMats();
+  return buildConcreteBarrierInternal(withStrobe, variant, true, mats);
 }
