@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ProceduralTextures } from './textures';
+import { getOptimalPbrAnisotropy, loadCachedPbrTextureClone } from './glbLoader';
 
 export type FoundationTier = 'pole' | 'tower' | 'structure';
 
@@ -63,6 +64,8 @@ export interface RoadsideReliefSample {
 
 export interface RoadsideFoundationEnv {
   isGasGiant: boolean;
+  envBiome?: string;
+  biomeTheme?: string;
   biomeMat: THREE.MeshStandardMaterial;
   palette: [THREE.Color, THREE.Color, THREE.Color, THREE.Color, THREE.Color];
   textures: ProceduralTextures;
@@ -228,6 +231,7 @@ export class RoadsideFoundationManager {
   private concreteMat: THREE.MeshStandardMaterial;
   private apronMat: THREE.MeshStandardMaterial;
   private capMat: THREE.MeshStandardMaterial;
+  private ownedTextures: THREE.Texture[] = [];
   private ownedGeos: THREE.BufferGeometry[] = [];
   private ownedMeshes: THREE.Object3D[] = [];
   private rebuildQueued = false;
@@ -242,36 +246,116 @@ export class RoadsideFoundationManager {
     this.group.name = 'adaptive_roadside_foundations';
 
     const pal = env.palette;
-    const concreteColor = env.isGasGiant
-      ? new THREE.Color(0x364152)
-      : new THREE.Color(0x525a66).lerp(pal[1], 0.28);
-    const apronColor = env.isGasGiant
-      ? new THREE.Color(0x273142)
-      : new THREE.Color(0x363d48).lerp(pal[0], 0.32);
+    const isUrbanOrGas =
+      env.isGasGiant || env.envBiome === 'city' || env.envBiome === 'industrial';
+    const aniso = getOptimalPbrAnisotropy(4);
 
-    this.concreteMat = new THREE.MeshStandardMaterial({
-      color: concreteColor,
-      map: env.textures.terrainGrit,
-      bumpMap: env.textures.terrainBump,
-      bumpScale: 0.14,
-      roughness: env.isGasGiant ? 0.58 : 0.9,
-      metalness: env.isGasGiant ? 0.48 : 0.08,
-    });
-    this.apronMat = new THREE.MeshStandardMaterial({
-      color: apronColor,
-      map: env.textures.terrainGrit,
-      bumpMap: env.textures.terrainBump,
-      bumpScale: 0.12,
-      roughness: env.isGasGiant ? 0.48 : 0.92,
-      metalness: env.isGasGiant ? 0.55 : 0.06,
-    });
-    this.capMat = new THREE.MeshStandardMaterial({
-      color: env.isGasGiant ? 0x1e2636 : 0x323945,
-      map: env.textures.metalPanel,
-      bumpMap: env.textures.metalBump,
-      bumpScale: 0.04,
-      roughness: env.isGasGiant ? 0.45 : 0.78,
-      metalness: env.isGasGiant ? 0.65 : 0.24,
+    const makePbrMat = (
+      basePath: string,
+      opts: {
+        color: THREE.Color | number;
+        repeatX: number;
+        repeatY: number;
+        roughness: number;
+        metalness: number;
+        normalScale: number;
+        hasAo?: boolean;
+        aoIntensity?: number;
+      },
+    ): THREE.MeshStandardMaterial => {
+      const diff = loadCachedPbrTextureClone(`${basePath}_diff_2k.jpg`, {
+        srgb: true,
+        repeatX: opts.repeatX,
+        repeatY: opts.repeatY,
+        anisotropy: aniso,
+      });
+      const nor = loadCachedPbrTextureClone(`${basePath}_nor_gl_2k.jpg`, {
+        srgb: false,
+        repeatX: opts.repeatX,
+        repeatY: opts.repeatY,
+        anisotropy: aniso,
+      });
+      const rough = loadCachedPbrTextureClone(`${basePath}_rough_2k.jpg`, {
+        srgb: false,
+        repeatX: opts.repeatX,
+        repeatY: opts.repeatY,
+        anisotropy: aniso,
+      });
+      this.ownedTextures.push(diff, nor, rough);
+
+      let aoTex: THREE.Texture | null = null;
+      if (opts.hasAo) {
+        aoTex = loadCachedPbrTextureClone(`${basePath}_ao_2k.jpg`, {
+          srgb: false,
+          repeatX: opts.repeatX,
+          repeatY: opts.repeatY,
+          anisotropy: aniso,
+        });
+        aoTex.channel = 0;
+        this.ownedTextures.push(aoTex);
+      }
+
+      return new THREE.MeshStandardMaterial({
+        color: opts.color,
+        map: diff,
+        normalMap: nor,
+        normalScale: new THREE.Vector2(opts.normalScale, opts.normalScale),
+        roughnessMap: rough,
+        aoMap: aoTex ?? undefined,
+        aoMapIntensity: aoTex ? (opts.aoIntensity ?? 0.72) : 0,
+        roughness: opts.roughness,
+        metalness: opts.metalness,
+      });
+    };
+
+    const concreteColor = isUrbanOrGas
+      ? new THREE.Color(env.isGasGiant ? 0x627086 : 0x767f8c)
+      : new THREE.Color(0x9aa2ad).lerp(pal[1], 0.24);
+    const apronColor = isUrbanOrGas
+      ? new THREE.Color(env.isGasGiant ? 0x4b576c : 0x5d6673)
+      : new THREE.Color(0x7c828c).lerp(pal[0], 0.26);
+    const capColor = isUrbanOrGas
+      ? new THREE.Color(env.isGasGiant ? 0x3b485e : 0x4b5462)
+      : new THREE.Color(0x5d6470);
+
+    // Retaining walls, pole footings & piers: brushed_concrete (cyberpunk/urban) or concrete_wall_008 (solid planets)
+    this.concreteMat = makePbrMat(
+      isUrbanOrGas ? '/3d/textures/brushed_concrete' : '/3d/textures/concrete_wall_008',
+      {
+        color: concreteColor,
+        repeatX: 2.0,
+        repeatY: 1.5,
+        roughness: env.isGasGiant ? 0.72 : 0.9,
+        metalness: env.isGasGiant ? 0.24 : 0.06,
+        normalScale: 0.95,
+        hasAo: !isUrbanOrGas,
+        aoIntensity: 0.78,
+      },
+    );
+    // Terraced aprons & walkways: granite_tile (cyberpunk/urban plazas) or concrete_layers (solid-planet service pads)
+    this.apronMat = makePbrMat(
+      isUrbanOrGas ? '/3d/textures/granite_tile' : '/3d/textures/concrete_layers',
+      {
+        color: apronColor,
+        repeatX: 2.5,
+        repeatY: 2.5,
+        roughness: env.isGasGiant ? 0.62 : 0.92,
+        metalness: env.isGasGiant ? 0.22 : 0.05,
+        normalScale: isUrbanOrGas ? 0.85 : 1.05,
+        hasAo: isUrbanOrGas,
+        aoIntensity: 0.72,
+      },
+    );
+    // Architectural coping caps: granite_tile across the entire game (zero extra draw calls)
+    this.capMat = makePbrMat('/3d/textures/granite_tile', {
+      color: capColor,
+      repeatX: 2.0,
+      repeatY: 1.0,
+      roughness: env.isGasGiant ? 0.56 : 0.78,
+      metalness: env.isGasGiant ? 0.3 : 0.14,
+      normalScale: 0.85,
+      hasAo: true,
+      aoIntensity: 0.75,
     });
 
     this.unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -810,6 +894,8 @@ export class RoadsideFoundationManager {
     this.concreteMat.dispose();
     this.apronMat.dispose();
     this.capMat.dispose();
+    for (const t of this.ownedTextures) t.dispose();
+    this.ownedTextures.length = 0;
     this.entries.length = 0;
   }
 }

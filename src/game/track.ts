@@ -8060,6 +8060,8 @@ varying vec2 vMrRoadUv;`,
     // Initialize shared adaptive foundation manager reusing the exact same 2K PBR biome material & organic relief
     this.foundationEnv = {
       isGasGiant: isGasGiantTrack,
+      envBiome: planet.envBiome,
+      biomeTheme: planet.biomeTheme,
       biomeMat: roadsideCfg.material,
       palette: roadsideCfg.palette,
       textures,
@@ -8081,17 +8083,52 @@ varying vec2 vMrRoadUv;`,
     this.foundations = new RoadsideFoundationManager(this.foundationEnv);
     this.group.add(this.foundations.group);
 
+    const isIndustrialOrCity =
+      planet.envBiome === 'city' || planet.envBiome === 'industrial';
+
     if (underDeckIndices.length > 0) {
       const underGeo = new THREE.BufferGeometry();
       underGeo.setAttribute('position', new THREE.Float32BufferAttribute(underDeckVerts, 3));
       underGeo.setAttribute('uv', new THREE.Float32BufferAttribute(underDeckUvs, 2));
       underGeo.setIndex(underDeckIndices);
       underGeo.computeVertexNormals();
+      const underBasePath =
+        isGasGiantTrack || isIndustrialOrCity
+          ? '/3d/textures/metal_grate_rusty'
+          : '/3d/textures/rusty_metal_grid';
+      const uDiff = loadCachedPbrTextureClone(`${underBasePath}_diff_2k.jpg`, {
+        srgb: true,
+        repeatX: 4,
+        repeatY: 3,
+        anisotropy: roadAniso,
+      });
+      const uNor = loadCachedPbrTextureClone(`${underBasePath}_nor_gl_2k.jpg`, {
+        srgb: false,
+        repeatX: 4,
+        repeatY: 3,
+        anisotropy: roadAniso,
+      });
+      const uArm = loadCachedPbrTextureClone(`${underBasePath}_arm_2k.jpg`, {
+        srgb: false,
+        repeatX: 4,
+        repeatY: 3,
+        anisotropy: roadAniso,
+      });
+      uArm.channel = 0;
+      this.ownedTextures.push(uDiff, uNor, uArm);
       const underMat = new THREE.MeshStandardMaterial({
-        color: isGasGiantTrack ? 0x171d29 : 0x2f3744,
-        map: textures.crackedDeck,
-        roughness: isGasGiantTrack ? 0.48 : 0.92,
-        metalness: isGasGiantTrack ? 0.76 : 0.14,
+        // Cool dark gunmetal tint on Kronos so raised grating reads as weathered cyberpunk steel, not barn rust
+        color: isGasGiantTrack ? 0x627084 : isIndustrialOrCity ? 0x867468 : 0x6e7580,
+        map: uDiff,
+        normalMap: uNor,
+        normalScale: new THREE.Vector2(1.1, 1.1),
+        aoMap: uArm,
+        aoMapIntensity: 0.8,
+        roughnessMap: uArm,
+        metalnessMap: uArm,
+        roughness: isGasGiantTrack ? 0.82 : 0.94,
+        metalness: isGasGiantTrack ? 0.95 : 0.85,
+        envMapIntensity: isGasGiantTrack ? 0.65 : 0.45,
         side: THREE.DoubleSide,
       });
       const underMesh = new THREE.Mesh(underGeo, underMat);
@@ -8105,16 +8142,47 @@ varying vec2 vMrRoadUv;`,
     // Batched InstancedMesh concrete viaduct piers supporting elevated road decks on solid planets (1 draw call!)
     if (!isGasGiantTrack && pierTransforms.length > 0) {
       const pierGeo = new THREE.BoxGeometry(1, 1, 2.8);
+      const pDiff = loadCachedPbrTextureClone('/3d/textures/concrete_wall_008_diff_2k.jpg', {
+        srgb: true,
+        repeatX: 1,
+        repeatY: 3,
+        anisotropy: roadAniso,
+      });
+      const pNor = loadCachedPbrTextureClone('/3d/textures/concrete_wall_008_nor_gl_2k.jpg', {
+        srgb: false,
+        repeatX: 1,
+        repeatY: 3,
+        anisotropy: roadAniso,
+      });
+      const pRough = loadCachedPbrTextureClone('/3d/textures/concrete_wall_008_rough_2k.jpg', {
+        srgb: false,
+        repeatX: 1,
+        repeatY: 3,
+        anisotropy: roadAniso,
+      });
+      const pAo = loadCachedPbrTextureClone('/3d/textures/concrete_wall_008_ao_2k.jpg', {
+        srgb: false,
+        repeatX: 1,
+        repeatY: 3,
+        anisotropy: roadAniso,
+      });
+      pAo.channel = 0;
+      this.ownedTextures.push(pDiff, pNor, pRough, pAo);
       const pierMat = new THREE.MeshStandardMaterial({
         color:
           planet.biomeTheme === 'luna'
-            ? 0x454d5c
+            ? 0x808996
             : planet.biomeTheme === 'mars'
-            ? 0x4b3b34
-            : 0x525b66,
-        map: textures.crackedDeck,
-        roughness: 0.90,
-        metalness: 0.15,
+            ? 0x94796e
+            : 0x8e96a0,
+        map: pDiff,
+        normalMap: pNor,
+        normalScale: new THREE.Vector2(1.0, 1.0),
+        roughnessMap: pRough,
+        aoMap: pAo,
+        aoMapIntensity: 0.78,
+        roughness: 0.92,
+        metalness: 0.08,
       });
       const piersInst = new THREE.InstancedMesh(pierGeo, pierMat, pierTransforms.length);
       const pDummy = new THREE.Object3D();
@@ -8405,13 +8473,13 @@ varying vec2 vMrRoadUv;`,
     };
 
     const concreteMat = makeTiledPbr(
-      '/3d/textures/painted_concrete_02',
-      isGasPlanet ? 0x626b7a : isMars ? 0x8f7c72 : isFrost ? 0x9aa6b4 : 0x8a9199,
+      '/3d/textures/brushed_concrete',
+      isGasPlanet ? 0x6f7a8c : isMars ? 0x9b867b : isFrost ? 0xa6b2c0 : 0x959ca5,
       2.5,
       1.6,
-      0.92,
-      0.08,
-      0.9,
+      0.88,
+      0.12,
+      0.95,
     );
     const gravelMat = makeTiledPbr(
       '/3d/textures/gravel',
@@ -9121,15 +9189,18 @@ varying vec2 vMrRoadUv;`,
 
     let palette: [THREE.Color, THREE.Color, THREE.Color, THREE.Color, THREE.Color];
     let pbrBasePath: string | null = null;
+    let hasAoMap = false;
 
     if (isGas) {
-      // Engineered concrete/titanium viaduct fascia palette
+      // Engineered precast architectural concrete viaduct fascia with subtle drips (concrete_slab_wall_02)
+      pbrBasePath = '/3d/textures/concrete_slab_wall_02';
+      hasAoMap = true;
       palette = [
-        new THREE.Color(0x283244),
-        new THREE.Color(0x424e63),
-        new THREE.Color(0x2e394b),
-        new THREE.Color(0x1f2736),
-        new THREE.Color(0x161c28),
+        new THREE.Color(0x5f6d82),
+        new THREE.Color(0x8a98ae),
+        new THREE.Color(0x6e7d94),
+        new THREE.Color(0x4e5b70),
+        new THREE.Color(0x3a4558),
       ];
     } else if (isFrost) {
       // Slushy gravel curb -> crisp matte snow_02 berm -> exposed glacial slate
@@ -9180,14 +9251,14 @@ varying vec2 vMrRoadUv;`,
         new THREE.Color(0x68503c),
       ];
     } else if (planet.envBiome === 'city' || planet.envBiome === 'industrial') {
-      // Urban crushed ballast gravel & weathered retaining stone
-      pbrBasePath = '/3d/textures/rocky_gravel';
+      // Layered architectural retaining concrete for urban & industrial embankments
+      pbrBasePath = '/3d/textures/concrete_layers';
       palette = [
-        new THREE.Color(0x424852),
-        new THREE.Color(0x8a929e),
-        new THREE.Color(0x747b87),
-        new THREE.Color(0x565d68),
-        new THREE.Color(0x3a4049),
+        new THREE.Color(0x68707c),
+        new THREE.Color(0x9ca4b0),
+        new THREE.Color(0x88909c),
+        new THREE.Color(0x6e7682),
+        new THREE.Color(0x4e5662),
       ];
     } else {
       // Terra forest/alpine: real exposed roots, moss & forest loam embankment
@@ -9250,6 +9321,22 @@ varying vec2 vMrRoadUv;`,
       material.normalScale.set(isFrost ? 0.95 : 1.15, isFrost ? 0.95 : 1.15);
       material.roughnessMap = pbrRough;
       material.bumpMap = null;
+      if (hasAoMap) {
+        const pbrAo = loadCachedPbrTextureClone(`${pbrBasePath}_ao_2k.jpg`, {
+          srgb: false,
+          repeatX: 1,
+          repeatY: 1,
+          anisotropy: aniso,
+        });
+        pbrAo.channel = 0;
+        this.ownedTextures.push(pbrAo);
+        material.aoMap = pbrAo;
+        material.aoMapIntensity = 0.78;
+      }
+      if (isGas) {
+        material.roughness = 0.76;
+        material.metalness = 0.24;
+      }
 
       void loadPbrTexturePromise(diffUrl).then((loaded) => {
         if (!loaded || !loaded.image || this.disposed) return;
@@ -9315,23 +9402,87 @@ varying vec2 vMrRoadUv;`,
     const scBellyDepth = isGasGiantTrack ? 3.8 : 2.35;
     const scAniso = getOptimalPbrAnisotropy(4);
     const scRoadsideCfg = this.createRoadsideBiomeConfig(planet, textures, scAniso);
+    const scIsIndustrialOrCity =
+      planet.envBiome === 'city' || planet.envBiome === 'industrial';
+    const scUnderBase =
+      isGasGiantTrack || scIsIndustrialOrCity
+        ? '/3d/textures/metal_grate_rusty'
+        : '/3d/textures/rusty_metal_grid';
+    const scUDiff = loadCachedPbrTextureClone(`${scUnderBase}_diff_2k.jpg`, {
+      srgb: true,
+      repeatX: 4,
+      repeatY: 3,
+      anisotropy: scAniso,
+    });
+    const scUNor = loadCachedPbrTextureClone(`${scUnderBase}_nor_gl_2k.jpg`, {
+      srgb: false,
+      repeatX: 4,
+      repeatY: 3,
+      anisotropy: scAniso,
+    });
+    const scUArm = loadCachedPbrTextureClone(`${scUnderBase}_arm_2k.jpg`, {
+      srgb: false,
+      repeatX: 4,
+      repeatY: 3,
+      anisotropy: scAniso,
+    });
+    scUArm.channel = 0;
+    const scPDiff = loadCachedPbrTextureClone('/3d/textures/concrete_wall_008_diff_2k.jpg', {
+      srgb: true,
+      repeatX: 1,
+      repeatY: 3,
+      anisotropy: scAniso,
+    });
+    const scPNor = loadCachedPbrTextureClone('/3d/textures/concrete_wall_008_nor_gl_2k.jpg', {
+      srgb: false,
+      repeatX: 1,
+      repeatY: 3,
+      anisotropy: scAniso,
+    });
+    const scPRough = loadCachedPbrTextureClone('/3d/textures/concrete_wall_008_rough_2k.jpg', {
+      srgb: false,
+      repeatX: 1,
+      repeatY: 3,
+      anisotropy: scAniso,
+    });
+    const scPAo = loadCachedPbrTextureClone('/3d/textures/concrete_wall_008_ao_2k.jpg', {
+      srgb: false,
+      repeatX: 1,
+      repeatY: 3,
+      anisotropy: scAniso,
+    });
+    scPAo.channel = 0;
+    this.ownedTextures.push(scUDiff, scUNor, scUArm, scPDiff, scPNor, scPRough, scPAo);
+
     const scUnderMat = new THREE.MeshStandardMaterial({
-      color: isGasGiantTrack ? 0x171d29 : 0x2f3744,
-      map: textures.crackedDeck,
-      roughness: isGasGiantTrack ? 0.48 : 0.92,
-      metalness: isGasGiantTrack ? 0.76 : 0.14,
+      color: isGasGiantTrack ? 0x627084 : scIsIndustrialOrCity ? 0x867468 : 0x6e7580,
+      map: scUDiff,
+      normalMap: scUNor,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      aoMap: scUArm,
+      aoMapIntensity: 0.78,
+      roughnessMap: scUArm,
+      metalnessMap: scUArm,
+      roughness: isGasGiantTrack ? 0.82 : 0.94,
+      metalness: isGasGiantTrack ? 0.95 : 0.85,
+      envMapIntensity: isGasGiantTrack ? 0.65 : 0.45,
       side: THREE.DoubleSide,
     });
     const scPierMat = new THREE.MeshStandardMaterial({
       color:
         planet.biomeTheme === 'luna'
-          ? 0x454d5c
+          ? 0x808996
           : planet.biomeTheme === 'mars'
-          ? 0x4b3b34
-          : 0x525b66,
-      map: textures.crackedDeck,
-      roughness: 0.9,
-      metalness: 0.15,
+          ? 0x94796e
+          : 0x8e96a0,
+      map: scPDiff,
+      normalMap: scPNor,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: scPRough,
+      aoMap: scPAo,
+      aoMapIntensity: 0.78,
+      roughness: 0.92,
+      metalness: 0.08,
     });
     this.sharedDisposableMats.push(scUnderMat, scPierMat);
 
@@ -9748,27 +9899,60 @@ varying vec2 vMrRoadUv;`,
   }
 
   private buildViaductPiers(planet: PlanetConfig, textures: ProceduralTextures): void {
+    const vAniso = getOptimalPbrAnisotropy(4);
+    const vIsKronos = planet.biomeTheme === 'kronos';
+    const vBase = vIsKronos ? '/3d/textures/concrete_slab_wall_02' : '/3d/textures/concrete_wall_008';
+    const vDiff = loadCachedPbrTextureClone(`${vBase}_diff_2k.jpg`, {
+      srgb: true,
+      repeatX: 1,
+      repeatY: 4,
+      anisotropy: vAniso,
+    });
+    const vNor = loadCachedPbrTextureClone(`${vBase}_nor_gl_2k.jpg`, {
+      srgb: false,
+      repeatX: 1,
+      repeatY: 4,
+      anisotropy: vAniso,
+    });
+    const vRough = loadCachedPbrTextureClone(`${vBase}_rough_2k.jpg`, {
+      srgb: false,
+      repeatX: 1,
+      repeatY: 4,
+      anisotropy: vAniso,
+    });
+    const vAo = loadCachedPbrTextureClone(`${vBase}_ao_2k.jpg`, {
+      srgb: false,
+      repeatX: 1,
+      repeatY: 4,
+      anisotropy: vAniso,
+    });
+    vAo.channel = 0;
+    this.ownedTextures.push(vDiff, vNor, vRough, vAo);
+
     const pierMat = new THREE.MeshStandardMaterial({
-      color:
-        planet.biomeTheme === 'kronos'
-          ? 0x1e1633
-          : planet.id === 'drakonis' || planet.id === 'cryo_spire'
-          ? 0x3b4d68
-          : planet.biomeTheme === 'mars'
-          ? 0x221c27
-          : 0x362925,
-      map: textures.metalPanel,
-      bumpMap: textures.metalBump,
-      bumpScale: 0.04,
-      roughness: planet.biomeTheme === 'kronos' ? 0.34 : 0.78,
-      metalness: planet.biomeTheme === 'kronos' ? 0.85 : 0.35,
+      color: vIsKronos
+        ? 0x627086
+        : planet.id === 'drakonis' || planet.id === 'cryo_spire'
+        ? 0x7c8ea6
+        : planet.biomeTheme === 'mars'
+        ? 0x8d7268
+        : 0x858d96,
+      map: vDiff,
+      normalMap: vNor,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      roughnessMap: vRough,
+      aoMap: vAo,
+      aoMapIntensity: 0.8,
+      roughness: vIsKronos ? 0.72 : 0.9,
+      metalness: vIsKronos ? 0.28 : 0.1,
     });
     const capMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
+      color: 0x3b4454,
       map: textures.hazardStripe,
       roughness: 0.65,
       metalness: 0.45,
     });
+    this.sharedDisposableMats.push(pierMat, capMat);
 
     const pierGeo = new THREE.BoxGeometry(2.6, 1, 2.6);
     const capGeo = new THREE.BoxGeometry(1, 1.0, 2.9);
