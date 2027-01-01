@@ -6654,18 +6654,18 @@ export class RaceTrack {
       const blendTex = terrainBlendDiff;
       const slopeWeight = isTerraSnowGround ? 0.92 : isTerraForestGround ? 0.72 : 0.80;
       const patchTintHex = isTerraSnowGround
-        ? 0x5c6878
+        ? 0x728092
         : isTerraForestGround
-        ? 0x8a745b
+        ? 0xb8a086
         : isMarsRockGround
-        ? 0x4a3936
+        ? 0x6e544c
         : isTerraDesertGround
-        ? 0xc4a482
+        ? 0xd4b694
         : isLunaRockGround
-        ? 0xb4bac4
-        : 0x9aa2aa;
+        ? 0xc2c8d2
+        : 0xaab2bc;
       const patchTint = new THREE.Color(patchTintHex);
-      const cacheTag = `mr_terr_blend_${planet.biomeTheme}_${planet.envBiome}_${isTerraSnowGround ? 'sn' : 'nm'}`;
+      const cacheTag = `mr_terr_blend_${planet.biomeTheme}_${planet.envBiome}_${isTerraSnowGround ? 'sn' : planet.weather === 'fog' || planet.timeOfDay === 'night' ? 'dm' : 'nm'}`;
       terrMat.customProgramCacheKey = () => cacheTag;
       terrMat.onBeforeCompile = (shader) => {
         shader.uniforms.uBlendTex = { value: blendTex };
@@ -7284,9 +7284,13 @@ varying vec3 vMrTerrNorm;`,
     };
 
     const roadRepeatY = Math.round(this.totalLength / 20);
-    const roadTex = textures.trackRoad.clone();
-    roadTex.needsUpdate = true;
-    roadTex.repeat.set(1, roadRepeatY);
+    const roadTexWet = textures.trackRoad.clone();
+    roadTexWet.needsUpdate = true;
+    roadTexWet.repeat.set(1, roadRepeatY);
+    const roadTexDay = textures.trackRoadDay.clone();
+    roadTexDay.needsUpdate = true;
+    roadTexDay.repeat.set(1, roadRepeatY);
+    const roadTex = roadTexWet;
 
     const roadBumpTex = textures.trackRoadBump.clone();
     roadBumpTex.needsUpdate = true;
@@ -7312,7 +7316,7 @@ varying vec3 vMrTerrNorm;`,
     railRoughTex.needsUpdate = true;
     railRoughTex.repeat.set(1, 1);
 
-    this.ownedTextures.push(roadTex, roadBumpTex, roadRoughTex, curbTex, railTex, railBumpTex, railRoughTex);
+    this.ownedTextures.push(roadTexWet, roadTexDay, roadBumpTex, roadRoughTex, curbTex, railTex, railBumpTex, railRoughTex);
 
     const curbWidth = 1.3;
     const curbHeight = 0.28;
@@ -7645,7 +7649,8 @@ varying vec3 vMrTerrNorm;`,
       ? '/3d/textures/worn_asphalt'
       : '/3d/textures/asphalt_pit_lane';
     const roadDiffUrl = `${roadBasePath}_diff_2k.jpg`;
-    const roadNorUrl = `${roadBasePath}_nor_gl_2k.jpg`;
+    // Note: worn_asphalt_nor_gl_2k.jpg on disk is truncated at 4.00 MB (corrupt JPEG EOI); use intact 2K asphalt_pit_lane normal map so road lighting never collapses to black.
+    const roadNorUrl = '/3d/textures/asphalt_pit_lane_nor_gl_2k.jpg';
     const roadRoughUrl = `${roadBasePath}_rough_2k.jpg`;
 
     const roadTileY = Math.max(40, Math.round(this.totalLength / 18));
@@ -7664,20 +7669,21 @@ varying vec3 vMrTerrNorm;`,
     });
     this.ownedTextures.push(asphaltNor, asphaltRough);
 
+    // Use bright sunlit slate asphalt fallback on dry tracks so roads never flash dark black before 2K decode finishes
+    const roadInitialMap = isWetTrack ? roadTex : roadTexDay;
+
     const roadMat = new THREE.MeshPhysicalMaterial({
-      map: roadTex,
+      map: roadInitialMap,
       normalMap: asphaltNor,
-      normalScale: new THREE.Vector2(isWornAsphaltRoad ? 0.85 : 0.72, isWornAsphaltRoad ? 0.85 : 0.72),
-      bumpMap: roadBumpTex,
-      bumpScale: 0.018,
+      normalScale: new THREE.Vector2(isWornAsphaltRoad ? 0.92 : 0.78, isWornAsphaltRoad ? 0.92 : 0.78),
       roughnessMap: asphaltRough,
       clearcoatRoughnessMap: isWetTrack ? asphaltRough : undefined,
-      color: isWetTrack ? 0x6d7480 : 0xdde1e8,
-      roughness: isWetTrack ? 0.68 : 0.96,
-      metalness: isWetTrack ? 0.06 : 0.03,
-      clearcoat: isWetTrack ? 0.24 : 0.0,
-      clearcoatRoughness: isWetTrack ? 0.54 : 1.0,
-      envMapIntensity: isWetTrack ? 0.36 : 0.26,
+      color: isWetTrack ? 0x9aa4b4 : 0xeef1f5,
+      roughness: isWetTrack ? 0.56 : 0.88,
+      metalness: isWetTrack ? 0.08 : 0.04,
+      clearcoat: isWetTrack ? 0.34 : 0.06,
+      clearcoatRoughness: isWetTrack ? 0.42 : 0.86,
+      envMapIntensity: isWetTrack ? 0.58 : 0.42,
     });
 
     const isRoadFrost =
@@ -7702,6 +7708,9 @@ varying vec3 vMrTerrNorm;`,
 
     // Zero-draw-call world-space drifting biome patches on asphalt (snow drifts, Martian dust, desert sand, forest mud/leaves, lunar regolith)
     if (roadSurfaceTheme !== 'kronos') {
+      const isDampForest =
+        planet.envBiome === 'forest' &&
+        (planet.weather === 'fog' || planet.timeOfDay === 'night');
       const driftUrl =
         roadSurfaceTheme === 'frost'
           ? '/3d/textures/snow_02_diff_2k.jpg'
@@ -7712,7 +7721,7 @@ varying vec3 vMrTerrNorm;`,
           : planet.envBiome === 'desert'
           ? '/3d/textures/gravelly_sand_diff_2k.jpg'
           : planet.envBiome === 'forest'
-          ? planet.weather === 'fog' || planet.timeOfDay === 'night'
+          ? isDampForest
             ? '/3d/textures/mud_forest_diff_2k.jpg'
             : '/3d/textures/forest_ground_04_diff_2k.jpg'
           : '/3d/textures/sandy_gravel_02_diff_2k.jpg';
@@ -7723,27 +7732,32 @@ varying vec3 vMrTerrNorm;`,
         anisotropy: roadAniso,
       });
       this.ownedTextures.push(driftTex);
+      // Calibrated neutral-bright tint multipliers so linear PBR albedo never crushes shoulders to black
       const driftColor =
         roadSurfaceTheme === 'frost'
-          ? new THREE.Color(0xdce9f6)
+          ? new THREE.Color(0xf0f6fc)
           : roadSurfaceTheme === 'mars'
-          ? new THREE.Color(0xba6f4d)
+          ? new THREE.Color(0xe0a27e)
           : roadSurfaceTheme === 'luna'
-          ? new THREE.Color(0x9ca4b4)
+          ? new THREE.Color(0xcad2de)
           : planet.envBiome === 'desert'
-          ? new THREE.Color(0xcfa97d)
-          : new THREE.Color(0x5d5746);
+          ? new THREE.Color(0xe8cfa4)
+          : planet.envBiome === 'forest'
+          ? new THREE.Color(isDampForest ? 0xc2b29a : 0xd4cbb8)
+          : new THREE.Color(0xc8c2b4);
       const driftStrength =
         roadSurfaceTheme === 'frost'
-          ? 0.78
+          ? 0.72
           : roadSurfaceTheme === 'mars'
-          ? 0.56
+          ? 0.54
           : planet.envBiome === 'desert'
-          ? 0.62
+          ? 0.58
           : planet.envBiome === 'forest'
-          ? 0.50
-          : 0.44;
-      const roadDriftKey = `mr_road_drift_${roadSurfaceTheme}_${planet.envBiome}`;
+          ? isDampForest
+            ? 0.44
+            : 0.48
+          : 0.42;
+      const roadDriftKey = `mr_road_drift_v2_${roadSurfaceTheme}_${planet.envBiome}_${isDampForest ? 'dm' : 'dr'}`;
       roadMat.customProgramCacheKey = () => roadDriftKey;
       roadMat.onBeforeCompile = (shader) => {
         shader.uniforms.uDriftTex = { value: driftTex };
@@ -7773,25 +7787,36 @@ uniform vec3 uDriftColor;
 uniform float uDriftStrength;
 uniform float uIsFrostRoad;
 varying vec3 vMrRoadWp;
-varying vec2 vMrRoadUv;`,
+varying vec2 vMrRoadUv;
+float mrComputeRoadDrift(vec3 wp, vec2 ruv, float strength, float isFrost) {
+  float mrEdge = abs(ruv.x * 2.0 - 1.0);
+  float mrW1 = sin(wp.x * 0.019 + wp.z * 0.015);
+  float mrW2 = cos(wp.x * 0.047 - wp.z * 0.041 + mrW1 * 1.8);
+  float mrW3 = sin(wp.x * 0.13 + wp.z * 0.11);
+  float mrZone = smoothstep(0.18, 0.78, 0.44 + 0.34 * mrW1 + 0.24 * mrW2);
+  float mrShoulderMask = smoothstep(0.46 - mrZone * 0.22, 0.96, mrEdge + mrW3 * 0.10);
+  float mrCrossPatch = smoothstep(0.70, 0.92, mrW1 * 0.5 + 0.5) * smoothstep(0.34, 0.85, mrW2 * 0.5 + 0.5) * (0.36 + 0.42 * isFrost);
+  return clamp(max(mrShoulderMask, mrCrossPatch * 0.56) * strength, 0.0, 0.74);
+}`,
           )
           .replace(
             '#include <map_fragment>',
             `#include <map_fragment>
 {
-  // Lateral edge mask keeps the central racing line clean while shoulders gather real snow/dust/sand
-  float mrEdge = abs(vMrRoadUv.x * 2.0 - 1.0);
-  float mrW1 = sin(vMrRoadWp.x * 0.019 + vMrRoadWp.z * 0.015);
-  float mrW2 = cos(vMrRoadWp.x * 0.047 - vMrRoadWp.z * 0.041 + mrW1 * 1.8);
-  float mrW3 = sin(vMrRoadWp.x * 0.13 + vMrRoadWp.z * 0.11);
-  // Sweeping biome sections occasionally drift partway across outer lanes
-  float mrZone = smoothstep(0.16, 0.78, 0.45 + 0.36 * mrW1 + 0.24 * mrW2);
-  float mrShoulderMask = smoothstep(0.42 - mrZone * 0.24, 0.96, mrEdge + mrW3 * 0.11);
-  // Occasional sweeping ribbon patch crossing the road on snow/desert/mars sectors
-  float mrCrossPatch = smoothstep(0.68, 0.92, mrW1 * 0.5 + 0.5) * smoothstep(0.32, 0.85, mrW2 * 0.5 + 0.5) * (0.45 + 0.35 * uIsFrostRoad);
-  float mrDrift = clamp(max(mrShoulderMask, mrCrossPatch * 0.62) * uDriftStrength, 0.0, 0.84);
-  vec3 mrDriftSample = texture2D(uDriftTex, vMrRoadWp.xz * 0.095).rgb * uDriftColor;
-  diffuseColor.rgb = mix(diffuseColor.rgb, mrDriftSample, mrDrift);
+  float mrDrift = mrComputeRoadDrift(vMrRoadWp, vMrRoadUv, uDriftStrength, uIsFrostRoad);
+  vec3 mrDriftRaw = texture2D(uDriftTex, vMrRoadWp.xz * 0.085).rgb;
+  // Guard against sampling black placeholder texels before async JPG decode finishes
+  float mrDriftValid = step(0.004, dot(mrDriftRaw, vec3(0.3333)));
+  vec3 mrDriftSample = mrDriftRaw * uDriftColor;
+  diffuseColor.rgb = mix(diffuseColor.rgb, mrDriftSample, mrDrift * mrDriftValid);
+}`,
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+{
+  float mrDriftR = mrComputeRoadDrift(vMrRoadWp, vMrRoadUv, uDriftStrength, uIsFrostRoad);
+  roughnessFactor = mix(roughnessFactor, 0.94, mrDriftR * 0.65);
 }`,
           );
       };
@@ -8468,9 +8493,10 @@ varying vec2 vMrRoadUv;`,
       roughness: number,
       metalness: number,
       norScale = 0.85,
+      norUrlOverride?: string,
     ): THREE.MeshStandardMaterial => {
       const diff = loadCachedPbrTextureClone(`${basePath}_diff_2k.jpg`, { srgb: true, repeatX: rx, repeatY: ry, anisotropy: aniso });
-      const nor = loadCachedPbrTextureClone(`${basePath}_nor_gl_2k.jpg`, { srgb: false, repeatX: rx, repeatY: ry, anisotropy: aniso });
+      const nor = loadCachedPbrTextureClone(norUrlOverride ?? `${basePath}_nor_gl_2k.jpg`, { srgb: false, repeatX: rx, repeatY: ry, anisotropy: aniso });
       const rough = loadCachedPbrTextureClone(`${basePath}_rough_2k.jpg`, { srgb: false, repeatX: rx, repeatY: ry, anisotropy: aniso });
       this.ownedTextures.push(diff, nor, rough);
       const m = new THREE.MeshStandardMaterial({
@@ -8525,12 +8551,13 @@ varying vec2 vMrRoadUv;`,
     sandMat.side = THREE.DoubleSide;
     const brokenAsphaltMat = makeTiledPbr(
       '/3d/textures/worn_asphalt',
-      0x4e5259,
+      0x88909c,
       2.8,
       0.8,
-      0.9,
+      0.88,
       0.05,
       0.95,
+      '/3d/textures/asphalt_pit_lane_nor_gl_2k.jpg',
     );
     const rebarArm = loadCachedPbrTextureClone('/3d/textures/rusty_metal_04_arm_2k.jpg', {
       srgb: false,
@@ -13935,6 +13962,20 @@ export function createCompositedAsphaltCanvas(
   if (!ctx) return null;
   ctx.drawImage(image, 0, 0, 1024, 1024);
 
+  // Subtle neutral slate luminance lift so photographed dark asphalt reads like crisp Forza/NFS tarmac instead of crushed black
+  const isWorn = roadDiffUrl.includes('worn_asphalt');
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  ctx.fillStyle = isWetTrack
+    ? isWorn
+      ? 'rgba(66, 74, 88, 0.24)'
+      : 'rgba(54, 62, 76, 0.18)'
+    : isWorn
+    ? 'rgba(92, 98, 108, 0.34)'
+    : 'rgba(72, 78, 88, 0.24)';
+  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.restore();
+
   // Deterministic PRNG so road aging is crisp, seamless, and identical every load
   let seed = 133791;
   const rand = (): number => {
@@ -13943,7 +13984,7 @@ export function createCompositedAsphaltCanvas(
   };
 
   if (isWetTrack) {
-    ctx.fillStyle = 'rgba(10, 14, 22, 0.28)';
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.14)';
     ctx.fillRect(0, 0, 1024, 1024);
   }
 
@@ -13953,22 +13994,22 @@ export function createCompositedAsphaltCanvas(
     const jy = Math.round(((j + 0.5) / jointCount) * 1024);
     ctx.fillStyle =
       surfaceTheme === 'kronos'
-        ? 'rgba(8, 12, 18, 0.48)'
-        : 'rgba(14, 16, 20, 0.24)';
+        ? 'rgba(8, 12, 18, 0.42)'
+        : 'rgba(14, 16, 20, 0.22)';
     ctx.fillRect(0, jy, 1024, surfaceTheme === 'kronos' ? 6 : 3);
     ctx.fillStyle =
       surfaceTheme === 'kronos'
-        ? 'rgba(165, 185, 210, 0.14)'
-        : 'rgba(200, 208, 218, 0.08)';
+        ? 'rgba(165, 185, 210, 0.18)'
+        : 'rgba(205, 212, 224, 0.12)';
     ctx.fillRect(0, jy + (surfaceTheme === 'kronos' ? 6 : 3), 1024, 2);
   }
 
-  // 2. Organic multi-pass rubberized racing-line grooves (center slightly worn, edges darker vulcanized polish)
+  // 2. Organic multi-pass rubberized racing-line grooves (subtle worn vulcanized rubber, never black stripes)
   const wheelTracks = [
-    { x: 222, w: 66, op: isWetTrack ? 0.34 : 0.25 },
-    { x: 382, w: 62, op: isWetTrack ? 0.28 : 0.21 },
-    { x: 642, w: 62, op: isWetTrack ? 0.28 : 0.21 },
-    { x: 802, w: 66, op: isWetTrack ? 0.34 : 0.25 },
+    { x: 222, w: 66, op: isWetTrack ? 0.24 : 0.17 },
+    { x: 382, w: 62, op: isWetTrack ? 0.20 : 0.14 },
+    { x: 642, w: 62, op: isWetTrack ? 0.20 : 0.14 },
+    { x: 802, w: 66, op: isWetTrack ? 0.24 : 0.17 },
   ];
   for (const wt of wheelTracks) {
     const wear = ctx.createLinearGradient(wt.x - wt.w, 0, wt.x + wt.w, 0);
