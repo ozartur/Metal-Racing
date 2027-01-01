@@ -23,16 +23,10 @@ import {
   getEffectiveShadowMapSize,
 } from '../game/graphicsSettings';
 import {
-  cloneSharedTemplate,
-  loadChainlinkFenceBayTemplate,
-  loadIndustrialStorageCartTemplate,
-  loadMetalToolChestTemplate,
-  loadOldMilitaryCrateTemplate,
-  loadPortableGeneratorTemplate,
-  loadScannedBarrelTemplate,
-  loadSecurityCameraTemplate,
-} from '../game/modularAssets';
-import { loadCachedPbrTextureClone } from '../game/glbLoader';
+  buildGarageEnvironment,
+  GarageHotspot,
+  GarageHotspotTab,
+} from '../game/garageEnvironment';
 
 export type { HullFinish };
 
@@ -47,6 +41,7 @@ interface CarShowcase3DProps {
   language?: Language;
   className?: string;
   onReady?: () => void;
+  onOpenTab?: (tab: GarageHotspotTab) => void;
 }
 
 interface GarageLoadState {
@@ -58,8 +53,8 @@ interface GarageLoadState {
 }
 
 const MAX_SHOWCASE_PARTICLES = 72;
-const MIN_USER_DIST_OFFSET = -4.2;
-const MAX_USER_DIST_OFFSET = 6.0;
+const MIN_USER_DIST_OFFSET = -3.8;
+const MAX_USER_DIST_OFFSET = 3.6;
 
 const ROOF_Y_BY_CAR: Partial<Record<CarId, number>> = {
   dirt_devil: 1.48,
@@ -362,10 +357,20 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   language = 'en',
   className = '',
   onReady,
+  onOpenTab,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
+  const onOpenTabRef = useRef(onOpenTab);
+  onOpenTabRef.current = onOpenTab;
+  const [hoveredHotspot, setHoveredHotspot] = useState<{
+    id: GarageHotspot['id'];
+    title: string;
+    hint: string;
+    accent: 'amber' | 'cyan';
+  } | null>(null);
   const didNotifyReadyRef = useRef(false);
   const suppressFirstOverlayRef = useRef(Boolean(onReady));
   const [loadState, setLoadState] = useState<GarageLoadState>(() => {
@@ -385,6 +390,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   const demoActiveRef = useRef<boolean>(demoActive);
   const highlightGunRef = useRef<boolean>(highlightRoofGun);
   const targetDistRef = useRef<number>(cameraZoom);
+  const languageRef = useRef<Language>(language);
   const rebuildCarRef = useRef<(() => void) | null>(null);
   const updatePaintRef = useRef<(() => void) | null>(null);
   const updateFinishRef = useRef<(() => void) | null>(null);
@@ -396,6 +402,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   demoActiveRef.current = demoActive;
   highlightGunRef.current = highlightRoofGun;
   targetDistRef.current = cameraZoom;
+  languageRef.current = language;
 
   useEffect(() => {
     rebuildCarRef.current?.();
@@ -432,7 +439,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.96;
+    renderer.toneMappingExposure = 1.12;
     renderer.setPixelRatio(getEffectivePixelRatio(isSoftwareGl, gfx));
     renderer.shadowMap.enabled = shadowSize > 0;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -447,27 +454,27 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x05080f);
-    scene.fog = new THREE.FogExp2(0x05080f, 0.022);
+    scene.background = new THREE.Color(0x0a0f18);
+    scene.fog = new THREE.FogExp2(0x0a0f18, 0.0145);
 
     // Match in-game calibrated automotive PMREM reflections (rich dark shadows, crisp softbox strips)
     const envRT = createAutomotiveStudioEnv(renderer);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.72;
+    scene.environmentIntensity = 0.85;
 
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.5, 140);
-    const startDist = THREE.MathUtils.clamp(targetDistRef.current + MAX_USER_DIST_OFFSET, 4.8, 30.0);
+    const camera = new THREE.PerspectiveCamera(38, width / height, 0.5, 140);
+    const startDist = THREE.MathUtils.clamp(targetDistRef.current + MAX_USER_DIST_OFFSET, 4.8, 28.0);
     camera.position.set(
-      Math.sin(0.65) * Math.cos(0.32) * startDist,
-      Math.sin(0.32) * startDist + 0.8,
-      Math.cos(0.65) * Math.cos(0.32) * startDist,
+      Math.sin(0.65) * Math.cos(0.24) * startDist,
+      Math.sin(0.24) * startDist + 0.9,
+      Math.cos(0.65) * Math.cos(0.24) * startDist,
     );
 
-    // Calibrated 3-Point Studio Rig matching in-game mood
-    const hemi = new THREE.HemisphereLight(0x7aa2d4, 0x090d14, 0.44);
+    // Calibrated 3-Point Studio Rig tuned for underground concrete bunker contrast
+    const hemi = new THREE.HemisphereLight(0x8bb4e8, 0x161b24, 0.62);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff0d8, 2.08);
+    const keyLight = new THREE.DirectionalLight(0xfff0d8, 2.15);
     keyLight.position.set(6.5, 10.5, 6.5);
     keyLight.castShadow = shadowSize > 0;
     keyLight.shadow.mapSize.width = shadowSize > 0 ? shadowSize : 1024;
@@ -569,19 +576,6 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     outerCyanRing.rotation.x = Math.PI / 2;
     outerCyanRing.position.y = -0.31;
 
-    const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(34, 48),
-      new THREE.MeshStandardMaterial({
-        color: 0x05080f,
-        metalness: 0.18,
-        roughness: 0.72,
-        envMapIntensity: 0.35,
-      }),
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.34;
-    floor.receiveShadow = true;
-
     const glowCanvas = document.createElement('canvas');
     glowCanvas.width = 128;
     glowCanvas.height = 128;
@@ -607,128 +601,13 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     omegaFloorGlow.position.y = 0.022;
     omegaFloorGlow.visible = false;
 
-    turntableGroup.add(deck, bezelRing, rimRing, outerCyanRing, omegaFloorGlow, floor);
+    turntableGroup.add(deck, bezelRing, rimRing, outerCyanRing, omegaFloorGlow);
     scene.add(turntableGroup);
 
-    // Hangar service bay (portable generator + spare scanned barrels + chainlink fence backdrop)
-    // Positioned behind-right of the opening 3/4 view and kept outside the camera orbit radius.
-    const SERVICE_BAY_ANGLE = 0.65 + Math.PI - 0.42;
-    const serviceBayGroup = new THREE.Group();
-    serviceBayGroup.name = 'garage_service_bay';
-    const placeServiceBay = (tScale: number, orbitZoom: number) => {
-      const bayDist = THREE.MathUtils.clamp(
-        Math.max(15.2, 4.18 * tScale + 2.8, orbitZoom + MAX_USER_DIST_OFFSET + 1.8),
-        15.2,
-        29.0,
-      );
-      serviceBayGroup.position.set(
-        Math.sin(SERVICE_BAY_ANGLE) * bayDist,
-        -0.34,
-        Math.cos(SERVICE_BAY_ANGLE) * bayDist,
-      );
-      serviceBayGroup.lookAt(0, -0.34, 0);
-    };
-    placeServiceBay(1.0, targetDistRef.current);
-
-    const plateDiff = loadCachedPbrTextureClone('/3d/textures/metal_plate_diff_2k.jpg', {
-      srgb: true,
-      repeatX: 4,
-      repeatY: 1.6,
-      anisotropy: maxAniso,
-    });
-    const plateNor = loadCachedPbrTextureClone('/3d/textures/metal_plate_nor_gl_2k.jpg', {
-      srgb: false,
-      repeatX: 4,
-      repeatY: 1.6,
-      anisotropy: maxAniso,
-    });
-    const plateRough = loadCachedPbrTextureClone('/3d/textures/metal_plate_rough_2k.jpg', {
-      srgb: false,
-      repeatX: 4,
-      repeatY: 1.6,
-      anisotropy: maxAniso,
-    });
-    const bayPadMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4454,
-      map: plateDiff,
-      normalMap: plateNor,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: plateRough,
-      metalness: 0.62,
-      roughness: 0.82,
-      envMapIntensity: 0.55,
-    });
-    const bayPad = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.04, 3.5), bayPadMat);
-    bayPad.position.set(0, 0.02, 0);
-    bayPad.receiveShadow = true;
-    serviceBayGroup.add(bayPad);
-
-    const bayTrimMat = new THREE.MeshStandardMaterial({
-      color: 0xd97706,
-      emissive: 0xb45309,
-      emissiveIntensity: 0.42,
-      metalness: 0.35,
-      roughness: 0.45,
-    });
-    const bayFrontTrim = new THREE.Mesh(new THREE.BoxGeometry(9.04, 0.022, 0.09), bayTrimMat);
-    bayFrontTrim.position.set(0, 0.042, 1.72);
-    serviceBayGroup.add(bayFrontTrim);
-
-    const baySteelMat = new THREE.MeshStandardMaterial({
-      color: 0x253042,
-      metalness: 0.82,
-      roughness: 0.36,
-    });
-    const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 2.75, 10), baySteelMat);
-    lampPole.position.set(-3.45, 1.41, -0.82);
-    serviceBayGroup.add(lampPole);
-
-    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.06, 12), baySteelMat);
-    lampBase.position.set(-3.45, 0.07, -0.82);
-    serviceBayGroup.add(lampBase);
-
-    const lampArm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.9), baySteelMat);
-    lampArm.position.set(-3.25, 2.76, -0.45);
-    lampArm.rotation.y = 0.42;
-    serviceBayGroup.add(lampArm);
-
-    const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.07, 0.22), baySteelMat);
-    lampHead.position.set(-3.05, 2.73, -0.05);
-    lampHead.rotation.set(0.32, 0.42, 0);
-    serviceBayGroup.add(lampHead);
-
-    const lampStripMat = new THREE.MeshBasicMaterial({ color: 0xffe4ad });
-    const lampStrip = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.14), lampStripMat);
-    lampStrip.position.set(-3.05, 2.69, -0.04);
-    lampStrip.rotation.set(Math.PI * 0.5 + 0.32, 0, -0.42);
-    serviceBayGroup.add(lampStrip);
-
-    // Opposite right CCTV mounting post flanking the fence backdrop
-    const rightCamPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 2.55, 10), baySteelMat);
-    rightCamPole.position.set(3.55, 1.31, -0.95);
-    serviceBayGroup.add(rightCamPole);
-
-    const rightCamBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.05, 12), baySteelMat);
-    rightCamBase.position.set(3.55, 0.065, -0.95);
-    serviceBayGroup.add(rightCamBase);
-
-    const leftCamBracket = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.28), baySteelMat);
-    leftCamBracket.position.set(-3.45, 2.38, -0.68);
-    serviceBayGroup.add(leftCamBracket);
-
-    const rightCamBracket = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.28), baySteelMat);
-    rightCamBracket.position.set(3.55, 2.38, -0.81);
-    serviceBayGroup.add(rightCamBracket);
-
-    // Warm local utility light so the yellow generator, cart, crates, tool chest, and drums read crisply
-    if (!isSoftwareGl) {
-      const bayLight = new THREE.PointLight(0xffcf86, 7.6, 16.5, 1.5);
-      bayLight.position.set(0.0, 2.65, 1.15);
-      bayLight.castShadow = false;
-      serviceBayGroup.add(bayLight);
-    }
-
-    scene.add(serviceBayGroup);
+    // Viral AAA Underground Concrete Bunker Garage (real Poly Haven PBR textures + interactive weapon crate & tool chest)
+    const bunker = buildGarageEnvironment({ maxAniso, isSoftwareGl });
+    scene.add(bunker.root);
+    let maxSafeOrbitDist = bunker.updateScale(1.0, targetDistRef.current);
 
     // Crisp Additive Exhaust Sparks/Glow in Showroom (zero muddy yellow bubbles)
     const pPos = new Float32Array(MAX_SHOWCASE_PARTICLES * 3);
@@ -764,83 +643,6 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     let loadToken = 0;
     let fadeTimer = 0;
     let isPrewarming = false;
-
-    // Async mount shared modular Poly Haven props onto the service bay pad (non-blocking)
-    void Promise.all([
-      loadChainlinkFenceBayTemplate(),
-      loadPortableGeneratorTemplate(1.45),
-      loadScannedBarrelTemplate('weathered', 1.24),
-      loadScannedBarrelTemplate('explosive', 1.24),
-      loadIndustrialStorageCartTemplate(1.38),
-      loadMetalToolChestTemplate(0.56),
-      loadOldMilitaryCrateTemplate('closed', 0.48),
-      loadOldMilitaryCrateTemplate('open', 0.56),
-      loadSecurityCameraTemplate('01', 0.42),
-      loadSecurityCameraTemplate('02', 0.36),
-    ]).then(([fenceTpl, genTpl, barrel03Tpl, barrel01Tpl, cartTpl, chestTpl, crateClosedTpl, crateOpenTpl, cam01Tpl, cam02Tpl]) => {
-      if (disposed) return;
-      if (fenceTpl) {
-        const fence = cloneSharedTemplate(fenceTpl);
-        fence.scale.multiplyScalar(0.95);
-        fence.position.set(0, 0, -1.46);
-        serviceBayGroup.add(fence);
-      }
-      if (cartTpl) {
-        const cart = cloneSharedTemplate(cartTpl);
-        cart.position.set(-2.45, 0.04, 0.22);
-        cart.rotation.y = 0.46;
-        serviceBayGroup.add(cart);
-      }
-      if (genTpl) {
-        const gen = cloneSharedTemplate(genTpl);
-        gen.position.set(-0.58, 0.04, -0.2);
-        gen.rotation.y = 0.26;
-        serviceBayGroup.add(gen);
-      }
-      if (crateClosedTpl) {
-        const cClosed = cloneSharedTemplate(crateClosedTpl);
-        cClosed.position.set(1.0, 0.04, 0.28);
-        cClosed.rotation.y = -0.18;
-        serviceBayGroup.add(cClosed);
-      }
-      if (chestTpl) {
-        const chest = cloneSharedTemplate(chestTpl);
-        // Sit flush atop the closed military crate (pad 0.04 + crate height 0.48 - tiny lip seat)
-        chest.position.set(1.0, crateClosedTpl ? 0.51 : 0.04, 0.28);
-        chest.rotation.y = -0.12;
-        serviceBayGroup.add(chest);
-      }
-      if (crateOpenTpl) {
-        const cOpen = cloneSharedTemplate(crateOpenTpl);
-        cOpen.position.set(1.94, 0.04, 0.62);
-        cOpen.rotation.y = 0.44;
-        serviceBayGroup.add(cOpen);
-      }
-      if (barrel03Tpl) {
-        const b3 = cloneSharedTemplate(barrel03Tpl);
-        b3.position.set(2.62, 0.04, -0.35);
-        b3.rotation.y = -0.68;
-        serviceBayGroup.add(b3);
-      }
-      if (barrel01Tpl) {
-        const b1 = cloneSharedTemplate(barrel01Tpl);
-        b1.position.set(3.36, 0.04, 0.16);
-        b1.rotation.y = 1.12;
-        serviceBayGroup.add(b1);
-      }
-      if (cam01Tpl) {
-        const cam1 = cloneSharedTemplate(cam01Tpl);
-        cam1.position.set(-3.45, 2.34, -0.52);
-        cam1.rotation.set(0.24, 0.34, 0);
-        serviceBayGroup.add(cam1);
-      }
-      if (cam02Tpl) {
-        const cam2 = cloneSharedTemplate(cam02Tpl);
-        cam2.position.set(3.55, 2.32, -0.68);
-        cam2.rotation.set(0.26, -0.38, 0);
-        serviceBayGroup.add(cam2);
-      }
-    });
 
     const mountCarAsync = async () => {
       const token = ++loadToken;
@@ -911,7 +713,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       bezelRing.scale.set(tScale, tScale, 1);
       rimRing.scale.set(tScale, tScale, 1);
       outerCyanRing.scale.set(tScale, tScale, 1);
-      placeServiceBay(tScale, spec.showcaseZoom ?? targetDistRef.current);
+      maxSafeOrbitDist = bunker.updateScale(tScale, spec.showcaseZoom ?? targetDistRef.current);
       omegaFloorGlow.visible = spec.id === 'omega_archon';
       // Showroom turntable cleanup: keep studio lighting clean (no front headlight beam mist or SpotLights),
       // and wait until glbReady so taillight glow sprites & blue afterburner flames appear flush at Box3 anchors.
@@ -1043,36 +845,91 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     updateFinishRef.current = applyFinishInPlace;
     void mountCarAsync();
 
-    // Orbit Drag Controls — default distance starts at MAX zoom-out allowed
+    // Orbit Drag Controls + interactive raycast hotspots (armory crate & tool chest)
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const projVec = new THREE.Vector3();
+    const hitMeshes = bunker.hotspots.map((h) => h.hitMesh);
+    let hoveredHotspotRef: GarageHotspot | null = null;
     let dragging = false;
+    let downX = 0;
+    let downY = 0;
     let lastX = 0;
     let lastY = 0;
     let targetYaw = 0.65;
     let currentYaw = 0.65;
     let targetPitch =
-      carIdRef.current === 'omega_archon' || carIdRef.current === 'selene_cyber' ? 0.21 : 0.3;
+      carIdRef.current === 'omega_archon' || carIdRef.current === 'selene_cyber' ? 0.18 : 0.24;
     let currentPitch = targetPitch;
     let userDistOffset = MAX_USER_DIST_OFFSET;
-    let currentDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 30.0);
+    let currentDist = THREE.MathUtils.clamp(
+      targetDistRef.current + userDistOffset,
+      4.8,
+      maxSafeOrbitDist,
+    );
+
+    const pickHotspot = (clientX: number, clientY: number): GarageHotspot | null => {
+      if (!onOpenTabRef.current) return null;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(hitMeshes, false);
+      if (hits.length === 0) return null;
+      const hitObj = hits[0].object;
+      return bunker.hotspots.find((h) => h.hitMesh === hitObj) ?? null;
+    };
+
+    const setHovered = (next: GarageHotspot | null) => {
+      if (hoveredHotspotRef?.id === next?.id) return;
+      hoveredHotspotRef = next;
+      renderer.domElement.style.cursor = next ? 'pointer' : dragging ? 'grabbing' : 'grab';
+      if (!next) {
+        setHoveredHotspot(null);
+        return;
+      }
+      const isUk = languageRef.current === 'uk';
+      setHoveredHotspot({
+        id: next.id,
+        title: isUk ? next.titleUk : next.titleEn,
+        hint: isUk ? next.hintUk : next.hintEn,
+        accent: next.id === 'arsenal_crate' ? 'amber' : 'cyan',
+      });
+    };
 
     const onPointerDown = (e: PointerEvent) => {
       dragging = true;
+      downX = e.clientX;
+      downY = e.clientY;
       lastX = e.clientX;
       lastY = e.clientY;
       renderer.domElement.setPointerCapture?.(e.pointerId);
     };
     const onPointerMove = (e: PointerEvent) => {
-      if (!dragging) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      targetYaw -= dx * 0.011;
-      targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.008, 0.02, 0.95);
+      if (dragging) {
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        targetYaw -= dx * 0.011;
+        targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.008, 0.02, 0.85);
+        return;
+      }
+      setHovered(pickHotspot(e.clientX, e.clientY));
     };
     const onPointerUp = (e: PointerEvent) => {
+      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+      const wasDragging = dragging;
       dragging = false;
       renderer.domElement.releasePointerCapture?.(e.pointerId);
+      if (wasDragging && moved < 6) {
+        const clicked = pickHotspot(e.clientX, e.clientY);
+        if (clicked) {
+          onOpenTabRef.current?.(clicked.tab);
+        }
+      }
+      renderer.domElement.style.cursor = hoveredHotspotRef ? 'pointer' : 'grab';
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -1138,7 +995,11 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       if (!dragging) {
         targetYaw += dt * 0.34;
       }
-      const desiredDist = THREE.MathUtils.clamp(targetDistRef.current + userDistOffset, 4.8, 30.0);
+      const desiredDist = THREE.MathUtils.clamp(
+        targetDistRef.current + userDistOffset,
+        4.8,
+        maxSafeOrbitDist,
+      );
       currentYaw = THREE.MathUtils.damp(currentYaw, targetYaw, 8, dt);
       currentPitch = THREE.MathUtils.damp(currentPitch, targetPitch, 8, dt);
       currentDist = THREE.MathUtils.damp(currentDist, desiredDist, 6, dt);
@@ -1150,6 +1011,21 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         Math.cos(currentYaw) * cosP * currentDist,
       );
       camera.lookAt(0, highlightGunRef.current ? 1.25 : 0.96, 0);
+
+      // Animate interactive bunker props (crate lid swing, pulsing floor rings, world anchors)
+      bunker.update(dt, elapsed, hoveredHotspotRef?.id ?? null);
+
+      // Project hovered hotspot world anchor straight to DOM tooltip ref (zero React re-render per frame!)
+      if (hoveredHotspotRef && tooltipRef.current) {
+        projVec.copy(hoveredHotspotRef.anchorWorld).project(camera);
+        const w = container.clientWidth || 1;
+        const h = container.clientHeight || 1;
+        const sx = (projVec.x * 0.5 + 0.5) * w;
+        const sy = (-projVec.y * 0.5 + 0.5) * h;
+        const behind = projVec.z > 1;
+        tooltipRef.current.style.opacity = behind ? '0' : '1';
+        tooltipRef.current.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      }
 
       if (weaponMount) {
         weaponMount.rotation.y = highlightGunRef.current ? Math.sin(elapsed * 1.4) * 0.35 : 0;
@@ -1305,6 +1181,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       turntableTex.map.dispose();
       turntableTex.roughnessMap.dispose();
       omegaFloorGlowTex.dispose();
+      bunker.dispose();
       textures.dispose();
       pGeo.dispose();
       pMat.dispose();
@@ -1331,6 +1208,34 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   return (
     <div className={`relative w-full h-full ${className}`}>
       <div ref={hostRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+      {hoveredHotspot && (
+        <div
+          ref={tooltipRef}
+          className="pointer-events-none absolute left-0 top-0 z-20 will-change-transform transition-opacity duration-150"
+          style={{ opacity: 1 }}
+        >
+          <div className="garage-chamfer-card relative bg-[#080e1a]/88 backdrop-blur-sm pl-3.5 pr-3.5 py-2 shadow-2xl border border-white/15">
+            <span
+              className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] ${
+                hoveredHotspot.accent === 'amber'
+                  ? 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.9)]'
+                  : 'bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.9)]'
+              }`}
+              aria-hidden="true"
+            />
+            <div
+              className={`text-[10px] font-mono-tabular font-bold uppercase tracking-[0.2em] ${
+                hoveredHotspot.accent === 'amber' ? 'text-amber-300' : 'text-cyan-300'
+              }`}
+            >
+              {hoveredHotspot.title}
+            </div>
+            <div className="text-[11px] font-display font-bold uppercase tracking-[0.08em] text-white whitespace-nowrap">
+              {hoveredHotspot.hint}
+            </div>
+          </div>
+        </div>
+      )}
       {loadState.visible && (
         <div
           className={`absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/95 backdrop-blur-sm px-6 select-none transition-opacity duration-300 ${

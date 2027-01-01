@@ -406,6 +406,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             highlightRoofGun={activeTab === 'arsenal'}
             language={lang}
             onReady={onShowcaseReady}
+            onOpenTab={switchTab}
           />
         )}
         <div className="absolute inset-0 pointer-events-none menu-left-vignette" aria-hidden="true" />
