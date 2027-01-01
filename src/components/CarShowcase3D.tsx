@@ -454,13 +454,13 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0a0f18);
-    scene.fog = new THREE.FogExp2(0x0a0f18, 0.0145);
+    scene.background = new THREE.Color(0x0b1220);
+    scene.fog = new THREE.FogExp2(0x0b1220, 0.0085);
 
     // Match in-game calibrated automotive PMREM reflections (rich dark shadows, crisp softbox strips)
     const envRT = createAutomotiveStudioEnv(renderer);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.85;
+    scene.environmentIntensity = 0.9;
 
     const camera = new THREE.PerspectiveCamera(38, width / height, 0.5, 140);
     const startDist = THREE.MathUtils.clamp(targetDistRef.current + MAX_USER_DIST_OFFSET, 4.8, 28.0);
@@ -470,8 +470,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       Math.cos(0.65) * Math.cos(0.24) * startDist,
     );
 
-    // Calibrated 3-Point Studio Rig tuned for underground concrete bunker contrast
-    const hemi = new THREE.HemisphereLight(0x8bb4e8, 0x161b24, 0.62);
+    // Calibrated 3-Point Studio Rig tuned for underground concrete bunker contrast & crisp wall/ceiling read
+    const hemi = new THREE.HemisphereLight(0xa4c6f2, 0x263142, 0.92);
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xfff0d8, 2.15);
