@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   getOptimalPbrAnisotropy,
   loadCachedPbrTextureClone,
+  loadGlbSceneOnce,
   loadPbrTexturePromise,
 } from './glbLoader';
 import { buildHazardBeaconLampAAA, buildTireBarrierStackAAA } from './realisticProps';
@@ -10600,6 +10601,274 @@ varying vec2 vMrRoadUv;`,
     });
   }
 
+  private static fenceBayTemplatePromise: Promise<THREE.Group | null> | null = null;
+  private static portableGenTemplatePromise: Promise<THREE.Group | null> | null = null;
+
+  private static getChainlinkFenceBayTemplate(): Promise<THREE.Group | null> {
+    if (!RaceTrack.fenceBayTemplatePromise) {
+      RaceTrack.fenceBayTemplatePromise = loadGlbSceneOnce(
+        '/3d/modular_chainlink_fence/modular_chainlink_fence_2k.gltf',
+        { maxTextureSize: 1024 },
+      ).then((raw) => {
+        if (!raw) return null;
+        let doublePanelSrc: THREE.Object3D | null = null;
+        let postSrc: THREE.Object3D | null = null;
+        raw.traverse((obj) => {
+          if (obj.name === 'modular_chainlink_fence_double') doublePanelSrc = obj;
+          else if (obj.name === 'modular_chainlink_fence_post') postSrc = obj;
+        });
+        if (!doublePanelSrc) return null;
+
+        const normalizePiece = (src: THREE.Object3D): { group: THREE.Group; size: THREE.Vector3 } => {
+          const clone = src.clone(true);
+          clone.position.set(0, 0, 0);
+          clone.rotation.set(0, 0, 0);
+          clone.scale.set(1, 1, 1);
+          clone.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(clone);
+          const size = new THREE.Vector3();
+          const center = new THREE.Vector3();
+          box.getSize(size);
+          box.getCenter(center);
+          clone.position.set(-center.x, -box.min.y, -center.z);
+          clone.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            mesh.castShadow = false;
+            mesh.receiveShadow = true;
+            mesh.userData.sharedGeometry = true;
+            mesh.userData.sharedMaterial = true;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const mat of mats) {
+              if (mat && mat.name && mat.name.toLowerCase().includes('wire')) {
+                const sm = mat as THREE.MeshStandardMaterial;
+                // Crisp alpha-cutout wire mesh (eliminates alpha sorting glitches & overdraw at 60+ FPS)
+                sm.alphaTest = 0.42;
+                sm.transparent = false;
+                sm.depthWrite = true;
+                sm.side = THREE.DoubleSide;
+                sm.needsUpdate = true;
+              }
+            }
+          });
+          const wrapper = new THREE.Group();
+          wrapper.add(clone);
+          return { group: wrapper, size };
+        };
+
+        const panelInfo = normalizePiece(doublePanelSrc);
+        const panelW = Math.max(1.5, panelInfo.size.x);
+        const bay = new THREE.Group();
+        bay.name = 'chainlink_fence_2bay';
+
+        [-panelW * 0.5, panelW * 0.5].forEach((px) => {
+          const p = panelInfo.group.clone(true);
+          p.position.set(px, 0, 0);
+          bay.add(p);
+        });
+        if (postSrc) {
+          const postInfo = normalizePiece(postSrc);
+          [-panelW, 0, panelW].forEach((px) => {
+            const post = postInfo.group.clone(true);
+            post.position.set(px, 0, 0);
+            bay.add(post);
+          });
+        }
+        // Subtle ~1.18x boost so perimeter fencing reads cleanly beside wide race cars
+        bay.scale.setScalar(1.18);
+        return bay;
+      });
+    }
+    return RaceTrack.fenceBayTemplatePromise;
+  }
+
+  private static getPortableGeneratorTemplate(): Promise<THREE.Group | null> {
+    if (!RaceTrack.portableGenTemplatePromise) {
+      RaceTrack.portableGenTemplatePromise = loadGlbSceneOnce(
+        '/3d/portable_generator/portable_generator_2k.gltf',
+        { maxTextureSize: 1024 },
+      ).then((raw) => {
+        if (!raw) return null;
+        const inner = raw.clone(true);
+        inner.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(inner);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        const scale = size.y > 0.01 ? 1.45 / size.y : 1;
+        inner.scale.setScalar(scale);
+        inner.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+        inner.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          mesh.userData.sharedGeometry = true;
+          mesh.userData.sharedMaterial = true;
+        });
+        const tpl = new THREE.Group();
+        tpl.name = 'portable_generator_unit';
+        tpl.add(inner);
+        return tpl;
+      });
+    }
+    return RaceTrack.portableGenTemplatePromise;
+  }
+
+  private mountIndustrialPerimeterProps(planet: PlanetConfig): void {
+    const spots: Array<{
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      outX: number;
+      outZ: number;
+      roadX: number;
+      roadY: number;
+      roadZ: number;
+      halfWidth: number;
+      withGenerator: boolean;
+      label: string;
+    }> = [];
+
+    // 1. Flanking collapsing bridge maintenance zones (keep racing line 100% clear!)
+    for (let ci = 0; ci < this.collapsingSpecs.length; ci++) {
+      const cs = this.collapsingSpecs[ci];
+      const s = this.getSampleAtT(cs.tStart);
+      const side = ci % 2 === 0 ? 1 : -1;
+      const dist = s.halfWidth + 4.4;
+      const px = s.x + s.nx * dist * side;
+      const pz = s.z + s.nz * dist * side;
+      const proj = this.projectDrivingSurface(px, pz);
+      if (proj.distSq < (proj.sample.halfWidth + 2.8) ** 2) continue;
+      const baseY = planet.biomeTheme === 'kronos' ? s.y : this.getTerrainFloorAt(px, pz, proj);
+      spots.push({
+        x: px,
+        y: baseY,
+        z: pz,
+        yaw: Math.atan2(s.tx, s.tz) + Math.PI * 0.5,
+        outX: s.nx * side,
+        outZ: s.nz * side,
+        roadX: s.x,
+        roadY: s.y,
+        roadZ: s.z,
+        halfWidth: s.halfWidth,
+        withGenerator: true,
+        label: 'cutaway_fence',
+      });
+    }
+
+    // 2. Trackside industrial / city maintenance compounds (up to 6 clean sites per track for 60+ FPS)
+    const isUrbanInd = planet.envBiome === 'industrial' || planet.envBiome === 'city';
+    const siteCount = isUrbanInd ? 6 : 0;
+    for (let i = 0; i < siteCount; i++) {
+      const t = (i + 0.18) / siteCount;
+      const s = this.getSampleAtT(t);
+      const side = i % 2 === 0 ? 1 : -1;
+      const dist = s.halfWidth + 11.5;
+      const px = s.x + s.nx * dist * side;
+      const pz = s.z + s.nz * dist * side;
+      const proj = this.projectDrivingSurface(px, pz);
+      if (proj.distSq < (proj.sample.halfWidth + 7.5) ** 2) continue;
+      const baseY = planet.biomeTheme === 'kronos' ? s.y : this.getTerrainFloorAt(px, pz, proj);
+      spots.push({
+        x: px,
+        y: baseY,
+        z: pz,
+        yaw: Math.atan2(s.tx, s.tz) + Math.PI * 0.5,
+        outX: s.nx * side,
+        outZ: s.nz * side,
+        roadX: s.x,
+        roadY: s.y,
+        roadZ: s.z,
+        halfWidth: s.halfWidth,
+        withGenerator: i % 2 === 0,
+        label: 'service_fence',
+      });
+    }
+
+    if (spots.length === 0) return;
+
+    const notifyRefit = (rig: THREE.Object3D) => {
+      const cbs = rig.userData.__onGlbPlacedCallbacks as Array<() => void> | undefined;
+      if (cbs) for (const cb of cbs) cb();
+    };
+
+    void RaceTrack.getChainlinkFenceBayTemplate().then((fenceTpl) => {
+      if (!fenceTpl || this.disposed) return;
+      for (const sp of spots) {
+        const rig = new THREE.Group();
+        rig.name = 'custom_glb_prop_model';
+        rig.position.set(sp.x, sp.y, sp.z);
+        rig.rotation.y = sp.yaw;
+        const clone = fenceTpl.clone(true);
+        clone.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.userData.sharedGeometry = true;
+          m.userData.sharedMaterial = true;
+        });
+        rig.add(clone);
+        this.group.add(rig);
+        this.foundations?.registerProp(rig, {
+          tier: 'tower',
+          padMargin: 0.65,
+          alwaysBuildPad: true,
+          roadAnchor: {
+            x: sp.roadX,
+            y: sp.roadY,
+            z: sp.roadZ,
+            outX: sp.outX,
+            outZ: sp.outZ,
+            halfWidth: sp.halfWidth,
+          },
+          label: sp.label,
+        });
+        notifyRefit(rig);
+      }
+    });
+
+    void RaceTrack.getPortableGeneratorTemplate().then((genTpl) => {
+      if (!genTpl || this.disposed) return;
+      for (const sp of spots) {
+        if (!sp.withGenerator) continue;
+        const rig = new THREE.Group();
+        rig.name = 'custom_glb_prop_model';
+        const gx = sp.x + sp.outX * 2.1;
+        const gz = sp.z + sp.outZ * 2.1;
+        const gProj = this.projectDrivingSurface(gx, gz);
+        const gy = planet.biomeTheme === 'kronos' ? sp.y : this.getTerrainFloorAt(gx, gz, gProj);
+        rig.position.set(gx, gy, gz);
+        rig.rotation.y = sp.yaw + Math.PI;
+        const clone = genTpl.clone(true);
+        clone.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.userData.sharedGeometry = true;
+          m.userData.sharedMaterial = true;
+        });
+        rig.add(clone);
+        this.group.add(rig);
+        this.foundations?.registerProp(rig, {
+          tier: 'pole',
+          padMargin: 0.55,
+          alwaysBuildPad: true,
+          roadAnchor: {
+            x: sp.roadX,
+            y: sp.roadY,
+            z: sp.roadZ,
+            outX: sp.outX,
+            outZ: sp.outZ,
+            halfWidth: sp.halfWidth,
+          },
+          label: 'portable_generator',
+        });
+        notifyRefit(rig);
+      }
+    });
+  }
+
   private buildDetailedScenery(planet: PlanetConfig, textures: ProceduralTextures): void {
     const layout = getFeatureLayout(planet.id);
 
@@ -10852,6 +11121,10 @@ varying vec2 vMrRoadUv;`,
         });
       }
     }
+
+    // 2b. New CC0 Poly Haven Modular Chainlink Fence (clean 2-bay assembled panels+posts) & Portable Generator
+    // Mounted beside collapsing bridge approaches & industrial/city trackside service compounds (zero junkyard pile!)
+    this.mountIndustrialPerimeterProps(planet);
 
     // 3. Sculpted Multi-Part Natural, Urban & Planetary Landmarks
     const isFrost = envBiome === 'snow' || planet.id === 'drakonis' || planet.id === 'cryo_spire';

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadGlbSceneOnce } from './glbLoader';
 
 /**
  * Shared AAA procedural PBR asset library for small trackside props:
@@ -1487,9 +1488,56 @@ function buildSingleSteelDrum(
   return d;
 }
 
+interface ScannedBarrelTemplates {
+  explosive: THREE.Group | null;
+  weathered: THREE.Group | null;
+}
+
+let barrelTemplatesPromise: Promise<ScannedBarrelTemplates> | null = null;
+
+function prepareScannedBarrelTemplate(raw: THREE.Group | null, targetHeight: number): THREE.Group | null {
+  if (!raw) return null;
+  const tpl = new THREE.Group();
+  const inner = raw.clone(true);
+  inner.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(inner);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+  const scale = size.y > 0.01 ? targetHeight / size.y : 1;
+  inner.scale.setScalar(scale);
+  inner.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+  inner.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.sharedGeometry = true;
+    mesh.userData.sharedMaterial = true;
+  });
+  tpl.add(inner);
+  return tpl;
+}
+
+function getScannedBarrelTemplates(): Promise<ScannedBarrelTemplates> {
+  if (!barrelTemplatesPromise) {
+    barrelTemplatesPromise = Promise.all([
+      loadGlbSceneOnce('/3d/Barrel_01/Barrel_01_2k.gltf', { maxTextureSize: 1024 }),
+      loadGlbSceneOnce('/3d/barrel_03/barrel_03_2k.gltf', { maxTextureSize: 1024 }),
+    ]).then(([expRaw, weaRaw]) => ({
+      explosive: prepareScannedBarrelTemplate(expRaw, 1.485),
+      weathered: prepareScannedBarrelTemplate(weaRaw, 1.485),
+    }));
+  }
+  return barrelTemplatesPromise;
+}
+
 /**
  * AAA Full-Lane Explosive Fuel Barrel Barricade (7 staggered steel 200L drums).
  * Spans ~4.1m wide across an entire driving lane so players must steer around or detonate it!
+ * Renders procedural steel drums immediately at frame 0 and upgrades seamlessly to scanned
+ * Poly Haven Barrel_01 / barrel_03 2K PBR GLTF meshes with shared geometry & materials.
  */
 export function buildExplosiveBarrelClusterAAA(): THREE.Group {
   const cache = getPropCache();
@@ -1509,23 +1557,55 @@ export function buildExplosiveBarrelClusterAAA(): THREE.Group {
     rx: number;
     rz: number;
     lead?: boolean;
+    role: 'explosive' | 'weathered';
   }> = [
     // Back row (4 drums side-by-side spanning ~4.2m pre-scale)
-    { x: -1.65, z: -0.36, ry: 0.42, rx: 0.01, rz: -0.014 },
-    { x: -0.55, z: -0.36, ry: -0.38, rx: 0, rz: 0.01 },
-    { x: 0.55, z: -0.36, ry: 0.85, rx: -0.008, rz: -0.012 },
-    { x: 1.65, z: -0.36, ry: -1.2, rx: 0.012, rz: 0.015 },
+    { x: -1.65, z: -0.36, ry: 0.42, rx: 0.01, rz: -0.014, role: 'explosive' },
+    { x: -0.55, z: -0.36, ry: -0.38, rx: 0, rz: 0.01, role: 'weathered' },
+    { x: 0.55, z: -0.36, ry: 0.85, rx: -0.008, rz: -0.012, role: 'explosive' },
+    { x: 1.65, z: -0.36, ry: -1.2, rx: 0.012, rz: 0.015, role: 'weathered' },
     // Front staggered row (3 drums)
-    { x: -1.1, z: 0.48, ry: 1.1, rx: -0.014, rz: 0.012 },
-    { x: 0, z: 0.52, ry: -0.22, rx: 0, rz: 0, lead: true },
-    { x: 1.1, z: 0.48, ry: -0.95, rx: 0.012, rz: -0.014 },
+    { x: -1.1, z: 0.48, ry: 1.1, rx: -0.014, rz: 0.012, role: 'weathered' },
+    { x: 0, z: 0.52, ry: -0.22, rx: 0, rz: 0, lead: true, role: 'explosive' },
+    { x: 1.1, z: 0.48, ry: -0.95, rx: 0.012, rz: -0.014, role: 'explosive' },
   ];
 
+  const drumSlots: Array<{
+    wrapper: THREE.Group;
+    fallback: THREE.Group;
+    role: 'explosive' | 'weathered';
+    lead: boolean;
+  }> = [];
+
   placements.forEach((p) => {
-    const drum = buildSingleSteelDrum(cache, cache.explosiveDrumMat, !!p.lead);
-    drum.position.set(p.x, 0, p.z);
-    drum.rotation.set(p.rx, p.ry, p.rz);
-    g.add(drum);
+    const wrapper = new THREE.Group();
+    wrapper.position.set(p.x, 0, p.z);
+    wrapper.rotation.set(p.rx, p.ry, p.rz);
+    const fallback = buildSingleSteelDrum(cache, cache.explosiveDrumMat, !!p.lead);
+    wrapper.add(fallback);
+    g.add(wrapper);
+    drumSlots.push({ wrapper, fallback, role: p.role, lead: !!p.lead });
+  });
+
+  // Seamless async upgrade to scanned Poly Haven Barrel_01 / barrel_03 (cached once globally!)
+  void getScannedBarrelTemplates().then((tpls) => {
+    if (!tpls.explosive && !tpls.weathered) return;
+    for (const slot of drumSlots) {
+      const tpl =
+        slot.role === 'explosive'
+          ? (tpls.explosive ?? tpls.weathered)
+          : (tpls.weathered ?? tpls.explosive);
+      if (!tpl) continue;
+      const clone = tpl.clone(true);
+      clone.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.userData.sharedGeometry = true;
+        mesh.userData.sharedMaterial = true;
+      });
+      slot.fallback.visible = false;
+      slot.wrapper.add(clone);
+    }
   });
 
   // Heavy steel containment strap bands wrapping tightly around the full 7-drum perimeter
