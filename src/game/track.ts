@@ -6326,20 +6326,23 @@ export class RaceTrack {
     const isTerraCliffsGround = planet.biomeTheme === 'terra' && planet.envBiome === 'cliffs';
     const isTerraIndustrialGround = planet.biomeTheme === 'terra' && planet.envBiome === 'industrial';
     const isTerraCityGround = planet.biomeTheme === 'terra' && planet.envBiome === 'city';
+    const isTerraForestGround =
+      planet.biomeTheme === 'terra' && planet.envBiome === 'forest';
     const isTerraSnowGround =
-      planet.biomeTheme === 'terra' &&
-      planet.envBiome === 'snow' &&
-      planet.id !== 'aegir_ice_canyon';
-    const isTerraGreyGround =
-      isTerraIndustrialGround || isTerraCityGround || isTerraSnowGround;
+      (planet.biomeTheme === 'terra' &&
+        planet.envBiome === 'snow' &&
+        planet.id !== 'aegir_ice_canyon') ||
+      (planet.biomeTheme === 'mars' && planet.envBiome === 'mars_polar');
+    const isTerraGreyGround = isTerraIndustrialGround || isTerraCityGround;
     const isTerraRockGround = isTerraDesertGround || isTerraCliffsGround;
-    const isTerraPbrGround = isTerraRockGround || isTerraGreyGround;
+    const isTerraPbrGround = isTerraRockGround || isTerraGreyGround || isTerraForestGround || isTerraSnowGround;
     const isTerraNightCliffs = isTerraCliffsGround && planet.timeOfDay === 'night';
 
     const isMarsObsidianGround =
       isMarsRockGround && (planet.id === 'obsidian_core' || planet.id === 'ares_olympus_boss');
     const isMarsDustTrailGround =
       isMarsRockGround &&
+      !isTerraSnowGround &&
       (planet.envBiome === 'mars_dustsea' ||
         planet.envBiome === 'mars_rift' ||
         planet.id === 'new_mojave');
@@ -6347,42 +6350,70 @@ export class RaceTrack {
     let rockFaceDiff: THREE.Texture | null = null;
     let rockFaceNor: THREE.Texture | null = null;
     let rockFaceRough: THREE.Texture | null = null;
+    let terrainBlendDiff: THREE.Texture | null = null;
+    let terrainBlendBasePath = '';
     let rockFaceDiffUrl = '';
     let rockFaceNorUrl = '';
     let rockFaceRoughUrl = '';
     const pbrAniso = getOptimalPbrAnisotropy(4);
     if (isAegirRockGround || isMarsRockGround || isLunaRockGround || isTerraPbrGround) {
       const groundRepeat = isTerraSnowGround
-        ? 52
+        ? 58
+        : isTerraForestGround
+        ? 68
         : isTerraGreyGround
         ? 56
         : isTerraDesertGround
         ? 72
         : isTerraCliffsGround
         ? 64
-        : 80;
-      const diffUrl = isTerraGreyGround
-        ? '/3d/textures/ground_grey_disp_2k.jpg'
-        : isLunaRockGround || isTerraNightCliffs || isMarsObsidianGround
-        ? '/3d/textures/dark_rock_diff_2k.jpg'
-        : isTerraDesertGround || isMarsDustTrailGround
-        ? '/3d/textures/rocky_trail_02_diff_2k.jpg'
-        : '/3d/textures/rock_face_04_diff_2k.jpg';
-      const norUrl = isTerraGreyGround
-        ? '/3d/textures/ground_grey_nor_gl_2k.jpg'
-        : isLunaRockGround || isTerraNightCliffs || isMarsObsidianGround
-        ? '/3d/textures/dark_rock_nor_gl_2k.jpg'
-        : isTerraDesertGround || isMarsDustTrailGround
-        ? '/3d/textures/rocky_trail_02_nor_gl_2k.jpg'
-        : '/3d/textures/rock_face_04_nor_gl_2k.jpg';
-      // ground_grey_rough_ao_2k.jpg is ORM-packed; MeshStandardMaterial.roughnessMap reads its G channel.
-      const roughUrl = isTerraGreyGround
-        ? '/3d/textures/ground_grey_rough_ao_2k.jpg'
-        : isLunaRockGround || isTerraNightCliffs || isMarsObsidianGround
-        ? '/3d/textures/dark_rock_rough_2k.jpg'
-        : isTerraDesertGround || isMarsDustTrailGround
-        ? '/3d/textures/rocky_trail_02_rough_2k.jpg'
-        : '/3d/textures/rock_face_04_rough_2k.jpg';
+        : 76;
+
+      let primaryBase = '/3d/textures/rock_face_04';
+      let primaryDiffFile = 'rock_face_04_diff_2k.jpg';
+      let primaryRoughFile = 'rock_face_04_rough_2k.jpg';
+      if (isTerraGreyGround) {
+        primaryBase = '/3d/textures/ground_grey';
+        primaryDiffFile = 'ground_grey_disp_2k.jpg';
+        primaryRoughFile = 'ground_grey_rough_ao_2k.jpg';
+        terrainBlendBasePath = '/3d/textures/rocky_gravel';
+      } else if (isTerraSnowGround) {
+        primaryBase = '/3d/textures/snow_02';
+        primaryDiffFile = 'snow_02_diff_2k.jpg';
+        primaryRoughFile = 'snow_02_rough_2k.jpg';
+        terrainBlendBasePath = '/3d/textures/rock_face_04';
+      } else if (isTerraForestGround) {
+        primaryBase = '/3d/textures/leafy_grass';
+        primaryDiffFile = 'leafy_grass_diff_2k.jpg';
+        primaryRoughFile = 'leafy_grass_rough_2k.jpg';
+        terrainBlendBasePath = '/3d/textures/roots';
+      } else if (isTerraCliffsGround && !isTerraNightCliffs) {
+        primaryBase = '/3d/textures/aerial_grass_rock';
+        primaryDiffFile = 'aerial_grass_rock_diff_2k.jpg';
+        primaryRoughFile = 'aerial_grass_rock_rough_2k.jpg';
+        terrainBlendBasePath = '/3d/textures/rock_face_04';
+      } else if (isTerraDesertGround) {
+        primaryBase = '/3d/textures/gravelly_sand';
+        primaryDiffFile = 'gravelly_sand_diff_2k.jpg';
+        primaryRoughFile = 'gravelly_sand_rough_2k.jpg';
+        terrainBlendBasePath = '/3d/textures/sandy_gravel_02';
+      } else if (isLunaRockGround || isTerraNightCliffs || isMarsObsidianGround) {
+        primaryBase = '/3d/textures/dark_rock';
+        primaryDiffFile = 'dark_rock_diff_2k.jpg';
+        primaryRoughFile = 'dark_rock_rough_2k.jpg';
+        terrainBlendBasePath = isLunaRockGround ? '/3d/textures/ground_grey' : '/3d/textures/rocky_gravel';
+      } else if (isMarsRockGround) {
+        primaryBase = '/3d/textures/red_laterite_soil_stones';
+        primaryDiffFile = 'red_laterite_soil_stones_diff_2k.jpg';
+        primaryRoughFile = 'red_laterite_soil_stones_rough_2k.jpg';
+        terrainBlendBasePath = isMarsDustTrailGround ? '/3d/textures/dark_rock' : '/3d/textures/rock_face_04';
+      } else {
+        terrainBlendBasePath = '/3d/textures/snow_02';
+      }
+
+      const diffUrl = `/3d/textures/${primaryDiffFile}`;
+      const norUrl = `${primaryBase}_nor_gl_2k.jpg`;
+      const roughUrl = `/3d/textures/${primaryRoughFile}`;
 
       rockFaceDiffUrl = diffUrl;
       rockFaceNorUrl = norUrl;
@@ -6409,28 +6440,41 @@ export class RaceTrack {
         anisotropy: pbrAniso,
       });
 
-      this.ownedTextures.push(rockFaceDiff, rockFaceNor, rockFaceRough);
+      const blendDiffUrl =
+        terrainBlendBasePath === '/3d/textures/ground_grey'
+          ? '/3d/textures/ground_grey_disp_2k.jpg'
+          : `${terrainBlendBasePath}_diff_2k.jpg`;
+      terrainBlendDiff = loadCachedPbrTextureClone(blendDiffUrl, {
+        srgb: true,
+        repeatX: 1,
+        repeatY: 1,
+        anisotropy: pbrAniso,
+      });
+
+      this.ownedTextures.push(rockFaceDiff, rockFaceNor, rockFaceRough, terrainBlendDiff);
     }
 
-    const marsRockTint = isMarsRockGround
-      ? new THREE.Color(planet.groundHex).multiplyScalar(1.38)
+    const marsRockTint = isMarsRockGround && !isTerraSnowGround
+      ? new THREE.Color(isMarsObsidianGround ? 0x6b5a58 : 0xdcb09c)
       : null;
     const terraRockTint = isTerraDesertGround
-      ? new THREE.Color(planet.groundHex).multiplyScalar(1.22)
+      ? new THREE.Color(0xdfd0bc)
+      : isTerraForestGround
+      ? new THREE.Color(0xcad6c2)
       : isTerraCliffsGround
       ? isTerraNightCliffs
         ? new THREE.Color(0x706c75)
-        : new THREE.Color(planet.groundHex).multiplyScalar(1.30)
+        : new THREE.Color(0xd2d6cc)
       : isTerraIndustrialGround
       ? new THREE.Color(planet.groundHex).multiplyScalar(1.18)
       : isTerraCityGround
       ? new THREE.Color(planet.groundHex).multiplyScalar(1.15)
       : isTerraSnowGround
-      ? new THREE.Color(planet.groundHex).multiplyScalar(1.06)
+      ? new THREE.Color(0xe1ecf8)
       : null;
 
     const rockGroundColor = isLunaRockGround
-      ? 0x6b727d
+      ? 0x7a828f
       : isAegirRockGround
       ? 0x4b89ab
       : terraRockTint ?? marsRockTint ?? planet.groundHex;
@@ -6593,6 +6637,72 @@ export class RaceTrack {
             envMapIntensity: isTerraSnowHdr ? 0.08 : 1.0,
             flatShading: !isTerraSnowHdr,
           });
+    // Zero-draw-call world-space terrain biome patch & slope-cliff transition shader (e.g. snow->rock, grass->roots, laterite->basalt)
+    if (terrainBlendDiff && terrMat instanceof THREE.MeshStandardMaterial) {
+      const blendTex = terrainBlendDiff;
+      const slopeWeight = isTerraSnowGround ? 0.92 : isTerraForestGround ? 0.72 : 0.80;
+      const patchTintHex = isTerraSnowGround
+        ? 0x5c6878
+        : isTerraForestGround
+        ? 0x8a745b
+        : isMarsRockGround
+        ? 0x4a3936
+        : isTerraDesertGround
+        ? 0xc4a482
+        : isLunaRockGround
+        ? 0xb4bac4
+        : 0x9aa2aa;
+      const patchTint = new THREE.Color(patchTintHex);
+      const cacheTag = `mr_terr_blend_${planet.biomeTheme}_${planet.envBiome}_${isTerraSnowGround ? 'sn' : 'nm'}`;
+      terrMat.customProgramCacheKey = () => cacheTag;
+      terrMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uBlendTex = { value: blendTex };
+        shader.uniforms.uBlendTint = { value: patchTint };
+        shader.uniforms.uSlopeWeight = { value: slopeWeight };
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+varying vec3 vMrTerrPos;
+varying vec3 vMrTerrNorm;`,
+          )
+          .replace(
+            '#include <project_vertex>',
+            `#include <project_vertex>
+vec4 mrTerrWp = modelMatrix * vec4(transformed, 1.0);
+vMrTerrPos = mrTerrWp.xyz;
+vMrTerrNorm = normalize(mat3(modelMatrix) * objectNormal);`,
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform sampler2D uBlendTex;
+uniform vec3 uBlendTint;
+uniform float uSlopeWeight;
+varying vec3 vMrTerrPos;
+varying vec3 vMrTerrNorm;`,
+          )
+          .replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>
+{
+  vec2 mrBUv = vMrTerrPos.xz * 0.042;
+  float mrWaveA = sin(vMrTerrPos.x * 0.017 + vMrTerrPos.z * 0.013);
+  float mrWaveB = cos(vMrTerrPos.x * 0.031 - vMrTerrPos.z * 0.027 + mrWaveA * 1.3);
+  float mrPatch = smoothstep(0.18, 0.72, 0.5 + 0.34 * mrWaveA + 0.24 * mrWaveB);
+  float mrSlope = smoothstep(0.76, 0.96, 1.0 - abs(normalize(vMrTerrNorm).y));
+  float mrMix = clamp(max(mrPatch * 0.58, mrSlope * uSlopeWeight), 0.0, 0.88);
+  vec3 mrSec = texture2D(uBlendTex, mrBUv).rgb * uBlendTint;
+  diffuseColor.rgb = mix(diffuseColor.rgb, mrSec, mrMix);
+  // Subtle micro-height elevation macro shading breaks visible UV tiling from afar
+  float mrMacro = 0.90 + 0.18 * sin(vMrTerrPos.x * 0.009 + cos(vMrTerrPos.z * 0.011) * 1.5);
+  diffuseColor.rgb *= mrMacro;
+}`,
+          );
+      };
+    }
+
     const terrain = new THREE.Mesh(geo, terrMat);
     terrain.receiveShadow = planet.biomeTheme !== 'kronos';
     terrain.userData.laserSurface = 'terrain';
@@ -7578,6 +7688,101 @@ export class RaceTrack {
         ? 'mars'
         : 'terra';
 
+    // Zero-draw-call world-space drifting biome patches on asphalt (snow drifts, Martian dust, desert sand, forest mud/leaves, lunar regolith)
+    if (roadSurfaceTheme !== 'kronos') {
+      const driftUrl =
+        roadSurfaceTheme === 'frost'
+          ? '/3d/textures/snow_02_diff_2k.jpg'
+          : roadSurfaceTheme === 'mars'
+          ? '/3d/textures/red_laterite_soil_stones_diff_2k.jpg'
+          : roadSurfaceTheme === 'luna'
+          ? '/3d/textures/ground_grey_disp_2k.jpg'
+          : planet.envBiome === 'desert'
+          ? '/3d/textures/gravelly_sand_diff_2k.jpg'
+          : planet.envBiome === 'forest'
+          ? '/3d/textures/forest_ground_04_diff_2k.jpg'
+          : '/3d/textures/sandy_gravel_02_diff_2k.jpg';
+      const driftTex = loadCachedPbrTextureClone(driftUrl, {
+        srgb: true,
+        repeatX: 1,
+        repeatY: 1,
+        anisotropy: roadAniso,
+      });
+      this.ownedTextures.push(driftTex);
+      const driftColor =
+        roadSurfaceTheme === 'frost'
+          ? new THREE.Color(0xdce9f6)
+          : roadSurfaceTheme === 'mars'
+          ? new THREE.Color(0xba6f4d)
+          : roadSurfaceTheme === 'luna'
+          ? new THREE.Color(0x9ca4b4)
+          : planet.envBiome === 'desert'
+          ? new THREE.Color(0xcfa97d)
+          : new THREE.Color(0x5d5746);
+      const driftStrength =
+        roadSurfaceTheme === 'frost'
+          ? 0.78
+          : roadSurfaceTheme === 'mars'
+          ? 0.56
+          : planet.envBiome === 'desert'
+          ? 0.62
+          : planet.envBiome === 'forest'
+          ? 0.50
+          : 0.44;
+      const roadDriftKey = `mr_road_drift_${roadSurfaceTheme}_${planet.envBiome}`;
+      roadMat.customProgramCacheKey = () => roadDriftKey;
+      roadMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uDriftTex = { value: driftTex };
+        shader.uniforms.uDriftColor = { value: driftColor };
+        shader.uniforms.uDriftStrength = { value: driftStrength };
+        shader.uniforms.uIsFrostRoad = { value: roadSurfaceTheme === 'frost' ? 1.0 : 0.0 };
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+varying vec3 vMrRoadWp;
+varying vec2 vMrRoadUv;`,
+          )
+          .replace(
+            '#include <project_vertex>',
+            `#include <project_vertex>
+vec4 mrRdW = modelMatrix * vec4(transformed, 1.0);
+vMrRoadWp = mrRdW.xyz;
+vMrRoadUv = uv;`,
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform sampler2D uDriftTex;
+uniform vec3 uDriftColor;
+uniform float uDriftStrength;
+uniform float uIsFrostRoad;
+varying vec3 vMrRoadWp;
+varying vec2 vMrRoadUv;`,
+          )
+          .replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>
+{
+  // Lateral edge mask keeps the central racing line clean while shoulders gather real snow/dust/sand
+  float mrEdge = abs(vMrRoadUv.x * 2.0 - 1.0);
+  float mrW1 = sin(vMrRoadWp.x * 0.019 + vMrRoadWp.z * 0.015);
+  float mrW2 = cos(vMrRoadWp.x * 0.047 - vMrRoadWp.z * 0.041 + mrW1 * 1.8);
+  float mrW3 = sin(vMrRoadWp.x * 0.13 + vMrRoadWp.z * 0.11);
+  // Sweeping biome sections occasionally drift partway across outer lanes
+  float mrZone = smoothstep(0.16, 0.78, 0.45 + 0.36 * mrW1 + 0.24 * mrW2);
+  float mrShoulderMask = smoothstep(0.42 - mrZone * 0.24, 0.96, mrEdge + mrW3 * 0.11);
+  // Occasional sweeping ribbon patch crossing the road on snow/desert/mars sectors
+  float mrCrossPatch = smoothstep(0.68, 0.92, mrW1 * 0.5 + 0.5) * smoothstep(0.32, 0.85, mrW2 * 0.5 + 0.5) * (0.45 + 0.35 * uIsFrostRoad);
+  float mrDrift = clamp(max(mrShoulderMask, mrCrossPatch * 0.62) * uDriftStrength, 0.0, 0.84);
+  vec3 mrDriftSample = texture2D(uDriftTex, vMrRoadWp.xz * 0.095).rgb * uDriftColor;
+  diffuseColor.rgb = mix(diffuseColor.rgb, mrDriftSample, mrDrift);
+}`,
+          );
+      };
+    }
+
     // Composite the real 2K asphalt diffuse photo underneath biome-aware weathered roadbed details (cached per URL + wetness + theme).
     void loadPbrTexturePromise(roadDiffUrl).then((loaded) => {
       if (!loaded || !loaded.image || this.disposed) return;
@@ -8209,23 +8414,31 @@ export class RaceTrack {
       0.9,
     );
     const gravelMat = makeTiledPbr(
-      '/3d/textures/rocky_trail_02',
-      isMars ? 0xa37b66 : isFrost ? 0xb4c0cb : isLuna ? 0x989ea8 : 0xb2aba0,
-      3.0,
-      0.85,
+      '/3d/textures/gravel',
+      isMars ? 0xb08069 : isFrost ? 0xbfc9d4 : isLuna ? 0x9aa0aa : 0xc0b9ae,
+      3.4,
+      1.1,
       0.96,
       0.04,
-      1.1,
+      1.15,
     );
     gravelMat.side = THREE.DoubleSide;
+    const sandBasePath =
+      planet.envBiome === 'forest'
+        ? '/3d/textures/roots'
+        : isMars
+        ? '/3d/textures/red_laterite_soil_stones'
+        : isFrost
+        ? '/3d/textures/snow_02'
+        : '/3d/textures/gravelly_sand';
     const sandMat = makeTiledPbr(
-      '/3d/textures/rock_face_04',
-      isMars ? 0xa96545 : isFrost ? 0x98a8b8 : isLuna ? 0x7c828c : 0xc0a07a,
-      3.5,
-      0.9,
-      0.98,
+      sandBasePath,
+      isMars ? 0xd29678 : isFrost ? 0xd8e6f4 : isLuna ? 0x868c96 : planet.envBiome === 'forest' ? 0xb0987e : 0xdcc2a0,
+      3.6,
+      1.0,
+      0.96,
       0.02,
-      0.85,
+      0.95,
     );
     sandMat.side = THREE.DoubleSide;
     const brokenAsphaltMat = makeTiledPbr(
@@ -8919,72 +9132,72 @@ export class RaceTrack {
         new THREE.Color(0x161c28),
       ];
     } else if (isFrost) {
-      // Slushy gravel curb -> crisp matte snow berm -> exposed slate-blue glacial rock
-      pbrBasePath = '/3d/textures/rock_face_04';
+      // Slushy gravel curb -> crisp matte snow_02 berm -> exposed glacial slate
+      pbrBasePath = '/3d/textures/snow_02';
       palette = [
-        new THREE.Color(0x526273),
-        new THREE.Color(0x8899aa),
-        new THREE.Color(0xc4d1df),
-        new THREE.Color(0x5f7790),
-        new THREE.Color(0x3a4e63),
+        new THREE.Color(0x637384),
+        new THREE.Color(0xb8c8d8),
+        new THREE.Color(0xe6eff8),
+        new THREE.Color(0x7c92a8),
+        new THREE.Color(0x4a6076),
       ];
     } else if (planet.biomeTheme === 'luna') {
       // Pale silver regolith shoulder -> dark crater basalt scree
       pbrBasePath = '/3d/textures/dark_rock';
       palette = [
-        new THREE.Color(0x4a505e),
-        new THREE.Color(0x8c93a3),
-        new THREE.Color(0x787f90),
-        new THREE.Color(0x4c5261),
-        new THREE.Color(0x303542),
+        new THREE.Color(0x4e5462),
+        new THREE.Color(0x969eae),
+        new THREE.Color(0x808798),
+        new THREE.Color(0x525868),
+        new THREE.Color(0x343946),
       ];
     } else if (planet.biomeTheme === 'mars') {
-      // Stratified horizontal Martian canyon rock (or dark volcanic obsidian on caldera tracks)
-      pbrBasePath = '/3d/textures/rock_face_04';
+      // Real Martian red laterite soil & stones (or dark volcanic obsidian on caldera tracks)
+      pbrBasePath = isVolcano ? '/3d/textures/dark_rock' : '/3d/textures/red_laterite_soil_stones';
       palette = isVolcano
         ? [
-            new THREE.Color(0x2a1d1c),
-            new THREE.Color(0x593a32),
-            new THREE.Color(0x472d28),
-            new THREE.Color(0x2f1e1d),
-            new THREE.Color(0x1f1415),
+            new THREE.Color(0x342422),
+            new THREE.Color(0x69463c),
+            new THREE.Color(0x543831),
+            new THREE.Color(0x382624),
+            new THREE.Color(0x241818),
           ]
         : [
-            new THREE.Color(0x4f2c1f),
-            new THREE.Color(0x9e5e40),
-            new THREE.Color(0xb06c48),
-            new THREE.Color(0x784029),
-            new THREE.Color(0x47241a),
+            new THREE.Color(0x6e4332),
+            new THREE.Color(0xca9278),
+            new THREE.Color(0xdaa082),
+            new THREE.Color(0x9e634b),
+            new THREE.Color(0x5f3526),
           ];
     } else if (planet.envBiome === 'desert' || planet.envBiome === 'cliffs') {
-      // Sun-baked ochre gravel & sandstone strata
-      pbrBasePath = '/3d/textures/rocky_trail_02';
+      // Sun-baked sandy gravel & rocky sandstone strata
+      pbrBasePath = planet.envBiome === 'desert' ? '/3d/textures/sandy_gravel_02' : '/3d/textures/aerial_grass_rock';
       palette = [
-        new THREE.Color(0x5c4636),
-        new THREE.Color(0xb28f6c),
-        new THREE.Color(0xbc9670),
-        new THREE.Color(0x8a684d),
-        new THREE.Color(0x584030),
+        new THREE.Color(0x6e5946),
+        new THREE.Color(0xcab090),
+        new THREE.Color(0xd2b898),
+        new THREE.Color(0x9e8064),
+        new THREE.Color(0x68503c),
       ];
-    } else if (planet.envBiome === 'city') {
-      // Urban crushed gravel & weathered concrete retaining rock
-      pbrBasePath = '/3d/textures/dark_rock';
+    } else if (planet.envBiome === 'city' || planet.envBiome === 'industrial') {
+      // Urban crushed ballast gravel & weathered retaining stone
+      pbrBasePath = '/3d/textures/rocky_gravel';
       palette = [
-        new THREE.Color(0x3b4049),
-        new THREE.Color(0x7b828c),
-        new THREE.Color(0x69707a),
-        new THREE.Color(0x4e545e),
-        new THREE.Color(0x343942),
+        new THREE.Color(0x424852),
+        new THREE.Color(0x8a929e),
+        new THREE.Color(0x747b87),
+        new THREE.Color(0x565d68),
+        new THREE.Color(0x3a4049),
       ];
     } else {
-      // Terra forest/alpine: mossy olive gravel verge -> rich earth loam -> dark cliff rock
-      pbrBasePath = '/3d/textures/rocky_trail_02';
+      // Terra forest/alpine: real exposed roots, moss & forest loam embankment
+      pbrBasePath = '/3d/textures/roots';
       palette = [
-        new THREE.Color(0x3a3e33),
-        new THREE.Color(0x7d806a),
-        new THREE.Color(0x6f7559),
-        new THREE.Color(0x595144),
-        new THREE.Color(0x38332b),
+        new THREE.Color(0x4f483b),
+        new THREE.Color(0x9b947c),
+        new THREE.Color(0x888f6c),
+        new THREE.Color(0x6f6250),
+        new THREE.Color(0x463d32),
       ];
     }
 
