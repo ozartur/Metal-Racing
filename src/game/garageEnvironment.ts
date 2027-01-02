@@ -1049,6 +1049,27 @@ export function buildGarageEnvironment(options: {
         }
 
         propsGroup.add(rackL);
+
+        // Two mirrored tall warehouse racks (6.2 m) along the empty opposite +Z wall,
+        // angled inward toward the turntable (exact mirror of rackL/rackR yaw) and left clear
+        // for upcoming tire stacks & heavy parts. Attached to hallGroup so they stay flush
+        // against the wall even when large aircraft shift propsGroup.
+        const TALL_RACK_HEIGHT = 6.2;
+        const tallRackScale = TALL_RACK_HEIGHT / 2.08;
+
+        const rackTallL = cloneSharedTemplate(rackTpl);
+        rackTallL.name = 'worn_metal_rack_tall_left';
+        rackTallL.scale.setScalar(tallRackScale);
+        rackTallL.position.set(-6.45, FLOOR_Y, 12.35);
+        rackTallL.rotation.y = Math.PI - 0.18;
+        hallGroup.add(rackTallL);
+
+        const rackTallR = cloneSharedTemplate(rackTpl);
+        rackTallR.name = 'worn_metal_rack_tall_right';
+        rackTallR.scale.setScalar(tallRackScale);
+        rackTallR.position.set(6.45, FLOOR_Y, 12.35);
+        rackTallR.rotation.y = Math.PI + 0.18;
+        hallGroup.add(rackTallR);
       }
 
       // Interactive red metal tool chest perched flush on the workbench stand
