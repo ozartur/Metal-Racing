@@ -586,9 +586,11 @@ export function renderMarkedScreenshot(
   strokePointsNorm?: DevMarkerPoint[],
   label?: string,
   strokeColor = '#ff9d00',
+  renderFrame?: () => void,
 ): string | null {
   try {
-    renderer.render(scene, camera);
+    if (renderFrame) renderFrame();
+    else renderer.render(scene, camera);
     const srcCanvas = renderer.domElement;
     const out = document.createElement('canvas');
     out.width = srcCanvas.width;

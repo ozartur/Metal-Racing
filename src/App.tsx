@@ -18,6 +18,7 @@ import { StudioSplashScreen } from './components/StudioSplashScreen';
 import { TitleIntroOverlay } from './components/TitleIntroOverlay';
 import { TitleScreen } from './components/TitleScreen';
 import { soundEngine } from './game/audio';
+import { setColorGradingEnabled } from './game/colorGrading';
 import { RockRacingEngine } from './game/engine';
 import { yieldFrame } from './game/sceneLifecycle';
 import {
@@ -1577,6 +1578,7 @@ export default function App() {
               const synced: SaveState = { ...restored, language: saveState.language };
               normalSaveBackupRef.current = null;
               setTestMode(false);
+              setColorGradingEnabled(true);
               setSaveState(synced);
               engineRef.current?.setTestModeActive(false);
               engineRef.current?.syncSaveState(synced);
@@ -1742,6 +1744,7 @@ export default function App() {
           muted={muted}
           language={saveState.language}
           selectedContract={saveState.selectedContract}
+          testMode={testMode}
           onResume={handleResume}
           onRestart={handleStartRace}
           onOpenShop={handleOpenGarage}

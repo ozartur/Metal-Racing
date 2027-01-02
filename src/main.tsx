@@ -1,8 +1,83 @@
-import React from 'react';
+import React, { Suspense, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App.tsx';
 import './index.css';
 import { createPresetSettings, saveGraphicsSettings } from './game/graphicsSettings';
+
+const LazyApp = React.lazy(() => import('./App.tsx'));
+
+function isAiStudioPreviewHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  if (host.startsWith('ais-dev-') || host.startsWith('ais-pre-')) {
+    return true;
+  }
+  try {
+    const origins = window.location.ancestorOrigins;
+    if (origins) {
+      for (let i = 0; i < origins.length; i++) {
+        if (/aistudio\.google\.com|makersuite\.google\.com/i.test(origins[i])) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore cross-origin ancestor lookup errors
+  }
+  if (
+    typeof document !== 'undefined' &&
+    /aistudio\.google\.com|makersuite\.google\.com/i.test(document.referrer)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const AiStudioPauseGate: React.FC = () => {
+  const [pausedInStudio, setPausedInStudio] = useState<boolean>(() => isAiStudioPreviewHost());
+
+  if (pausedInStudio) {
+    return (
+      <div className="fixed inset-0 bg-[#060911] text-white flex items-center justify-center p-6 select-none">
+        <div className="max-w-md w-full bg-[#0a101d]/95 border border-amber-400/35 p-6 shadow-2xl space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono-tabular uppercase tracking-[0.22em] text-amber-300 font-bold">
+              GOOGLE AI STUDIO · PAUSED
+            </span>
+            <span className="px-2 py-0.5 bg-amber-500/15 border border-amber-400/40 text-amber-200 font-mono-tabular text-[10px] font-bold uppercase">
+              IDLE
+            </span>
+          </div>
+          <h1 className="font-display text-2xl font-extrabold uppercase tracking-wide text-white">
+            METAL <span className="text-amber-400">RACING</span>
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+            Автозапуск 3D-рушія, шейдерів і важких моделей у вікні Google AI Studio вимкнено, щоб
+            не навантажувати ваш ПК під час редагування.
+          </p>
+          <p className="text-[11px] font-mono-tabular text-cyan-300/90">
+            На вашому комп’ютері через Node.js (localhost) гра запускається автоматично без цієї
+            паузи.
+          </p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => setPausedInStudio(false)}
+              className="w-full py-2.5 px-4 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 font-display text-xs font-bold uppercase tracking-[0.14em] cursor-pointer transition-colors"
+            >
+              Запустити превʼю тут (одноразово)
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Suspense fallback={<div className="fixed inset-0 bg-black" />}>
+      <LazyApp />
+    </Suspense>
+  );
+};
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -74,6 +149,6 @@ class AppErrorBoundary extends React.Component<
 
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>
-    <App />
+    <AiStudioPauseGate />
   </AppErrorBoundary>,
 );

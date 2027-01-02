@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { resolveEffectiveExposure } from './colorGrading';
 import {
   applyHome15NightGrading,
   attachGlbToRig,
@@ -1429,7 +1430,7 @@ export class TitleIntroTeaser {
   ): boolean {
     if (!this.active || this.disposed) return false;
     this.ensureCityHdrFallback(renderer);
-    renderer.toneMappingExposure = TERRA_CITY_EXPOSURE;
+    renderer.toneMappingExposure = resolveEffectiveExposure(TERRA_CITY_EXPOSURE);
 
     const { idx } = this.getSceneTiming(this.elapsed);
     let activeScene: THREE.Scene | null = null;

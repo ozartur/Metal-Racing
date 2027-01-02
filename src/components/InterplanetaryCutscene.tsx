@@ -1,7 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ChevronRight, Rocket, Volume2 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
+import {
+  ANALOG_SYNTH_BLOOM,
+  applyToneMappingAndBloom,
+  createColorGradingPass,
+  isColorGradingEnabled,
+  subscribeColorGrading,
+  syncColorGradingPass,
+} from '../game/colorGrading';
 import { getCareerWorldInfo } from '../game/i18n';
 import { buildCombatCar } from '../game/models';
 import { createProceduralTextures } from '../game/textures';
@@ -672,12 +684,14 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const BASE_CUTSCENE_EXPOSURE = 1.12;
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = BASE_CUTSCENE_EXPOSURE;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
@@ -686,6 +700,31 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
     scene.fog = new THREE.FogExp2(profile.departureFog, 0.0085);
 
     const camera = new THREE.PerspectiveCamera(48, width / Math.max(1, height), 0.2, 2400);
+
+    const composer = new EffectComposer(renderer);
+    composer.setPixelRatio(pixelRatio);
+    composer.setSize(width, height);
+    const renderPass = new RenderPass(scene, camera);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
+      ANALOG_SYNTH_BLOOM.strength,
+      ANALOG_SYNTH_BLOOM.radius,
+      ANALOG_SYNTH_BLOOM.threshold,
+    );
+    const outputPass = new OutputPass();
+    const colorGradingPass = createColorGradingPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+    composer.addPass(colorGradingPass);
+
+    let viewportW = width;
+    let viewportH = height;
+    const syncGrading = () => {
+      applyToneMappingAndBloom(renderer, BASE_CUTSCENE_EXPOSURE, bloomPass, null, true);
+    };
+    syncGrading();
+    const unsubGrading = subscribeColorGrading(syncGrading);
 
     // Lighting
     const hemi = new THREE.HemisphereLight(0xcbe8ff, 0x1e293b, 0.85);
@@ -868,9 +907,13 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
       if (!container) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
+      viewportW = w;
+      viewportH = h;
       camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      composer.setSize(w, h);
+      bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
     };
     window.addEventListener('resize', onResize);
 
@@ -1113,16 +1156,27 @@ export const InterplanetaryCutscene: React.FC<InterplanetaryCutsceneProps> = ({
         camera.lookAt(0, 5.5, 3);
       }
 
-      renderer.render(scene, camera);
+      if (isColorGradingEnabled()) {
+        syncColorGradingPass(colorGradingPass, true, t, viewportW, viewportH);
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
       rafId = requestAnimationFrame(animate);
     };
 
     rafId = requestAnimationFrame(animate);
 
     return () => {
+      unsubGrading();
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
       soundEngine.stopRocketLaunch();
+      renderPass.dispose();
+      bloomPass.dispose();
+      outputPass.dispose();
+      colorGradingPass.dispose();
+      composer.dispose();
       depPlanetTex.dispose();
       arrPlanetTex.dispose();
       starGeo.dispose();

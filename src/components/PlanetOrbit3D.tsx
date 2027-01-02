@@ -1,5 +1,17 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {
+  ANALOG_SYNTH_BLOOM,
+  applyToneMappingAndBloom,
+  createColorGradingPass,
+  isColorGradingEnabled,
+  subscribeColorGrading,
+  syncColorGradingPass,
+} from '../game/colorGrading';
 import { getSharedRgbeLoader, getSharedTextureLoader } from '../game/glbLoader';
 import { CareerWorldId } from '../game/types';
 
@@ -258,12 +270,42 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
     );
     camera.position.set(0, 0.55, 6.2);
 
+    const initW = Math.max(1, container.clientWidth);
+    const initH = Math.max(1, container.clientHeight);
+    const pixelRatio = Math.min(window.devicePixelRatio, 2);
+    const BASE_PLANET_EXPOSURE = 1.15;
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(initW, initH);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = BASE_PLANET_EXPOSURE;
     container.appendChild(renderer.domElement);
+
+    const composer = new EffectComposer(renderer);
+    composer.setPixelRatio(pixelRatio);
+    composer.setSize(initW, initH);
+    const renderPass = new RenderPass(scene, camera);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(initW / 2)), Math.max(1, Math.floor(initH / 2))),
+      ANALOG_SYNTH_BLOOM.strength,
+      ANALOG_SYNTH_BLOOM.radius,
+      ANALOG_SYNTH_BLOOM.threshold,
+    );
+    const outputPass = new OutputPass();
+    const colorGradingPass = createColorGradingPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+    composer.addPass(colorGradingPass);
+
+    let viewportW = initW;
+    let viewportH = initH;
+    const syncGrading = () => {
+      applyToneMappingAndBloom(renderer, BASE_PLANET_EXPOSURE, bloomPass, null, true);
+    };
+    syncGrading();
+    const unsubGrading = subscribeColorGrading(syncGrading);
 
     // Space Lighting
     const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.7);
@@ -534,9 +576,13 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
       if (!container) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
+      viewportW = w;
+      viewportH = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      composer.setSize(w, h);
+      bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
     };
     window.addEventListener('resize', onResize);
 
@@ -578,12 +624,19 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
         scene.backgroundRotation.y += 0.012 * dt;
       }
 
-      renderer.render(scene, camera);
+      if (isColorGradingEnabled()) {
+        bloomPass.enabled = Boolean(scene.background);
+        syncColorGradingPass(colorGradingPass, true, now * 0.001, viewportW, viewportH);
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
     };
     rafId = requestAnimationFrame(animate);
 
     return () => {
       disposed = true;
+      unsubGrading();
       cancelAnimationFrame(rafId);
       rebuildPlanetRef.current = null;
       domEl.removeEventListener('pointerdown', onPointerDown);
@@ -594,6 +647,11 @@ export const PlanetOrbit3D: React.FC<PlanetOrbit3DProps> = ({ worldId, unlocked 
       domEl.removeEventListener('webglcontextlost', onContextLost);
       domEl.removeEventListener('webglcontextrestored', onContextRestored);
       clearPlanet();
+      renderPass.dispose();
+      bloomPass.dispose();
+      outputPass.dispose();
+      colorGradingPass.dispose();
+      composer.dispose();
       hdrCache.forEach(({ bgTex, envRT }) => {
         bgTex.dispose();
         envRT.dispose();

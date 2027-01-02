@@ -1,8 +1,17 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {
+  ANALOG_SYNTH_BLOOM,
+  applyToneMappingAndBloom,
+  createColorGradingPass,
+  isColorGradingEnabled,
+  subscribeColorGrading,
+  syncColorGradingPass,
+} from './colorGrading';
 
 /**
  * Photorealistic AAA Pooled Explosion VFX System (Locked 60 FPS, Zero-GC, 5 Draw Calls Total).
@@ -1552,6 +1561,7 @@ export function createExplosionPreviewScene(container: HTMLElement): {
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(width, height);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.96;
   container.appendChild(renderer.domElement);
@@ -1570,9 +1580,31 @@ export function createExplosionPreviewScene(container: HTMLElement): {
   scene.add(new THREE.HemisphereLight(0x8899ad, 0x090d14, 0.65));
 
   const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.52, 0.45, 1.08);
+  const renderPass = new RenderPass(scene, camera);
+  composer.addPass(renderPass);
+  const bloom = new UnrealBloomPass(
+    new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
+    ANALOG_SYNTH_BLOOM.strength,
+    ANALOG_SYNTH_BLOOM.radius,
+    ANALOG_SYNTH_BLOOM.threshold,
+  );
   composer.addPass(bloom);
+  const outputPass = new OutputPass();
+  composer.addPass(outputPass);
+  const colorGradingPass = createColorGradingPass();
+  composer.addPass(colorGradingPass);
+
+  const syncGrading = () => {
+    applyToneMappingAndBloom(
+      renderer,
+      0.96,
+      bloom,
+      { threshold: 1.08, strength: 0.52, radius: 0.45, enabled: true },
+      true,
+    );
+  };
+  syncGrading();
+  const unsubGrading = subscribeColorGrading(syncGrading);
 
   const system = new CinematicExplosionSystem(scene, false);
   const shakeVec = _v;
@@ -1591,6 +1623,7 @@ export function createExplosionPreviewScene(container: HTMLElement): {
     system.sampleCameraShake(dt, shakeVec);
     controls.target.copy(baseTarget).add(shakeVec);
     controls.update();
+    syncColorGradingPass(colorGradingPass, isColorGradingEnabled(), now * 0.001, width, height);
     composer.render();
   };
   animate();
@@ -1604,11 +1637,16 @@ export function createExplosionPreviewScene(container: HTMLElement): {
     trigger,
     dispose: () => {
       disposed = true;
+      unsubGrading();
       cancelAnimationFrame(rafId);
       controls.dispose();
       system.dispose();
       floor.geometry.dispose();
       (floor.material as THREE.Material).dispose();
+      renderPass.dispose();
+      bloom.dispose();
+      outputPass.dispose();
+      colorGradingPass.dispose();
       composer.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
