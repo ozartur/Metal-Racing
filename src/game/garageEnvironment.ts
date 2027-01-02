@@ -1050,29 +1050,24 @@ export function buildGarageEnvironment(options: {
 
         propsGroup.add(rackL);
 
-        // Two mirrored tall warehouse racks (6.2 m) along the empty opposite +Z wall,
-        // angled inward toward the turntable (exact mirror of rackL/rackR yaw) and left clear
-        // for upcoming tire stacks & heavy parts. Attached to hallGroup so they stay flush
-        // against the wall even when large aircraft shift propsGroup.
+        // Exact 180-degree diagonal clone of rackL/rackR across the turntable center (0, 0):
+        // same x/z distance from center and walls (±3.18, +6.92), same ±0.18 angle flipped Math.PI,
+        // scaled up to 6.2 m tall warehouse racks.
         const TALL_RACK_HEIGHT = 6.2;
         const tallRackScale = TALL_RACK_HEIGHT / 2.08;
 
-        const tallRackLeftX = -8.6;
-        const tallRackLeftZ = 10.6;
         const rackTallL = cloneSharedTemplate(rackTpl);
         rackTallL.name = 'worn_metal_rack_tall_left';
         rackTallL.scale.setScalar(tallRackScale);
-        rackTallL.position.set(tallRackLeftX, FLOOR_Y, tallRackLeftZ);
-        rackTallL.rotation.y = Math.atan2(-tallRackLeftX, -tallRackLeftZ);
+        rackTallL.position.set(-3.18, FLOOR_Y, 6.92);
+        rackTallL.rotation.y = Math.PI - 0.18;
         hallGroup.add(rackTallL);
 
-        const tallRackRightX = 8.6;
-        const tallRackRightZ = 10.6;
         const rackTallR = cloneSharedTemplate(rackTpl);
         rackTallR.name = 'worn_metal_rack_tall_right';
         rackTallR.scale.setScalar(tallRackScale);
-        rackTallR.position.set(tallRackRightX, FLOOR_Y, tallRackRightZ);
-        rackTallR.rotation.y = Math.atan2(-tallRackRightX, -tallRackRightZ);
+        rackTallR.position.set(3.18, FLOOR_Y, 6.92);
+        rackTallR.rotation.y = Math.PI + 0.18;
         hallGroup.add(rackTallR);
       }
 
