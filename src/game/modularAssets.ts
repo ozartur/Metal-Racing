@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { loadFirstEmissiveTexture, loadGlbSceneOnce } from './glbLoader';
+import { loadGlbSceneOnce } from './glbLoader';
 
 /**
  * Reusable modular 3D asset & "puzzle piece" template library for Poly Haven CC0 GLTF assets:
@@ -13,6 +13,9 @@ import { loadFirstEmissiveTexture, loadGlbSceneOnce } from './glbLoader';
  * - `old_military_crate` (closed / open / pair military wooden-steel crates)
  * - `security_camera_01` / `security_camera_02` (CCTV cameras + mounted pole prefab)
  * - `worn_metal_rack` (4-shelf weathered steel workshop rack)
+ * - `spray_paint_bottles_02` (pair of intact + dented aerosol spray paint cans)
+ * - `caged_hanging_light` (industrial caged ceiling pendant fixture with emissive tube)
+ * - `industrial_wall_lamp` (armored caged wall bulkhead lamp with emissive filament & glass dome)
  *
  * Every template is loaded once, normalized to bottom-center pivot (`min.y = 0`),
  * capped to 1024px textures for 60+ FPS, and tagged with `sharedGeometry` / `sharedMaterial`
@@ -60,11 +63,9 @@ const MILITARY_CRATE_URL = '/3d/old_military_crate/old_military_crate_2k.gltf';
 const SECURITY_CAM_01_URL = '/3d/security_camera_01/security_camera_01_2k.gltf';
 const SECURITY_CAM_02_URL = '/3d/security_camera_02/security_camera_02_2k.gltf';
 const WORN_METAL_RACK_URL = '/3d/worn_metal_rack/worn_metal_rack_2k.gltf';
-const FLOODLIGHT_STD_URL = '/3d/FLOODLIGHT TOWER/base_basic_pbr.glb';
-const FLOODLIGHT_STD_EMISSIVE = '/3d/FLOODLIGHT TOWER/texture_emissive.png';
-const FLOODLIGHT_CP_URL = '/3d/FLOODLIGHT TOWER CP/base_basic_shaded.glb';
-const FLOODLIGHT_CP_EMISSIVE = '/3d/FLOODLIGHT TOWER CP/texture_emissive.png';
-const VENT_SHAFT_URL = '/3d/VENTILATION SHAFT/base_basic_shaded.glb';
+const SPRAY_PAINT_02_URL = '/3d/spray_paint_bottles_02/spray_paint_bottles_02_2k.gltf';
+const CAGED_HANGING_LIGHT_URL = '/3d/caged_hanging_light/caged_hanging_light_2k.gltf';
+const INDUSTRIAL_WALL_LAMP_URL = '/3d/industrial_wall_lamp/industrial_wall_lamp_2k.gltf';
 
 export type MilitaryCrateVariant = 'closed' | 'open' | 'pair';
 export type SecurityCameraVariant = '01' | '02';
@@ -83,8 +84,9 @@ const cratePromises = new Map<string, Promise<THREE.Group | null>>();
 const securityCamPromises = new Map<string, Promise<THREE.Group | null>>();
 const securityPolePromises = new Map<string, Promise<THREE.Group | null>>();
 const wornMetalRackPromises = new Map<number, Promise<THREE.Group | null>>();
-const floodlightPromises = new Map<string, Promise<THREE.Group | null>>();
-const ventShaftPromises = new Map<number, Promise<THREE.Group | null>>();
+const sprayPaintPromises = new Map<number, Promise<THREE.Group | null>>();
+const cagedHangingLightPromises = new Map<number, Promise<THREE.Group | null>>();
+const industrialWallLampPromises = new Map<number, Promise<THREE.Group | null>>();
 
 let sharedPoleMat: THREE.MeshStandardMaterial | null = null;
 let sharedRecLedMat: THREE.MeshBasicMaterial | null = null;
@@ -546,74 +548,167 @@ export function loadWornMetalRackTemplate(targetHeight = 2.08): Promise<THREE.Gr
 }
 
 /**
- * Loads the real GLB industrial floodlight tower/stand (`standard` PBR or `cp` cyberpunk)
- * with its real `texture_emissive.png` map enabled, normalized to `targetHeight`.
+ * Loads the real Poly Haven `caged_hanging_light` ceiling pendant normalized to `targetWidth`
+ * (default 2.15 m) with a top-center pivot (`max.y = 0`) so it hangs naturally down from chains.
  */
-export function loadFloodlightTowerTemplate(
-  variant: 'standard' | 'cp' = 'standard',
-  targetHeight = 3.55,
-): Promise<THREE.Group | null> {
-  const key = `${variant}_${Math.round(targetHeight * 100)}`;
-  const existing = floodlightPromises.get(key);
+export function loadCagedHangingLightTemplate(targetWidth = 2.15): Promise<THREE.Group | null> {
+  const key = Math.round(targetWidth * 100);
+  const existing = cagedHangingLightPromises.get(key);
   if (existing) return existing;
 
-  const glbUrl = variant === 'cp' ? FLOODLIGHT_CP_URL : FLOODLIGHT_STD_URL;
-  const emUrl = variant === 'cp' ? FLOODLIGHT_CP_EMISSIVE : FLOODLIGHT_STD_EMISSIVE;
-
-  const p = Promise.all([
-    loadGlbSceneOnce(glbUrl, { maxTextureSize: 1024 }),
-    loadFirstEmissiveTexture([emUrl]),
-  ]).then(([raw, emTex]) => {
+  const p = loadGlbSceneOnce(CAGED_HANGING_LIGHT_URL, { maxTextureSize: 1024 }).then((raw) => {
     if (!raw) return null;
-    const grp = normalizeToOrigin(raw, {
-      targetHeight,
-      castShadow: true,
-      receiveShadow: true,
-      resetTransform: false,
-      groupName: variant === 'cp' ? 'floodlight_tower_cp' : 'floodlight_tower_std',
-    }).group;
+    const clone = raw.clone(true);
+    clone.position.set(0, 0, 0);
+    clone.rotation.set(0, 0, 0);
+    clone.scale.set(1, 1, 1);
+    clone.updateMatrixWorld(true);
 
-    if (emTex) {
-      grp.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of mats) {
-          if (m instanceof THREE.MeshStandardMaterial) {
-            m.emissiveMap = emTex;
-            m.emissive.setHex(0xffffff);
-            m.emissiveIntensity = variant === 'cp' ? 1.9 : 1.75;
-            m.needsUpdate = true;
-          }
+    const box = new THREE.Box3().setFromObject(clone);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const scale = size.x > 0.01 ? targetWidth / size.x : 1;
+    clone.scale.multiplyScalar(scale);
+    clone.position.x -= center.x * scale;
+    // Top-center pivot so fixture hangs straight down from ceiling suspension rods
+    clone.position.y -= box.max.y * scale;
+    clone.position.z -= center.z * scale;
+
+    clone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.userData.sharedGeometry = true;
+      mesh.userData.sharedMaterial = true;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          // glTF leaves emissiveFactor at [0,0,0]; explicitly enable the glowing tube mask
+          m.emissive.setHex(0xffe1ad);
+          m.emissiveIntensity = 2.6;
+          m.roughness = 0.72;
+          m.envMapIntensity = 0.9;
+          m.needsUpdate = true;
         }
-      });
-    }
-    return grp;
+      }
+    });
+
+    const wrapper = new THREE.Group();
+    wrapper.name = 'caged_hanging_light';
+    wrapper.add(clone);
+    return wrapper;
   });
 
-  floodlightPromises.set(key, p);
+  cagedHangingLightPromises.set(key, p);
   return p;
 }
 
 /**
- * Loads the real GLB industrial `VENTILATION SHAFT` normalized to `targetHeight`.
+ * Loads the real Poly Haven `industrial_wall_lamp` bulkhead fixture normalized to `targetHeight`
+ * (default 0.78 m) with back-center pivot (`min.z = 0`, protruding along +Z).
+ * Replaces transmission glass with single-pass translucent glass for crisp 60+ FPS rendering.
  */
-export function loadVentilationShaftTemplate(targetHeight = 2.2): Promise<THREE.Group | null> {
+export function loadIndustrialWallLampTemplate(targetHeight = 0.78): Promise<THREE.Group | null> {
   const key = Math.round(targetHeight * 100);
-  const existing = ventShaftPromises.get(key);
+  const existing = industrialWallLampPromises.get(key);
   if (existing) return existing;
 
-  const p = loadGlbSceneOnce(VENT_SHAFT_URL, { maxTextureSize: 1024 }).then((raw) => {
+  const p = loadGlbSceneOnce(INDUSTRIAL_WALL_LAMP_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    const clone = raw.clone(true);
+    clone.position.set(0, 0, 0);
+    clone.rotation.set(0, 0, 0);
+    clone.scale.set(1, 1, 1);
+    clone.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(clone);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const scale = size.y > 0.01 ? targetHeight / size.y : 1;
+    clone.scale.multiplyScalar(scale);
+    clone.position.x -= center.x * scale;
+    clone.position.y -= center.y * scale;
+    // Flush backplate pivot so lamp mounts cleanly against concrete walls & columns
+    clone.position.z -= box.min.z * scale;
+
+    clone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.userData.sharedGeometry = true;
+      mesh.userData.sharedMaterial = true;
+
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = mats.map((m) => {
+        if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+        const lower = (m.name || '').toLowerCase();
+        if (lower.includes('glass')) {
+          // Avoid expensive multi-pass transmission & do NOT darken like CCTV camera glass
+          const glassMat = new THREE.MeshStandardMaterial({
+            name: m.name,
+            color: 0xfff0d4,
+            map: m.map,
+            normalMap: m.normalMap,
+            emissive: new THREE.Color(0xffb85c),
+            emissiveIntensity: 0.42,
+            roughness: 0.18,
+            metalness: 0.05,
+            transparent: true,
+            opacity: 0.36,
+            depthWrite: false,
+            envMapIntensity: 1.0,
+          });
+          glassMat.userData.sharedMaterial = true;
+          return glassMat;
+        }
+        // Clamp glTF emissiveStrength=100 to a balanced luminous filament glow
+        m.emissive.setHex(0xffcb78);
+        m.emissiveIntensity = 3.8;
+        m.envMapIntensity = 0.85;
+        m.needsUpdate = true;
+        return m;
+      });
+      mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
+    });
+
+    const wrapper = new THREE.Group();
+    wrapper.name = 'industrial_wall_lamp';
+    wrapper.add(clone);
+    return wrapper;
+  });
+
+  industrialWallLampPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads the real Poly Haven `spray_paint_bottles_02` pair (intact + dented can)
+ * normalized to `targetHeight` (default 0.25 m) with bottom-center pivot.
+ */
+export function loadSprayPaintBottlesTemplate(targetHeight = 0.25): Promise<THREE.Group | null> {
+  const key = Math.round(targetHeight * 1000);
+  const existing = sprayPaintPromises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(SPRAY_PAINT_02_URL, { maxTextureSize: 1024 }).then((raw) => {
     if (!raw) return null;
     return normalizeToOrigin(raw, {
       targetHeight,
-      castShadow: false,
+      castShadow: true,
       receiveShadow: true,
       resetTransform: false,
-      groupName: 'ventilation_shaft_unit',
+      groupName: 'spray_paint_bottles_02',
     }).group;
   });
-  ventShaftPromises.set(key, p);
+  sprayPaintPromises.set(key, p);
   return p;
 }
 

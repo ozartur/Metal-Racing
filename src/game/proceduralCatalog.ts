@@ -1327,6 +1327,26 @@ const KNOWN_PROCEDURAL_CATALOG: ProceduralAssetEntry[] = [
     loadGameAsset: () => modularAssets.loadWornMetalRackTemplate(2.08),
   },
   {
+    id: 'spray_paint_bottles_02_unit',
+    nameUk: 'Балончики фарби 02 (GLTF)',
+    nameEn: 'Spray Paint Bottles 02 (GLTF)',
+    category: 'road_prop',
+    status: 'fallback_no_glb',
+    boundGlbUrl: '/3d/spray_paint_bottles_02/spray_paint_bottles_02_2k.gltf',
+    sourceFile: 'src/game/modularAssets.ts',
+    builderName: 'loadSprayPaintBottlesTemplate',
+    suggestedGlbPath: 'public/3d/spray_paint_bottles_02/spray_paint_bottles_02_2k.gltf',
+    whereUsedUk: 'У 3D-гаражі на полицях металевих стелажів та на індустріальному візку.',
+    whereUsedEn: '3D garage bunker across the worn metal rack shelves and rolling storage cart.',
+    descriptionUk:
+      'Реальна пара балончиків фарби Poly Haven (цілий + помʼятий, 2K PBR: diff/nor_gl/arm, спільна геометрія/матеріали).',
+    descriptionEn:
+      'Real Poly Haven aerosol spray can pair (intact + dented, 2K PBR: diff/nor_gl/arm, shared geometry/material).',
+    geometryHint: 'GLTF: public/3d/spray_paint_bottles_02/spray_paint_bottles_02_2k.gltf',
+    buildPreview: () => emptyFallbackGroup('spray_paint_bottles_02_unit'),
+    loadGameAsset: () => modularAssets.loadSprayPaintBottlesTemplate(0.25),
+  },
+  {
     id: 'metal_tool_chest_unit',
     nameUk: 'Металевий ящик інструментів (GLTF)',
     nameEn: 'Metal Tool Chest (GLTF)',

@@ -2,15 +2,16 @@ import * as THREE from 'three';
 import { loadCachedPbrTextureClone } from './glbLoader';
 import {
   cloneSharedTemplate,
+  loadCagedHangingLightTemplate,
   loadChainlinkFenceBayTemplate,
-  loadFloodlightTowerTemplate,
   loadIndustrialStorageCartTemplate,
+  loadIndustrialWallLampTemplate,
   loadMetalToolChestTemplate,
   loadOldMilitaryCrateTemplate,
   loadPortableGeneratorTemplate,
   loadScannedBarrelTemplate,
   loadSecurityCameraTemplate,
-  loadVentilationShaftTemplate,
+  loadSprayPaintBottlesTemplate,
   loadWornMetalRackTemplate,
 } from './modularAssets';
 import { buildConcreteBarrierAAAAsync } from './realisticProps';
@@ -213,66 +214,32 @@ function createWallWashHaloTexture(): THREE.CanvasTexture {
 }
 
 /**
- * High-detail industrial caged bunker ceiling pendant fixture with reflector hood,
- * protective wire cage grille, glowing twin diffuser tubes, and soft volumetric light shaft.
+ * Lightweight ceiling anchor for the real Poly Haven `caged_hanging_light` GLTF fixture.
+ * Holds only the steel suspension rods connecting to the ceiling slab and the soft volumetric cone.
  */
-function buildCagedPendantLight(
+function buildCagedPendantAnchor(
   frameMat: THREE.Material,
-  glowMat: THREE.Material,
   coneMat: THREE.Material,
   chainLength: number,
 ): THREE.Group {
   const grp = new THREE.Group();
-  grp.name = 'bunker_caged_hanging_light';
+  grp.name = 'bunker_caged_hanging_light_anchor';
 
-  [-0.86, 0.86].forEach((cx) => {
-    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, chainLength, 6), frameMat);
-    chain.position.set(cx, chainLength * 0.5 + 0.18, 0);
-    grp.add(chain);
+  // Matches the real GLTF top canopy bar span (±0.29m raw * 1.85 scale = ±0.535m)
+  [-0.38, 0.38].forEach((cx) => {
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, chainLength + 0.04, 6), frameMat);
+    rod.position.set(cx, chainLength * 0.5 + 0.01, 0);
+    grp.add(rod);
   });
 
-  // Wide industrial enameled reflector hood
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.14, 0.58), frameMat);
-  hood.position.y = 0.16;
-  grp.add(hood);
-
-  const hoodBevelL = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.12, 0.06), frameMat);
-  hoodBevelL.position.set(0, 0.08, 0.31);
-  hoodBevelL.rotation.x = -0.42;
-  grp.add(hoodBevelL);
-
-  const hoodBevelR = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.12, 0.06), frameMat);
-  hoodBevelR.position.set(0, 0.08, -0.31);
-  hoodBevelR.rotation.x = 0.42;
-  grp.add(hoodBevelR);
-
-  // Twin bright emissive fluorescent tubes
-  [-0.12, 0.12].forEach((tz) => {
-    const tube = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.08, 0.1), glowMat);
-    tube.position.set(0, 0.045, tz);
-    grp.add(tube);
-  });
-
-  // Protective heavy steel wire cage ribs
-  for (let i = -4; i <= 4; i++) {
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.19, 0.56), frameMat);
-    rib.position.set(i * 0.24, 0.02, 0);
-    grp.add(rib);
-  }
-  [-0.26, 0, 0.26].forEach((rz) => {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.022, 0.022), frameMat);
-    bar.position.set(0, -0.065, rz);
-    grp.add(bar);
-  });
-
-  // Crossed soft additive volumetric light shaft shining toward the bay floor
-  const coneGeo = new THREE.PlaneGeometry(3.8, 3.6);
+  // Soft crossed additive volumetric light shaft positioned below the hanging cage
+  const coneGeo = new THREE.PlaneGeometry(3.8, 3.4);
   const coneA = new THREE.Mesh(coneGeo, coneMat);
-  coneA.position.y = -1.85;
+  coneA.position.y = -2.85;
   grp.add(coneA);
 
   const coneB = new THREE.Mesh(coneGeo, coneMat);
-  coneB.position.y = -1.85;
+  coneB.position.y = -2.85;
   coneB.rotation.y = Math.PI / 2;
   grp.add(coneB);
 
@@ -280,138 +247,21 @@ function buildCagedPendantLight(
 }
 
 /**
- * Heavy armored bunker wall bulkhead sconce with glowing glass cage and soft radial wall wash halo.
+ * Lightweight wall anchor for the real Poly Haven `industrial_wall_lamp` GLTF bulkhead fixture.
+ * Holds only the soft radial wall-wash halo behind the mounted fixture.
  */
-function buildWallBulkheadLamp(
-  frameMat: THREE.Material,
-  glowMat: THREE.Material,
-  haloMat: THREE.Material,
-): THREE.Group {
+function buildWallLampAnchor(haloMat: THREE.Material): THREE.Group {
   const grp = new THREE.Group();
-  grp.name = 'bunker_industrial_wall_lamp';
+  grp.name = 'bunker_industrial_wall_lamp_anchor';
 
-  const backplate = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.68, 0.1), frameMat);
-  grp.add(backplate);
-
-  const diffuser = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.42, 12), glowMat);
-  diffuser.position.set(0, 0, 0.12);
-  grp.add(diffuser);
-
-  const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.075, 12), frameMat);
-  capTop.position.set(0, 0.22, 0.12);
-  grp.add(capTop);
-
-  const capBot = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.075, 12), frameMat);
-  capBot.position.set(0, -0.22, 0.12);
-  grp.add(capBot);
-
-  [-0.13, 0, 0.13].forEach((gx) => {
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.48, 0.03), frameMat);
-    guard.position.set(gx, 0, 0.29);
-    grp.add(guard);
-  });
-  [-0.1, 0.1].forEach((gy) => {
-    const hoop = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.022, 0.03), frameMat);
-    hoop.position.set(0, gy, 0.29);
-    grp.add(hoop);
-  });
-
-  // Radial light wash halo illuminating the surrounding concrete column / wall
-  const halo = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), haloMat);
-  halo.position.set(0, 0, 0.16);
+  const halo = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 3.5), haloMat);
+  halo.position.set(0, 0, 0.06);
   grp.add(halo);
 
   return grp;
 }
 
-/**
- * Adds a glowing optical lens flare + directional volumetric beam onto a real GLB floodlight head.
- */
-function attachFloodlightBeam(
-  host: THREE.Group,
-  options: {
-    headY: number;
-    headZ: number;
-    colorHex: number;
-    coneTex: THREE.Texture;
-    haloTex: THREE.Texture;
-    beamLength: number;
-    beamWidth: number;
-  },
-): void {
-  const { headY, headZ, colorHex, coneTex, haloTex, beamLength, beamWidth } = options;
-  const lensSprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: haloTex,
-      color: colorHex,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
-  lensSprite.scale.set(1.65, 1.35, 1);
-  lensSprite.position.set(0, headY, headZ + 0.14);
-  host.add(lensSprite);
-
-  const beamPivot = new THREE.Group();
-  beamPivot.position.set(0, headY, headZ + 0.12);
-  beamPivot.rotation.x = -0.92; // aim forward (+Z) and downward toward the crate/car floor
-  const beamMat = new THREE.MeshBasicMaterial({
-    map: coneTex,
-    color: colorHex,
-    transparent: true,
-    opacity: 0.2,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const bGeo = new THREE.PlaneGeometry(beamWidth, beamLength);
-  const bA = new THREE.Mesh(bGeo, beamMat);
-  bA.position.y = -beamLength * 0.5;
-  beamPivot.add(bA);
-
-  const bB = new THREE.Mesh(bGeo, beamMat);
-  bB.position.y = -beamLength * 0.5;
-  bB.rotation.y = Math.PI / 2;
-  beamPivot.add(bB);
-
-  host.add(beamPivot);
-}
-
-/**
- * Placeholder spray paint cans cluster resting on the industrial rolling cart
- * (ready to swap for Poly Haven `spray_paint_bottles`).
- */
-function buildSprayPaintCluster(): THREE.Group {
-  const grp = new THREE.Group();
-  grp.name = 'placeholder_spray_paint_bottles';
-
-  const colors = [0xef4444, 0x06b6d4, 0xf59e0b, 0x22c55e, 0xe2e8f0];
-  const canGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.18, 10);
-  const capGeo = new THREE.CylinderGeometry(0.033, 0.033, 0.045, 10);
-  const nozzleMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.6 });
-
-  colors.forEach((hex, idx) => {
-    const x = -0.14 + (idx % 3) * 0.09 + (idx >= 3 ? 0.045 : 0);
-    const z = idx < 3 ? -0.04 : 0.05;
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: hex,
-      metalness: 0.55,
-      roughness: 0.28,
-    });
-    const can = new THREE.Mesh(canGeo, bodyMat);
-    can.position.set(x, 0.09, z);
-    can.rotation.y = idx * 0.7;
-    grp.add(can);
-
-    const cap = new THREE.Mesh(capGeo, idx % 2 === 0 ? bodyMat : nozzleMat);
-    cap.position.set(x, 0.20, z);
-    grp.add(cap);
-  });
-
-  return grp;
-}
+// Dummy spray can cylinders removed — real Poly Haven `spray_paint_bottles_02` GLTF mounts asynchronously below!
 
 /**
  * Sleek glowing weapon prop tucked inside the interactive military armory crate.
@@ -468,9 +318,14 @@ export function buildGarageEnvironment(options: {
   root.add(propsGroup);
 
   const ownedTextures: THREE.Texture[] = [];
+  const ownedMaterials: THREE.Material[] = [];
   const trackTex = <T extends THREE.Texture>(t: T): T => {
     ownedTextures.push(t);
     return t;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    ownedMaterials.push(m);
+    return m;
   };
 
   const loadTiled = (
@@ -607,7 +462,6 @@ export function buildGarageEnvironment(options: {
   });
   hazardMat.map!.repeat.set(6, 1);
 
-  const warmGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd999 });
   const coolGlowMat = new THREE.MeshBasicMaterial({ color: 0xe6f8ff });
   const cyanStripMat = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
   const amberStripMat = new THREE.MeshBasicMaterial({ color: 0xffb336 });
@@ -752,6 +606,7 @@ export function buildGarageEnvironment(options: {
     [HALF_W - 0.45, -6.5, -Math.PI / 2],
     [HALF_W - 0.45, 2.5, -Math.PI / 2],
   ];
+  const wallLampAnchors: Array<{ group: THREE.Group; warm: boolean }> = [];
   pillarPositions.forEach(([px, pz, ry], idx) => {
     const col = new THREE.Mesh(colGeo, pillarMat);
     col.position.set(px, FLOOR_Y + HALL_H * 0.5, pz);
@@ -764,17 +619,15 @@ export function buildGarageEnvironment(options: {
     base.rotation.y = ry;
     hallGroup.add(base);
 
-    // Mount large armored bunker wall bulkhead lamp with radial wall-wash halo on every column
-    const sconce = buildWallBulkheadLamp(
-      darkMetalMat,
-      idx % 2 === 0 ? warmGlowMat : cyanStripMat,
-      idx % 2 === 0 ? warmHaloMat : coolHaloMat,
-    );
+    // Mount anchor for real Poly Haven `industrial_wall_lamp` flush on concrete column face (half-depth = 0.475)
+    const warm = idx % 2 === 0;
+    const sconceAnchor = buildWallLampAnchor(warm ? warmHaloMat : coolHaloMat);
     const nx = Math.sin(ry);
     const nz = Math.cos(ry);
-    sconce.position.set(px + nx * 0.54, FLOOR_Y + 3.05, pz + nz * 0.54);
-    sconce.rotation.y = ry;
-    hallGroup.add(sconce);
+    sconceAnchor.position.set(px + nx * 0.478, FLOOR_Y + 3.05, pz + nz * 0.478);
+    sconceAnchor.rotation.y = ry;
+    hallGroup.add(sconceAnchor);
+    wallLampAnchors.push({ group: sconceAnchor, warm });
   });
 
   // Hero Armored Corrugated Blast Door centered on the rear wall (-Z)
@@ -832,15 +685,14 @@ export function buildGarageEnvironment(options: {
   tuningSign.position.set(6.05, 4.55, 0.08);
   blastGroup.add(tuningSign);
 
-  // Twin armored wall sconces flanking the main blast door so the rear bunker wall pops immediately
+  // Twin real Poly Haven `industrial_wall_lamp` mounts flush on the concrete wall flanking the blast door
   [-8.05, 8.05].forEach((sx) => {
-    const wallLamp = buildWallBulkheadLamp(
-      darkMetalMat,
-      sx < 0 ? warmGlowMat : cyanStripMat,
-      sx < 0 ? warmHaloMat : coolHaloMat,
-    );
-    wallLamp.position.set(sx, 3.05, 0.08);
-    blastGroup.add(wallLamp);
+    const warm = sx < 0;
+    const wallLampAnchor = buildWallLampAnchor(warm ? warmHaloMat : coolHaloMat);
+    // blastGroup sits at z = -HALF_D + 0.16; front concrete wall face is at -HALF_D => local z = -0.155
+    wallLampAnchor.position.set(sx, 3.05, -0.155);
+    blastGroup.add(wallLampAnchor);
+    wallLampAnchors.push({ group: wallLampAnchor, warm });
   });
 
   hallGroup.add(blastGroup);
@@ -888,25 +740,26 @@ export function buildGarageEnvironment(options: {
   });
   hallGroup.add(lightFrame);
 
-  // 6 Caged Bunker Ceiling Pendant Lights with volumetric shafts clearly framing the car & work zones
+  // 6 real Poly Haven `caged_hanging_light` ceiling pendant mounts framing the car & work zones
   const pendantCoords: Array<[number, number, number, boolean]> = [
-    [-5.4, 4.35, -5.6, true],
-    [5.4, 4.35, -5.6, false],
-    [-4.2, 4.65, -0.8, false],
-    [4.2, 4.65, -0.8, true],
-    [-6.6, 5.1, 3.6, false],
-    [6.6, 5.1, 3.6, true],
+    [-5.4, 5.5, -5.6, true],
+    [5.4, 5.5, -5.6, false],
+    [-4.2, 5.8, -0.8, false],
+    [4.2, 5.8, -0.8, true],
+    [-6.6, 6.25, 3.6, false],
+    [6.6, 6.25, 3.6, true],
   ];
+  const pendantAnchors: Array<{ group: THREE.Group; warm: boolean }> = [];
   pendantCoords.forEach(([px, py, pz, warm]) => {
-    const chainLen = Math.max(0.8, HALL_H - py - 0.1);
-    const pendant = buildCagedPendantLight(
+    const chainLen = Math.max(0.8, HALL_H - py);
+    const anchor = buildCagedPendantAnchor(
       darkMetalMat,
-      warm ? warmGlowMat : coolGlowMat,
       warm ? warmConeMat : coolConeMat,
       chainLen,
     );
-    pendant.position.set(px, FLOOR_Y + py, pz);
-    hallGroup.add(pendant);
+    anchor.position.set(px, FLOOR_Y + py, pz);
+    hallGroup.add(anchor);
+    pendantAnchors.push({ group: anchor, warm });
   });
 
   // Heavy steel cable tray / power lines snaking along concrete floor from generator to turntable
@@ -952,7 +805,7 @@ export function buildGarageEnvironment(options: {
   armoryTrim.position.set(-5.3, FLOOR_Y + 0.032, -4.28);
   propsGroup.add(armoryTrim);
 
-  // Dummy tripod sticks removed — real GLB FLOODLIGHT TOWER & FLOODLIGHT TOWER CP mount asynchronously below!
+  // Concrete bunker garage strictly uses Poly Haven interior garage props (no outdoor track towers)
 
   // Subtle steel workbench / plinth under the interactive red tool chest
   const chestStand = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.72, 0.78), darkMetalMat);
@@ -1076,9 +929,9 @@ export function buildGarageEnvironment(options: {
     loadSecurityCameraTemplate('01', 0.44),
     loadSecurityCameraTemplate('02', 0.38),
     loadWornMetalRackTemplate(2.08),
-    loadFloodlightTowerTemplate('standard', 3.45),
-    loadFloodlightTowerTemplate('cp', 3.75),
-    loadVentilationShaftTemplate(2.25),
+    loadSprayPaintBottlesTemplate(0.25),
+    loadCagedHangingLightTemplate(2.15),
+    loadIndustrialWallLampTemplate(0.82),
     buildConcreteBarrierAAAAsync('painted', true),
     buildConcreteBarrierAAAAsync('damaged', false),
   ]).then(
@@ -1094,9 +947,9 @@ export function buildGarageEnvironment(options: {
       cam01Tpl,
       cam02Tpl,
       rackTpl,
-      floodStdTpl,
-      floodCpTpl,
-      ventTpl,
+      sprayTpl,
+      cagedLightTpl,
+      wallLampTpl,
       barrierPainted,
       barrierDamaged,
     ]) => {
@@ -1133,17 +986,24 @@ export function buildGarageEnvironment(options: {
         propsGroup.add(gen);
       }
 
-      // Rolling steel storage cart + spray paint cans placeholder cluster on its upper shelf
+      // Rolling steel storage cart + real Poly Haven spray paint cans on its upper shelf
       if (cartTpl) {
         const cart = cloneSharedTemplate(cartTpl);
         cart.position.set(6.75, FLOOR_Y + 0.04, -4.95);
         cart.rotation.y = -0.62;
         propsGroup.add(cart);
 
-        const sprays = buildSprayPaintCluster();
-        sprays.position.set(6.68, FLOOR_Y + 0.96, -4.92);
-        sprays.rotation.y = -0.62;
-        propsGroup.add(sprays);
+        if (sprayTpl) {
+          const cartSpraysA = cloneSharedTemplate(sprayTpl);
+          cartSpraysA.position.set(6.62, FLOOR_Y + 0.96, -4.88);
+          cartSpraysA.rotation.y = -0.45;
+          propsGroup.add(cartSpraysA);
+
+          const cartSpraysB = cloneSharedTemplate(sprayTpl);
+          cartSpraysB.position.set(6.82, FLOOR_Y + 0.96, -5.02);
+          cartSpraysB.rotation.y = 1.15;
+          propsGroup.add(cartSpraysB);
+        }
       }
 
       // Real Poly Haven 4-shelf worn metal racks framing the bunker armory & service bays
@@ -1153,20 +1013,41 @@ export function buildGarageEnvironment(options: {
         rackR.rotation.y = -0.18;
 
         // Exact GLTF shelf plane heights scaled to 2.08 m (0.46 / 0.985 / 1.53 / 2.08 m)
-        const shelfSpraysMid = buildSprayPaintCluster();
-        shelfSpraysMid.position.set(-0.12, 0.985, 0.02);
-        rackR.add(shelfSpraysMid);
+        if (sprayTpl) {
+          const sLow = cloneSharedTemplate(sprayTpl);
+          sLow.position.set(-0.22, 0.46, 0.03);
+          sLow.rotation.y = 0.4;
+          rackR.add(sLow);
 
-        const shelfSpraysTop = buildSprayPaintCluster();
-        shelfSpraysTop.position.set(0.14, 1.53, -0.02);
-        shelfSpraysTop.rotation.y = 0.85;
-        rackR.add(shelfSpraysTop);
+          const sMidA = cloneSharedTemplate(sprayTpl);
+          sMidA.position.set(-0.2, 0.985, 0.02);
+          sMidA.rotation.y = -0.25;
+          rackR.add(sMidA);
+
+          const sMidB = cloneSharedTemplate(sprayTpl);
+          sMidB.position.set(0.18, 0.985, -0.04);
+          sMidB.rotation.y = 2.1;
+          rackR.add(sMidB);
+
+          const sTop = cloneSharedTemplate(sprayTpl);
+          sTop.position.set(0.12, 1.53, 0.02);
+          sTop.rotation.y = 0.85;
+          rackR.add(sTop);
+        }
 
         propsGroup.add(rackR);
 
         const rackL = cloneSharedTemplate(rackTpl);
         rackL.position.set(-3.18, FLOOR_Y + 0.04, -6.92);
         rackL.rotation.y = 0.18;
+
+        if (sprayTpl) {
+          const sLeftMid = cloneSharedTemplate(sprayTpl);
+          sLeftMid.position.set(0.16, 0.985, 0.02);
+          sLeftMid.rotation.y = -0.6;
+          rackL.add(sLeftMid);
+        }
+
         propsGroup.add(rackL);
       }
 
@@ -1242,49 +1123,101 @@ export function buildGarageEnvironment(options: {
         hallGroup.add(camR);
       }
 
-      // Real GLB Floodlight Towers replacing the old dummy tripod sticks!
-      if (floodStdTpl) {
-        const towerL = cloneSharedTemplate(floodStdTpl);
-        towerL.position.set(-7.35, FLOOR_Y + 0.04, -5.05);
-        towerL.rotation.y = 0.92;
-        attachFloodlightBeam(towerL, {
-          headY: 3.16,
-          headZ: 0.34,
-          colorHex: 0xffd28a,
-          coneTex: lightConeTex,
-          haloTex,
-          beamLength: 5.2,
-          beamWidth: 2.9,
+      // Real Poly Haven `caged_hanging_light` GLTF fixtures mounted on all 6 ceiling pendants
+      if (cagedLightTpl) {
+        const foundPendantMats: THREE.MeshStandardMaterial[] = [];
+        cagedLightTpl.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (m.isMesh && m.material instanceof THREE.MeshStandardMaterial) {
+            foundPendantMats.push(m.material);
+          }
         });
-        propsGroup.add(towerL);
-      }
-      if (floodCpTpl) {
-        const towerR = cloneSharedTemplate(floodCpTpl);
-        towerR.position.set(7.55, FLOOR_Y + 0.04, -5.0);
-        towerR.rotation.y = -0.96;
-        attachFloodlightBeam(towerR, {
-          headY: 3.42,
-          headZ: 0.3,
-          colorHex: 0x9ce8ff,
-          coneTex: lightConeTex,
-          haloTex,
-          beamLength: 5.6,
-          beamWidth: 3.1,
+        const baseLightMat = foundPendantMats[0] ?? null;
+        const warmPendantMat = baseLightMat ? trackMat(baseLightMat.clone()) : null;
+        const coolPendantMat = baseLightMat ? trackMat(baseLightMat.clone()) : null;
+        if (warmPendantMat) {
+          warmPendantMat.emissive.setHex(0xffd288);
+          warmPendantMat.emissiveIntensity = 2.6;
+        }
+        if (coolPendantMat) {
+          coolPendantMat.emissive.setHex(0xbef0ff);
+          coolPendantMat.emissiveIntensity = 2.6;
+        }
+
+        pendantAnchors.forEach(({ group, warm }) => {
+          const fixture = cloneSharedTemplate(cagedLightTpl);
+          const targetMat = warm ? warmPendantMat : coolPendantMat;
+          if (targetMat) {
+            fixture.traverse((obj) => {
+              const mesh = obj as THREE.Mesh;
+              if (mesh.isMesh) mesh.material = targetMat;
+            });
+          }
+          group.add(fixture);
         });
-        propsGroup.add(towerR);
       }
 
-      // Real GLB Ventilation Shafts grounding the left/right back bunker corners
-      if (ventTpl) {
-        const ventL = cloneSharedTemplate(ventTpl);
-        ventL.position.set(-10.8, FLOOR_Y, -HALF_D + 1.8);
-        ventL.rotation.y = 0.25;
-        hallGroup.add(ventL);
+      // Real Poly Haven `industrial_wall_lamp` GLTF bulkhead fixtures mounted flush on all columns & rear wall
+      if (wallLampTpl) {
+        const bodyMats: THREE.MeshStandardMaterial[] = [];
+        const glassMats: THREE.MeshStandardMaterial[] = [];
+        wallLampTpl.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh) return;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+            if ((mat.name || '').toLowerCase().includes('glass')) {
+              glassMats.push(mat);
+            } else {
+              bodyMats.push(mat);
+            }
+          }
+        });
 
-        const ventR = cloneSharedTemplate(ventTpl);
-        ventR.position.set(10.8, FLOOR_Y, -HALF_D + 1.8);
-        ventR.rotation.y = -0.25;
-        hallGroup.add(ventR);
+        const baseBodyMat = bodyMats[0] ?? null;
+        const baseGlassMat = glassMats[0] ?? null;
+        const warmBodyMat = baseBodyMat ? trackMat(baseBodyMat.clone()) : null;
+        const coolBodyMat = baseBodyMat ? trackMat(baseBodyMat.clone()) : null;
+        const warmGlassMat = baseGlassMat ? trackMat(baseGlassMat.clone()) : null;
+        const coolGlassMat = baseGlassMat ? trackMat(baseGlassMat.clone()) : null;
+
+        if (warmBodyMat) {
+          warmBodyMat.emissive.setHex(0xffc870);
+          warmBodyMat.emissiveIntensity = 3.8;
+        }
+        if (coolBodyMat) {
+          coolBodyMat.emissive.setHex(0x7ce6ff);
+          coolBodyMat.emissiveIntensity = 3.8;
+        }
+        if (warmGlassMat) {
+          warmGlassMat.color.setHex(0xfff0d4);
+          warmGlassMat.emissive.setHex(0xffb85c);
+          warmGlassMat.emissiveIntensity = 0.45;
+        }
+        if (coolGlassMat) {
+          coolGlassMat.color.setHex(0xd6f6ff);
+          coolGlassMat.emissive.setHex(0x45dfff);
+          coolGlassMat.emissiveIntensity = 0.48;
+        }
+
+        wallLampAnchors.forEach(({ group, warm }) => {
+          const lamp = cloneSharedTemplate(wallLampTpl);
+          const bodyMat = warm ? warmBodyMat : coolBodyMat;
+          const glassMat = warm ? warmGlassMat : coolGlassMat;
+          if (bodyMat && glassMat) {
+            lamp.traverse((obj) => {
+              const mesh = obj as THREE.Mesh;
+              if (!mesh.isMesh) return;
+              const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              const swapped = mats.map((mat) =>
+                (mat.name || '').toLowerCase().includes('glass') ? glassMat : bodyMat,
+              );
+              mesh.material = Array.isArray(mesh.material) ? swapped : swapped[0];
+            });
+          }
+          group.add(lamp);
+        });
       }
 
       // Both scanned concrete road barrier variants flanking the bunker blast door ramp
@@ -1345,6 +1278,7 @@ export function buildGarageEnvironment(options: {
   const dispose = () => {
     disposed = true;
     ownedTextures.forEach((t) => t.dispose());
+    ownedMaterials.forEach((m) => m.dispose());
   };
 
   return {
