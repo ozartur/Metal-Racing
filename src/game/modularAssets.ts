@@ -66,9 +66,11 @@ const WORN_METAL_RACK_URL = '/3d/worn_metal_rack/worn_metal_rack_2k.gltf';
 const SPRAY_PAINT_02_URL = '/3d/spray_paint_bottles_02/spray_paint_bottles_02_2k.gltf';
 const CAGED_HANGING_LIGHT_URL = '/3d/caged_hanging_light/caged_hanging_light_2k.gltf';
 const INDUSTRIAL_WALL_LAMP_URL = '/3d/industrial_wall_lamp/industrial_wall_lamp_2k.gltf';
+const FLOOD_LIGHTS_URL = '/3d/flood_lights/flood_lights_2k.gltf';
 
 export type MilitaryCrateVariant = 'closed' | 'open' | 'pair';
 export type SecurityCameraVariant = '01' | '02';
+export type FloodLightStandVariant = 'double_a' | 'double_b';
 
 let fenceBayPromise: Promise<THREE.Group | null> | null = null;
 let fenceGatePromise: Promise<THREE.Group | null> | null = null;
@@ -87,6 +89,7 @@ const wornMetalRackPromises = new Map<number, Promise<THREE.Group | null>>();
 const sprayPaintPromises = new Map<number, Promise<THREE.Group | null>>();
 const cagedHangingLightPromises = new Map<number, Promise<THREE.Group | null>>();
 const industrialWallLampPromises = new Map<number, Promise<THREE.Group | null>>();
+const floodLightsPromises = new Map<string, Promise<THREE.Group | null>>();
 
 let sharedPoleMat: THREE.MeshStandardMaterial | null = null;
 let sharedRecLedMat: THREE.MeshBasicMaterial | null = null;
@@ -686,6 +689,99 @@ export function loadIndustrialWallLampTemplate(targetHeight = 0.78): Promise<THR
   });
 
   industrialWallLampPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads a standalone double-head tripod work floodlight (`double_a` or `double_b`)
+ * extracted from the real Poly Haven `flood_lights_2k.gltf` kit, normalized to
+ * `targetHeight` (default 2.15 m) with bottom-center pivot (`min.y = 0`).
+ */
+export function loadFloodLightsTemplate(
+  variant: FloodLightStandVariant = 'double_a',
+  targetHeight = 2.15,
+): Promise<THREE.Group | null> {
+  const key = `${variant}_${Math.round(targetHeight * 100)}`;
+  const existing = floodLightsPromises.get(key);
+  if (existing) return existing;
+
+  const prefix = `flood_lights_standing_${variant}_`;
+  const p = loadGlbSceneOnce(FLOOD_LIGHTS_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+
+    const partsGroup = new THREE.Group();
+    const matchedNodes: THREE.Object3D[] = [];
+    raw.traverse((obj) => {
+      if (obj.name && obj.name.startsWith(prefix)) {
+        matchedNodes.push(obj);
+      }
+    });
+    if (matchedNodes.length === 0) return null;
+
+    for (const node of matchedNodes) {
+      partsGroup.add(node.clone(true));
+    }
+    partsGroup.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(partsGroup);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const scale = size.y > 0.01 ? targetHeight / size.y : 1;
+    partsGroup.scale.multiplyScalar(scale);
+    partsGroup.position.x -= center.x * scale;
+    partsGroup.position.y -= box.min.y * scale;
+    partsGroup.position.z -= center.z * scale;
+
+    partsGroup.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.sharedGeometry = true;
+      mesh.userData.sharedMaterial = true;
+
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = mats.map((m) => {
+        if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+        const lower = (m.name || '').toLowerCase();
+        if (lower.includes('glass')) {
+          const glassMat = new THREE.MeshStandardMaterial({
+            name: m.name,
+            color: 0xffffff,
+            map: m.map,
+            normalMap: m.normalMap,
+            emissive: new THREE.Color(0xfff1d2),
+            emissiveIntensity: 0.72,
+            roughness: 0.16,
+            metalness: 0.04,
+            transparent: true,
+            opacity: 0.42,
+            depthWrite: false,
+            envMapIntensity: 1.0,
+          });
+          glassMat.userData.sharedMaterial = true;
+          return glassMat;
+        }
+        // Keep emissiveTexture active, clamp glTF emissiveStrength=8 to crisp studio balance
+        m.emissive.setHex(0xffffff);
+        m.emissiveIntensity = 3.6;
+        m.envMapIntensity = 0.9;
+        m.needsUpdate = true;
+        return m;
+      });
+      mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
+    });
+
+    const wrapper = new THREE.Group();
+    wrapper.name = `flood_lights_${variant}`;
+    wrapper.add(partsGroup);
+    return wrapper;
+  });
+
+  floodLightsPromises.set(key, p);
   return p;
 }
 

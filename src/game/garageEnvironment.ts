@@ -4,6 +4,7 @@ import {
   cloneSharedTemplate,
   loadCagedHangingLightTemplate,
   loadChainlinkFenceBayTemplate,
+  loadFloodLightsTemplate,
   loadIndustrialStorageCartTemplate,
   loadIndustrialWallLampTemplate,
   loadMetalToolChestTemplate,
@@ -259,6 +260,63 @@ function buildWallLampAnchor(haloMat: THREE.Material): THREE.Group {
   grp.add(halo);
 
   return grp;
+}
+
+function attachFloodlightBeam(
+  host: THREE.Group,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+  options: {
+    headY: number;
+    headZ: number;
+    colorHex: number;
+    coneTex: THREE.Texture;
+    haloTex: THREE.Texture;
+    beamLength: number;
+    beamWidth: number;
+  },
+): void {
+  const { headY, headZ, colorHex, coneTex, haloTex, beamLength, beamWidth } = options;
+  const lensSprite = new THREE.Sprite(
+    trackMat(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        color: colorHex,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    ),
+  );
+  lensSprite.scale.set(1.55, 1.15, 1);
+  lensSprite.position.set(0, headY, headZ + 0.14);
+  host.add(lensSprite);
+
+  const beamPivot = new THREE.Group();
+  beamPivot.position.set(0, headY, headZ + 0.12);
+  beamPivot.rotation.x = -0.92;
+  const beamMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: coneTex,
+      color: colorHex,
+      transparent: true,
+      opacity: 0.19,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const bGeo = new THREE.PlaneGeometry(beamWidth, beamLength);
+  const bA = new THREE.Mesh(bGeo, beamMat);
+  bA.position.y = -beamLength * 0.5;
+  beamPivot.add(bA);
+
+  const bB = new THREE.Mesh(bGeo, beamMat);
+  bB.position.y = -beamLength * 0.5;
+  bB.rotation.y = Math.PI / 2;
+  beamPivot.add(bB);
+
+  host.add(beamPivot);
 }
 
 // Dummy spray can cylinders removed — real Poly Haven `spray_paint_bottles_02` GLTF mounts asynchronously below!
@@ -805,7 +863,7 @@ export function buildGarageEnvironment(options: {
   armoryTrim.position.set(-5.3, FLOOR_Y + 0.032, -4.28);
   propsGroup.add(armoryTrim);
 
-  // Concrete bunker garage strictly uses Poly Haven interior garage props (no outdoor track towers)
+  // Real Poly Haven `flood_lights` standing double tripod lamps mount asynchronously below at both former tower positions.
 
   // Subtle steel workbench / plinth under the interactive red tool chest
   const chestStand = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.72, 0.78), darkMetalMat);
@@ -932,6 +990,8 @@ export function buildGarageEnvironment(options: {
     loadSprayPaintBottlesTemplate(0.25),
     loadCagedHangingLightTemplate(2.15),
     loadIndustrialWallLampTemplate(0.82),
+    loadFloodLightsTemplate('double_a', 2.15),
+    loadFloodLightsTemplate('double_b', 2.15),
     buildConcreteBarrierAAAAsync('painted', true),
     buildConcreteBarrierAAAAsync('damaged', false),
   ]).then(
@@ -950,6 +1010,8 @@ export function buildGarageEnvironment(options: {
       sprayTpl,
       cagedLightTpl,
       wallLampTpl,
+      floodStandLeftTpl,
+      floodStandRightTpl,
       barrierPainted,
       barrierDamaged,
     ]) => {
@@ -1238,6 +1300,38 @@ export function buildGarageEnvironment(options: {
           }
           group.add(lamp);
         });
+      }
+
+      // Real Poly Haven `flood_lights` standing double tripod lamps restored at the exact former tower slots
+      if (floodStandLeftTpl) {
+        const floodL = cloneSharedTemplate(floodStandLeftTpl);
+        floodL.position.set(-7.35, FLOOR_Y + 0.04, -5.05);
+        floodL.rotation.y = 0.92;
+        attachFloodlightBeam(floodL, trackMat, {
+          headY: 2.02,
+          headZ: 0.14,
+          colorHex: 0xffd28a,
+          coneTex: lightConeTex,
+          haloTex,
+          beamLength: 4.8,
+          beamWidth: 2.6,
+        });
+        propsGroup.add(floodL);
+      }
+      if (floodStandRightTpl) {
+        const floodR = cloneSharedTemplate(floodStandRightTpl);
+        floodR.position.set(7.55, FLOOR_Y + 0.04, -5.0);
+        floodR.rotation.y = -0.96;
+        attachFloodlightBeam(floodR, trackMat, {
+          headY: 2.02,
+          headZ: 0.14,
+          colorHex: 0x9ce8ff,
+          coneTex: lightConeTex,
+          haloTex,
+          beamLength: 5.0,
+          beamWidth: 2.75,
+        });
+        propsGroup.add(floodR);
       }
 
       // Both scanned concrete road barrier variants flanking the bunker blast door ramp
