@@ -10,7 +10,6 @@ import {
   Globe,
   Lock,
   Music,
-  Palette,
   ScanSearch,
   Settings,
   Trophy,
@@ -19,7 +18,6 @@ import {
   Wrench,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
-import { setColorGradingEnabled, useColorGradingEnabled } from '../game/colorGrading';
 import { getCarInfo, getLocale, getLocalizedRank, getPlanetInfo } from '../game/i18n';
 import type { TitleMenuHoverTarget } from '../game/titleShowcase';
 import { MENU_BACKDROP_OPTIONS, PlanetId, SaveState } from '../game/types';
@@ -68,7 +66,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const lang = saveState.language;
   const isUk = lang === 'uk';
   const t = getLocale(lang).title;
-  const colorGradingEnabled = useColorGradingEnabled();
   const activeCar = getCarInfo(saveState.selectedCar, lang);
   const activePlanet = getPlanetInfo(saveState.selectedPlanet, lang);
   const rank = getLocalizedRank(saveState.wins, saveState.takedowns, lang);
@@ -630,50 +627,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       ON
                     </span>
                   )}
-                </button>
-              )}
-
-              {testMode && (
-                <button
-                  type="button"
-                  onMouseEnter={() => handleHover('idle')}
-                  onFocus={() => handleHover('idle')}
-                  onClick={() => {
-                    soundEngine.unlock();
-                    soundEngine.playUiClick('uiClick');
-                    setColorGradingEnabled(!colorGradingEnabled);
-                  }}
-                  className={`menu-row-chamfer group w-full py-2 pl-5 pr-4 flex items-center justify-between cursor-pointer transition-colors ${
-                    colorGradingEnabled
-                      ? 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-100'
-                      : 'bg-[#0a101d]/45 hover:bg-slate-800/75 text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <span
-                    className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
-                      colorGradingEnabled
-                        ? 'bg-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
-                        : 'bg-slate-400/60 group-hover:bg-slate-200'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span className="flex items-center gap-3">
-                    <Palette className="w-4 h-4 text-cyan-300 shrink-0" />
-                    <span className="font-display text-xs sm:text-[13px] font-bold uppercase tracking-[0.12em]">
-                      {lang === 'uk'
-                        ? 'Кольорокорекція · Synth'
-                        : 'Color Grading · Synth'}
-                    </span>
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 border font-mono-tabular text-[9px] font-bold tracking-wider uppercase ${
-                      colorGradingEnabled
-                        ? 'bg-cyan-400/20 border-cyan-400/50 text-cyan-200'
-                        : 'bg-slate-800/80 border-white/20 text-slate-300'
-                    }`}
-                  >
-                    {colorGradingEnabled ? 'ON' : 'OFF'}
-                  </span>
                 </button>
               )}
 

@@ -8,15 +8,6 @@ import { soundEngine } from './audio';
 import { CinematicDirector } from './cinematic';
 import { CinematicExplosionSystem } from './cinematicExplosion';
 import { ClusterBombSystem } from './clusterBomb';
-import {
-  ANALOG_SYNTH_BLOOM,
-  applyToneMappingAndBloom,
-  createColorGradingPass,
-  isColorGradingEnabled,
-  resolveEffectiveExposure,
-  subscribeColorGrading,
-  syncColorGradingPass,
-} from './colorGrading';
 import { getVehicleObbHalfExtents, ObbContact2D, testObbOverlap2D } from './collision';
 import { CollapsingTrackManager } from './collapsingTrack';
 import {
@@ -719,15 +710,8 @@ export class RockRacingEngine {
   private camera: THREE.PerspectiveCamera;
   private speedBlurComposer: EffectComposer | null = null;
   private mainRenderPass: RenderPass | null = null;
-  private titleShowcaseRenderPass: RenderPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private radialBlurPass: ShaderPass | null = null;
-  private outputPass: OutputPass | null = null;
-  private colorGradingPass: ShaderPass | null = null;
-  private baseToneMappingExposure = 0.96;
-  private renderViewportW = 1920;
-  private renderViewportH = 1080;
-  private unsubscribeColorGrading: (() => void) | null = null;
   private radialBlurIntensity = 0;
   private nitroChromaIntensity = 0;
   private nitroVibeAmp = 0;
@@ -1077,8 +1061,7 @@ export class RockRacingEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.baseToneMappingExposure = 0.96;
-    this.renderer.toneMappingExposure = resolveEffectiveExposure(this.baseToneMappingExposure);
+    this.renderer.toneMappingExposure = 0.96;
     const isLowPreset = gfx.preset === 'low';
     const initialPixelRatio = isLowPreset
       ? 0.75
@@ -1094,8 +1077,6 @@ export class RockRacingEngine {
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
-    this.renderViewportW = w;
-    this.renderViewportH = h;
     this.renderer.setSize(w, h);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -1175,22 +1156,17 @@ export class RockRacingEngine {
     this.rearCam.layers.disable(LAYER_PLAYER_VFX);
     this.camera.position.set(44, 48, -110);
 
-    // Post-processing composer: half-res cinematic UnrealBloomPass + peripheral radial speed blur + ACES OutputPass + Analog Synth-Realism Grading
+    // Post-processing composer: half-res cinematic UnrealBloomPass + peripheral radial speed blur + ACES OutputPass
     this.speedBlurComposer = new EffectComposer(this.renderer);
     this.speedBlurComposer.setPixelRatio(initialPixelRatio);
     this.speedBlurComposer.setSize(w, h);
     this.mainRenderPass = new RenderPass(this.scene, this.camera);
     this.speedBlurComposer.addPass(this.mainRenderPass);
-    this.titleShowcaseRenderPass = new RenderPass(this.scene, this.camera);
-    this.titleShowcaseRenderPass.clear = false;
-    this.titleShowcaseRenderPass.clearDepth = true;
-    this.titleShowcaseRenderPass.enabled = false;
-    this.speedBlurComposer.addPass(this.titleShowcaseRenderPass);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
-      ANALOG_SYNTH_BLOOM.strength,
-      ANALOG_SYNTH_BLOOM.radius,
-      ANALOG_SYNTH_BLOOM.threshold,
+      0.5,  // softened cinematic strength (0.45–0.6)
+      0.5,  // smooth halo radius
+      1.08, // high threshold (1.05–1.1) so ONLY true emissives bloom, never road sparkles
     );
     this.bloomPass.enabled = !this.isSoftwareGl && !isLowPreset;
     this.speedBlurComposer.addPass(this.bloomPass);
@@ -1198,14 +1174,7 @@ export class RockRacingEngine {
     this.radialBlurPass.uniforms.uAspect.value = w / Math.max(1, h);
     this.radialBlurPass.uniforms.uLensDirtTex.value = getEmptyLensTexture();
     this.speedBlurComposer.addPass(this.radialBlurPass);
-    this.outputPass = new OutputPass();
-    this.speedBlurComposer.addPass(this.outputPass);
-    this.colorGradingPass = createColorGradingPass();
-    this.speedBlurComposer.addPass(this.colorGradingPass);
-    this.syncColorGradingVisuals();
-    this.unsubscribeColorGrading = subscribeColorGrading(() => {
-      this.syncColorGradingVisuals();
-    });
+    this.speedBlurComposer.addPass(new OutputPass());
 
     const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x161c28, 0.39);
     this.scene.add(hemi);
@@ -2220,7 +2189,9 @@ export class RockRacingEngine {
         : getEffectivePixelRatio(this.isSoftwareGl, settings);
     this.renderer.setPixelRatio(targetPixelRatio);
     this.speedBlurComposer?.setPixelRatio(targetPixelRatio);
-    this.syncColorGradingVisuals();
+    if (this.bloomPass) {
+      this.bloomPass.enabled = !this.isSoftwareGl && !isLow;
+    }
     const shadowSize = isLow ? 0 : getEffectiveShadowMapSize(this.isSoftwareGl, settings);
     const shadowsEnabled = shadowSize > 0;
     this.renderer.shadowMap.enabled = shadowsEnabled;
@@ -2272,42 +2243,10 @@ export class RockRacingEngine {
     this.emitHud();
   }
 
-  private setBaselineExposure(exposure: number): void {
-    this.baseToneMappingExposure = exposure;
-    this.renderer.toneMappingExposure = resolveEffectiveExposure(exposure);
-  }
-
-  private syncColorGradingVisuals(): void {
-    if (this.disposed) return;
-    const isLow = getActiveGraphicsSettings().preset === 'low';
-    const allowBloom = !this.isSoftwareGl && !isLow;
-    applyToneMappingAndBloom(
-      this.renderer,
-      this.baseToneMappingExposure,
-      this.bloomPass,
-      {
-        threshold: 1.08,
-        strength: 0.5,
-        radius: 0.5,
-        enabled: allowBloom,
-      },
-      allowBloom,
-    );
-    syncColorGradingPass(
-      this.colorGradingPass,
-      isColorGradingEnabled(),
-      this.elapsed,
-      this.renderViewportW,
-      this.renderViewportH,
-    );
-  }
-
   private handleResize = (): void => {
     if (this.disposed) return;
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    this.renderViewportW = w;
-    this.renderViewportH = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -2318,13 +2257,6 @@ export class RockRacingEngine {
     if (this.radialBlurPass) {
       this.radialBlurPass.uniforms.uAspect.value = w / Math.max(1, h);
     }
-    syncColorGradingPass(
-      this.colorGradingPass,
-      isColorGradingEnabled(),
-      this.elapsed,
-      w,
-      h,
-    );
     this.titleIntro?.resize(w / h);
     if (this.titleShowcase) {
       this.titleShowcase.resize(w / h);
@@ -3126,7 +3058,7 @@ export class RockRacingEngine {
         this.rimLight.color.setHex(planet.accentHex);
         this.rimLight.intensity = 1.2;
         this.scene.environmentIntensity = 0.36;
-        this.setBaselineExposure(0.96);
+        this.renderer.toneMappingExposure = 0.96;
       } else if (tod === 'dusk') {
         this.hemiLight.color.setHex(0xd8b4fe);
         this.hemiLight.groundColor.setHex(0x1c0d2c);
@@ -3136,7 +3068,7 @@ export class RockRacingEngine {
         this.rimLight.color.setHex(0x38bdf8);
         this.rimLight.intensity = 1.0;
         this.scene.environmentIntensity = 0.54;
-        this.setBaselineExposure(0.97);
+        this.renderer.toneMappingExposure = 0.97;
       } else {
         this.hemiLight.color.setHex(0xe0e7ff);
         this.hemiLight.groundColor.setHex(0x1e1133);
@@ -3146,7 +3078,7 @@ export class RockRacingEngine {
         this.rimLight.color.setHex(0xc084fc);
         this.rimLight.intensity = 0.9;
         this.scene.environmentIntensity = 0.68;
-        this.setBaselineExposure(0.98);
+        this.renderer.toneMappingExposure = 0.98;
       }
     } else if (tod === 'night') {
       this.hemiLight.color.setHex(planet.envBiome === 'snow' ? 0x6b9ad4 : 0x4b5c78);
@@ -3157,7 +3089,7 @@ export class RockRacingEngine {
       this.rimLight.color.setHex(planet.accentHex);
       this.rimLight.intensity = 1.05;
       this.scene.environmentIntensity = 0.28;
-      this.setBaselineExposure(0.94);
+      this.renderer.toneMappingExposure = 0.94;
     } else if (tod === 'dusk') {
       this.hemiLight.color.setHex(wx === 'sandstorm' ? 0xf59e0b : 0x89a0c8);
       this.hemiLight.groundColor.setHex(0x0c1018);
@@ -3167,7 +3099,7 @@ export class RockRacingEngine {
       this.rimLight.color.setHex(0x60a5fa);
       this.rimLight.intensity = 0.96;
       this.scene.environmentIntensity = 0.52;
-      this.setBaselineExposure(0.95);
+      this.renderer.toneMappingExposure = 0.95;
     } else {
       const isSnowDay = planet.envBiome === 'snow';
       this.hemiLight.color.setHex(isSnowDay ? 0xcce4fa : 0xcbd5e1);
@@ -3178,7 +3110,7 @@ export class RockRacingEngine {
       this.rimLight.color.setHex(isSnowDay ? 0x7dd3fc : 0x60a5fa);
       this.rimLight.intensity = isSnowDay ? 0.72 : 0.64;
       this.scene.environmentIntensity = isSnowDay ? 0.64 : 0.72;
-      this.setBaselineExposure(isSnowDay ? 0.92 : 0.96);
+      this.renderer.toneMappingExposure = isSnowDay ? 0.92 : 0.96;
     }
     if (planet.id === 'pine_hollow' || planet.id === 'mist_timberline') {
       const isFoggyForest = planet.id === 'mist_timberline';
@@ -3198,7 +3130,7 @@ export class RockRacingEngine {
       this.rimLight.color.setHex(0x22d3ee);
       this.rimLight.intensity = 1.25;
       this.scene.environmentIntensity = 0.42;
-      this.setBaselineExposure(0.96);
+      this.renderer.toneMappingExposure = 0.96;
       this.applyDimmedHdrEnvironment(
         planet.id,
         '/3d/Glacius-VII Glacial Rift Gorge (Aegir Ice Canyon) HDRI_1.jpg',
@@ -3336,7 +3268,7 @@ export class RockRacingEngine {
         bgInt = 0.64;
         envInt = 0.34;
       }
-      this.setBaselineExposure(0.98);
+      this.renderer.toneMappingExposure = 0.98;
       this.applyDimmedHdrEnvironment(planet.id, lunaUrl, bgInt, envInt, bgBlur);
     }
     this.baseSunIntensity = this.sunLight.intensity;
@@ -4677,37 +4609,21 @@ export class RockRacingEngine {
           this.updateWorldHpBars(dt);
         }
         if (!this.contextLost && !suspended) {
-          const gradingOn = isColorGradingEnabled();
-          if (this.titleShowcaseRenderPass) {
-            this.titleShowcaseRenderPass.enabled = false;
-          }
-          syncColorGradingPass(
-            this.colorGradingPass,
-            gradingOn,
-            now * 0.001,
-            this.renderViewportW,
-            this.renderViewportH,
-          );
           if (this.devModeActive) {
-            if (gradingOn && !this.isSoftwareGl && this.speedBlurComposer) {
-              this.speedBlurComposer.render();
-            } else {
-              this.renderer.render(this.scene, this.camera);
-            }
+            this.renderer.render(this.scene, this.camera);
           } else {
             const introActive = this.phase === 'title' && Boolean(this.titleIntro?.active);
             if (introActive && this.titleIntro) {
               const useComposer =
                 !this.isSoftwareGl &&
                 Boolean(this.speedBlurComposer) &&
-                (Boolean(this.bloomPass?.enabled) || gradingOn);
+                Boolean(this.bloomPass?.enabled);
               const renderedIntro = this.titleIntro.render(
                 this.renderer,
                 useComposer ? this.speedBlurComposer : null,
                 useComposer ? this.mainRenderPass : null,
               );
               if (!renderedIntro) {
-                this.renderer.toneMappingExposure = resolveEffectiveExposure(this.baseToneMappingExposure);
                 if (useComposer && this.speedBlurComposer) {
                   this.speedBlurComposer.render();
                 } else {
@@ -4715,43 +4631,25 @@ export class RockRacingEngine {
                 }
               }
             } else {
-              this.renderer.toneMappingExposure = resolveEffectiveExposure(this.baseToneMappingExposure);
               const showHeroTrio =
                 this.phase === 'title' &&
                 Boolean(this.titleShowcase) &&
                 isDesktopShowcaseViewport() &&
                 getActiveGraphicsSettings().menuBackdrop === 'full';
               if (showHeroTrio && this.titleShowcase) {
-                if (
-                  gradingOn &&
-                  !this.isSoftwareGl &&
-                  this.speedBlurComposer &&
-                  this.titleShowcaseRenderPass
-                ) {
-                  this.titleShowcaseRenderPass.scene = this.titleShowcase.scene;
-                  this.titleShowcaseRenderPass.camera = this.titleShowcase.camera;
-                  this.titleShowcaseRenderPass.enabled = true;
-                  try {
-                    this.speedBlurComposer.render();
-                  } finally {
-                    this.titleShowcaseRenderPass.enabled = false;
-                  }
-                } else {
-                  this.renderer.autoClear = false;
-                  try {
-                    this.renderer.clear();
-                    this.renderer.render(this.scene, this.camera);
-                    this.renderer.clearDepth();
-                    this.renderer.render(this.titleShowcase.scene, this.titleShowcase.camera);
-                  } finally {
-                    this.renderer.autoClear = true;
-                  }
+                this.renderer.autoClear = false;
+                try {
+                  this.renderer.clear();
+                  this.renderer.render(this.scene, this.camera);
+                  this.renderer.clearDepth();
+                  this.renderer.render(this.titleShowcase.scene, this.titleShowcase.camera);
+                } finally {
+                  this.renderer.autoClear = true;
                 }
               } else if (
                 !this.isSoftwareGl &&
                 this.speedBlurComposer &&
-                (gradingOn ||
-                  this.radialBlurIntensity > 0.0001 ||
+                (this.radialBlurIntensity > 0.0001 ||
                   this.sirenWashIntensity > 0.0001 ||
                   this.sirenChromaIntensity > 0.0001 ||
                   this.lensDirtActiveStrength > 0.0001 ||
@@ -11553,15 +11451,9 @@ export class RockRacingEngine {
     const envBiome = this.planet.envBiome ?? 'industrial';
 
     if (this.bloomPass) {
-      if (isColorGradingEnabled()) {
-        this.bloomPass.threshold = ANALOG_SYNTH_BLOOM.threshold;
-        this.bloomPass.strength = ANALOG_SYNTH_BLOOM.strength;
-        this.bloomPass.radius = ANALOG_SYNTH_BLOOM.radius;
-      } else {
-        this.bloomPass.threshold = 1.08;
-        this.bloomPass.strength = 0.5;
-        this.bloomPass.radius = 0.5;
-      }
+      this.bloomPass.threshold = 1.08;
+      this.bloomPass.strength = 0.5;
+      this.bloomPass.radius = 0.5;
     }
 
     // 1. Dynamic pooled streetlamp PointLights sweeping over car clearcoat, guardrails & wet tarmac
@@ -13427,22 +13319,6 @@ export class RockRacingEngine {
       strokePointsNorm,
       label,
       strokeColor,
-      () => {
-        if (this.titleShowcaseRenderPass) this.titleShowcaseRenderPass.enabled = false;
-        const gradingOn = isColorGradingEnabled();
-        syncColorGradingPass(
-          this.colorGradingPass,
-          gradingOn,
-          performance.now() * 0.001,
-          this.renderViewportW,
-          this.renderViewportH,
-        );
-        if (gradingOn && !this.isSoftwareGl && this.speedBlurComposer) {
-          this.speedBlurComposer.render();
-        } else {
-          this.renderer.render(this.scene, this.camera);
-        }
-      },
     );
   }
 
@@ -13513,20 +13389,10 @@ export class RockRacingEngine {
     this.policeEdgeLeftEl = null;
     this.policeEdgeRightEl = null;
     this.policeEdgeBottomEl = null;
-    this.unsubscribeColorGrading?.();
-    this.unsubscribeColorGrading = null;
-    this.titleShowcaseRenderPass?.dispose();
-    this.titleShowcaseRenderPass = null;
-    this.mainRenderPass?.dispose();
-    this.mainRenderPass = null;
     this.bloomPass?.dispose();
     this.bloomPass = null;
     this.radialBlurPass?.dispose();
     this.radialBlurPass = null;
-    this.outputPass?.dispose();
-    this.outputPass = null;
-    this.colorGradingPass?.dispose();
-    this.colorGradingPass = null;
     this.speedBlurComposer?.dispose();
     this.speedBlurComposer = null;
     disposeLensDirtTextures();

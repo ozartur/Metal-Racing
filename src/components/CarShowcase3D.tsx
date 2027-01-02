@@ -1,18 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import {
-  ANALOG_SYNTH_BLOOM,
-  applyToneMappingAndBloom,
-  createColorGradingPass,
-  isColorGradingEnabled,
-  subscribeColorGrading,
-  syncColorGradingPass,
-} from '../game/colorGrading';
 import { buildCombatCar, CombatCarRig, isCustomGlbCar } from '../game/models';
 import { createProceduralTextures } from '../game/textures';
 import {
@@ -444,8 +432,6 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
     const gfx = getActiveGraphicsSettings();
     const shadowSize = getEffectiveShadowMapSize(isSoftwareGl, gfx);
-    const pixelRatio = getEffectivePixelRatio(isSoftwareGl, gfx);
-    const BASE_GARAGE_EXPOSURE = 1.12;
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl && gfx.preset !== 'low',
       alpha: false,
@@ -453,8 +439,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = BASE_GARAGE_EXPOSURE;
-    renderer.setPixelRatio(pixelRatio);
+    renderer.toneMappingExposure = 1.12;
+    renderer.setPixelRatio(getEffectivePixelRatio(isSoftwareGl, gfx));
     renderer.shadowMap.enabled = shadowSize > 0;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -477,35 +463,6 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     scene.environmentIntensity = 0.9;
 
     const camera = new THREE.PerspectiveCamera(38, width / height, 0.5, 140);
-    const allowBloom = !isSoftwareGl && gfx.preset !== 'low';
-    const composer = !isSoftwareGl ? new EffectComposer(renderer) : null;
-    const renderPass = composer ? new RenderPass(scene, camera) : null;
-    const bloomPass = composer
-      ? new UnrealBloomPass(
-          new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-          ANALOG_SYNTH_BLOOM.strength,
-          ANALOG_SYNTH_BLOOM.radius,
-          ANALOG_SYNTH_BLOOM.threshold,
-        )
-      : null;
-    const outputPass = composer ? new OutputPass() : null;
-    const colorGradingPass = composer ? createColorGradingPass() : null;
-    if (composer && renderPass && bloomPass && outputPass && colorGradingPass) {
-      composer.setPixelRatio(pixelRatio);
-      composer.setSize(width, height);
-      composer.addPass(renderPass);
-      composer.addPass(bloomPass);
-      composer.addPass(outputPass);
-      composer.addPass(colorGradingPass);
-    }
-
-    let viewportW = width;
-    let viewportH = height;
-    const syncGrading = () => {
-      applyToneMappingAndBloom(renderer, BASE_GARAGE_EXPOSURE, bloomPass, null, allowBloom);
-    };
-    syncGrading();
-    const unsubGrading = subscribeColorGrading(syncGrading);
     const startDist = THREE.MathUtils.clamp(targetDistRef.current + MAX_USER_DIST_OFFSET, 4.8, 28.0);
     camera.position.set(
       Math.sin(0.65) * Math.cos(0.24) * startDist,
@@ -1013,13 +970,9 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     const resizeObserver = new ResizeObserver(() => {
       const w = container.clientWidth || 480;
       const h = container.clientHeight || 320;
-      viewportW = w;
-      viewportH = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-      composer?.setSize(w, h);
-      bloomPass?.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
     });
     resizeObserver.observe(container);
 
@@ -1214,13 +1167,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       }
 
       if (!isPrewarming) {
-        const gradingOn = isColorGradingEnabled();
-        if (composer && gradingOn) {
-          syncColorGradingPass(colorGradingPass, true, elapsed, viewportW, viewportH);
-          composer.render();
-        } else {
-          renderer.render(scene, camera);
-        }
+        renderer.render(scene, camera);
       }
 
       if (isSoftwareGl) afterDraw(tick);
@@ -1233,7 +1180,6 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     return () => {
       disposed = true;
       loadToken += 1;
-      unsubGrading();
       window.clearTimeout(fadeTimer);
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
@@ -1246,11 +1192,6 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       renderer.domElement.removeEventListener('wheel', onWheel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
-      renderPass?.dispose();
-      bloomPass?.dispose();
-      outputPass?.dispose();
-      colorGradingPass?.dispose();
-      composer?.dispose();
       turntableTex.map.dispose();
       turntableTex.roughnessMap.dispose();
       omegaFloorGlowTex.dispose();

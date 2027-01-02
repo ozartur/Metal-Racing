@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   FileText,
   Music,
-  Palette,
   Play,
   RotateCcw,
   Sliders,
@@ -11,7 +10,6 @@ import {
   Wrench,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
-import { setColorGradingEnabled, useColorGradingEnabled } from '../game/colorGrading';
 import { getContractInfo, getLocale } from '../game/i18n';
 import { ContractId, HudSnapshot, Language } from '../game/types';
 
@@ -20,7 +18,6 @@ interface PauseModalProps {
   muted: boolean;
   language: Language;
   selectedContract: ContractId;
-  testMode?: boolean;
   onResume: () => void;
   onRestart: () => void;
   onOpenShop: () => void;
@@ -35,7 +32,6 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   muted,
   language,
   selectedContract,
-  testMode = false,
   onResume,
   onRestart,
   onOpenShop,
@@ -46,7 +42,6 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 }) => {
   const [musicVol, setMusicVol] = useState<number>(() => Math.round(soundEngine.getMusicVolume() * 100));
   const [sfxVol, setSfxVol] = useState<number>(() => Math.round(soundEngine.getSfxVolume() * 100));
-  const colorGradingEnabled = useColorGradingEnabled();
 
   const t = getLocale(language).pause;
   const contractSpec = getContractInfo(selectedContract, language);
@@ -322,48 +317,6 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                     <span className="truncate">{t.titleScreen}</span>
                   </button>
                 </div>
-
-                {testMode && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.unlock();
-                      soundEngine.playUiClick('uiClick');
-                      setColorGradingEnabled(!colorGradingEnabled);
-                    }}
-                    className={`menu-row-chamfer group w-full py-2 pl-4 pr-3 flex items-center justify-between text-[11px] font-display font-bold uppercase tracking-[0.12em] cursor-pointer transition-colors ${
-                      colorGradingEnabled
-                        ? 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-100'
-                        : 'bg-[#0a101d]/55 hover:bg-slate-800/80 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    <span
-                      className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
-                        colorGradingEnabled
-                          ? 'bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.9)]'
-                          : 'bg-slate-400/60 group-hover:bg-slate-200'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Palette className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                      <span className="truncate">
-                        {language === 'uk'
-                          ? 'Тест · Кольорокорекція'
-                          : 'Test · Color Grading'}
-                      </span>
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 border font-mono-tabular text-[9px] font-bold tracking-wider uppercase shrink-0 ${
-                        colorGradingEnabled
-                          ? 'bg-cyan-400/20 border-cyan-400/50 text-cyan-200'
-                          : 'bg-slate-800/80 border-white/20 text-slate-300'
-                      }`}
-                    >
-                      {colorGradingEnabled ? 'ON' : 'OFF'}
-                    </span>
-                  </button>
-                )}
               </div>
             </div>
           </div>

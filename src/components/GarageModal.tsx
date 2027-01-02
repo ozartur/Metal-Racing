@@ -20,7 +20,6 @@ import {
   Zap,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
-import { setColorGradingEnabled, useColorGradingEnabled } from '../game/colorGrading';
 import {
   getCarInfo,
   getFrontWeaponInfo,
@@ -119,7 +118,6 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onShowcaseReady,
 }) => {
   const [activeTab, setActiveTab] = useState<GarageTab>('chassis');
-  const colorGradingEnabled = useColorGradingEnabled();
   const [chassisFilter, setChassisFilter] = useState<'all' | 'racer' | 'special' | 'procedural'>('all');
   const [inspectCarId, setInspectCarId] = useState<CarId>(saveState.selectedCar);
   const [previewPaintId, setPreviewPaintId] = useState<PaintId>(saveState.selectedPaint);
@@ -532,29 +530,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
           })}
         </nav>
 
-        {/* Credits Readout + Test Mode Color Grading Toggle */}
+        {/* Credits Readout */}
         <div className="order-2 lg:order-3 flex items-center gap-3 sm:gap-4 shrink-0">
-          {testMode && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                soundEngine.playUiClick('uiClick');
-                setColorGradingEnabled(!colorGradingEnabled);
-              }}
-              className={`menu-row-chamfer flex items-center gap-1.5 pl-3 pr-2.5 py-1.5 text-[10px] font-mono-tabular font-bold uppercase tracking-[0.12em] cursor-pointer transition-colors ${
-                colorGradingEnabled
-                  ? 'bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/40'
-                  : 'bg-[#0a101d]/70 hover:bg-slate-800/80 text-slate-300 border border-white/15'
-              }`}
-            >
-              <Palette className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-              <span className="hidden sm:inline">
-                {saveState.language === 'uk' ? 'Грейдінг' : 'Grading'}
-              </span>
-              <span>{colorGradingEnabled ? 'ON' : 'RAW'}</span>
-            </button>
-          )}
           <div className="text-right">
             <div className="text-[9px] sm:text-[10px] font-mono-tabular uppercase tracking-[0.2em] text-slate-400">
               {t.availableCredits}

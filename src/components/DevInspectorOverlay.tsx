@@ -8,7 +8,6 @@ import {
   Crosshair,
   Eraser,
   Move3d,
-  Palette,
   PenTool,
   Plus,
   RefreshCw,
@@ -17,7 +16,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { setColorGradingEnabled, useColorGradingEnabled } from '../game/colorGrading';
 import {
   buildChatBriefMarkdown,
   DEV_ACTION_TAGS,
@@ -58,7 +56,6 @@ export const DevInspectorOverlay: React.FC<DevInspectorOverlayProps> = ({
   onExit,
 }) => {
   const isUk = language === 'uk';
-  const colorGradingEnabled = useColorGradingEnabled();
   const [planetId, setPlanetId] = useState<PlanetId>(initialPlanetId);
   const [tool, setTool] = useState<DevTool>('fly');
   const [flySpeed, setFlySpeed] = useState(110);
@@ -722,23 +719,6 @@ export const DevInspectorOverlay: React.FC<DevInspectorOverlayProps> = ({
 
       {/* Tiny Top-Right Optional Tools Trigger */}
       <div className="absolute top-3 right-3 flex items-center gap-1 pointer-events-auto">
-        <button
-          type="button"
-          onClick={() => setColorGradingEnabled(!colorGradingEnabled)}
-          title={
-            isUk
-              ? `Кольорокорекція (${colorGradingEnabled ? 'УВІМК' : 'ВИМК'})`
-              : `Color Grading (${colorGradingEnabled ? 'ON' : 'OFF'})`
-          }
-          className={`flex items-center gap-1 px-2 py-1.5 backdrop-blur-sm border cursor-pointer shadow-lg text-[10px] font-mono-tabular uppercase ${
-            colorGradingEnabled
-              ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50 hover:bg-cyan-500/35'
-              : 'bg-slate-950/75 text-slate-300 border-white/15 hover:bg-white/10'
-          }`}
-        >
-          <Palette className="w-3.5 h-3.5" />
-          <span>{colorGradingEnabled ? 'LUT ON' : 'RAW'}</span>
-        </button>
         <button
           type="button"
           onClick={handleSaveScreenshot}
