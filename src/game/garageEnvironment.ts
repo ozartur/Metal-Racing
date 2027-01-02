@@ -10,14 +10,20 @@ import {
   loadLubricantSprayTemplate,
   loadMetalToolChestTemplate,
   loadMountedFluorescentLightTemplate,
+  loadMountedWheelTemplate,
   loadOldMilitaryCrateTemplate,
+  loadOldTyreTemplate,
   loadPortableGeneratorTemplate,
   loadPortableSearchlightTemplate,
+  loadRatchetWrenchTemplate,
+  loadRustedWheelRimTemplate,
   loadScannedBarrelTemplate,
   loadSecurityCameraTemplate,
   loadSprayPaintBottles01Template,
   loadSprayPaintBottlesTemplate,
   loadWornMetalRackTemplate,
+  resolveFloodlightPairModes,
+  type FloodLightHeadInfo,
 } from './modularAssets';
 import { buildConcreteBarrierAAAAsync } from './realisticProps';
 
@@ -40,7 +46,12 @@ export interface GarageEnvironmentHandle {
   root: THREE.Group;
   hotspots: GarageHotspot[];
   updateScale: (tScale: number, orbitZoom: number) => number;
-  update: (dt: number, elapsed: number, hoveredId: string | null) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    hoveredId: string | null,
+    cameraPos?: THREE.Vector3,
+  ) => void;
   dispose: () => void;
 }
 
@@ -266,12 +277,23 @@ function buildWallLampAnchor(haloMat: THREE.Material): THREE.Group {
   return grp;
 }
 
-function attachFloodlightBeam(
+// Pre-allocated math helpers for per-head beam alignment & occlusion raycasting (zero GC in loop)
+const _downAxis = new THREE.Vector3(0, -1, 0);
+const _beamDir = new THREE.Vector3();
+const _occTarget = new THREE.Vector3(0, 0.96, 0);
+const _occRayDir = new THREE.Vector3();
+const _occRay = new THREE.Ray();
+const _occHit = new THREE.Vector3();
+
+/**
+ * Anchors lens flare sprites and volumetric beams strictly to the ACTUAL 3D center
+ * and forward direction of each LIT bulb head detected inside a `flood_lights` GLTF rig.
+ * Unlit heads emit zero flare and zero beam.
+ */
+function attachFloodlightHeadBeams(
   host: THREE.Group,
   trackMat: <T extends THREE.Material>(m: T) => T,
   options: {
-    headY: number;
-    headZ: number;
     colorHex: number;
     coneTex: THREE.Texture;
     haloTex: THREE.Texture;
@@ -279,48 +301,161 @@ function attachFloodlightBeam(
     beamWidth: number;
   },
 ): void {
-  const { headY, headZ, colorHex, coneTex, haloTex, beamLength, beamWidth } = options;
-  const lensSprite = new THREE.Sprite(
-    trackMat(
-      new THREE.SpriteMaterial({
-        map: haloTex,
-        color: colorHex,
-        transparent: true,
-        opacity: 0.88,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    ),
-  );
-  lensSprite.scale.set(1.55, 1.15, 1);
-  lensSprite.position.set(0, headY, headZ + 0.14);
-  host.add(lensSprite);
+  const { colorHex, coneTex, haloTex, beamLength, beamWidth } = options;
+  const heads = (host.userData.floodHeads as FloodLightHeadInfo[] | undefined) ?? [];
+  if (heads.length === 0) return;
 
-  const beamPivot = new THREE.Group();
-  beamPivot.position.set(0, headY, headZ + 0.12);
-  beamPivot.rotation.x = -0.92;
+  const litHeads = heads.filter((h) => h.lit);
+  if (litHeads.length === 0) return;
+
   const beamMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: coneTex,
       color: colorHex,
       transparent: true,
-      opacity: 0.19,
+      opacity: 0.2,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
   );
   const bGeo = new THREE.PlaneGeometry(beamWidth, beamLength);
-  const bA = new THREE.Mesh(bGeo, beamMat);
-  bA.position.y = -beamLength * 0.5;
-  beamPivot.add(bA);
 
-  const bB = new THREE.Mesh(bGeo, beamMat);
-  bB.position.y = -beamLength * 0.5;
-  bB.rotation.y = Math.PI / 2;
-  beamPivot.add(bB);
+  for (const head of litHeads) {
+    const lensSprite = new THREE.Sprite(
+      trackMat(
+        new THREE.SpriteMaterial({
+          map: haloTex,
+          color: colorHex,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      ),
+    );
+    lensSprite.scale.set(1.05, 0.78, 1);
+    lensSprite.position.copy(head.center).addScaledVector(head.forward, 0.06);
+    host.add(lensSprite);
 
-  host.add(beamPivot);
+    const beamPivot = new THREE.Group();
+    beamPivot.position.copy(head.center).addScaledVector(head.forward, 0.04);
+    // Point volumetric shaft directly out of this specific head with slight downward work-lamp tilt
+    _beamDir.copy(head.forward).add(new THREE.Vector3(0, -0.52, 0)).normalize();
+    beamPivot.quaternion.setFromUnitVectors(_downAxis, _beamDir);
+
+    const bA = new THREE.Mesh(bGeo, beamMat);
+    bA.position.y = -beamLength * 0.5;
+    beamPivot.add(bA);
+
+    const bB = new THREE.Mesh(bGeo, beamMat);
+    bB.position.y = -beamLength * 0.5;
+    bB.rotation.y = Math.PI / 2;
+    beamPivot.add(bB);
+
+    host.add(beamPivot);
+  }
+}
+
+interface OccluderMaterialState {
+  mat: THREE.Material;
+  baseOpacity: number;
+  baseTransparent: boolean;
+  baseDepthWrite: boolean;
+}
+
+interface OccluderEntry {
+  group: THREE.Group;
+  box: THREE.Box3;
+  states: OccluderMaterialState[];
+  opacity: number;
+}
+
+/**
+ * Clones every unique material inside `group` once (tracked via `trackMat`) so camera
+ * line-of-sight fading affects ONLY this specific occluder (e.g. `rackTallL` never fades `rackL`).
+ */
+function registerOccluderGroup(
+  group: THREE.Group,
+  occluders: OccluderEntry[],
+  trackMat: <T extends THREE.Material>(m: T) => T,
+): void {
+  const clonedMap = new Map<THREE.Material, THREE.Material>();
+  const states: OccluderMaterialState[] = [];
+
+  const ownMaterial = (src: THREE.Material): THREE.Material => {
+    const existing = clonedMap.get(src);
+    if (existing) return existing;
+    const cloned = trackMat(src.clone());
+    clonedMap.set(src, cloned);
+    states.push({
+      mat: cloned,
+      baseOpacity: src.opacity ?? 1,
+      baseTransparent: src.transparent,
+      baseDepthWrite: src.depthWrite,
+    });
+    return cloned;
+  };
+
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map(ownMaterial);
+    } else if (mesh.material) {
+      mesh.material = ownMaterial(mesh.material);
+    }
+    mesh.userData.sharedMaterial = false;
+  });
+
+  group.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(group).expandByScalar(0.18);
+  occluders.push({ group, box, states, opacity: 1.0 });
+}
+
+/**
+ * Places a standing upright tire/rim/wheel template cleanly on shelf deck `shelfY`
+ * using exact `Box3` grounding (pivot bottom-center `min.y = 0`).
+ */
+function placeStandingWheel(
+  parent: THREE.Group,
+  tpl: THREE.Group | null,
+  x: number,
+  shelfY: number,
+  z: number,
+  yaw = 0,
+  tiltZ = 0,
+): void {
+  if (!tpl) return;
+  const item = cloneSharedTemplate(tpl);
+  item.rotation.set(0, yaw, tiltZ);
+  item.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(item);
+  item.position.set(x, shelfY - box.min.y, z);
+  parent.add(item);
+}
+
+/**
+ * Places a tire/rim laid flat on shelf deck `shelfY` (stackable via `box.max.y`).
+ */
+function placeFlatWheel(
+  parent: THREE.Group,
+  tpl: THREE.Group | null,
+  x: number,
+  shelfY: number,
+  z: number,
+  yaw = 0,
+): number {
+  if (!tpl) return shelfY;
+  const item = cloneSharedTemplate(tpl);
+  item.rotation.set(-Math.PI / 2, yaw, 0);
+  item.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(item);
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+  item.position.set(x - center.x, shelfY - box.min.y, z - center.z);
+  parent.add(item);
+  return shelfY + (box.max.y - box.min.y);
 }
 
 // Dummy spray can cylinders removed — real Poly Haven `spray_paint_bottles_02` GLTF mounts asynchronously below!
@@ -524,7 +659,6 @@ export function buildGarageEnvironment(options: {
   });
   hazardMat.map!.repeat.set(6, 1);
 
-  const coolGlowMat = new THREE.MeshBasicMaterial({ color: 0xe6f8ff });
   const cyanStripMat = new THREE.MeshBasicMaterial({ color: 0x38e8ff });
   const amberStripMat = new THREE.MeshBasicMaterial({ color: 0xffb336 });
   const lightConeTex = trackTex(createLightConeTexture());
@@ -993,6 +1127,14 @@ export function buildGarageEnvironment(options: {
   let loopBaseRotX = 0;
   let lidAngle = 0;
 
+  // Occluder groups that smoothly fade to ~10% opacity when blocking the camera-to-car sightline
+  const occluders: OccluderEntry[] = [];
+  let occluderBoundsDirty = true;
+
+  // Mandatory pairing rule for adjacent double-head floodlights (never left+left or right+right)
+  const [rearLeftMode, rearRightMode] = resolveFloodlightPairModes('both', 'right');
+  const [frontLeftMode, frontRightMode] = resolveFloodlightPairModes('left', 'both');
+
   void Promise.all([
     loadChainlinkFenceBayTemplate(),
     loadPortableGeneratorTemplate(1.48),
@@ -1013,8 +1155,37 @@ export function buildGarageEnvironment(options: {
     loadMountedFluorescentLightTemplate('b', 6.2),
     loadMountedFluorescentLightTemplate('g', 3.6),
     loadPortableSearchlightTemplate(0.36),
-    loadFloodLightsTemplate('double_a', 2.65),
-    loadFloodLightsTemplate('double_b', 2.65),
+    loadFloodLightsTemplate('double_a', 2.65, rearLeftMode),
+    loadFloodLightsTemplate('double_b', 2.65, rearRightMode),
+    loadFloodLightsTemplate('double_c', 2.65, frontLeftMode),
+    loadFloodLightsTemplate('double_b', 2.65, frontRightMode),
+    // Tires & rims for the two locked 6.2 m tall racks (varied widths, diameters & PBR finishes)
+    loadOldTyreTemplate(0.96, 1.55),
+    loadOldTyreTemplate(0.90, 1.25),
+    loadOldTyreTemplate(0.82, 0.96),
+    loadOldTyreTemplate(1.06, 1.65),
+    loadRustedWheelRimTemplate('01', 0.72, 'rusted', 1.22),
+    loadRustedWheelRimTemplate('02', 0.66, 'rusted', 1.15),
+    loadRustedWheelRimTemplate('01', 0.74, 'brushed_steel', 1.35),
+    loadRustedWheelRimTemplate('02', 0.68, 'bronze', 1.25),
+    loadRustedWheelRimTemplate('01', 0.74, 'titanium', 1.4),
+    loadRustedWheelRimTemplate('02', 0.70, 'chrome', 1.3),
+    loadRustedWheelRimTemplate('02', 0.72, 'gunmetal', 1.45),
+    loadRustedWheelRimTemplate('01', 0.76, 'weathered_iron', 1.35),
+    loadRustedWheelRimTemplate('02', 0.66, 'brushed_steel', 1.22),
+    loadRustedWheelRimTemplate('02', 0.68, 'titanium', 1.2),
+    loadMountedWheelTemplate('01', 'chrome', 0.94, 1.45),
+    loadMountedWheelTemplate('02', 'bronze', 0.88, 1.25),
+    loadMountedWheelTemplate('01', 'gunmetal', 0.98, 1.55),
+    loadMountedWheelTemplate('02', 'titanium', 0.90, 1.35),
+    loadMountedWheelTemplate('01', 'brushed_steel', 0.94, 1.48),
+    loadMountedWheelTemplate('02', 'rusted', 0.96, 1.4),
+    loadMountedWheelTemplate('01', 'bronze', 0.92, 1.38),
+    loadMountedWheelTemplate('02', 'gunmetal', 0.96, 1.52),
+    // Ratchet wrenches for the right small rack (`rackR`): original 24.6 cm, compact 16.5 cm, rusted PBR 24.6 cm
+    loadRatchetWrenchTemplate(0.2462, 'original'),
+    loadRatchetWrenchTemplate(0.165, 'original'),
+    loadRatchetWrenchTemplate(0.2462, 'rusted'),
     buildConcreteBarrierAAAAsync('painted', true),
     buildConcreteBarrierAAAAsync('damaged', false),
   ]).then(
@@ -1038,8 +1209,35 @@ export function buildGarageEnvironment(options: {
       fluorBarTpl,
       fluorTrussTpl,
       searchlightTpl,
-      floodStandLeftTpl,
-      floodStandRightTpl,
+      floodRearLeftTpl,
+      floodRearRightTpl,
+      floodFrontLeftTpl,
+      floodFrontRightTpl,
+      tyreWideTpl,
+      tyreMedTpl,
+      tyreNarrowTpl,
+      tyreHeavyTpl,
+      rim01RustedTpl,
+      rim02RustedTpl,
+      rim01BrushedTpl,
+      rim02BronzeTpl,
+      rim01TitaniumTpl,
+      rim02ChromeTpl,
+      rim02GunmetalTpl,
+      rim01IronTpl,
+      rim02BrushedTpl,
+      rim02TitaniumTpl,
+      wheel01ChromeTpl,
+      wheel02BronzeTpl,
+      wheel01GunmetalTpl,
+      wheel02TitaniumTpl,
+      wheel01BrushedTpl,
+      wheel02RustedTpl,
+      wheel01BronzeTpl,
+      wheel02GunmetalTpl,
+      wrenchLargeTpl,
+      wrenchSmallTpl,
+      wrenchRustedTpl,
       barrierPainted,
       barrierDamaged,
     ]) => {
@@ -1055,17 +1253,21 @@ export function buildGarageEnvironment(options: {
         return;
       }
 
-      // Chainlink fence cages framing the left armory zone
+      // Chainlink fence cages framing the left armory zone (fade to ~10% when blocking camera)
       if (fenceTpl) {
         const fenceL = cloneSharedTemplate(fenceTpl);
+        fenceL.name = 'chainlink_fence_left';
         fenceL.scale.multiplyScalar(0.86);
         fenceL.position.set(-5.6, FLOOR_Y, -7.85);
         propsGroup.add(fenceL);
+        registerOccluderGroup(fenceL, occluders, trackMat);
 
         const fenceR = cloneSharedTemplate(fenceTpl);
+        fenceR.name = 'chainlink_fence_right';
         fenceR.scale.multiplyScalar(0.86);
         fenceR.position.set(5.8, FLOOR_Y, -8.35);
         propsGroup.add(fenceR);
+        registerOccluderGroup(fenceR, occluders, trackMat);
       }
 
       // Portable yellow generator humming right behind-right near the turntable
@@ -1155,6 +1357,35 @@ export function buildGarageEnvironment(options: {
           rackR.add(rLubeMid);
         }
 
+        // Three Poly Haven ratchet wrenches laid naturally on rackR's front eye-level shelf (exact top Y = 1.544 m):
+        // original 24.6 cm chrome, smaller 16.5 cm chrome, and weathered rusty_metal_04 PBR 24.6 cm.
+        const placeFlatWrenchOnShelf = (
+          tpl: THREE.Group | null,
+          x: number,
+          shelfY: number,
+          z: number,
+          yaw: number,
+          name: string,
+        ) => {
+          if (!tpl) return;
+          const pivot = new THREE.Group();
+          pivot.name = name;
+          const meshWrap = cloneSharedTemplate(tpl);
+          // Lay flat on its side so both handle chrome/rust finish and drive square read clearly
+          meshWrap.rotation.set(-Math.PI / 2, 0, 0);
+          pivot.add(meshWrap);
+          pivot.rotation.y = yaw;
+          pivot.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(pivot);
+          const center = new THREE.Vector3();
+          box.getCenter(center);
+          pivot.position.set(x - center.x, shelfY - box.min.y, z - center.z);
+          rackR.add(pivot);
+        };
+        placeFlatWrenchOnShelf(wrenchLargeTpl, -0.25, 1.544, 0.2, 0.95, 'ratchet_wrench_large_original');
+        placeFlatWrenchOnShelf(wrenchSmallTpl, 0.02, 1.544, 0.21, 0.62, 'ratchet_wrench_small_original');
+        placeFlatWrenchOnShelf(wrenchRustedTpl, 0.27, 1.544, 0.2, -0.82, 'ratchet_wrench_large_rusted');
+
         propsGroup.add(rackR);
 
         const rackL = cloneSharedTemplate(rackTpl);
@@ -1189,23 +1420,102 @@ export function buildGarageEnvironment(options: {
 
         // Exact 180-degree diagonal clone of rackL/rackR across the turntable center (0, 0):
         // same x/z distance from center and walls (±3.18, +6.92), same ±0.18 angle flipped Math.PI,
-        // scaled up to 6.2 m tall warehouse racks.
+        // scaled up to 6.2 m tall warehouse racks (positions LOCKED).
         const TALL_RACK_HEIGHT = 6.2;
         const tallRackScale = TALL_RACK_HEIGHT / 2.08;
+        // Exact GLTF shelf top Y heights measured from worn_metal_rack_2k.gltf (raw height 1.900 m)
+        const S0 = 0.0;
+        const S1 = 1.403;
+        const S2 = 3.002;
+        const S3 = 4.601;
+        const S4 = 6.2;
 
+        // ---- RACK TALL LEFT (-3.18, +6.92): TIRES & MOUNTED WHEEL SETS ----
         const rackTallL = cloneSharedTemplate(rackTpl);
         rackTallL.name = 'worn_metal_rack_tall_left';
         rackTallL.scale.setScalar(tallRackScale);
         rackTallL.position.set(-3.18, FLOOR_Y, 6.92);
         rackTallL.rotation.y = Math.PI - 0.18;
-        hallGroup.add(rackTallL);
 
+        const leftStock = new THREE.Group();
+        leftStock.name = 'rack_tall_left_tires_and_wheels';
+        leftStock.scale.setScalar(1 / tallRackScale); // work directly in real meters
+
+        // Ground bay: standing unmounted tires in classic tire-rack row
+        placeStandingWheel(leftStock, tyreWideTpl, -0.84, S0, 0.08, Math.PI / 2 + 0.04);
+        placeStandingWheel(leftStock, tyreMedTpl, -0.32, S0, 0.04, Math.PI / 2 - 0.02);
+        placeStandingWheel(leftStock, tyreNarrowTpl, 0.14, S0, 0.06, Math.PI / 2 + 0.03);
+        placeStandingWheel(leftStock, tyreWideTpl, 0.68, S0, 0.02, Math.PI / 2 - 0.04);
+
+        // Shelf 1: Hero showcase mounted wheels (semi-profile angled toward turntable +Z local)
+        placeStandingWheel(leftStock, wheel01ChromeTpl, -0.88, S1, 0.24, 0.54);
+        placeStandingWheel(leftStock, wheel02BronzeTpl, 0.02, S1, 0.22, -0.32);
+        placeStandingWheel(leftStock, wheel01GunmetalTpl, 0.88, S1, 0.2, -0.58);
+
+        // Shelf 2: Flat horizontal slick stack on left + upright row on right
+        let stackY = placeFlatWheel(leftStock, tyreWideTpl, -0.68, S2, 0.06, 0.2);
+        stackY = placeFlatWheel(leftStock, tyreWideTpl, -0.66, stackY, 0.04, -0.55);
+        placeFlatWheel(leftStock, tyreMedTpl, -0.7, stackY, 0.07, 1.05);
+        placeStandingWheel(leftStock, tyreNarrowTpl, 0.2, S2, 0.05, Math.PI / 2 + 0.06);
+        placeStandingWheel(leftStock, tyreMedTpl, 0.56, S2, 0.08, Math.PI / 2 - 0.03);
+        placeStandingWheel(leftStock, tyreNarrowTpl, 0.92, S2, 0.04, Math.PI / 2 + 0.02);
+
+        // Shelf 3: Mixed mounted display wheels + compact spare tire pair
+        placeStandingWheel(leftStock, wheel02TitaniumTpl, -0.86, S3, 0.22, 0.48);
+        placeStandingWheel(leftStock, tyreNarrowTpl, -0.1, S3, 0.06, Math.PI / 2 + 0.05);
+        placeStandingWheel(leftStock, tyreNarrowTpl, 0.19, S3, 0.03, Math.PI / 2 - 0.04);
+        placeStandingWheel(leftStock, wheel01BrushedTpl, 0.88, S3, 0.22, -0.54);
+
+        // Top shelf (S4): Heavy oversized tires + barn-find rusted mounted wheel
+        placeStandingWheel(leftStock, tyreHeavyTpl, -0.78, S4, 0.06, Math.PI / 2 + 0.08);
+        placeStandingWheel(leftStock, tyreHeavyTpl, -0.24, S4, 0.02, Math.PI / 2 - 0.06);
+        placeStandingWheel(leftStock, wheel02RustedTpl, 0.72, S4, 0.2, -0.45);
+
+        rackTallL.add(leftStock);
+        hallGroup.add(rackTallL);
+        registerOccluderGroup(rackTallL, occluders, trackMat);
+
+        // ---- RACK TALL RIGHT (+3.18, +6.92): RIMS, RESTORED METALS & SPARE ASSEMBLIES ----
         const rackTallR = cloneSharedTemplate(rackTpl);
         rackTallR.name = 'worn_metal_rack_tall_right';
         rackTallR.scale.setScalar(tallRackScale);
         rackTallR.position.set(3.18, FLOOR_Y, 6.92);
         rackTallR.rotation.y = Math.PI + 0.18;
+
+        const rightStock = new THREE.Group();
+        rightStock.name = 'rack_tall_right_rims_and_hardware';
+        rightStock.scale.setScalar(1 / tallRackScale);
+
+        // Ground bay: 2 separate rusted/bent bare rims + flat weathered rim stack
+        placeStandingWheel(rightStock, rim01RustedTpl, -0.82, S0, 0.22, 0.42, 0.08);
+        placeStandingWheel(rightStock, rim02RustedTpl, -0.1, S0, 0.2, -0.38, -0.06);
+        const rimStackY = placeFlatWheel(rightStock, rim01IronTpl, 0.78, S0, 0.06, 0.4);
+        placeFlatWheel(rightStock, rim02RustedTpl, 0.76, rimStackY, 0.08, -0.6);
+
+        // Shelf 1: Restored bare metallic rims gallery (no tires, varied PBR metals, semi-profile)
+        placeStandingWheel(rightStock, rim01BrushedTpl, -0.88, S1, 0.24, 0.56);
+        placeStandingWheel(rightStock, rim02BronzeTpl, 0.0, S1, 0.26, 0.18);
+        placeStandingWheel(rightStock, rim01TitaniumTpl, 0.88, S1, 0.24, -0.52);
+
+        // Shelf 2: Restored bare rims contrasted with a single un-restored rusted rim core
+        placeStandingWheel(rightStock, rim02ChromeTpl, -0.86, S2, 0.24, 0.48);
+        placeStandingWheel(rightStock, rim01RustedTpl, 0.02, S2, 0.18, -0.14, 0.05);
+        placeStandingWheel(rightStock, rim02GunmetalTpl, 0.88, S2, 0.24, -0.5);
+
+        // Shelf 3: Distinct mounted tire+metal-rim display pair flanking bare brushed rim
+        placeStandingWheel(rightStock, wheel01BronzeTpl, -0.86, S3, 0.22, 0.58);
+        placeStandingWheel(rightStock, rim02BrushedTpl, 0.04, S3, 0.24, 0.04);
+        placeStandingWheel(rightStock, wheel02GunmetalTpl, 0.88, S3, 0.22, -0.48);
+
+        // Top shelf (S4): Heavy iron bare rim + flat titanium stack + upright rusted rim
+        placeStandingWheel(rightStock, rim01IronTpl, -0.78, S4, 0.22, 0.36);
+        const topRimStackY = placeFlatWheel(rightStock, rim02TitaniumTpl, 0.12, S4, 0.06, 0.25);
+        placeFlatWheel(rightStock, rim02TitaniumTpl, 0.1, topRimStackY, 0.04, -0.5);
+        placeStandingWheel(rightStock, rim02RustedTpl, 0.84, S4, 0.2, -0.42, 0.04);
+
+        rackTallR.add(rightStock);
         hallGroup.add(rackTallR);
+        registerOccluderGroup(rackTallR, occluders, trackMat);
       }
 
       // Interactive red metal tool chest perched flush on the workbench stand + spray cans
@@ -1395,65 +1705,61 @@ export function buildGarageEnvironment(options: {
         });
       }
 
-      // Real Poly Haven `flood_lights` standing double tripod lamps scaled to 2.65 m
-      // (realistic industrial mast proportion vs 1.18 m barrels, 1.48 m generator & race cars)
-      if (floodStandLeftTpl) {
-        const floodL = cloneSharedTemplate(floodStandLeftTpl);
+      // Real Poly Haven `flood_lights` standing tripod lamps scaled to 2.65 m
+      // Uses exact auto-detected per-bulb centers/normals & strict valid pairing modes:
+      // Rear (-Z): double_a ('both') + double_b ('right')
+      // Front (+Z): double_c ('left') + double_b ('both')
+      if (floodRearLeftTpl) {
+        const floodL = cloneSharedTemplate(floodRearLeftTpl);
         floodL.position.set(-7.35, FLOOR_Y + 0.04, -5.05);
         floodL.rotation.y = 0.92;
-        attachFloodlightBeam(floodL, trackMat, {
-          headY: 2.33,
-          headZ: 0.16,
+        attachFloodlightHeadBeams(floodL, trackMat, {
           colorHex: 0xffd28a,
           coneTex: lightConeTex,
           haloTex,
-          beamLength: 5.4,
-          beamWidth: 2.9,
+          beamLength: 5.2,
+          beamWidth: 2.35,
         });
         propsGroup.add(floodL);
-
+      }
+      if (floodFrontLeftTpl) {
         // Exact 180° diagonal mirror on the opposite +Z side (anchored in hallGroup)
-        const floodFrontL = cloneSharedTemplate(floodStandLeftTpl);
+        const floodFrontL = cloneSharedTemplate(floodFrontLeftTpl);
         floodFrontL.position.set(7.35, FLOOR_Y, 5.05);
         floodFrontL.rotation.y = 0.92 - Math.PI;
-        attachFloodlightBeam(floodFrontL, trackMat, {
-          headY: 2.33,
-          headZ: 0.16,
+        attachFloodlightHeadBeams(floodFrontL, trackMat, {
           colorHex: 0xffd28a,
           coneTex: lightConeTex,
           haloTex,
-          beamLength: 5.4,
-          beamWidth: 2.9,
+          beamLength: 5.2,
+          beamWidth: 2.35,
         });
         hallGroup.add(floodFrontL);
       }
-      if (floodStandRightTpl) {
-        const floodR = cloneSharedTemplate(floodStandRightTpl);
+      if (floodRearRightTpl) {
+        const floodR = cloneSharedTemplate(floodRearRightTpl);
         floodR.position.set(7.55, FLOOR_Y + 0.04, -5.0);
         floodR.rotation.y = -0.96;
-        attachFloodlightBeam(floodR, trackMat, {
-          headY: 2.4,
-          headZ: 0.16,
+        attachFloodlightHeadBeams(floodR, trackMat, {
           colorHex: 0x9ce8ff,
           coneTex: lightConeTex,
           haloTex,
-          beamLength: 5.6,
-          beamWidth: 3.0,
+          beamLength: 5.4,
+          beamWidth: 2.45,
         });
         propsGroup.add(floodR);
-
+      }
+      if (floodFrontRightTpl) {
         // Exact 180° diagonal mirror on the opposite +Z side (anchored in hallGroup)
-        const floodFrontR = cloneSharedTemplate(floodStandRightTpl);
+        const floodFrontR = cloneSharedTemplate(floodFrontRightTpl);
         floodFrontR.position.set(-7.55, FLOOR_Y, 5.0);
         floodFrontR.rotation.y = -0.96 + Math.PI;
-        attachFloodlightBeam(floodFrontR, trackMat, {
-          headY: 2.4,
-          headZ: 0.16,
+        attachFloodlightHeadBeams(floodFrontR, trackMat, {
           colorHex: 0x9ce8ff,
           coneTex: lightConeTex,
           haloTex,
-          beamLength: 5.6,
-          beamWidth: 3.0,
+          beamLength: 5.4,
+          beamWidth: 2.45,
         });
         hallGroup.add(floodFrontR);
       }
@@ -1491,11 +1797,17 @@ export function buildGarageEnvironment(options: {
     const propPush = Math.max(0, (tScale - 1.0) * 3.8);
     propsGroup.position.set(0, 0, -propPush);
     root.updateMatrixWorld(true);
+    occluderBoundsDirty = true;
     // Return max safe camera orbit radius strictly inside all 4 bunker concrete walls
     return Math.min(HALF_W, HALF_D) * hallScale - 1.65;
   };
 
-  const update = (dt: number, elapsed: number, hoveredId: string | null) => {
+  const update = (
+    dt: number,
+    elapsed: number,
+    hoveredId: string | null,
+    cameraPos?: THREE.Vector3,
+  ) => {
     const crateHovered = hoveredId === 'arsenal_crate';
     const chestHovered = hoveredId === 'tool_chest';
 
@@ -1517,6 +1829,54 @@ export function buildGarageEnvironment(options: {
     crateRingMat.color.setHex(crateHovered ? 0x00f0ff : 0xf59e0b);
     chestRingMat.opacity = chestHovered ? 0.92 : 0.28 + pulse * 0.16;
     chestRingMat.color.setHex(chestHovered ? 0xffb347 : 0x22d3ee);
+
+    // Smooth camera line-of-sight occlusion fade to ~10% opacity on tall racks (incl. wheels/rims) & fences
+    if (cameraPos && occluders.length > 0) {
+      _occRayDir.copy(_occTarget).sub(cameraPos);
+      const maxDist = Math.max(0, _occRayDir.length() - 0.4);
+      if (maxDist > 0.05) {
+        _occRayDir.normalize();
+        _occRay.set(cameraPos, _occRayDir);
+
+        if (occluderBoundsDirty) {
+          root.updateMatrixWorld(true);
+          for (let i = 0; i < occluders.length; i++) {
+            occluders[i].box.setFromObject(occluders[i].group).expandByScalar(0.18);
+          }
+          occluderBoundsDirty = false;
+        }
+
+        for (let i = 0; i < occluders.length; i++) {
+          const entry = occluders[i];
+          let blocking = false;
+          if (_occRay.intersectBox(entry.box, _occHit)) {
+            const hitDist = _occHit.distanceTo(cameraPos);
+            if (hitDist > 0.0 && hitDist < maxDist) {
+              blocking = true;
+            }
+          }
+          const targetOpacity = blocking ? 0.1 : 1.0;
+          const nextOpacity = THREE.MathUtils.damp(entry.opacity, targetOpacity, 10, dt);
+          if (Math.abs(nextOpacity - entry.opacity) > 0.002) {
+            entry.opacity = nextOpacity;
+            const fading = nextOpacity < 0.99;
+            for (let s = 0; s < entry.states.length; s++) {
+              const st = entry.states[s];
+              st.mat.opacity = st.baseOpacity * nextOpacity;
+              if (fading) {
+                st.mat.transparent = true;
+                st.mat.depthWrite = false;
+              } else {
+                st.mat.transparent = st.baseTransparent;
+                st.mat.depthWrite = st.baseDepthWrite;
+                st.mat.opacity = st.baseOpacity;
+              }
+              st.mat.needsUpdate = true;
+            }
+          }
+        }
+      }
+    }
 
     // Update cached world-space label anchor points
     hotspots.forEach((h) => {

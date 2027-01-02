@@ -64,12 +64,20 @@ On every new session, before touching a single line of code, **step into the exa
   - `rackL`: `(-3.18, FLOOR_Y + 0.04, -6.92)`, `rotation.y = +0.18`
   - `rackR`: `(3.18, FLOOR_Y + 0.04, -6.92)`, `rotation.y = -0.18`
 - **Two tall mirrored racks (`worn_metal_rack`, `6.20 m`)** in `hallGroup` *(LOCKED — user approved)*:
-  - `rackTallL`: `(-3.18, FLOOR_Y, +6.92)`, `rotation.y = Math.PI - 0.18`
-  - `rackTallR`: `(3.18, FLOOR_Y, +6.92)`, `rotation.y = Math.PI + 0.18`
-  - Shelves left **intentionally clear** for upcoming tire stacks & heavy garage parts.
+  - `rackTallL`: `(-3.18, FLOOR_Y, +6.92)`, `rotation.y = Math.PI - 0.18` — **Tires & Mounted Wheel Sets** (varied widths/diameters standing rows, flat stacks, semi-profile showcase mounted wheels).
+  - `rackTallR`: `(3.18, FLOOR_Y, +6.92)`, `rotation.y = Math.PI + 0.18` — **Rims & Spare Hardware** (separate rusted bent `01`/`02` rims, bare restored PBR metal rims, distinct semi-profile mounted assemblies — NEVER identical to `rackTallL`!).
+  - Exact shelf top Y heights measured from `worn_metal_rack_2k.gltf` (`raw height = 1.900 m`): `0.00 / 1.403 / 3.002 / 4.601 / 6.200 m`.
+- **Camera occlusion fade & idle orbit (`CarShowcase3D.tsx` + `garageEnvironment.ts`)**:
+  - When the camera sightline to the turntable car passes through **`rackTallL` (+ all wheels/rims), `rackTallR` (+ all wheels/rims), `fenceL`, or `fenceR`**, smoothly fade the obstructing object to **`~0.10` (10%) opacity** (restoring crisp `alphaTest` / `depthWrite` when clear).
+  - Camera starts **still** on open; gentle auto-orbit begins **only after 60 seconds (`60_000 ms`)** of user inactivity. Any drag, wheel, or touch resets the timer.
+- **`flood_lights` per-bulb optical rule & STRICT pairing mandate**:
+  - `loadFloodLightsTemplate(variant, targetHeight, lampMode)` supports ALL 4 variants (`double_a`, `double_b`, `double_c`, `single`) and auto-detects the **real 3D glass lens center & forward normal** of every `_light*` head (`group.userData.floodHeads`). NEVER spawn glare or volumetric beams from a hardcoded `x = 0` center!
+  - Double-head modes: `'both' | 'left' | 'right'`. Unlit heads stay dark/frosted with zero glare/beam.
+  - **MANDATORY pairing rule (`resolveFloodlightPairModes`)**: when two double-head floodlights stand together, **NEVER allow `('left', 'left')` or `('right', 'right')`**. Only allow `left+right`, `both+left`, `both+right`, or mixed asymmetric pairs (`both+right`, `left+both`).
+  - **Track reuse rule**: Dev Mode exposes all 4 variants ready for **checkpoints on non-Kronos planets** (do NOT drop rustic yellow tripod floodlights onto futuristic Kronos-V tracks).
 - **Wall-anchored objects & scale behavior**:
   - Wall-mounted fixtures, CCTV cameras, barriers, truss fluorescents, and tall `+Z` racks belong in `hallGroup`.
-  - Rear-zone interactive/workbench props (crates, tool chest, generator, cart, small racks, barrels, tripod floodlights, searchlights, sprays) belong in `propsGroup` so `updateScale` pushes them back cleanly for large aircraft/boss ships.
+  - Rear-zone interactive/workbench props (crates, tool chest, generator, cart, small racks, barrels, rear tripod floodlights, searchlights, sprays) belong in `propsGroup` so `updateScale` pushes them back cleanly for large aircraft/boss ships.
 
 ---
 
@@ -87,12 +95,16 @@ On every new session, before touching a single line of code, **step into the exa
 | `worn_metal_rack` | `loadWornMetalRackTemplate(2.08)` | 2 small rear (`2.08 m`) + 2 tall mirrored (`6.2 m`) |
 | `caged_hanging_light` | `loadCagedHangingLightTemplate(2.15)` | 6 overhead ceiling pendants with volumetric cones |
 | `industrial_wall_lamp` | `loadIndustrialWallLampTemplate(0.82)` | 8 structural columns + 2 rear blast-door wall mounts |
-| `flood_lights` | `loadFloodLightsTemplate('double_a'/'double_b', 2.15)` | 2 standing double-head tripod floodlights (`-7.35,-5.05` & `7.55,-5.0`) with halos/beams |
+| `flood_lights` | `loadFloodLightsTemplate('double_a'/'double_b'/'double_c'/'single', 2.65, mode)` | 4 diagonal units (`both`+`right` rear, `left`+`both` front) with per-bulb beams & strict pairing |
 | `mounted_fluorescent_lights` | `loadMountedFluorescentLightTemplate('b'/'g')` | 2 under overhead lightbar frame + 4 under ceiling trusses |
 | `portable_searchlight` | `loadPortableSearchlightTemplate(0.36)` | Storage cart upper shelf + left armory beside open crate |
 | `spray_paint_bottles` | `loadSprayPaintBottles01Template(0.26)` | Small racks, cart, right workbench |
 | `spray_paint_bottles_02` | `loadSprayPaintBottlesTemplate(0.25)` | Small racks, cart |
 | `lubricant_spray_2k` | `loadLubricantSprayTemplate(0.21)` | Small racks, cart, right workbench |
+| `old_tyre` | `loadOldTyreTemplate(d, widthScale)` | Tall left rack (`rackTallL`) standing rows, flat stacks & mounted assemblies |
+| `rusted_wheel_rim` (`01`) | `loadRustedWheelRimTemplate('01', d, finish)` | Tall right rack (`rackTallR`) rusted + restored PBR metals + mounted wheels |
+| `rusted_wheel_rim_02` (`02`) | `loadRustedWheelRimTemplate('02', d, finish)` | Tall right rack (`rackTallR`) rusted + restored PBR metals *(textures fixed into `textures/`!)* |
+| `ratchet_wrench` | `loadRatchetWrenchTemplate(len, finish)` | Right small rack (`rackR`, shelf `1.544 m`): original `24.6 cm`, small `16.5 cm`, rusted PBR `24.6 cm` |
 
 Track concrete barriers (`buildConcreteBarrierAAAAsync('painted'/'damaged')`) flank the rear blast door ramp.
 
@@ -100,7 +112,7 @@ Track concrete barriers (`buildConcreteBarrierAAAAsync('painted'/'damaged')`) fl
 
 ## 5. Active Queued TZ / Next Tasks
 
-1. **Garage Tire Racks**: When the user uploads Poly Haven tire 3D assets to `public/3d/`, populate the two locked `6.2 m` tall racks (`rackTallL`, `rackTallR`) cleanly with mixed tire sizes without shifting the racks.
+1. **Non-Kronos Track Checkpoints**: Reuse Dev Mode `flood_lights` (`double_a`/`double_b`/`double_c`/`single`) with `resolveFloodlightPairModes()` on non-futuristic planet checkpoints (never Kronos-V) when requested.
 2. **Track Road Textures / Pine Hollow**: Verify & fix only when explicitly requested (user reported black road texture on Pine Hollow earlier).
 3. **Track Barrel Scales**: Already audited against GitHub (`63ab6038` → current): no regression exists (`targetHeight: 1.485`, cluster `g.scale: 0.84` ≈ `1.25 m`, pallet ≈ `0.90 m`, garage `1.18 m`, native GLTF `Barrel_01 = 0.880 m`, `barrel_03 = 0.930 m`). Do **not** alter barrel scales unless the user explicitly chooses a target height.
 

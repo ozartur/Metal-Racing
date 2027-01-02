@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { loadGlbSceneOnce } from './glbLoader';
+import { loadCachedPbrTextureClone, loadGlbSceneOnce } from './glbLoader';
 
 /**
  * Reusable modular 3D asset & "puzzle piece" template library for Poly Haven CC0 GLTF assets:
@@ -71,11 +71,50 @@ const FLUORESCENT_LIGHTS_URL = '/3d/mounted_fluorescent_lights/mounted_fluoresce
 const PORTABLE_SEARCHLIGHT_URL = '/3d/portable_searchlight/portable_searchlight_2k.gltf';
 const LUBRICANT_SPRAY_URL = '/3d/lubricant_spray_2k/lubricant_spray_2k.gltf';
 const SPRAY_PAINT_01_URL = '/3d/spray_paint_bottles/spray_paint_bottles_2k.gltf';
+const OLD_TYRE_URL = '/3d/old_tyre/old_tyre_2k.gltf';
+const WHEEL_RIM_01_URL = '/3d/rusted_wheel_rim/rusted_wheel_rim_01_2k.gltf';
+const WHEEL_RIM_02_URL = '/3d/rusted_wheel_rim_02/rusted_wheel_rim_02_2k.gltf';
+const RATCHET_WRENCH_URL = '/3d/ratchet_wrench/ratchet_wrench_2k.gltf';
 
 export type MilitaryCrateVariant = 'closed' | 'open' | 'pair';
 export type SecurityCameraVariant = '01' | '02';
-export type FloodLightStandVariant = 'double_a' | 'double_b';
+export type FloodLightStandVariant = 'double_a' | 'double_b' | 'double_c' | 'single';
+export type FloodLightLampMode = 'both' | 'left' | 'right';
 export type FluorescentLightVariant = 'b' | 'g';
+export type WheelRimVariant = '01' | '02';
+export type RatchetWrenchFinish = 'original' | 'rusted';
+export type WheelRimFinish =
+  | 'rusted'
+  | 'brushed_steel'
+  | 'gunmetal'
+  | 'bronze'
+  | 'titanium'
+  | 'chrome'
+  | 'weathered_iron';
+
+export interface FloodLightHeadInfo {
+  side: 'left' | 'right' | 'center';
+  /** Exact 3D center of the bulb glass lens in the returned group's local coordinates */
+  center: THREE.Vector3;
+  /** Unit forward direction the lens points in the returned group's local coordinates */
+  forward: THREE.Vector3;
+  lit: boolean;
+}
+
+/**
+ * Enforces the studio pairing rule for two adjacent double-head tripod floodlights:
+ * NEVER allow two `'left'` or two `'right'` fixtures side-by-side.
+ * Allowed combinations: (`left`,`right`), (`right`,`left`), (`both`,`left`), (`both`,`right`),
+ * (`left`,`both`), (`right`,`both`), or (`both`,`both`).
+ */
+export function resolveFloodlightPairModes(
+  desiredA: FloodLightLampMode,
+  desiredB: FloodLightLampMode,
+): [FloodLightLampMode, FloodLightLampMode] {
+  if (desiredA === 'left' && desiredB === 'left') return ['left', 'right'];
+  if (desiredA === 'right' && desiredB === 'right') return ['left', 'right'];
+  return [desiredA, desiredB];
+}
 
 let fenceBayPromise: Promise<THREE.Group | null> | null = null;
 let fenceGatePromise: Promise<THREE.Group | null> | null = null;
@@ -99,6 +138,10 @@ const fluorescentLightPromises = new Map<string, Promise<THREE.Group | null>>();
 const portableSearchlightPromises = new Map<number, Promise<THREE.Group | null>>();
 const lubricantSprayPromises = new Map<number, Promise<THREE.Group | null>>();
 const sprayPaint01Promises = new Map<number, Promise<THREE.Group | null>>();
+const oldTyrePromises = new Map<string, Promise<THREE.Group | null>>();
+const wheelRimPromises = new Map<string, Promise<THREE.Group | null>>();
+const mountedWheelPromises = new Map<string, Promise<THREE.Group | null>>();
+const ratchetWrenchPromises = new Map<string, Promise<THREE.Group | null>>();
 
 let sharedPoleMat: THREE.MeshStandardMaterial | null = null;
 let sharedRecLedMat: THREE.MeshBasicMaterial | null = null;
@@ -702,15 +745,22 @@ export function loadIndustrialWallLampTemplate(targetHeight = 0.78): Promise<THR
 }
 
 /**
- * Loads a standalone double-head tripod work floodlight (`double_a` or `double_b`)
- * extracted from the real Poly Haven `flood_lights_2k.gltf` kit, normalized to
- * `targetHeight` (default 2.15 m) with bottom-center pivot (`min.y = 0`).
+ * Loads a standalone tripod work floodlight (`double_a`, `double_b`, `double_c`, or `single`)
+ * extracted from the real Poly Haven `flood_lights_2k.gltf` kit, normalized to `targetHeight`
+ * with bottom-center pivot (`min.y = 0`).
+ *
+ * Automatically detects the real 3D center and forward direction of EVERY bulb/glass head
+ * after scaling & centering, stores them in `group.userData.floodHeads`, and configures
+ * per-head emissive/frosted glass materials according to `lampMode` (`'both' | 'left' | 'right'`).
+ * When placing two double-head units together, always validate with `resolveFloodlightPairModes()`.
  */
 export function loadFloodLightsTemplate(
   variant: FloodLightStandVariant = 'double_a',
-  targetHeight = 2.15,
+  targetHeight = 2.65,
+  lampMode: FloodLightLampMode = 'both',
 ): Promise<THREE.Group | null> {
-  const key = `${variant}_${Math.round(targetHeight * 100)}`;
+  const effectiveMode: FloodLightLampMode = variant === 'single' ? 'both' : lampMode;
+  const key = `${variant}_${Math.round(targetHeight * 100)}_${effectiveMode}`;
   const existing = floodLightsPromises.get(key);
   if (existing) return existing;
 
@@ -744,6 +794,55 @@ export function loadFloodLightsTemplate(
     partsGroup.position.y -= box.min.y * scale;
     partsGroup.position.z -= center.z * scale;
 
+    const wrapper = new THREE.Group();
+    wrapper.name = `flood_lights_${variant}_${effectiveMode}`;
+    wrapper.add(partsGroup);
+    wrapper.updateMatrixWorld(true);
+
+    // Find every `_light` head root node inside partsGroup (handles both single Mesh and multi-primitive Group)
+    const headRoots: THREE.Object3D[] = [];
+    for (const child of partsGroup.children) {
+      if (child.name.includes('_light')) {
+        headRoots.push(child);
+      }
+    }
+
+    const headRecords = headRoots
+      .map((headObj) => {
+        const glassMeshes: THREE.Mesh[] = [];
+        const allMeshes: THREE.Mesh[] = [];
+        headObj.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          allMeshes.push(m);
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          if (mats.some((mat) => (mat?.name || '').toLowerCase().includes('glass'))) {
+            glassMeshes.push(m);
+          }
+        });
+
+        const headBox = new THREE.Box3();
+        const targetMeshes = glassMeshes.length > 0 ? glassMeshes : allMeshes;
+        for (const tm of targetMeshes) {
+          headBox.expandByObject(tm);
+        }
+        const lensCenter = new THREE.Vector3();
+        headBox.getCenter(lensCenter);
+        // Convert from world to wrapper-local coordinates cleanly (wrapper is at identity)
+        wrapper.worldToLocal(lensCenter);
+
+        const q = new THREE.Quaternion();
+        headObj.getWorldQuaternion(q);
+        const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
+
+        return { headObj, allMeshes, glassMeshes, lensCenter, forward };
+      })
+      .sort((a, b) => a.lensCenter.x - b.lensCenter.x);
+
+    // Clone distinct lit vs unlit materials per head so sharing the base GLTF texture never cross-lights unlit heads
+    const headInfos: FloodLightHeadInfo[] = [];
+
+    // First tag non-head stand/cable/bar meshes as shared without emissive blowout
     partsGroup.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh) return;
@@ -751,42 +850,86 @@ export function loadFloodLightsTemplate(
       mesh.receiveShadow = true;
       mesh.userData.sharedGeometry = true;
       mesh.userData.sharedMaterial = true;
+    });
 
+    const isHeadMesh = new Set<THREE.Mesh>();
+    headRecords.forEach((hr) => hr.allMeshes.forEach((m) => isHeadMesh.add(m)));
+
+    partsGroup.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || isHeadMesh.has(mesh)) return;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const nextMats = mats.map((m) => {
         if (!(m instanceof THREE.MeshStandardMaterial)) return m;
-        const lower = (m.name || '').toLowerCase();
-        if (lower.includes('glass')) {
-          const glassMat = new THREE.MeshStandardMaterial({
-            name: m.name,
-            color: 0xffffff,
-            map: m.map,
-            normalMap: m.normalMap,
-            emissive: new THREE.Color(0xfff1d2),
-            emissiveIntensity: 0.72,
-            roughness: 0.16,
-            metalness: 0.04,
-            transparent: true,
-            opacity: 0.42,
-            depthWrite: false,
-            envMapIntensity: 1.0,
-          });
-          glassMat.userData.sharedMaterial = true;
-          return glassMat;
-        }
-        // Keep emissiveTexture active, clamp glTF emissiveStrength=8 to crisp studio balance
-        m.emissive.setHex(0xffffff);
-        m.emissiveIntensity = 3.6;
-        m.envMapIntensity = 0.9;
-        m.needsUpdate = true;
-        return m;
+        const bodyClone = m.clone();
+        bodyClone.emissive.setHex(0x000000);
+        bodyClone.emissiveIntensity = 0;
+        bodyClone.envMapIntensity = 0.85;
+        bodyClone.userData.sharedMaterial = true;
+        return bodyClone;
       });
       mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
     });
 
-    const wrapper = new THREE.Group();
-    wrapper.name = `flood_lights_${variant}`;
-    wrapper.add(partsGroup);
+    headRecords.forEach((hr, idx) => {
+      const side: 'left' | 'right' | 'center' =
+        headRecords.length === 1 ? 'center' : idx === 0 ? 'left' : 'right';
+      const lit =
+        side === 'center'
+          ? true
+          : effectiveMode === 'both'
+            ? true
+            : effectiveMode === side;
+
+      for (const mesh of hr.allMeshes) {
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const nextMats = mats.map((m) => {
+          if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+          const lower = (m.name || '').toLowerCase();
+          if (lower.includes('glass')) {
+            const glassMat = new THREE.MeshStandardMaterial({
+              name: m.name,
+              color: lit ? 0xffffff : 0x26303d,
+              map: m.map,
+              normalMap: m.normalMap,
+              emissive: new THREE.Color(lit ? 0xfff1d2 : 0x05080d),
+              emissiveIntensity: lit ? 1.85 : 0.04,
+              roughness: lit ? 0.14 : 0.34,
+              metalness: lit ? 0.04 : 0.12,
+              transparent: true,
+              opacity: lit ? 0.62 : 0.72,
+              depthWrite: false,
+              envMapIntensity: lit ? 1.1 : 0.55,
+            });
+            glassMat.userData.sharedMaterial = true;
+            return glassMat;
+          }
+          const bodyMat = m.clone();
+          if (lit) {
+            bodyMat.emissive.setHex(0xfff0d4);
+            bodyMat.emissiveIntensity = 3.2;
+          } else {
+            bodyMat.emissive.setHex(0x000000);
+            bodyMat.emissiveIntensity = 0.0;
+          }
+          bodyMat.envMapIntensity = 0.9;
+          bodyMat.userData.sharedMaterial = true;
+          return bodyMat;
+        });
+        mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
+      }
+
+      headInfos.push({
+        side,
+        center: hr.lensCenter,
+        forward: hr.forward,
+        lit,
+      });
+    });
+
+    wrapper.userData.floodHeads = headInfos;
+    wrapper.userData.floodVariant = variant;
+    wrapper.userData.floodLampMode = effectiveMode;
     return wrapper;
   });
 
@@ -1184,5 +1327,278 @@ export function loadTracksideSecurityPoleTemplate(
     return rig;
   });
   securityPolePromises.set(key, p);
+  return p;
+}
+
+const RIM_FINISH_MAT_CACHE = new Map<WheelRimFinish, THREE.MeshStandardMaterial>();
+
+function getRimFinishMaterial(finish: Exclude<WheelRimFinish, 'rusted'>): THREE.MeshStandardMaterial {
+  const existing = RIM_FINISH_MAT_CACHE.get(finish);
+  if (existing) return existing;
+
+  const isWeathered = finish === 'weathered_iron';
+  const basePath = isWeathered
+    ? '/3d/textures/rusty_metal_04'
+    : '/3d/textures/metal_plate';
+  const map = loadCachedPbrTextureClone(`${basePath}_diff_2k.jpg`, {
+    srgb: true,
+    repeatX: 2,
+    repeatY: 2,
+    anisotropy: 4,
+  });
+  const normalMap = loadCachedPbrTextureClone(`${basePath}_nor_gl_2k.jpg`, {
+    srgb: false,
+    repeatX: 2,
+    repeatY: 2,
+    anisotropy: 4,
+  });
+  const roughnessMap = loadCachedPbrTextureClone(`${basePath}_rough_2k.jpg`, {
+    srgb: false,
+    repeatX: 2,
+    repeatY: 2,
+    anisotropy: 4,
+  });
+
+  const presets: Record<
+    Exclude<WheelRimFinish, 'rusted'>,
+    { color: number; metalness: number; roughness: number; normalScale: number; env: number }
+  > = {
+    brushed_steel: { color: 0xdce6f0, metalness: 0.94, roughness: 0.24, normalScale: 0.55, env: 1.35 },
+    gunmetal: { color: 0x525f70, metalness: 0.92, roughness: 0.30, normalScale: 0.65, env: 1.25 },
+    bronze: { color: 0xa6804e, metalness: 0.90, roughness: 0.26, normalScale: 0.55, env: 1.3 },
+    titanium: { color: 0xc2bcb0, metalness: 0.95, roughness: 0.20, normalScale: 0.45, env: 1.4 },
+    chrome: { color: 0xf1f5f9, metalness: 0.98, roughness: 0.12, normalScale: 0.3, env: 1.55 },
+    weathered_iron: { color: 0x9aa2ab, metalness: 0.78, roughness: 0.48, normalScale: 0.9, env: 1.0 },
+  };
+  const cfg = presets[finish];
+  const mat = new THREE.MeshStandardMaterial({
+    name: `wheel_rim_${finish}`,
+    color: cfg.color,
+    map,
+    normalMap,
+    normalScale: new THREE.Vector2(cfg.normalScale, cfg.normalScale),
+    roughnessMap,
+    roughness: cfg.roughness,
+    metalness: cfg.metalness,
+    envMapIntensity: cfg.env,
+  });
+  mat.userData.sharedMaterial = true;
+  RIM_FINISH_MAT_CACHE.set(finish, mat);
+  return mat;
+}
+
+/**
+ * Loads the real Poly Haven `old_tyre` GLTF normalized to `targetDiameter` (default 0.68 m)
+ * with optional `widthScale` for narrow front vs wide rear slick tires.
+ * Stands upright in X-Y plane with face normal along ±Z and bottom-center pivot (`min.y = 0`).
+ */
+export function loadOldTyreTemplate(
+  targetDiameter = 0.68,
+  widthScale = 1.0,
+): Promise<THREE.Group | null> {
+  const key = `${Math.round(targetDiameter * 1000)}_${Math.round(widthScale * 100)}`;
+  const existing = oldTyrePromises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(OLD_TYRE_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    const { group } = normalizeToOrigin(raw, {
+      targetHeight: targetDiameter,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: 'old_tyre',
+    });
+    if (Math.abs(widthScale - 1.0) > 0.001) {
+      const inner = group.children[0];
+      if (inner) {
+        inner.scale.z *= widthScale;
+      }
+    }
+    return group;
+  });
+  oldTyrePromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads Poly Haven `rusted_wheel_rim_01` or `rusted_wheel_rim_02` normalized to `targetDiameter`.
+ * Uses original rusted scan PBR maps when `finish === 'rusted'`, or applies real PBR metal
+ * textures from `public/3d/textures/` (`metal_plate` / `rusty_metal_04`) for restored metal rims.
+ * Bottom-center pivot (`min.y = 0`), face oriented along `+Z`.
+ */
+export function loadRustedWheelRimTemplate(
+  variant: WheelRimVariant = '01',
+  targetDiameter = 0.45,
+  finish: WheelRimFinish = 'rusted',
+  widthScale = 1.0,
+): Promise<THREE.Group | null> {
+  const key = `${variant}_${Math.round(targetDiameter * 1000)}_${finish}_${Math.round(widthScale * 100)}`;
+  const existing = wheelRimPromises.get(key);
+  if (existing) return existing;
+
+  const url = variant === '01' ? WHEEL_RIM_01_URL : WHEEL_RIM_02_URL;
+  const p = loadGlbSceneOnce(url, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    const { group } = normalizeToOrigin(raw, {
+      targetHeight: targetDiameter,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: `wheel_rim_${variant}_${finish}`,
+    });
+    if (Math.abs(widthScale - 1.0) > 0.001) {
+      const inner = group.children[0];
+      if (inner) {
+        inner.scale.z *= widthScale;
+      }
+    }
+    if (finish !== 'rusted') {
+      const finishMat = getRimFinishMaterial(finish);
+      group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.material = finishMat;
+        mesh.userData.sharedMaterial = true;
+      });
+    }
+    return group;
+  });
+  wheelRimPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Assembles a complete mounted wheel (`old_tyre` + precisely fitted `rusted_wheel_rim_01/02`)
+ * with restored PBR metal or rusted finish. Exact inner bead fit derived from GLTF measurements
+ * (`old_tyre` inner hole = 0.5508 * outer diameter → rim outer lip = 0.598 * outer diameter).
+ */
+export function loadMountedWheelTemplate(
+  rimVariant: WheelRimVariant = '01',
+  rimFinish: WheelRimFinish = 'brushed_steel',
+  targetDiameter = 0.72,
+  tireWidthScale = 1.15,
+): Promise<THREE.Group | null> {
+  const key = `${rimVariant}_${rimFinish}_${Math.round(targetDiameter * 1000)}_${Math.round(tireWidthScale * 100)}`;
+  const existing = mountedWheelPromises.get(key);
+  if (existing) return existing;
+
+  // Rim fits cleanly inside the tire bead opening (0.5508 inner hole → 0.598 lip seat)
+  const rimDiameter = targetDiameter * (rimVariant === '01' ? 0.595 : 0.602);
+  const rimWidthScale = tireWidthScale * 0.94;
+
+  const p = Promise.all([
+    loadOldTyreTemplate(targetDiameter, tireWidthScale),
+    loadRustedWheelRimTemplate(rimVariant, rimDiameter, rimFinish, rimWidthScale),
+  ]).then(([tyreTpl, rimTpl]) => {
+    if (!tyreTpl || !rimTpl) return null;
+    const assembly = new THREE.Group();
+    assembly.name = `mounted_wheel_${rimVariant}_${rimFinish}`;
+
+    const tyre = cloneSharedTemplate(tyreTpl);
+    assembly.add(tyre);
+
+    const rim = cloneSharedTemplate(rimTpl);
+    // Shift rim vertically so its center coincides with the tire center (targetDiameter * 0.5)
+    rim.position.y = (targetDiameter - rimDiameter) * 0.5;
+    // Slight forward offset (+Z) highlights deep-dish spokes without poking out the sidewall
+    rim.position.z = targetDiameter * 0.012 * tireWidthScale;
+    assembly.add(rim);
+
+    return assembly;
+  });
+  mountedWheelPromises.set(key, p);
+  return p;
+}
+
+let sharedRustedToolMat: THREE.MeshStandardMaterial | null = null;
+
+function getRustedToolMaterial(): THREE.MeshStandardMaterial {
+  if (sharedRustedToolMat) return sharedRustedToolMat;
+  const basePath = '/3d/textures/rusty_metal_04';
+  const map = loadCachedPbrTextureClone(`${basePath}_diff_2k.jpg`, {
+    srgb: true,
+    repeatX: 1.5,
+    repeatY: 1.5,
+    anisotropy: 4,
+  });
+  const normalMap = loadCachedPbrTextureClone(`${basePath}_nor_gl_2k.jpg`, {
+    srgb: false,
+    repeatX: 1.5,
+    repeatY: 1.5,
+    anisotropy: 4,
+  });
+  const roughnessMap = loadCachedPbrTextureClone(`${basePath}_rough_2k.jpg`, {
+    srgb: false,
+    repeatX: 1.5,
+    repeatY: 1.5,
+    anisotropy: 4,
+  });
+
+  sharedRustedToolMat = new THREE.MeshStandardMaterial({
+    name: 'ratchet_wrench_rusted_pbr',
+    color: 0xffffff,
+    map,
+    normalMap,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap,
+    roughness: 0.86,
+    metalness: 0.42,
+    envMapIntensity: 0.85,
+  });
+  sharedRustedToolMat.userData.sharedMaterial = true;
+  return sharedRustedToolMat;
+}
+
+/**
+ * Loads the Poly Haven `ratchet_wrench` GLTF (native length `0.2462 m` along Y axis)
+ * normalized to `targetLength`. Supports `'original'` chrome steel PBR maps or `'rusted'`
+ * weathered steel using real `rusty_metal_04` PBR textures from `public/3d/textures/`.
+ * Bottom-center pivot (`min.y = 0`).
+ */
+export function loadRatchetWrenchTemplate(
+  targetLength = 0.2462,
+  finish: RatchetWrenchFinish = 'original',
+): Promise<THREE.Group | null> {
+  const key = `${Math.round(targetLength * 1000)}_${finish}`;
+  const existing = ratchetWrenchPromises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(RATCHET_WRENCH_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    const { group } = normalizeToOrigin(raw, {
+      targetHeight: targetLength,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: `ratchet_wrench_${finish}`,
+    });
+
+    if (finish === 'rusted') {
+      const rustMat = getRustedToolMaterial();
+      group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.material = rustMat;
+        mesh.userData.sharedMaterial = true;
+      });
+    } else {
+      group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            m.envMapIntensity = 1.35;
+            m.needsUpdate = true;
+          }
+        }
+      });
+    }
+
+    return group;
+  });
+
+  ratchetWrenchPromises.set(key, p);
   return p;
 }

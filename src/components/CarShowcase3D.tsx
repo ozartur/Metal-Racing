@@ -852,6 +852,11 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     const hitMeshes = bunker.hotspots.map((h) => h.hitMesh);
     let hoveredHotspotRef: GarageHotspot | null = null;
     let dragging = false;
+    let lastInteractionAt = performance.now();
+    const IDLE_ORBIT_DELAY_MS = 60_000;
+    const markUserActive = () => {
+      lastInteractionAt = performance.now();
+    };
     let downX = 0;
     let downY = 0;
     let lastX = 0;
@@ -899,6 +904,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      markUserActive();
       dragging = true;
       downX = e.clientX;
       downY = e.clientY;
@@ -908,6 +914,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     };
     const onPointerMove = (e: PointerEvent) => {
       if (dragging) {
+        markUserActive();
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
         lastX = e.clientX;
@@ -919,6 +926,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       setHovered(pickHotspot(e.clientX, e.clientY));
     };
     const onPointerUp = (e: PointerEvent) => {
+      markUserActive();
       const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
       const wasDragging = dragging;
       dragging = false;
@@ -933,11 +941,15 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      markUserActive();
       userDistOffset = THREE.MathUtils.clamp(
         userDistOffset + e.deltaY * 0.005,
         MIN_USER_DIST_OFFSET,
         MAX_USER_DIST_OFFSET,
       );
+    };
+    const onTouchStart = () => {
+      markUserActive();
     };
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -947,6 +959,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
@@ -992,7 +1005,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       lastTime = now;
       elapsed += dt;
 
-      if (!dragging) {
+      if (!dragging && now - lastInteractionAt >= IDLE_ORBIT_DELAY_MS) {
         targetYaw += dt * 0.34;
       }
       const desiredDist = THREE.MathUtils.clamp(
@@ -1012,8 +1025,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       );
       camera.lookAt(0, highlightGunRef.current ? 1.25 : 0.96, 0);
 
-      // Animate interactive bunker props (crate lid swing, pulsing floor rings, world anchors)
-      bunker.update(dt, elapsed, hoveredHotspotRef?.id ?? null);
+      // Animate interactive bunker props (crate lid swing, pulsing floor rings, tall-rack/fence occlusion fade)
+      bunker.update(dt, elapsed, hoveredHotspotRef?.id ?? null, camera.position);
 
       // Project hovered hotspot world anchor straight to DOM tooltip ref (zero React re-render per frame!)
       if (hoveredHotspotRef && tooltipRef.current) {
@@ -1172,6 +1185,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       clearTimeout(frameId);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
