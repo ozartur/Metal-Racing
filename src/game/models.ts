@@ -12,7 +12,7 @@ import {
   markSharedMaterial,
   markSharedTexture,
 } from './sceneLifecycle';
-import { CameraMode, CarId, FrontWeaponId, HullFinish, PaintOption, PlanetBiomeTheme, PlanetId, RearWeaponId } from './types';
+import { CameraMode, CarId, FrontWeaponId, getHeadlightOption, HeadlightId, HullFinish, PaintOption, PlanetBiomeTheme, PlanetId, RearWeaponId } from './types';
 import { ProceduralTextures } from './textures';
 import {
   buildConcreteBarrierAAA,
@@ -67,11 +67,14 @@ export interface CombatCarRig {
   setFlameStyle: (mode: 'nitro' | 'drift1' | 'drift2' | 'miniTurbo', elapsed?: number) => void;
   setNemesis: (active: boolean) => void;
   setHeadlightMode?: (lowVis: boolean) => void;
+  setHeadlightSpec?: (headlightId: HeadlightId) => void;
+  setShowroomHeadlightPreview?: (enabled: boolean) => void;
   updateHeadlightFlares?: (
     cameraPos: THREE.Vector3,
     cutsceneDamp?: number,
     victoryDamp?: number,
     suppressDriverFx?: boolean,
+    fpViewDamp?: number,
   ) => void;
   updateBrakeLights?: (isBraking: boolean, dt: number) => void;
   setWheelSpinBlur?: (speedRatio: number) => void;
@@ -3475,6 +3478,13 @@ export function buildCombatCar(
   bodyGroup.add(rearTailGroup);
 
   let headlightsActive = false;
+  let showroomPreviewActive = false;
+  let customHeadlightSet = false;
+  let activeHeadlightSpec = getHeadlightOption('led_pure');
+  const hlBaseLeft = new THREE.Color(0xeef6ff);
+  const hlBaseRight = new THREE.Color(0xfff4e0);
+  const hlBaseSpill = new THREE.Color(0xfff4e0);
+  const hlFpTint = new THREE.Color(0xfff4e4);
   let brakeBlend = 0.0;
 
   let nearSpillLight: THREE.PointLight | null = null;
@@ -3582,37 +3592,177 @@ export function buildCombatCar(
 
   let lastCutsceneDamp = 0.0;
   let lastVictoryDamp = 0.0;
+  let lastFpDamp = 0.0;
+
+  const applyShowroomFloorBeams = () => {
+    const spotScale = customHeadlightSet ? activeHeadlightSpec.spotScale : 1.0;
+    const rangeScale = customHeadlightSet ? activeHeadlightSpec.rangeScale : 1.0;
+    for (let i = 0; i < headlightLights.length; i++) {
+      const l = headlightLights[i];
+      if (l instanceof THREE.SpotLight) {
+        const isRight = Boolean(l.userData.isRightBeam);
+        l.visible = true;
+        l.castShadow = false;
+        l.decay = 1.4;
+        l.penumbra = 0.72;
+        l.distance = 13.5 * rangeScale;
+        l.intensity = (isRight ? 185.0 : 165.0) * spotScale;
+        l.color.copy(isRight ? hlBaseRight : hlBaseLeft);
+      } else if (l.userData.isNearSpill) {
+        l.visible = true;
+        l.decay = 2.0;
+        l.distance = 5.5;
+        l.intensity = 6.5 * spotScale;
+        l.color.copy(hlBaseSpill);
+      }
+    }
+  };
+
+  const applyActiveBeamCalibration = (fpDamp: number, spotVictoryMul: number) => {
+    const fp = THREE.MathUtils.clamp(fpDamp, 0, 1);
+    const spotScale = customHeadlightSet ? activeHeadlightSpec.spotScale : 1.0;
+    const rangeScale = customHeadlightSet ? activeHeadlightSpec.rangeScale : 1.0;
+    // Universal First-Person (hood) anti-glare limiter:
+    // Caps peak hotspot luminance across ALL bulbs (even top Xenon / Plasma-Laser upgrades)
+    // while keeping full 100% bulb intensity & penumbra=0.65 in Third-Person / Close-Chase (fp === 0).
+    const thirdLeftInt = 391.0 * spotScale;
+    const thirdRightInt = 529.0 * spotScale;
+    const thirdSpillInt = 11.0 * spotScale;
+
+    const fpSafeLeftInt = Math.min(thirdLeftInt * 0.74, 290.0);
+    const fpSafeRightInt = Math.min(thirdRightInt * 0.68, 355.0);
+    const fpSafeSpillInt = Math.min(thirdSpillInt * 0.42, 4.4);
+
+    const fpPenumbra = THREE.MathUtils.lerp(0.65, 0.74, fp);
+    const fpColorMix = fp * (customHeadlightSet ? activeHeadlightSpec.fpTintMix : 0.58);
+
+    for (let i = 0; i < headlightLights.length; i++) {
+      const l = headlightLights[i];
+      if (l instanceof THREE.SpotLight) {
+        const isRight = Boolean(l.userData.isRightBeam);
+        const thirdInt = isRight ? thirdRightInt : thirdLeftInt;
+        const fpInt = isRight ? fpSafeRightInt : fpSafeLeftInt;
+        l.intensity = THREE.MathUtils.lerp(thirdInt, fpInt, fp) * spotVictoryMul;
+        l.distance = (isRight ? 140 : 110) * rangeScale;
+        l.penumbra = fpPenumbra;
+        l.color.copy(isRight ? hlBaseRight : hlBaseLeft);
+        if (fpColorMix > 0.001) {
+          l.color.lerp(hlFpTint, fpColorMix);
+        }
+      } else if (l.userData.isNearSpill) {
+        l.intensity = THREE.MathUtils.lerp(thirdSpillInt, fpSafeSpillInt, fp) * spotVictoryMul;
+        l.distance = 12.0;
+        l.color.copy(hlBaseSpill);
+        if (fpColorMix > 0.001) {
+          l.color.lerp(hlFpTint, fpColorMix);
+        }
+      }
+    }
+  };
+
+  const setHeadlightSpec = (headlightId: HeadlightId) => {
+    customHeadlightSet = true;
+    activeHeadlightSpec = getHeadlightOption(headlightId);
+    hlBaseLeft.set(activeHeadlightSpec.leftHex);
+    hlBaseRight.set(activeHeadlightSpec.rightHex);
+    hlBaseSpill.set(activeHeadlightSpec.spillHex);
+    hlFpTint.set(activeHeadlightSpec.fpTintHex);
+
+    wideMistMat.uniforms.uColorLeft.value.copy(hlBaseLeft);
+    wideMistMat.uniforms.uColorRight.value.copy(hlBaseRight);
+
+    for (let i = 0; i < headlightHaloSprites.length; i++) {
+      const sprite = headlightHaloSprites[i];
+      sprite.userData.customHeadlightSet = true;
+      (sprite.material as THREE.SpriteMaterial).color.set(activeHeadlightSpec.haloHex);
+    }
+
+    mats.headlightMat.emissive.set(activeHeadlightSpec.lensEmissiveHex);
+    if (headlightsActive) {
+      const spotVictoryMul = THREE.MathUtils.lerp(1.0, 0.05, lastVictoryDamp);
+      applyActiveBeamCalibration(lastFpDamp, spotVictoryMul);
+    } else if (showroomPreviewActive) {
+      mats.headlightMat.emissiveIntensity = 2.8;
+      applyShowroomFloorBeams();
+    }
+  };
+
+  const setShowroomHeadlightPreview = (enabled: boolean) => {
+    showroomPreviewActive = enabled;
+    if (headlightsActive) return;
+    if (enabled) {
+      headlightBeams.visible = true;
+      wideMistMesh.visible = false;
+      wideMistMat.uniforms.uOpacity.value = 0.0;
+      mats.headlightMat.emissive.set(
+        customHeadlightSet ? activeHeadlightSpec.lensEmissiveHex : 0xf8fbff,
+      );
+      mats.headlightMat.emissiveIntensity = 2.8;
+      applyShowroomFloorBeams();
+      for (let i = 0; i < headlightHaloSprites.length; i++) {
+        const s = headlightHaloSprites[i];
+        s.visible = true;
+        (s.material as THREE.SpriteMaterial).opacity = 0.36;
+        s.scale.set(0.68, 0.42, 1);
+      }
+    } else {
+      headlightBeams.visible = false;
+      wideMistMesh.visible = true;
+      for (let i = 0; i < headlightLights.length; i++) {
+        const l = headlightLights[i];
+        if (l instanceof THREE.SpotLight || l.userData.isNearSpill) {
+          l.intensity = 0;
+          l.visible = false;
+        }
+      }
+      for (let i = 0; i < headlightHaloSprites.length; i++) {
+        headlightHaloSprites[i].visible = false;
+      }
+    }
+  };
 
   const setHeadlightMode = (lowVis: boolean) => {
     headlightsActive = lowVis;
     lowVisUniform.value = lowVis ? 1.0 : 0.0;
-    headlightBeams.visible = lowVis;
+    headlightBeams.visible = lowVis || showroomPreviewActive;
+    wideMistMesh.visible = lowVis;
     const mistMul = 1.0 - lastVictoryDamp;
     wideMistMat.uniforms.uOpacity.value = lowVis && lastVictoryDamp < 0.99 ? baseMistOpacity * mistMul : 0.0;
     if (lowVis) {
-      mats.headlightMat.emissive.setHex(0xf8fbff);
+      mats.headlightMat.emissive.set(
+        customHeadlightSet ? activeHeadlightSpec.lensEmissiveHex : 0xf8fbff,
+      );
       const baseCutsceneEm = THREE.MathUtils.lerp(3.8, 1.45, lastCutsceneDamp);
       mats.headlightMat.emissiveIntensity = THREE.MathUtils.lerp(baseCutsceneEm, 1.25, lastVictoryDamp);
     } else {
-      mats.headlightMat.emissiveIntensity = 1.6;
+      mats.headlightMat.emissive.set(
+        customHeadlightSet ? activeHeadlightSpec.lensEmissiveHex : 0xfef08a,
+      );
+      mats.headlightMat.emissiveIntensity = showroomPreviewActive ? 2.6 : 1.6;
     }
     const allowSpotShadows = !isSoftwareGl && getActiveGraphicsSettings().shadows === 'high';
     const spotVictoryMul = THREE.MathUtils.lerp(1.0, 0.05, lastVictoryDamp);
-    headlightLights.forEach((l) => {
-      if (l instanceof THREE.SpotLight) {
-        const isRight = Boolean(l.userData.isRightBeam);
-        // Strong night-driving intensities calibrated for decay=1.5 long-range grazing throw (+15% vs darker asphalt)
-        l.intensity = lowVis ? (isRight ? 529.0 : 391.0) * spotVictoryMul : 0.0;
-        l.distance = lowVis ? (isRight ? 140 : 110) : 1;
-        l.decay = 1.5;
-        l.castShadow = lowVis && allowSpotShadows;
-      } else if (l.userData.isNearSpill) {
-        // Subtle wide near-field fill light right in front of the grille
-        l.intensity = lowVis ? 11.0 * spotVictoryMul : 0.0;
-        l.distance = lowVis ? 12.0 : 1;
-        l.decay = 2.0;
-      }
-    });
+    if (lowVis) {
+      headlightLights.forEach((l) => {
+        if (l instanceof THREE.SpotLight) {
+          l.visible = true;
+          l.decay = 1.5;
+          l.castShadow = allowSpotShadows;
+        } else if (l.userData.isNearSpill) {
+          l.visible = true;
+          l.decay = 2.0;
+        }
+      });
+      applyActiveBeamCalibration(lastFpDamp, spotVictoryMul);
+    } else {
+      headlightLights.forEach((l) => {
+        if (l instanceof THREE.SpotLight || l.userData.isNearSpill) {
+          l.intensity = 0.0;
+          l.distance = 1;
+          l.castShadow = false;
+        }
+      });
+    }
     applyRearLightVisuals();
   };
 
@@ -3621,32 +3771,49 @@ export function buildCombatCar(
     cutsceneDamp = 0,
     victoryDamp = 0,
     suppressDriverFx = false,
+    fpViewDamp = 0,
   ) => {
     const damp = THREE.MathUtils.clamp(cutsceneDamp, 0, 1);
     const vDamp = THREE.MathUtils.clamp(victoryDamp, 0, 1);
+    const fpDamp = THREE.MathUtils.clamp(fpViewDamp, 0, 1);
     lastCutsceneDamp = damp;
     lastVictoryDamp = vDamp;
-    if (!headlightsActive || headlightHaloSprites.length === 0) return;
+    lastFpDamp = fpDamp;
+
+    if (!headlightsActive) {
+      if (showroomPreviewActive && headlightHaloSprites.length > 0) {
+        bodyGroup.getWorldQuaternion(_hlWorldQuat);
+        _hlWorldFwd.set(0, 0, 1).applyQuaternion(_hlWorldQuat).normalize();
+        for (let i = 0; i < headlightHaloSprites.length; i++) {
+          const sprite = headlightHaloSprites[i];
+          sprite.getWorldPosition(_hlWorldPos);
+          _hlToCam.subVectors(cameraPos, _hlWorldPos).normalize();
+          const align = _hlWorldFwd.dot(_hlToCam);
+          const frontFactor = THREE.MathUtils.clamp((align - 0.08) / 0.92, 0, 1);
+          const flare = frontFactor * frontFactor;
+          const nextOp = flare * 0.44;
+          (sprite.material as THREE.SpriteMaterial).opacity = nextOp;
+          sprite.visible = nextOp > 0.01;
+          sprite.scale.set(0.46 + flare * 0.44, 0.30 + flare * 0.28, 1);
+        }
+      }
+      return;
+    }
+
+    if (headlightHaloSprites.length === 0) return;
 
     // Gameplay headlight beams, lens emissive, and mist stay 100% untouched during normal 3rd-person racing.
     // Victory / TAC-CAM cutscene: SpotLights & fill -> 5%, lens emissive -> 1.25, flares & mist -> completely hidden (0).
-    // Hood/driver camera: hide lens flare sprites & volumetric mist so forward vision stays crystal clear.
+    // Hood/driver camera: hide lens flare sprites & volumetric mist, and apply FPV anti-glare calibration.
     const spotVictoryMul = THREE.MathUtils.lerp(1.0, 0.05, vDamp);
-    for (let i = 0; i < headlightLights.length; i++) {
-      const l = headlightLights[i];
-      if (l instanceof THREE.SpotLight) {
-        const isRight = Boolean(l.userData.isRightBeam);
-        l.intensity = (isRight ? 529.0 : 391.0) * spotVictoryMul;
-      } else if (l.userData.isNearSpill) {
-        l.intensity = 11.0 * spotVictoryMul;
-      }
-    }
+    applyActiveBeamCalibration(fpDamp, spotVictoryMul);
 
     const baseCutsceneEm = THREE.MathUtils.lerp(3.8, 1.45, damp);
     mats.headlightMat.emissiveIntensity = THREE.MathUtils.lerp(baseCutsceneEm, 1.25, vDamp);
 
     const hideMist = suppressDriverFx || vDamp >= 0.99;
     headlightBeams.visible = headlightsActive && !hideMist;
+    wideMistMesh.visible = headlightsActive && !hideMist;
     wideMistMat.uniforms.uOpacity.value = hideMist
       ? 0.0
       : baseMistOpacity * (1.0 - vDamp);
@@ -4345,6 +4512,8 @@ export function buildCombatCar(
     setFlameStyle,
     setNemesis,
     setHeadlightMode,
+    setHeadlightSpec,
+    setShowroomHeadlightPreview,
     updateHeadlightFlares,
     updateBrakeLights,
     setGhostPhase,
@@ -5557,7 +5726,11 @@ export function attachCustomGlbCarModel(
             const fAnchor = pickAnchor(frontAnchors, side);
             if (fAnchor) {
               sub.position.set(fAnchor.x, fAnchor.y, fAnchor.z + 0.04);
-              if (fAnchor.color !== undefined && sub instanceof THREE.Sprite) {
+              if (
+                fAnchor.color !== undefined &&
+                sub instanceof THREE.Sprite &&
+                !sub.userData?.customHeadlightSet
+              ) {
                 (sub.material as THREE.SpriteMaterial).color.setHex(fAnchor.color);
               }
               if (fAnchor.scaleX !== undefined || fAnchor.scaleY !== undefined) {

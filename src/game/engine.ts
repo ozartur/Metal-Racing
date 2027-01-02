@@ -826,6 +826,7 @@ export class RockRacingEngine {
   private shakeKickZ = 0;
   private cutsceneFlareDamp = 0;
   private victoryLightDamp = 0;
+  private fpHeadlightDamp = 0;
   private readonly rearCam = new THREE.PerspectiveCamera(40, REAR_MIRROR_W / REAR_MIRROR_H, 0.3, 1600);
   private rearRT: THREE.WebGLRenderTarget | null = null;
   private rearPixelBuf: Uint8Array | null = null;
@@ -2140,6 +2141,7 @@ export class RockRacingEngine {
       this.saveState.selectedCar,
       paint,
       this.saveState.hullFinish ?? 'metallic',
+      this.saveState.selectedHeadlight ?? 'halogen_oem',
     );
   }
 
@@ -2169,6 +2171,7 @@ export class RockRacingEngine {
         this.saveState.selectedCar,
         paint,
         this.saveState.hullFinish ?? 'metallic',
+        this.saveState.selectedHeadlight ?? 'halogen_oem',
       );
     } catch (err) {
       console.error('[Metal Racing] Failed to initialize TitleHeroShowcase:', err);
@@ -3575,6 +3578,7 @@ export class RockRacingEngine {
     const pLat = 3.6;
     const pRig = buildCombatCar(playerSpec.id, playerPaint, this.textures, this.isSoftwareGl, false, true);
     pRig.setFinish?.(this.saveState.hullFinish ?? 'metallic');
+    pRig.setHeadlightSpec?.(this.saveState.selectedHeadlight ?? 'halogen_oem');
     pRig.setHeadlightMode?.(isLowVis);
     // Keep player's rear red brake PointLights & subtle taillight glow on Layer 0,
     // while moving nitro flames, jump jets, HP bar, and shield bubble to LAYER_PLAYER_VFX
@@ -3861,6 +3865,7 @@ export class RockRacingEngine {
         player.rig.updatePaint(paint);
         player.finish = save.hullFinish ?? 'metallic';
         player.rig.setFinish?.(player.finish);
+        player.rig.setHeadlightSpec?.(save.selectedHeadlight ?? 'halogen_oem');
         player.frontWeapon = frontSpec.id;
         player.rearWeapon = rearSpec.id;
         player.maxHp = player.spec.maxHp + (save.upgrades.armor - 1) * 24;
@@ -4125,6 +4130,7 @@ export class RockRacingEngine {
     this.countdownTimer = 3.0;
     this.cutsceneFlareDamp = 1.0;
     this.victoryLightDamp = 0;
+    this.fpHeadlightDamp = 0;
     this.lastCountdownInt = 4;
     this.phase = 'playing';
     this.sceneSuspended = false;
@@ -11624,6 +11630,21 @@ export class RockRacingEngine {
       if (this.victoryLightDamp < 0.002) this.victoryLightDamp = 0;
     }
 
+    const fpHeadlightActive =
+      this.phase === 'playing' &&
+      !this.cinematic.isActive &&
+      this.finishCamTimer <= 0 &&
+      this.cameraMode === 'hood';
+    if (!fpHeadlightActive) {
+      // Switching back to Third-Person / Close-Chase immediately restores full original headlights
+      this.fpHeadlightDamp = 0;
+    } else {
+      const fpTarget = THREE.MathUtils.clamp(1.0 - this.fpAirCamBlend * 2.5, 0, 1);
+      this.fpHeadlightDamp = THREE.MathUtils.damp(this.fpHeadlightDamp, fpTarget, 14.0, dt);
+      if (this.fpHeadlightDamp < 0.002 && fpTarget === 0) this.fpHeadlightDamp = 0;
+      if (this.fpHeadlightDamp > 0.998 && fpTarget === 1) this.fpHeadlightDamp = 1;
+    }
+
     if (isLowVis) {
       for (let i = 0; i < this.racers.length; i++) {
         const r = this.racers[i];
@@ -11632,6 +11653,7 @@ export class RockRacingEngine {
           this.cutsceneFlareDamp,
           this.victoryLightDamp,
           driverCamActive && r.isPlayer,
+          r.isPlayer ? this.fpHeadlightDamp : 0,
         );
       }
     }

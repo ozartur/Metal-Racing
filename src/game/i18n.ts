@@ -9,6 +9,8 @@ import {
   FRONT_WEAPONS,
   FrontWeaponId,
   getPilotRank,
+  HEADLIGHT_OPTIONS,
+  HeadlightId,
   Language,
   PAINT_OPTIONS,
   PaintId,
@@ -178,6 +180,13 @@ export interface UiLocale {
     gloss: string;
     metallic: string;
     matte: string;
+    headlightOptics: string;
+    headlightSuffix: string;
+    colorTemp: string;
+    beamReach: string;
+    antiGlareOptic: string;
+    antiGlareActive: string;
+    headlightLabel: string;
     perfTuning: string;
     clickToInspect: string;
     maxed: string;
@@ -395,6 +404,8 @@ export interface UiLocale {
     armed: string;
     liveryUnlocked: string;
     coatingApplied: string;
+    headlightUnlocked: string;
+    headlightEquipped: string;
     circuitUnlocked: string;
     championshipOpen: string;
     languageChanged: string;
@@ -570,6 +581,13 @@ const EN_LOCALE: UiLocale = {
     gloss: 'gloss',
     metallic: 'metallic',
     matte: 'matte',
+    headlightOptics: 'Headlight Optics',
+    headlightSuffix: 'Optics',
+    colorTemp: 'COLOR TEMP',
+    beamReach: 'BEAM REACH',
+    antiGlareOptic: 'FPV ANTI-GLARE',
+    antiGlareActive: 'Hood Cam Tuned',
+    headlightLabel: 'Optics',
     perfTuning: 'Performance Tuning',
     clickToInspect: 'CLICK TO INSPECT',
     maxed: 'MAXED',
@@ -802,6 +820,8 @@ const EN_LOCALE: UiLocale = {
     armed: 'armed',
     liveryUnlocked: 'Livery Unlocked',
     coatingApplied: 'Coating Applied',
+    headlightUnlocked: 'Optics Unlocked',
+    headlightEquipped: 'Headlights Fitted',
     circuitUnlocked: 'Circuit Unlocked',
     championshipOpen: 'championship open',
     languageChanged: 'Language Switched',
@@ -977,6 +997,13 @@ const UK_LOCALE: UiLocale = {
     gloss: 'глянець',
     metallic: 'металік',
     matte: 'матовий',
+    headlightOptics: 'Оптика фар',
+    headlightSuffix: '— оптика',
+    colorTemp: 'ТЕМПЕРАТУРА',
+    beamReach: 'ДАЛЬНІСТЬ ПРОМЕНЯ',
+    antiGlareOptic: 'FPV АНТИ-БЛІК',
+    antiGlareActive: 'Калібрування капота',
+    headlightLabel: 'Оптика',
     perfTuning: 'Модернізація систем',
     clickToInspect: 'НАТИСНИ ДЛЯ ОГЛЯДУ',
     maxed: 'МАКС.',
@@ -1209,6 +1236,8 @@ const UK_LOCALE: UiLocale = {
     armed: 'активовано',
     liveryUnlocked: 'Ліврею відкрито',
     coatingApplied: 'Фарбування застосовано',
+    headlightUnlocked: 'Оптику відкрито',
+    headlightEquipped: 'Фари встановлено',
     circuitUnlocked: 'Сектор відкрито',
     championshipOpen: 'чемпіонат доступний',
     languageChanged: 'Мову змінено',
@@ -2199,6 +2228,40 @@ const PAINT_UK: Record<PaintId, string> = {
 export function getPaintName(id: PaintId, lang: Language): string {
   const base = PAINT_OPTIONS.find((p) => p.id === id) ?? PAINT_OPTIONS[0];
   return lang === 'uk' ? PAINT_UK[id] : base.name;
+}
+
+const HEADLIGHT_UK: Record<HeadlightId, { name: string; description: string }> = {
+  halogen_oem: {
+    name: 'Штатний галоген 3200K',
+    description:
+      'Заводські лампи 3200K (#FFF4E4) із м’яким теплим контрастом асфальту та без пересвіту дорожнього полотна.',
+  },
+  rally_yellow: {
+    name: 'Протитуманний бурштин 3000K',
+    description:
+      'Ендуранс-оптика #FFB703 для густого туману, завірюхи та хмар газового гіганта — відсікає сліпучі короткохвильові відблиски.',
+  },
+  xenon_hid: {
+    name: 'Теплий бі-ксенон 4300K',
+    description:
+      'Потужні газорозрядні прожектори 4300K (#FFF4E4) з далекобійним променем і збереженням текстури асфальту.',
+  },
+  led_pure: {
+    name: 'Місячний Matrix LED 5500K',
+    description:
+      'Прецизійні діодні фари 5500K місячно-білого спектра (#D8E2DC) із чіткою світлотіньовою межею на нічних трасах.',
+  },
+  laser_xenon: {
+    name: 'Плазмовий лазер 6500K',
+    description:
+      'Ретрофутуристична оптика #00F5D4 / #D8E2DC для максимальної дальності на гіпершвидкостях із вбудованим FPV анти-бліком.',
+  },
+};
+
+export function getHeadlightInfo(id: HeadlightId, lang: Language) {
+  const base = HEADLIGHT_OPTIONS.find((h) => h.id === id) ?? HEADLIGHT_OPTIONS[0];
+  if (lang === 'en') return base;
+  return { ...base, ...HEADLIGHT_UK[id] };
 }
 
 const CONTRACT_UK: Record<ContractId, { name: string; sponsor: string; objective: string }> = {

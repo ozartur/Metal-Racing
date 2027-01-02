@@ -3,7 +3,7 @@ import { buildCombatCar, CombatCarRig } from './models';
 import { ProceduralTextures } from './textures';
 import { soundEngine } from './audio';
 import { disposeSceneResources } from './sceneLifecycle';
-import { CarId, HullFinish, PaintOption } from './types';
+import { CarId, HeadlightId, HullFinish, PaintOption } from './types';
 
 export type TitleMenuHoverTarget = 'idle' | 'career' | 'quick_race' | 'garage' | 'settings';
 
@@ -81,6 +81,7 @@ export class TitleHeroShowcase {
   private currentCarId: CarId;
   private currentPaintId: string;
   private currentFinish: HullFinish;
+  private currentHeadlightId: HeadlightId;
   private shadowTex: THREE.CanvasTexture;
   private shadowMat: THREE.MeshBasicMaterial;
   private shadowMesh: THREE.Mesh;
@@ -125,12 +126,14 @@ export class TitleHeroShowcase {
     initialCarId: CarId = 'omega_archon',
     initialPaint: PaintOption = OMEGA_PAINT,
     initialFinish: HullFinish = 'metallic',
+    initialHeadlightId: HeadlightId = 'halogen_oem',
   ) {
     this.textures = textures;
     this.isSoftwareGl = isSoftwareGl;
     this.currentCarId = initialCarId;
     this.currentPaintId = initialPaint.id;
     this.currentFinish = initialFinish;
+    this.currentHeadlightId = initialHeadlightId;
 
     this.scene = new THREE.Scene();
     if (environmentTex) {
@@ -188,13 +191,18 @@ export class TitleHeroShowcase {
     this.omegaHolder.renderOrder = 1;
     this.omegaHolder.add(this.carAnchor);
     this.stageRoot.add(this.omegaHolder);
-    this.mountCar(initialCarId, initialPaint, initialFinish);
+    this.mountCar(initialCarId, initialPaint, initialFinish, initialHeadlightId);
 
     this.resize(aspect);
     this.resetEntrance(true);
   }
 
-  private mountCar(carId: CarId, paint: PaintOption, finish: HullFinish): void {
+  private mountCar(
+    carId: CarId,
+    paint: PaintOption,
+    finish: HullFinish,
+    headlightId: HeadlightId = this.currentHeadlightId,
+  ): void {
     const rig = buildCombatCar(carId, paint, this.textures, this.isSoftwareGl, false, false);
     rig.hpBarGroup.visible = false;
     rig.nitroFlames.forEach((fl) => {
@@ -210,11 +218,13 @@ export class TitleHeroShowcase {
       w.rotation.y = 0.22;
     });
     rig.setFinish?.(finish);
+    rig.setHeadlightSpec?.(headlightId);
 
     this.omegaRig = rig;
     this.currentCarId = carId;
     this.currentPaintId = paint.id;
     this.currentFinish = finish;
+    this.currentHeadlightId = headlightId;
     this.carAnchor.position.set(0, 0, 0);
     this.carAnchor.scale.setScalar(1);
     this.carAnchor.add(rig.root);
@@ -441,7 +451,12 @@ export class TitleHeroShowcase {
     }
   }
 
-  public setCar(carId: CarId, paint: PaintOption, finish: HullFinish): void {
+  public setCar(
+    carId: CarId,
+    paint: PaintOption,
+    finish: HullFinish,
+    headlightId: HeadlightId = this.currentHeadlightId,
+  ): void {
     if (this.disposed) return;
     if (carId === this.currentCarId) {
       if (paint.id !== this.currentPaintId) {
@@ -452,6 +467,10 @@ export class TitleHeroShowcase {
         this.omegaRig.setFinish?.(finish);
         this.currentFinish = finish;
       }
+      if (headlightId !== this.currentHeadlightId) {
+        this.omegaRig.setHeadlightSpec?.(headlightId);
+        this.currentHeadlightId = headlightId;
+      }
       return;
     }
 
@@ -460,7 +479,7 @@ export class TitleHeroShowcase {
       this.carAnchor.remove(prevRoot);
       disposeSceneResources(prevRoot, { clearChildren: true, disposeTextures: false });
     }
-    this.mountCar(carId, paint, finish);
+    this.mountCar(carId, paint, finish, headlightId);
   }
 
   public setEnvironment(environmentTex: THREE.Texture | null): void {

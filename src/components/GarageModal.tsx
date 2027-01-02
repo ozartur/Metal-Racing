@@ -9,6 +9,7 @@ import {
   Flame,
   Globe,
   Info,
+  Lightbulb,
   Lock,
   Palette,
   RotateCw,
@@ -23,6 +24,7 @@ import { soundEngine } from '../game/audio';
 import {
   getCarInfo,
   getFrontWeaponInfo,
+  getHeadlightInfo,
   getLocale,
   getPaintName,
   getPlanetInfo,
@@ -38,6 +40,9 @@ import {
   FRONT_WEAPONS,
   FrontWeaponId,
   FrontWeaponSpec,
+  HEADLIGHT_OPTIONS,
+  HeadlightId,
+  HeadlightOption,
   HullFinish,
   PAINT_OPTIONS,
   PaintId,
@@ -78,6 +83,7 @@ interface GarageModalProps {
   onSelectOrBuyRearWeapon: (weaponId: RearWeaponId) => void;
   onSelectOrBuyPaint: (paintId: PaintId) => void;
   onSelectHullFinish?: (finish: HullFinish) => void;
+  onSelectOrBuyHeadlight?: (headlightId: HeadlightId) => void;
   onSelectOrBuyPlanet: (planetId: PlanetId) => void;
   onClose: () => void;
   onShowcaseReady?: () => void;
@@ -91,6 +97,7 @@ type SubModalTarget =
   | { kind: 'frontWeapon'; weapon: FrontWeaponSpec; owned: boolean; cost: number }
   | { kind: 'rearWeapon'; weapon: RearWeaponSpec; owned: boolean; cost: number }
   | { kind: 'paint'; paint: PaintOption; owned: boolean; cost: number }
+  | { kind: 'headlight'; headlight: HeadlightOption; owned: boolean; cost: number }
   | { kind: 'planet'; planet: PlanetConfig; unlocked: boolean; cost: number };
 
 const UPGRADE_STAT_IMPACT: Record<
@@ -113,6 +120,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   onSelectOrBuyRearWeapon,
   onSelectOrBuyPaint,
   onSelectHullFinish,
+  onSelectOrBuyHeadlight,
   onSelectOrBuyPlanet,
   onClose,
   onShowcaseReady,
@@ -125,6 +133,9 @@ export const GarageModal: React.FC<GarageModalProps> = ({
     saveState.selectedFrontWeapon,
   );
   const [hullFinish, setHullFinish] = useState<HullFinish>(saveState.hullFinish ?? 'metallic');
+  const [previewHeadlightId, setPreviewHeadlightId] = useState<HeadlightId>(
+    saveState.selectedHeadlight ?? 'halogen_oem',
+  );
   const [demoActive, setDemoActive] = useState(true);
   const [subModal, setSubModal] = useState<SubModalTarget | null>(null);
   const [mobilePanel, setMobilePanel] = useState<'controls' | 'telemetry' | 'hidden'>('controls');
@@ -293,6 +304,11 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   const equippedFront = getFrontWeaponInfo(saveState.selectedFrontWeapon, lang);
   const equippedRear = getRearWeaponInfo(saveState.selectedRearWeapon, lang);
   const previewFront = getFrontWeaponInfo(previewFrontWeaponId, lang);
+  const activeHeadlight = getHeadlightInfo(saveState.selectedHeadlight ?? 'halogen_oem', lang);
+
+  useEffect(() => {
+    setPreviewHeadlightId(saveState.selectedHeadlight ?? 'halogen_oem');
+  }, [saveState.selectedHeadlight]);
 
   const switchTab = (next: GarageTab) => {
     if (activeTab !== next) {
@@ -306,6 +322,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
       if (next !== 'chassis') {
         setInspectCarId(saveState.selectedCar);
         setPreviewPaintId(saveState.selectedPaint);
+        setPreviewHeadlightId(saveState.selectedHeadlight ?? 'halogen_oem');
       }
     }
   };
@@ -376,6 +393,10 @@ export const GarageModal: React.FC<GarageModalProps> = ({
         onSelectOrBuyPaint(subModal.paint.id);
         setPreviewPaintId(subModal.paint.id);
         break;
+      case 'headlight':
+        onSelectOrBuyHeadlight?.(subModal.headlight.id);
+        setPreviewHeadlightId(subModal.headlight.id);
+        break;
       case 'planet':
         onSelectOrBuyPlanet(subModal.planet.id);
         break;
@@ -401,6 +422,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             paintId={previewPaintId}
             frontWeaponId={previewFrontWeaponId}
             finish={hullFinish}
+            headlightId={previewHeadlightId}
             demoActive={demoActive}
             cameraZoom={activeTab === 'arsenal' ? 6.4 : inspectedCar.showcaseZoom ?? 7.0}
             highlightRoofGun={activeTab === 'arsenal'}
@@ -1049,6 +1071,95 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 )}
               </div>
               )}
+
+              {/* Headlight Kelvin Optics Selector */}
+              {!showingProcedural && (
+                <div className="mt-3 pt-3 border-t border-white/10 shrink-0">
+                  <div className="flex items-center justify-between mb-2 gap-2">
+                    <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90 flex items-center gap-1.5">
+                      <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
+                      {t.headlightOptics}
+                    </span>
+                    <span className="font-mono-tabular text-[10px] font-bold text-amber-300/90">
+                      {getHeadlightInfo(previewHeadlightId, lang).kelvin}K
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {HEADLIGHT_OPTIONS.map((opt) => {
+                      const unlockedList = saveState.unlockedHeadlights ?? ['halogen_oem'];
+                      const owned = unlockedList.includes(opt.id) || opt.price === 0;
+                      const equipped = (saveState.selectedHeadlight ?? 'halogen_oem') === opt.id;
+                      const previewing = previewHeadlightId === opt.id;
+                      const hInfo = getHeadlightInfo(opt.id, lang);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.unlock();
+                            soundEngine.playUiClick('dial');
+                            setPreviewHeadlightId(opt.id);
+                            if (owned) {
+                              onSelectOrBuyHeadlight?.(opt.id);
+                            } else {
+                              setSubModal({
+                                kind: 'headlight',
+                                headlight: opt,
+                                owned: false,
+                                cost: opt.price,
+                              });
+                            }
+                          }}
+                          className={`menu-row-chamfer group relative w-full pl-3.5 pr-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer transition-all ${
+                            previewing
+                              ? 'bg-[#0e172a]/90 text-white'
+                              : 'bg-[#0a101d]/45 hover:bg-[#0e172a]/75 text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          <span
+                            className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                              equipped
+                                ? 'bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.9)]'
+                                : previewing
+                                ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)]'
+                                : 'bg-slate-400/35 group-hover:bg-cyan-400/70'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-white/40 shrink-0"
+                              style={{
+                                background: opt.swatchHex,
+                                boxShadow: `0 0 10px ${opt.swatchHex}`,
+                              }}
+                              aria-hidden="true"
+                            />
+                            <span className="font-display text-xs font-bold uppercase tracking-wide truncate">
+                              {hInfo.name}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0 font-mono-tabular text-[10px] font-bold">
+                            {equipped ? (
+                              <span className="px-1.5 py-0.5 bg-amber-500/20 text-amber-300 uppercase">
+                                {t.active}
+                              </span>
+                            ) : owned ? (
+                              <span className="text-emerald-300 uppercase">{t.owned}</span>
+                            ) : (
+                              <span className="text-amber-300 flex items-center gap-1">
+                                <Lock className="w-2.5 h-2.5" />
+                                ${opt.price}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1688,6 +1799,20 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               </span>
               <span className="font-display font-bold text-white truncate">{equippedRear.name}</span>
             </div>
+            <div className="flex items-center justify-between text-xs gap-2">
+              <span className="flex items-center gap-1.5 text-slate-400 shrink-0">
+                <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
+                {t.headlightLabel}
+              </span>
+              <span className="font-display font-bold text-white truncate flex items-center gap-1.5">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/35 shrink-0"
+                  style={{ background: activeHeadlight.swatchHex, boxShadow: `0 0 8px ${activeHeadlight.swatchHex}` }}
+                  aria-hidden="true"
+                />
+                {activeHeadlight.name}
+              </span>
+            </div>
             <div className="flex items-center justify-between text-xs">
               <span className="flex items-center gap-1.5 text-slate-400">
                 <Shield className="w-3.5 h-3.5 text-emerald-400" />
@@ -1917,6 +2042,44 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     background: `linear-gradient(120deg, ${subModal.paint.primary} 65%, ${subModal.paint.accent} 100%)`,
                   }}
                 />
+              </>
+            )}
+
+            {subModal.kind === 'headlight' && (
+              <>
+                <h3 className="font-display text-2xl font-bold text-white uppercase flex items-center gap-2">
+                  <Lightbulb className="w-5 h-5 text-amber-300" />
+                  {getHeadlightInfo(subModal.headlight.id, lang).name} {t.headlightSuffix}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 mb-4">
+                  {getHeadlightInfo(subModal.headlight.id, lang).description}
+                </p>
+                <div
+                  className="h-9 w-full garage-chamfer-card border border-white/15 mb-4"
+                  style={{
+                    background: `linear-gradient(90deg, ${subModal.headlight.leftHex} 0%, ${subModal.headlight.swatchHex} 50%, ${subModal.headlight.rightHex} 100%)`,
+                  }}
+                />
+                <div className="relative garage-chamfer-card bg-[#0a101d]/55 p-3.5 pl-4 mb-4 grid grid-cols-3 gap-2 text-xs font-mono-tabular">
+                  <span
+                    className="absolute left-0 top-1 bottom-1 w-[3px] bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.5)]"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">{t.colorTemp}</span>
+                    <span className="text-amber-300 font-bold">{subModal.headlight.kelvin}K</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">{t.beamReach}</span>
+                    <span className="text-cyan-300 font-bold">
+                      {Math.round(subModal.headlight.rangeScale * 100)}%
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">{t.antiGlareOptic}</span>
+                    <span className="text-emerald-300 font-bold">{t.antiGlareActive}</span>
+                  </div>
+                </div>
               </>
             )}
 

@@ -12,6 +12,7 @@ import {
   CAR_CATALOG,
   CarId,
   FrontWeaponId,
+  HeadlightId,
   HullFinish,
   Language,
   PAINT_OPTIONS,
@@ -35,6 +36,7 @@ interface CarShowcase3DProps {
   paintId: PaintId;
   frontWeaponId?: FrontWeaponId;
   finish?: HullFinish;
+  headlightId?: HeadlightId;
   demoActive?: boolean;
   cameraZoom?: number;
   highlightRoofGun?: boolean;
@@ -351,6 +353,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   paintId,
   frontWeaponId,
   finish = 'metallic',
+  headlightId = 'halogen_oem',
   demoActive = true,
   cameraZoom = 7.4,
   highlightRoofGun = false,
@@ -387,6 +390,7 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   const paintIdRef = useRef<PaintId>(paintId);
   const weaponIdRef = useRef<FrontWeaponId | undefined>(frontWeaponId);
   const finishRef = useRef<HullFinish>(finish);
+  const headlightIdRef = useRef<HeadlightId>(headlightId);
   const demoActiveRef = useRef<boolean>(demoActive);
   const highlightGunRef = useRef<boolean>(highlightRoofGun);
   const targetDistRef = useRef<number>(cameraZoom);
@@ -394,11 +398,13 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   const rebuildCarRef = useRef<(() => void) | null>(null);
   const updatePaintRef = useRef<(() => void) | null>(null);
   const updateFinishRef = useRef<(() => void) | null>(null);
+  const updateHeadlightRef = useRef<(() => void) | null>(null);
 
   carIdRef.current = carId;
   paintIdRef.current = paintId;
   weaponIdRef.current = frontWeaponId;
   finishRef.current = finish;
+  headlightIdRef.current = headlightId;
   demoActiveRef.current = demoActive;
   highlightGunRef.current = highlightRoofGun;
   targetDistRef.current = cameraZoom;
@@ -415,6 +421,10 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
   useEffect(() => {
     updateFinishRef.current?.();
   }, [finish]);
+
+  useEffect(() => {
+    updateHeadlightRef.current?.();
+  }, [headlightId]);
 
   useEffect(() => {
     const container = hostRef.current;
@@ -690,8 +700,10 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
 
       const rig = buildCombatCar(spec.id, paint, textures, isSoftwareGl, false, true);
 
-      // Apply finish immediately (also propagates into async GLB materials once loaded)
+      // Apply finish & headlight Kelvin optics immediately (also propagates into async GLB materials once loaded)
       rig.setFinish?.(finishRef.current);
+      rig.setHeadlightSpec?.(headlightIdRef.current);
+      rig.setShowroomHeadlightPreview?.(true);
 
       if (weaponIdRef.current && !spec.id.startsWith('spec_') && !isCustomGlbCar(spec.id)) {
         const wGroup = buildRoofWeaponPreview(weaponIdRef.current);
@@ -715,8 +727,8 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       outerCyanRing.scale.set(tScale, tScale, 1);
       maxSafeOrbitDist = bunker.updateScale(tScale, spec.showcaseZoom ?? targetDistRef.current);
       omegaFloorGlow.visible = spec.id === 'omega_archon';
-      // Showroom turntable cleanup: keep studio lighting clean (no front headlight beam mist or SpotLights),
-      // and wait until glbReady so taillight glow sprites & blue afterburner flames appear flush at Box3 anchors.
+      // Showroom turntable cleanup: keep flames/jump-jets off, let setShowroomHeadlightPreview drive
+      // front SpotLight floor beams, and wait until glbReady so glow sprites snap flush at Box3 anchors.
       rig.nitroFlames.forEach((fl) => {
         fl.visible = false;
       });
@@ -724,22 +736,17 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         jj.visible = false;
       });
       rig.headlightLights.forEach((l) => {
-        l.intensity = 0;
-        l.visible = false;
+        if (l.userData?.isRearTailLight) {
+          l.intensity = 0;
+          l.visible = false;
+        }
       });
       rig.root.traverse((obj) => {
         if (obj instanceof THREE.Sprite && obj.userData?.isFrontGlowSprite) {
-          obj.visible = false;
+          obj.visible = rig.root.userData.glbReady !== false;
         }
         if (obj instanceof THREE.Sprite && obj.userData?.isRearGlowSprite) {
           obj.visible = rig.root.userData.glbReady !== false;
-        }
-        if (
-          obj.userData?.preserveOnGlb &&
-          obj.children.some((c) => c instanceof THREE.Sprite && c.userData?.isFrontGlowSprite)
-        ) {
-          // Hide front headlight mist sheet inside brightly lit showroom
-          obj.visible = false;
         }
       });
 
@@ -838,11 +845,18 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
       activeRig.setFinish?.(finishRef.current);
     };
 
+    const applyHeadlightInPlace = () => {
+      if (!activeRig) return;
+      activeRig.setHeadlightSpec?.(headlightIdRef.current);
+      activeRig.setShowroomHeadlightPreview?.(true);
+    };
+
     rebuildCarRef.current = () => {
       void mountCarAsync();
     };
     updatePaintRef.current = applyPaintInPlace;
     updateFinishRef.current = applyFinishInPlace;
+    updateHeadlightRef.current = applyHeadlightInPlace;
     void mountCarAsync();
 
     // Orbit Drag Controls + interactive raycast hotspots (armory crate & tool chest)
@@ -1083,14 +1097,20 @@ export const CarShowcase3D: React.FC<CarShowcase3DProps> = ({
         activeRig.onAnimate?.(dt, elapsed, steerSweep);
 
         const ready = activeRig.root.userData.glbReady !== false;
-        // Reveal snapped flush rear taillight glow sprites only after Box3 fitting completes
+        // Reveal snapped flush rear & front glow sprites only after Box3 fitting completes
         if (ready && !activeRig.root.userData._rearSpritesRevealed) {
           activeRig.root.userData._rearSpritesRevealed = true;
           activeRig.root.traverse((obj) => {
-            if (obj instanceof THREE.Sprite && obj.userData?.isRearGlowSprite) {
+            if (
+              obj instanceof THREE.Sprite &&
+              (obj.userData?.isRearGlowSprite || obj.userData?.isFrontGlowSprite)
+            ) {
               obj.visible = true;
             }
           });
+        }
+        if (ready) {
+          activeRig.updateHeadlightFlares?.(camera.position);
         }
 
         activeRig.setFlameStyle('nitro', elapsed);

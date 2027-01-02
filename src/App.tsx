@@ -24,6 +24,7 @@ import {
   getCarInfo,
   getContractInfo,
   getFrontWeaponInfo,
+  getHeadlightInfo,
   getLocale,
   getPaintName,
   getPlanetInfo,
@@ -39,6 +40,8 @@ import {
   FRONT_WEAPONS,
   FrontWeaponId,
   GamePhase,
+  HEADLIGHT_OPTIONS,
+  HeadlightId,
   HudSnapshot,
   HullFinish,
   inferLaunchedWorlds,
@@ -80,6 +83,8 @@ const DEFAULT_SAVE: SaveState = {
   selectedPaint: 'crimson',
   unlockedPaints: ['crimson', 'obsidian'],
   hullFinish: 'metallic',
+  selectedHeadlight: 'halogen_oem',
+  unlockedHeadlights: ['halogen_oem'],
   selectedFrontWeapon: 'plasma',
   unlockedFrontWeapons: ['plasma'],
   selectedRearWeapon: 'mine',
@@ -262,6 +267,19 @@ function loadSaveState(): SaveState {
         parsed.hullFinish === 'gloss' || parsed.hullFinish === 'metallic' || parsed.hullFinish === 'matte'
           ? parsed.hullFinish
           : 'metallic',
+      unlockedHeadlights: (() => {
+        const valid = new Set(HEADLIGHT_OPTIONS.map((h) => h.id));
+        const raw = Array.isArray(parsed.unlockedHeadlights)
+          ? parsed.unlockedHeadlights.filter((id): id is HeadlightId => valid.has(id))
+          : [];
+        return Array.from(new Set<HeadlightId>(['halogen_oem', ...raw]));
+      })(),
+      selectedHeadlight: (() => {
+        const valid = new Set(HEADLIGHT_OPTIONS.map((h) => h.id));
+        return parsed.selectedHeadlight && valid.has(parsed.selectedHeadlight)
+          ? parsed.selectedHeadlight
+          : 'halogen_oem';
+      })(),
       unlockedFrontWeapons:
         Array.isArray(parsed.unlockedFrontWeapons) && parsed.unlockedFrontWeapons.length > 0
           ? parsed.unlockedFrontWeapons
@@ -294,6 +312,8 @@ function buildTestModeSave(language: Language): SaveState {
     unlockedPlanets: PLANETS.map((p) => p.id),
     selectedPaint: 'cobalt',
     unlockedPaints: PAINT_OPTIONS.map((p) => p.id),
+    selectedHeadlight: 'led_pure',
+    unlockedHeadlights: HEADLIGHT_OPTIONS.map((h) => h.id),
     unlockedFrontWeapons: FRONT_WEAPONS.map((w) => w.id),
     unlockedRearWeapons: REAR_WEAPONS.map((w) => w.id),
     upgrades: maxUpgrades,
@@ -1237,6 +1257,19 @@ export default function App() {
         }),
         unlockedCars: Array.from(new Set<CarId>([...(parsed.unlockedCars ?? ['dirt_devil']), ...SPECIAL_CAR_IDS])),
         unlockedPlanets: Array.from(new Set<PlanetId>([...(parsed.unlockedPlanets ?? ['chem_vi', 'drakonis', 'luna_crater']), 'luna_crater'])),
+        unlockedHeadlights: (() => {
+          const valid = new Set(HEADLIGHT_OPTIONS.map((h) => h.id));
+          const raw = Array.isArray(parsed.unlockedHeadlights)
+            ? parsed.unlockedHeadlights.filter((id): id is HeadlightId => valid.has(id))
+            : [];
+          return Array.from(new Set<HeadlightId>(['halogen_oem', ...raw]));
+        })(),
+        selectedHeadlight: (() => {
+          const valid = new Set(HEADLIGHT_OPTIONS.map((h) => h.id));
+          return parsed.selectedHeadlight && valid.has(parsed.selectedHeadlight)
+            ? parsed.selectedHeadlight
+            : 'halogen_oem';
+        })(),
       };
       setSaveState(merged);
       engineRef.current?.syncSaveState(merged);
@@ -1454,6 +1487,51 @@ export default function App() {
     setSaveState((prev) => {
       if ((prev.hullFinish ?? 'metallic') === finish) return prev;
       const updated: SaveState = { ...prev, hullFinish: finish };
+      engineRef.current?.syncSaveState(updated);
+      return updated;
+    });
+  };
+
+  const handleSelectOrBuyHeadlight = (headlightId: HeadlightId) => {
+    soundEngine.unlock();
+    const opt = HEADLIGHT_OPTIONS.find((h) => h.id === headlightId);
+    if (!opt) return;
+
+    const toastT = getLocale(saveState.language).toasts;
+    const hInfo = getHeadlightInfo(headlightId, saveState.language);
+    const unlockedList = saveState.unlockedHeadlights ?? ['halogen_oem'];
+    const alreadyOwned = unlockedList.includes(headlightId) || opt.price === 0;
+    if (!alreadyOwned && saveState.cash >= opt.price) {
+      pushToast(toastT.headlightUnlocked, hInfo.name, 'emerald');
+    } else if (alreadyOwned && (saveState.selectedHeadlight ?? 'halogen_oem') !== headlightId) {
+      pushToast(toastT.headlightEquipped, hInfo.name, 'cyan');
+    }
+
+    setSaveState((prev) => {
+      const prevUnlocked = Array.from(new Set<HeadlightId>(['halogen_oem', ...(prev.unlockedHeadlights ?? [])]));
+      const owned = prevUnlocked.includes(headlightId) || opt.price === 0;
+      if (owned) {
+        if ((prev.selectedHeadlight ?? 'halogen_oem') !== headlightId) {
+          soundEngine.playUiClick();
+        }
+        const updated: SaveState = {
+          ...prev,
+          selectedHeadlight: headlightId,
+          unlockedHeadlights: prevUnlocked.includes(headlightId)
+            ? prevUnlocked
+            : [...prevUnlocked, headlightId],
+        };
+        engineRef.current?.syncSaveState(updated);
+        return updated;
+      }
+      if (prev.cash < opt.price) return prev;
+      const updated: SaveState = {
+        ...prev,
+        cash: prev.cash - opt.price,
+        selectedHeadlight: headlightId,
+        unlockedHeadlights: [...prevUnlocked, headlightId],
+      };
+      soundEngine.playGaragePurchase('upgrade');
       engineRef.current?.syncSaveState(updated);
       return updated;
     });
@@ -1707,6 +1785,7 @@ export default function App() {
           onSelectOrBuyRearWeapon={handleSelectOrBuyRearWeapon}
           onSelectOrBuyPaint={handleSelectOrBuyPaint}
           onSelectHullFinish={handleSelectHullFinish}
+          onSelectOrBuyHeadlight={handleSelectOrBuyHeadlight}
           onSelectOrBuyPlanet={handleSelectOrBuyPlanet}
           onClose={handleCloseGarage}
           onShowcaseReady={handleGarageShowcaseReady}

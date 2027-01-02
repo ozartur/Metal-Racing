@@ -143,6 +143,7 @@ export type CameraMode = 'third' | 'hood' | 'cockpit';
 export type HullFinish = 'gloss' | 'metallic' | 'matte';
 
 export type PaintId = 'crimson' | 'cobalt' | 'inferno' | 'toxic' | 'gold' | 'obsidian';
+export type HeadlightId = 'halogen_oem' | 'rally_yellow' | 'xenon_hid' | 'led_pure' | 'laser_xenon';
 export type FrontWeaponId = 'plasma' | 'missile' | 'scatter' | 'laser';
 export type RearWeaponId = 'mine' | 'oil' | 'repulsor' | 'cluster';
 
@@ -2692,6 +2693,116 @@ export const PAINT_OPTIONS: PaintOption[] = [
   { id: 'gold', name: 'Champion Gold', primary: '#d97706', accent: '#ffffff', price: 1200 },
 ];
 
+export interface HeadlightOption {
+  id: HeadlightId;
+  name: string;
+  description: string;
+  kelvin: number;
+  price: number;
+  swatchHex: string;
+  leftHex: string;
+  rightHex: string;
+  spillHex: string;
+  lensEmissiveHex: string;
+  haloHex: string;
+  fpTintHex: string;
+  fpTintMix: number;
+  spotScale: number;
+  rangeScale: number;
+}
+
+export const HEADLIGHT_OPTIONS: HeadlightOption[] = [
+  {
+    id: 'halogen_oem',
+    name: 'OEM Warm Halogen',
+    description: 'Factory 3200K tungsten-halogen filaments (#FFF4E4) with soft asphalt contrast and zero surface washout.',
+    kelvin: 3200,
+    price: 0,
+    swatchHex: '#fff4e4',
+    leftHex: '#fff4e4',
+    rightHex: '#ffe5bd',
+    spillHex: '#fff0d8',
+    lensEmissiveHex: '#fff4e4',
+    haloHex: '#ffebd0',
+    fpTintHex: '#fff4e4',
+    fpTintMix: 0.35,
+    spotScale: 0.94,
+    rangeScale: 0.96,
+  },
+  {
+    id: 'rally_yellow',
+    name: 'Fog Amber 3000K',
+    description: 'Endurance #FFB703 selective-amber optics engineered to cut through thick fog, blizzard mist, and gas-giant haze.',
+    kelvin: 3000,
+    price: 420,
+    swatchHex: '#ffb703',
+    leftHex: '#ffc226',
+    rightHex: '#ffb703',
+    spillHex: '#ffc538',
+    lensEmissiveHex: '#ffc83d',
+    haloHex: '#ffb703',
+    fpTintHex: '#ffd875',
+    fpTintMix: 0.16,
+    spotScale: 0.98,
+    rangeScale: 1.0,
+  },
+  {
+    id: 'xenon_hid',
+    name: 'Warm Bi-Xenon HID',
+    description: 'High-lumen 4300K warm-xenon (#FFF4E4) arc projectors delivering extended lane reach while preserving road grain.',
+    kelvin: 4300,
+    price: 780,
+    swatchHex: '#fff4e4',
+    leftHex: '#fff7eb',
+    rightHex: '#fff4e4',
+    spillHex: '#fff6e9',
+    lensEmissiveHex: '#fff9ef',
+    haloHex: '#fff2de',
+    fpTintHex: '#fff4e4',
+    fpTintMix: 0.5,
+    spotScale: 1.04,
+    rangeScale: 1.06,
+  },
+  {
+    id: 'led_pure',
+    name: 'Moonlight Matrix LED',
+    description: 'Precision 5500K moonlight-white (#D8E2DC) diode projectors with crisp ECE cutoff and uniform night carpet.',
+    kelvin: 5500,
+    price: 1150,
+    swatchHex: '#d8e2dc',
+    leftHex: '#e3ece7',
+    rightHex: '#edf5f0',
+    spillHex: '#d8e2dc',
+    lensEmissiveHex: '#edf4f0',
+    haloHex: '#d8e2dc',
+    fpTintHex: '#fff4e4',
+    fpTintMix: 0.58,
+    spotScale: 1.02,
+    rangeScale: 1.05,
+  },
+  {
+    id: 'laser_xenon',
+    name: 'Plasma-Laser 6500K',
+    description: 'Retro-futuristic #00F5D4 plasma-cyan & #D8E2DC endurance laser beams with built-in hood-cam anti-glare limiter.',
+    kelvin: 6500,
+    price: 1650,
+    swatchHex: '#00f5d4',
+    leftHex: '#94fcf0',
+    rightHex: '#d8e2dc',
+    spillHex: '#7efbe9',
+    lensEmissiveHex: '#5cfce6',
+    haloHex: '#00f5d4',
+    fpTintHex: '#e6fffb',
+    fpTintMix: 0.45,
+    spotScale: 1.06,
+    rangeScale: 1.12,
+  },
+];
+
+export function getHeadlightOption(id?: HeadlightId | string): HeadlightOption {
+  return HEADLIGHT_OPTIONS.find((h) => h.id === id) ?? HEADLIGHT_OPTIONS[0];
+}
+
 export type ContractId = 'none' | 'takedowns_2' | 'no_wrecks' | 'podium_1';
 
 export interface ContractSpec {
@@ -3649,6 +3760,8 @@ export interface SaveState {
   selectedPaint: PaintId;
   unlockedPaints: PaintId[];
   hullFinish?: HullFinish;
+  selectedHeadlight?: HeadlightId;
+  unlockedHeadlights?: HeadlightId[];
   selectedFrontWeapon: FrontWeaponId;
   unlockedFrontWeapons: FrontWeaponId[];
   selectedRearWeapon: RearWeaponId;
