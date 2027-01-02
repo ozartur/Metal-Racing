@@ -67,10 +67,15 @@ const SPRAY_PAINT_02_URL = '/3d/spray_paint_bottles_02/spray_paint_bottles_02_2k
 const CAGED_HANGING_LIGHT_URL = '/3d/caged_hanging_light/caged_hanging_light_2k.gltf';
 const INDUSTRIAL_WALL_LAMP_URL = '/3d/industrial_wall_lamp/industrial_wall_lamp_2k.gltf';
 const FLOOD_LIGHTS_URL = '/3d/flood_lights/flood_lights_2k.gltf';
+const FLUORESCENT_LIGHTS_URL = '/3d/mounted_fluorescent_lights/mounted_fluorescent_lights_2k.gltf';
+const PORTABLE_SEARCHLIGHT_URL = '/3d/portable_searchlight/portable_searchlight_2k.gltf';
+const LUBRICANT_SPRAY_URL = '/3d/lubricant_spray_2k/lubricant_spray_2k.gltf';
+const SPRAY_PAINT_01_URL = '/3d/spray_paint_bottles/spray_paint_bottles_2k.gltf';
 
 export type MilitaryCrateVariant = 'closed' | 'open' | 'pair';
 export type SecurityCameraVariant = '01' | '02';
 export type FloodLightStandVariant = 'double_a' | 'double_b';
+export type FluorescentLightVariant = 'b' | 'g';
 
 let fenceBayPromise: Promise<THREE.Group | null> | null = null;
 let fenceGatePromise: Promise<THREE.Group | null> | null = null;
@@ -90,6 +95,10 @@ const sprayPaintPromises = new Map<number, Promise<THREE.Group | null>>();
 const cagedHangingLightPromises = new Map<number, Promise<THREE.Group | null>>();
 const industrialWallLampPromises = new Map<number, Promise<THREE.Group | null>>();
 const floodLightsPromises = new Map<string, Promise<THREE.Group | null>>();
+const fluorescentLightPromises = new Map<string, Promise<THREE.Group | null>>();
+const portableSearchlightPromises = new Map<number, Promise<THREE.Group | null>>();
+const lubricantSprayPromises = new Map<number, Promise<THREE.Group | null>>();
+const sprayPaint01Promises = new Map<number, Promise<THREE.Group | null>>();
 
 let sharedPoleMat: THREE.MeshStandardMaterial | null = null;
 let sharedRecLedMat: THREE.MeshBasicMaterial | null = null;
@@ -782,6 +791,211 @@ export function loadFloodLightsTemplate(
   });
 
   floodLightsPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads a linear ceiling fixture from the restored Poly Haven `mounted_fluorescent_lights`
+ * kit (`b` twin-tube / `g` baffled industrial), normalized to `targetWidth` with top-center pivot (`max.y = 0`).
+ */
+export function loadMountedFluorescentLightTemplate(
+  variant: FluorescentLightVariant = 'b',
+  targetWidth = 3.0,
+): Promise<THREE.Group | null> {
+  const key = `${variant}_${Math.round(targetWidth * 100)}`;
+  const existing = fluorescentLightPromises.get(key);
+  if (existing) return existing;
+
+  const nodeName = `mounted_fluorescent_lights_${variant}`;
+  const p = loadGlbSceneOnce(FLUORESCENT_LIGHTS_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    let src: THREE.Object3D | null = null;
+    raw.traverse((obj) => {
+      if (obj.name === nodeName) src = obj;
+    });
+    if (!src) return null;
+
+    const clone = (src as THREE.Object3D).clone(true);
+    clone.position.set(0, 0, 0);
+    clone.rotation.set(0, 0, 0);
+    clone.scale.set(1, 1, 1);
+    clone.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(clone);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const scale = size.x > 0.01 ? targetWidth / size.x : 1;
+    clone.scale.multiplyScalar(scale);
+    clone.position.x -= center.x * scale;
+    // Top-center pivot so fixture mounts flush under steel ceiling trusses & lightbar frames
+    clone.position.y -= box.max.y * scale;
+    clone.position.z -= center.z * scale;
+
+    clone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.userData.sharedGeometry = true;
+      mesh.userData.sharedMaterial = true;
+
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = mats.map((m) => {
+        if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+        const lower = (m.name || '').toLowerCase();
+        if (lower.includes('glass')) {
+          const tubeMat = new THREE.MeshStandardMaterial({
+            name: m.name,
+            color: 0xf4fcff,
+            emissive: new THREE.Color(0xcff3ff),
+            emissiveIntensity: 3.1,
+            roughness: 0.14,
+            metalness: 0.02,
+          });
+          tubeMat.userData.sharedMaterial = true;
+          return tubeMat;
+        }
+        m.envMapIntensity = 0.85;
+        m.needsUpdate = true;
+        return m;
+      });
+      mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
+    });
+
+    const wrapper = new THREE.Group();
+    wrapper.name = `mounted_fluorescent_lights_${variant}`;
+    wrapper.add(clone);
+    return wrapper;
+  });
+
+  fluorescentLightPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads the restored Poly Haven handheld `portable_searchlight` normalized to `targetLength`
+ * (default 0.36 m) with bottom-center pivot (`min.y = 0`) and glowing lens.
+ */
+export function loadPortableSearchlightTemplate(
+  targetLength = 0.36,
+): Promise<THREE.Group | null> {
+  const key = Math.round(targetLength * 1000);
+  const existing = portableSearchlightPromises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(PORTABLE_SEARCHLIGHT_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    const clone = raw.clone(true);
+    clone.position.set(0, 0, 0);
+    clone.rotation.set(0, 0, 0);
+    clone.scale.set(1, 1, 1);
+    clone.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(clone);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const maxAxis = Math.max(size.x, size.y, size.z, 0.01);
+    const scale = targetLength / maxAxis;
+    clone.scale.multiplyScalar(scale);
+    clone.position.x -= center.x * scale;
+    clone.position.y -= box.min.y * scale;
+    clone.position.z -= center.z * scale;
+
+    clone.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.sharedGeometry = true;
+      mesh.userData.sharedMaterial = true;
+
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = mats.map((m) => {
+        if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+        const lower = (m.name || '').toLowerCase();
+        if (lower.includes('glass')) {
+          const lensMat = new THREE.MeshStandardMaterial({
+            name: m.name,
+            color: 0xffffff,
+            map: m.map,
+            normalMap: m.normalMap,
+            emissive: new THREE.Color(0xfff0c8),
+            emissiveIntensity: 2.8,
+            roughness: 0.14,
+            metalness: 0.05,
+            transparent: true,
+            opacity: 0.82,
+            depthWrite: false,
+          });
+          lensMat.userData.sharedMaterial = true;
+          return lensMat;
+        }
+        return m;
+      });
+      mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
+    });
+
+    const wrapper = new THREE.Group();
+    wrapper.name = 'portable_searchlight';
+    wrapper.add(clone);
+    return wrapper;
+  });
+
+  portableSearchlightPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads the restored Poly Haven `lubricant_spray_2k` tin + taped straw normalized to
+ * `targetHeight` (default 0.21 m) with bottom-center pivot.
+ */
+export function loadLubricantSprayTemplate(targetHeight = 0.21): Promise<THREE.Group | null> {
+  const key = Math.round(targetHeight * 1000);
+  const existing = lubricantSprayPromises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(LUBRICANT_SPRAY_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    return normalizeToOrigin(raw, {
+      targetHeight,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: 'lubricant_spray_2k',
+    }).group;
+  });
+
+  lubricantSprayPromises.set(key, p);
+  return p;
+}
+
+/**
+ * Loads the restored Poly Haven `spray_paint_bottles` pair (clean + dirty cans)
+ * normalized to `targetHeight` (default 0.26 m) with bottom-center pivot.
+ */
+export function loadSprayPaintBottles01Template(targetHeight = 0.26): Promise<THREE.Group | null> {
+  const key = Math.round(targetHeight * 1000);
+  const existing = sprayPaint01Promises.get(key);
+  if (existing) return existing;
+
+  const p = loadGlbSceneOnce(SPRAY_PAINT_01_URL, { maxTextureSize: 1024 }).then((raw) => {
+    if (!raw) return null;
+    return normalizeToOrigin(raw, {
+      targetHeight,
+      castShadow: true,
+      receiveShadow: true,
+      resetTransform: false,
+      groupName: 'spray_paint_bottles',
+    }).group;
+  });
+
+  sprayPaint01Promises.set(key, p);
   return p;
 }
 

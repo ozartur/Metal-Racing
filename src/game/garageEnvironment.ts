@@ -7,11 +7,15 @@ import {
   loadFloodLightsTemplate,
   loadIndustrialStorageCartTemplate,
   loadIndustrialWallLampTemplate,
+  loadLubricantSprayTemplate,
   loadMetalToolChestTemplate,
+  loadMountedFluorescentLightTemplate,
   loadOldMilitaryCrateTemplate,
   loadPortableGeneratorTemplate,
+  loadPortableSearchlightTemplate,
   loadScannedBarrelTemplate,
   loadSecurityCameraTemplate,
+  loadSprayPaintBottles01Template,
   loadSprayPaintBottlesTemplate,
   loadWornMetalRackTemplate,
 } from './modularAssets';
@@ -779,10 +783,14 @@ export function buildGarageEnvironment(options: {
   frameOuter.position.y = 0.08;
   lightFrame.add(frameOuter);
 
+  // Real Poly Haven `mounted_fluorescent_lights` anchors under the overhead lightbar frame
+  // and along the front/back ceiling steel I-beam trusses (replacing fake white BoxGeometry tubes)
+  const lightbarFluorescentAnchors: THREE.Group[] = [];
   [-1.35, 1.35].forEach((lz) => {
-    const tube = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.055, 0.22), coolGlowMat);
-    tube.position.set(0, 0, lz);
-    lightFrame.add(tube);
+    const anchor = new THREE.Group();
+    anchor.position.set(0, 0.02, lz);
+    lightFrame.add(anchor);
+    lightbarFluorescentAnchors.push(anchor);
   });
   [-3.15, 3.15].forEach((lx) => {
     const endTube = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.055, 2.5), amberStripMat);
@@ -797,6 +805,16 @@ export function buildGarageEnvironment(options: {
     });
   });
   hallGroup.add(lightFrame);
+
+  const trussFluorescentAnchors: THREE.Group[] = [];
+  [-8.5, 8.5].forEach((tz) => {
+    [-7.2, 7.2].forEach((tx) => {
+      const anchor = new THREE.Group();
+      anchor.position.set(tx, FLOOR_Y + HALL_H - 0.42, tz);
+      hallGroup.add(anchor);
+      trussFluorescentAnchors.push(anchor);
+    });
+  });
 
   // 6 real Poly Haven `caged_hanging_light` ceiling pendant mounts framing the car & work zones
   const pendantCoords: Array<[number, number, number, boolean]> = [
@@ -988,8 +1006,13 @@ export function buildGarageEnvironment(options: {
     loadSecurityCameraTemplate('02', 0.38),
     loadWornMetalRackTemplate(2.08),
     loadSprayPaintBottlesTemplate(0.25),
+    loadSprayPaintBottles01Template(0.26),
+    loadLubricantSprayTemplate(0.21),
     loadCagedHangingLightTemplate(2.15),
     loadIndustrialWallLampTemplate(0.82),
+    loadMountedFluorescentLightTemplate('b', 6.2),
+    loadMountedFluorescentLightTemplate('g', 3.6),
+    loadPortableSearchlightTemplate(0.36),
     loadFloodLightsTemplate('double_a', 2.15),
     loadFloodLightsTemplate('double_b', 2.15),
     buildConcreteBarrierAAAAsync('painted', true),
@@ -1008,8 +1031,13 @@ export function buildGarageEnvironment(options: {
       cam02Tpl,
       rackTpl,
       sprayTpl,
+      spray01Tpl,
+      lubeTpl,
       cagedLightTpl,
       wallLampTpl,
+      fluorBarTpl,
+      fluorTrussTpl,
+      searchlightTpl,
       floodStandLeftTpl,
       floodStandRightTpl,
       barrierPainted,
@@ -1057,14 +1085,27 @@ export function buildGarageEnvironment(options: {
 
         if (sprayTpl) {
           const cartSpraysA = cloneSharedTemplate(sprayTpl);
-          cartSpraysA.position.set(6.62, FLOOR_Y + 0.96, -4.88);
+          cartSpraysA.position.set(6.55, FLOOR_Y + 0.96, -4.85);
           cartSpraysA.rotation.y = -0.45;
           propsGroup.add(cartSpraysA);
-
-          const cartSpraysB = cloneSharedTemplate(sprayTpl);
-          cartSpraysB.position.set(6.82, FLOOR_Y + 0.96, -5.02);
-          cartSpraysB.rotation.y = 1.15;
-          propsGroup.add(cartSpraysB);
+        }
+        if (spray01Tpl) {
+          const cartSprays01 = cloneSharedTemplate(spray01Tpl);
+          cartSprays01.position.set(6.88, FLOOR_Y + 0.96, -5.06);
+          cartSprays01.rotation.y = 1.1;
+          propsGroup.add(cartSprays01);
+        }
+        if (lubeTpl) {
+          const cartLube = cloneSharedTemplate(lubeTpl);
+          cartLube.position.set(6.74, FLOOR_Y + 0.96, -4.74);
+          cartLube.rotation.y = 0.55;
+          propsGroup.add(cartLube);
+        }
+        if (searchlightTpl) {
+          const cartSpot = cloneSharedTemplate(searchlightTpl);
+          cartSpot.position.set(6.62, FLOOR_Y + 0.96, -5.12);
+          cartSpot.rotation.y = -0.68;
+          propsGroup.add(cartSpot);
         }
       }
 
@@ -1086,15 +1127,32 @@ export function buildGarageEnvironment(options: {
           sMidA.rotation.y = -0.25;
           rackR.add(sMidA);
 
-          const sMidB = cloneSharedTemplate(sprayTpl);
-          sMidB.position.set(0.18, 0.985, -0.04);
-          sMidB.rotation.y = 2.1;
-          rackR.add(sMidB);
-
           const sTop = cloneSharedTemplate(sprayTpl);
           sTop.position.set(0.12, 1.53, 0.02);
           sTop.rotation.y = 0.85;
           rackR.add(sTop);
+        }
+        if (spray01Tpl) {
+          const sMid01 = cloneSharedTemplate(spray01Tpl);
+          sMid01.position.set(0.2, 0.985, -0.02);
+          sMid01.rotation.y = 2.05;
+          rackR.add(sMid01);
+
+          const sLow01 = cloneSharedTemplate(spray01Tpl);
+          sLow01.position.set(0.18, 0.46, 0.04);
+          sLow01.rotation.y = -0.5;
+          rackR.add(sLow01);
+        }
+        if (lubeTpl) {
+          const rLubeTop = cloneSharedTemplate(lubeTpl);
+          rLubeTop.position.set(-0.18, 1.53, 0.05);
+          rLubeTop.rotation.y = 0.35;
+          rackR.add(rLubeTop);
+
+          const rLubeMid = cloneSharedTemplate(lubeTpl);
+          rLubeMid.position.set(0.0, 0.985, 0.08);
+          rLubeMid.rotation.y = -0.7;
+          rackR.add(rLubeMid);
         }
 
         propsGroup.add(rackR);
@@ -1108,6 +1166,23 @@ export function buildGarageEnvironment(options: {
           sLeftMid.position.set(0.16, 0.985, 0.02);
           sLeftMid.rotation.y = -0.6;
           rackL.add(sLeftMid);
+        }
+        if (spray01Tpl) {
+          const sLeftTop = cloneSharedTemplate(spray01Tpl);
+          sLeftTop.position.set(-0.16, 1.53, 0.02);
+          sLeftTop.rotation.y = 0.42;
+          rackL.add(sLeftTop);
+        }
+        if (lubeTpl) {
+          const sLeftLow = cloneSharedTemplate(lubeTpl);
+          sLeftLow.position.set(-0.08, 0.46, 0.05);
+          sLeftLow.rotation.y = 0.95;
+          rackL.add(sLeftLow);
+
+          const sLeftMidLube = cloneSharedTemplate(lubeTpl);
+          sLeftMidLube.position.set(-0.22, 0.985, 0.04);
+          sLeftMidLube.rotation.y = -0.2;
+          rackL.add(sLeftMidLube);
         }
 
         propsGroup.add(rackL);
@@ -1133,12 +1208,30 @@ export function buildGarageEnvironment(options: {
         hallGroup.add(rackTallR);
       }
 
-      // Interactive red metal tool chest perched flush on the workbench stand
+      // Interactive red metal tool chest perched flush on the workbench stand + spray cans
       if (chestTpl) {
         const chest = cloneSharedTemplate(chestTpl);
         chest.position.set(5.95, FLOOR_Y + 0.76, -6.55);
         chest.rotation.y = -0.35;
         propsGroup.add(chest);
+      }
+      if (lubeTpl) {
+        const benchLube = cloneSharedTemplate(lubeTpl);
+        benchLube.position.set(5.42, FLOOR_Y + 0.76, -6.32);
+        benchLube.rotation.y = 0.3;
+        propsGroup.add(benchLube);
+      }
+      if (spray01Tpl) {
+        const benchSprays = cloneSharedTemplate(spray01Tpl);
+        benchSprays.position.set(6.48, FLOOR_Y + 0.76, -6.42);
+        benchSprays.rotation.y = -0.8;
+        propsGroup.add(benchSprays);
+      }
+      if (searchlightTpl) {
+        const armorySpot = cloneSharedTemplate(searchlightTpl);
+        armorySpot.position.set(-6.62, FLOOR_Y + 0.04, -5.65);
+        armorySpot.rotation.y = 0.85;
+        propsGroup.add(armorySpot);
       }
 
       // Interactive closed military crate with real GLTF hinged lid (swings open on hover!)
@@ -1332,6 +1425,18 @@ export function buildGarageEnvironment(options: {
           beamWidth: 2.75,
         });
         propsGroup.add(floodR);
+      }
+
+      // Real Poly Haven `mounted_fluorescent_lights` on overhead lightbar & ceiling steel trusses
+      if (fluorBarTpl) {
+        lightbarFluorescentAnchors.forEach((anchor) => {
+          anchor.add(cloneSharedTemplate(fluorBarTpl));
+        });
+      }
+      if (fluorTrussTpl) {
+        trussFluorescentAnchors.forEach((anchor) => {
+          anchor.add(cloneSharedTemplate(fluorTrussTpl));
+        });
       }
 
       // Both scanned concrete road barrier variants flanking the bunker blast door ramp
