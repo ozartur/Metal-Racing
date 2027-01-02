@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { cloneSharedTemplate, loadScannedBarrelTemplate } from './modularAssets';
+import {
+  cloneSharedTemplate,
+  loadOldTyreTemplate,
+  loadScannedBarrelTemplate,
+} from './modularAssets';
 
 export type ConcreteBarrierVariant = 'painted' | 'damaged';
 
@@ -1826,14 +1830,81 @@ export async function buildShoulderBarrelPalletAAAAsync(): Promise<THREE.Group> 
   return buildShoulderBarrelPalletInternal(true, tpls);
 }
 
+const sharedAccentRingMats = new Map<number, THREE.MeshStandardMaterial>();
+let sharedAccentRingGeo: THREE.TorusGeometry | null = null;
+
+function getAccentRingResources(accentHex: number): {
+  geo: THREE.TorusGeometry;
+  mat: THREE.MeshStandardMaterial;
+} {
+  if (!sharedAccentRingGeo) {
+    sharedAccentRingGeo = new THREE.TorusGeometry(0.675, 0.022, 8, 28);
+    sharedAccentRingGeo.userData.sharedGeometry = true;
+  }
+  let mat = sharedAccentRingMats.get(accentHex);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({
+      color: accentHex,
+      emissive: accentHex,
+      emissiveIntensity: 0.22,
+      roughness: 0.48,
+      metalness: 0.08,
+    });
+    mat.userData.sharedMaterial = true;
+    sharedAccentRingMats.set(accentHex, mat);
+  }
+  return { geo: sharedAccentRingGeo, mat };
+}
+
 /**
- * AAA Motorsport Tire Barrier Stack (replaces 3 flat neon torus donuts in track.ts).
- * Sculpted LatheGeometry racing tires, vulcanized rubber tread PBR maps, slight natural
- * stagger, bolted steel anchor rod & octagonal base plate, vertical restraint belting.
+ * Populates a 4-tire motorsport stack using the real Poly Haven `old_tyre` 2K PBR GLTF
+ * laid dead-horizontal (`rotation.order = 'YXZ'`, `x = -PI/2`) inside the bolted steel cage.
  */
-export function buildTireBarrierStackAAA(accentHex: number): THREE.Group {
+function populateRealTireStack(
+  tireGroup: THREE.Group,
+  tyreTpl: THREE.Group,
+  accentHex: number,
+): void {
+  while (tireGroup.children.length > 0) {
+    tireGroup.remove(tireGroup.children[0]);
+  }
+  const stackOffsets: Array<[number, number, number, number, boolean]> = [
+    [0, 0.03, 0, 0.2, false],
+    [0.025, 0.51, -0.02, 1.35, true],
+    [-0.02, 0.99, 0.024, 2.55, false],
+    [0.018, 1.47, -0.016, 0.85, false],
+  ];
+
+  let nextY = 0.03;
+  stackOffsets.forEach(([tx, , tz, ry, accented]) => {
+    const tire = cloneSharedTemplate(tyreTpl);
+    tire.rotation.order = 'YXZ';
+    tire.rotation.set(-Math.PI / 2, ry, 0);
+    tire.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(tire);
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    tire.position.set(tx - center.x, nextY - box.min.y, tz - center.z);
+    if (accented) {
+      const { geo, mat } = getAccentRingResources(accentHex);
+      const ring = tagShared(new THREE.Mesh(geo, mat));
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(tx, nextY + (box.max.y - box.min.y) * 0.5, tz);
+      tireGroup.add(ring);
+    }
+    tireGroup.add(tire);
+    nextY += (box.max.y - box.min.y) * 0.985;
+  });
+}
+
+function buildTireBarrierStackInternal(
+  accentHex: number,
+  skipAsyncUpgrade = false,
+  preloadedTyreTpl: THREE.Group | null = null,
+): THREE.Group {
   const cache = getPropCache();
   const g = new THREE.Group();
+  g.name = 'tire_barrier_stack';
 
   // Contact shadow grounding decal
   const shadow = tagShared(new THREE.Mesh(cache.oilDecalGeo, cache.contactShadowMat));
@@ -1860,24 +1931,39 @@ export function buildTireBarrierStackAAA(accentHex: number): THREE.Group {
   pole.castShadow = true;
   g.add(pole);
 
-  const accentTireMat = buildAccentTireMaterial(cache, accentHex);
-  const stackOffsets: Array<[number, number, number, number, number]> = [
-    [0, 0.03, 0, 0.2, 0],
-    [0.032, 0.51, -0.024, 1.35, 1],
-    [-0.024, 0.99, 0.028, 2.55, 0],
-    [0.022, 1.47, -0.018, 0.85, 0],
-  ];
+  const tireStackGroup = new THREE.Group();
+  tireStackGroup.name = 'tire_barrier_tires';
+  g.add(tireStackGroup);
 
-  stackOffsets.forEach(([tx, ty, tz, ry, matIdx]) => {
-    const tire = tagShared(
-      new THREE.Mesh(cache.tireGeo, matIdx === 1 ? accentTireMat : cache.tireMat),
-    );
-    tire.position.set(tx, ty, tz);
-    tire.rotation.y = ry;
-    tire.castShadow = true;
-    tire.receiveShadow = true;
-    g.add(tire);
-  });
+  if (preloadedTyreTpl) {
+    populateRealTireStack(tireStackGroup, preloadedTyreTpl, accentHex);
+  } else {
+    // Immediate synchronous fallback while shared `old_tyre` GLTF finishes caching once
+    const accentTireMat = buildAccentTireMaterial(cache, accentHex);
+    const stackOffsets: Array<[number, number, number, number, number]> = [
+      [0, 0.03, 0, 0.2, 0],
+      [0.032, 0.51, -0.024, 1.35, 1],
+      [-0.024, 0.99, 0.028, 2.55, 0],
+      [0.022, 1.47, -0.018, 0.85, 0],
+    ];
+    stackOffsets.forEach(([tx, ty, tz, ry, matIdx]) => {
+      const tire = tagShared(
+        new THREE.Mesh(cache.tireGeo, matIdx === 1 ? accentTireMat : cache.tireMat),
+      );
+      tire.position.set(tx, ty, tz);
+      tire.rotation.y = ry;
+      tire.castShadow = true;
+      tire.receiveShadow = true;
+      tireStackGroup.add(tire);
+    });
+
+    if (!skipAsyncUpgrade) {
+      void loadOldTyreTemplate(1.36, 1.32).then((tyreTpl) => {
+        if (!tyreTpl) return;
+        populateRealTireStack(tireStackGroup, tyreTpl, accentHex);
+      });
+    }
+  }
 
   // Top bolted steel hold-down cap & 4 hex nuts locking the 4-tire stack
   const capFlange = new THREE.Mesh(
@@ -1905,9 +1991,25 @@ export function buildTireBarrierStackAAA(accentHex: number): THREE.Group {
     g.add(belt);
   });
 
-  // Real-world motorsport tire barrier proportions (~0.83m Ø tires × 4 stacked = ~1.22m tall)
+  // Real-world motorsport tire barrier proportions (~0.82m Ø tires × 4 stacked = ~1.22m tall)
   g.scale.setScalar(0.6);
   return g;
+}
+
+/**
+ * AAA Motorsport Tire Barrier Stack used on track corners (`src/game/track.ts`).
+ * Automatically swaps procedural fallback tires with the real Poly Haven `old_tyre` 2K PBR GLTF.
+ */
+export function buildTireBarrierStackAAA(accentHex: number): THREE.Group {
+  return buildTireBarrierStackInternal(accentHex, false, null);
+}
+
+/**
+ * Async variant awaiting the real Poly Haven `old_tyre` GLTF for instant crisp Dev Mode preview.
+ */
+export async function buildTireBarrierStackAAAAsync(accentHex: number): Promise<THREE.Group> {
+  const tyreTpl = await loadOldTyreTemplate(1.36, 1.32);
+  return buildTireBarrierStackInternal(accentHex, true, tyreTpl);
 }
 
 interface ConcreteBarrierPbrMats {

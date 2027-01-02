@@ -64,16 +64,19 @@ On every new session, before touching a single line of code, **step into the exa
   - `rackL`: `(-3.18, FLOOR_Y + 0.04, -6.92)`, `rotation.y = +0.18`
   - `rackR`: `(3.18, FLOOR_Y + 0.04, -6.92)`, `rotation.y = -0.18`
 - **Two tall mirrored racks (`worn_metal_rack`, `6.20 m`)** in `hallGroup` *(LOCKED — user approved)*:
-  - `rackTallL`: `(-3.18, FLOOR_Y, +6.92)`, `rotation.y = Math.PI - 0.18` — **Tires & Mounted Wheel Sets** (varied widths/diameters standing rows, flat stacks, semi-profile showcase mounted wheels).
+  - `rackTallL`: `(-3.18, FLOOR_Y, +6.92)`, `rotation.y = Math.PI - 0.18` — **Tires & Mounted Wheel Sets**: matches real tire-shop reference (tight uniform shoulder-to-shoulder rows of 5 matched tires on `S0 / S2 / S3 / S4`, plus 3 evenly spaced semi-profile showcase mounted wheels on `S1`).
   - `rackTallR`: `(3.18, FLOOR_Y, +6.92)`, `rotation.y = Math.PI + 0.18` — **Rims & Spare Hardware** (separate rusted bent `01`/`02` rims, bare restored PBR metal rims, distinct semi-profile mounted assemblies — NEVER identical to `rackTallL`!).
+  - **Euler stacking rule**: always lay flat tires/rims with `rotation.order = 'YXZ'` and `rotation.set(-Math.PI / 2, yaw, 0)` so yaw never tilts tires diagonally into the air.
+  - **Shared GLTF reuse rule**: whenever a real GLTF exists in `public/3d/` (e.g. `old_tyre`), reuse it everywhere in the app (including `buildTireBarrierStackAAA` / `buildTireBarrierStackAAAAsync` in `src/game/track.ts`) instead of leaving fake procedural lathe/box placeholders.
   - Exact shelf top Y heights measured from `worn_metal_rack_2k.gltf` (`raw height = 1.900 m`): `0.00 / 1.403 / 3.002 / 4.601 / 6.200 m`.
 - **Camera occlusion fade & idle orbit (`CarShowcase3D.tsx` + `garageEnvironment.ts`)**:
   - When the camera sightline to the turntable car passes through **`rackTallL` (+ all wheels/rims), `rackTallR` (+ all wheels/rims), `fenceL`, or `fenceR`**, smoothly fade the obstructing object to **`~0.10` (10%) opacity** (restoring crisp `alphaTest` / `depthWrite` when clear).
   - Camera starts **still** on open; gentle auto-orbit begins **only after 60 seconds (`60_000 ms`)** of user inactivity. Any drag, wheel, or touch resets the timer.
 - **`flood_lights` per-bulb optical rule & STRICT pairing mandate**:
-  - `loadFloodLightsTemplate(variant, targetHeight, lampMode)` supports ALL 4 variants (`double_a`, `double_b`, `double_c`, `single`) and auto-detects the **real 3D glass lens center & forward normal** of every `_light*` head (`group.userData.floodHeads`). NEVER spawn glare or volumetric beams from a hardcoded `x = 0` center!
+  - **Strict head regex**: ALWAYS match bulb head nodes with `/_light(_\d+)?$/i` — NEVER `.includes('_light')` (every node in `flood_lights_2k.gltf` starts with `flood_lights_`, which falsely puts flares/beams on poles, bars, cables, stands, and brackets!).
+  - `loadFloodLightsTemplate(variant, targetHeight, lampMode)` supports ALL 4 variants (`double_a`, `double_b`, `double_c`, `single`) and stores real lens centers/forwards in `group.userData.floodHeads`.
   - Double-head modes: `'both' | 'left' | 'right'`. Unlit heads stay dark/frosted with zero glare/beam.
-  - **MANDATORY pairing rule (`resolveFloodlightPairModes`)**: when two double-head floodlights stand together, **NEVER allow `('left', 'left')` or `('right', 'right')`**. Only allow `left+right`, `both+left`, `both+right`, or mixed asymmetric pairs (`both+right`, `left+both`).
+  - **MANDATORY pairing rule (`resolveFloodlightPairModes(a, b, context)`)**: NEVER allow `('left', 'left')` or `('right', 'right')` side-by-side. **Track rule**: on tracks/checkpoints (`context === 'track'`), completely unlit/off floodlights are **STRICTLY PROHIBITED** (every fixture must stay lit). Garage/Zen allows one unlit head per double fixture.
   - **Track reuse rule**: Dev Mode exposes all 4 variants ready for **checkpoints on non-Kronos planets** (do NOT drop rustic yellow tripod floodlights onto futuristic Kronos-V tracks).
 - **Wall-anchored objects & scale behavior**:
   - Wall-mounted fixtures, CCTV cameras, barriers, truss fluorescents, and tall `+Z` racks belong in `hallGroup`.

@@ -437,6 +437,8 @@ function placeStandingWheel(
 
 /**
  * Places a tire/rim laid flat on shelf deck `shelfY` (stackable via `box.max.y`).
+ * Uses `'YXZ'` Euler order so `X = -PI/2` lays the tire 100% dead-horizontal BEFORE
+ * `Y = yaw` spins it around the vertical axis (prevents diagonal floating tilts).
  */
 function placeFlatWheel(
   parent: THREE.Group,
@@ -448,6 +450,7 @@ function placeFlatWheel(
 ): number {
   if (!tpl) return shelfY;
   const item = cloneSharedTemplate(tpl);
+  item.rotation.order = 'YXZ';
   item.rotation.set(-Math.PI / 2, yaw, 0);
   item.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(item);
@@ -456,6 +459,33 @@ function placeFlatWheel(
   item.position.set(x - center.x, shelfY - box.min.y, z - center.z);
   parent.add(item);
   return shelfY + (box.max.y - box.min.y);
+}
+
+/**
+ * Arranges `count` identical standing tires shoulder-to-shoulder upright with tread
+ * facing forward (`+Z` local) across `[-totalWidth/2, +totalWidth/2]`, matching real
+ * motorsport tire-shop racks with zero floating or random size mixing.
+ */
+function placeTireRow(
+  parent: THREE.Group,
+  tpl: THREE.Group | null,
+  count: number,
+  shelfY: number,
+  z: number,
+  gap = 0.028,
+): void {
+  if (!tpl || count <= 0) return;
+  const probe = cloneSharedTemplate(tpl);
+  probe.rotation.set(0, Math.PI / 2, 0);
+  probe.updateMatrixWorld(true);
+  const pBox = new THREE.Box3().setFromObject(probe);
+  const tireThick = pBox.max.x - pBox.min.x;
+  const totalSpan = count * tireThick + (count - 1) * gap;
+  const startX = -totalSpan * 0.5 + tireThick * 0.5;
+  for (let i = 0; i < count; i++) {
+    const x = startX + i * (tireThick + gap);
+    placeStandingWheel(parent, tpl, x, shelfY, z, Math.PI / 2);
+  }
 }
 
 // Dummy spray can cylinders removed — real Poly Haven `spray_paint_bottles_02` GLTF mounts asynchronously below!
@@ -1154,16 +1184,16 @@ export function buildGarageEnvironment(options: {
     loadIndustrialWallLampTemplate(0.82),
     loadMountedFluorescentLightTemplate('b', 6.2),
     loadMountedFluorescentLightTemplate('g', 3.6),
-    loadPortableSearchlightTemplate(0.36),
+    loadPortableSearchlightTemplate(0.26),
     loadFloodLightsTemplate('double_a', 2.65, rearLeftMode),
     loadFloodLightsTemplate('double_b', 2.65, rearRightMode),
     loadFloodLightsTemplate('double_c', 2.65, frontLeftMode),
     loadFloodLightsTemplate('double_b', 2.65, frontRightMode),
-    // Tires & rims for the two locked 6.2 m tall racks (varied widths, diameters & PBR finishes)
-    loadOldTyreTemplate(0.96, 1.55),
-    loadOldTyreTemplate(0.90, 1.25),
-    loadOldTyreTemplate(0.82, 0.96),
-    loadOldTyreTemplate(1.06, 1.65),
+    // Tires & rims for the two locked 6.2 m tall racks (uniform matched sets for realistic tire-shop rows)
+    loadOldTyreTemplate(1.0, 1.52),
+    loadOldTyreTemplate(1.0, 1.48),
+    loadOldTyreTemplate(0.94, 1.42),
+    loadOldTyreTemplate(1.06, 1.5),
     loadRustedWheelRimTemplate('01', 0.72, 'rusted', 1.22),
     loadRustedWheelRimTemplate('02', 0.66, 'rusted', 1.15),
     loadRustedWheelRimTemplate('01', 0.74, 'brushed_steel', 1.35),
@@ -1304,9 +1334,11 @@ export function buildGarageEnvironment(options: {
           propsGroup.add(cartLube);
         }
         if (searchlightTpl) {
+          // Clearly visible on front-left edge of rolling storage cart (not obscured behind spray cans!)
           const cartSpot = cloneSharedTemplate(searchlightTpl);
-          cartSpot.position.set(6.62, FLOOR_Y + 0.96, -5.12);
-          cartSpot.rotation.y = -0.68;
+          cartSpot.name = 'portable_searchlight_cart';
+          cartSpot.position.set(6.36, FLOOR_Y + 0.96, -4.58);
+          cartSpot.rotation.y = -0.52;
           propsGroup.add(cartSpot);
         }
       }
@@ -1441,35 +1473,22 @@ export function buildGarageEnvironment(options: {
         leftStock.name = 'rack_tall_left_tires_and_wheels';
         leftStock.scale.setScalar(1 / tallRackScale); // work directly in real meters
 
-        // Ground bay: standing unmounted tires in classic tire-rack row
-        placeStandingWheel(leftStock, tyreWideTpl, -0.84, S0, 0.08, Math.PI / 2 + 0.04);
-        placeStandingWheel(leftStock, tyreMedTpl, -0.32, S0, 0.04, Math.PI / 2 - 0.02);
-        placeStandingWheel(leftStock, tyreNarrowTpl, 0.14, S0, 0.06, Math.PI / 2 + 0.03);
-        placeStandingWheel(leftStock, tyreWideTpl, 0.68, S0, 0.02, Math.PI / 2 - 0.04);
+        // Ground bay: tight uniform row of 5 wide slick tires shoulder-to-shoulder
+        placeTireRow(leftStock, tyreWideTpl, 5, S0, 0.06, 0.03);
 
-        // Shelf 1: Hero showcase mounted wheels (semi-profile angled toward turntable +Z local)
-        placeStandingWheel(leftStock, wheel01ChromeTpl, -0.88, S1, 0.24, 0.54);
-        placeStandingWheel(leftStock, wheel02BronzeTpl, 0.02, S1, 0.22, -0.32);
-        placeStandingWheel(leftStock, wheel01GunmetalTpl, 0.88, S1, 0.2, -0.58);
+        // Shelf 1: 3 matched hero showcase mounted wheels (semi-profile angled toward turntable +Z local)
+        placeStandingWheel(leftStock, wheel01ChromeTpl, -0.86, S1, 0.22, 0.52);
+        placeStandingWheel(leftStock, wheel02BronzeTpl, 0.0, S1, 0.22, -0.22);
+        placeStandingWheel(leftStock, wheel01GunmetalTpl, 0.86, S1, 0.22, -0.52);
 
-        // Shelf 2: Flat horizontal slick stack on left + upright row on right
-        let stackY = placeFlatWheel(leftStock, tyreWideTpl, -0.68, S2, 0.06, 0.2);
-        stackY = placeFlatWheel(leftStock, tyreWideTpl, -0.66, stackY, 0.04, -0.55);
-        placeFlatWheel(leftStock, tyreMedTpl, -0.7, stackY, 0.07, 1.05);
-        placeStandingWheel(leftStock, tyreNarrowTpl, 0.2, S2, 0.05, Math.PI / 2 + 0.06);
-        placeStandingWheel(leftStock, tyreMedTpl, 0.56, S2, 0.08, Math.PI / 2 - 0.03);
-        placeStandingWheel(leftStock, tyreNarrowTpl, 0.92, S2, 0.04, Math.PI / 2 + 0.02);
+        // Shelf 2: tight uniform row of 5 racing tires (real tire-shop layout — zero tilted stacks!)
+        placeTireRow(leftStock, tyreMedTpl, 5, S2, 0.06, 0.03);
 
-        // Shelf 3: Mixed mounted display wheels + compact spare tire pair
-        placeStandingWheel(leftStock, wheel02TitaniumTpl, -0.86, S3, 0.22, 0.48);
-        placeStandingWheel(leftStock, tyreNarrowTpl, -0.1, S3, 0.06, Math.PI / 2 + 0.05);
-        placeStandingWheel(leftStock, tyreNarrowTpl, 0.19, S3, 0.03, Math.PI / 2 - 0.04);
-        placeStandingWheel(leftStock, wheel01BrushedTpl, 0.88, S3, 0.22, -0.54);
+        // Shelf 3: tight uniform row of 5 matched street/rally tires
+        placeTireRow(leftStock, tyreNarrowTpl, 5, S3, 0.06, 0.03);
 
-        // Top shelf (S4): Heavy oversized tires + barn-find rusted mounted wheel
-        placeStandingWheel(leftStock, tyreHeavyTpl, -0.78, S4, 0.06, Math.PI / 2 + 0.08);
-        placeStandingWheel(leftStock, tyreHeavyTpl, -0.24, S4, 0.02, Math.PI / 2 - 0.06);
-        placeStandingWheel(leftStock, wheel02RustedTpl, 0.72, S4, 0.2, -0.45);
+        // Top shelf (S4): tight uniform row of 5 heavy oversized tires
+        placeTireRow(leftStock, tyreHeavyTpl, 5, S4, 0.06, 0.025);
 
         rackTallL.add(leftStock);
         hallGroup.add(rackTallL);
@@ -1538,9 +1557,18 @@ export function buildGarageEnvironment(options: {
         propsGroup.add(benchSprays);
       }
       if (searchlightTpl) {
+        // Clearly visible on front-left edge of the right workbench beside the red tool chest
+        const benchSpot = cloneSharedTemplate(searchlightTpl);
+        benchSpot.name = 'portable_searchlight_workbench';
+        benchSpot.position.set(5.26, FLOOR_Y + 0.76, -6.12);
+        benchSpot.rotation.y = -0.42;
+        propsGroup.add(benchSpot);
+
+        // Second searchlight clearly visible right beside the armory crate in the showroom
         const armorySpot = cloneSharedTemplate(searchlightTpl);
-        armorySpot.position.set(-6.62, FLOOR_Y + 0.04, -5.65);
-        armorySpot.rotation.y = 0.85;
+        armorySpot.name = 'portable_searchlight_armory';
+        armorySpot.position.set(-4.16, FLOOR_Y + 0.18, -5.08);
+        armorySpot.rotation.y = 0.78;
         propsGroup.add(armorySpot);
       }
 

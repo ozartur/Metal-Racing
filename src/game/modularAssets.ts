@@ -103,17 +103,27 @@ export interface FloodLightHeadInfo {
 
 /**
  * Enforces the studio pairing rule for two adjacent double-head tripod floodlights:
- * NEVER allow two `'left'` or two `'right'` fixtures side-by-side.
- * Allowed combinations: (`left`,`right`), (`right`,`left`), (`both`,`left`), (`both`,`right`),
- * (`left`,`both`), (`right`,`both`), or (`both`,`both`).
+ * - NEVER allow two `'left'` or two `'right'` fixtures side-by-side.
+ * - On `'track'` / checkpoint contexts, completely unlit floodlight fixtures are strictly prohibited
+ *   (every paired unit stays lit via `'both'`, `'left'`, or `'right'`, never dark/off).
+ * - On `'garage'` / Zen contexts, asymmetric single-head `'left'`/`'right'` pairings are allowed.
  */
 export function resolveFloodlightPairModes(
   desiredA: FloodLightLampMode,
   desiredB: FloodLightLampMode,
+  context: 'garage' | 'track' = 'garage',
 ): [FloodLightLampMode, FloodLightLampMode] {
-  if (desiredA === 'left' && desiredB === 'left') return ['left', 'right'];
-  if (desiredA === 'right' && desiredB === 'right') return ['left', 'right'];
-  return [desiredA, desiredB];
+  const safeA: FloodLightLampMode =
+    desiredA === 'left' || desiredA === 'right' || desiredA === 'both' ? desiredA : 'both';
+  const safeB: FloodLightLampMode =
+    desiredB === 'left' || desiredB === 'right' || desiredB === 'both' ? desiredB : 'both';
+  if (safeA === 'left' && safeB === 'left') {
+    return context === 'track' ? ['both', 'right'] : ['left', 'right'];
+  }
+  if (safeA === 'right' && safeB === 'right') {
+    return context === 'track' ? ['left', 'both'] : ['left', 'right'];
+  }
+  return [safeA, safeB];
 }
 
 let fenceBayPromise: Promise<THREE.Group | null> | null = null;
@@ -799,10 +809,13 @@ export function loadFloodLightsTemplate(
     wrapper.add(partsGroup);
     wrapper.updateMatrixWorld(true);
 
-    // Find every `_light` head root node inside partsGroup (handles both single Mesh and multi-primitive Group)
+    // STRICT regex: match ONLY actual bulb head nodes (`..._light`, `..._light_01`, `..._light_02`).
+    // Never use `.includes('_light')` because ALL nodes start with `flood_lights_`, which falsely
+    // attached flares/beams to the pole, bar, cable, handle, stand, and support brackets!
+    const HEAD_NODE_RE = /_light(_\d+)?$/i;
     const headRoots: THREE.Object3D[] = [];
     for (const child of partsGroup.children) {
-      if (child.name.includes('_light')) {
+      if (HEAD_NODE_RE.test(child.name)) {
         headRoots.push(child);
       }
     }
@@ -1068,13 +1081,14 @@ export function loadPortableSearchlightTemplate(
             color: 0xffffff,
             map: m.map,
             normalMap: m.normalMap,
-            emissive: new THREE.Color(0xfff0c8),
-            emissiveIntensity: 2.8,
-            roughness: 0.14,
-            metalness: 0.05,
+            emissive: new THREE.Color(0xffeec8),
+            emissiveIntensity: 1.15,
+            roughness: 0.16,
+            metalness: 0.06,
             transparent: true,
-            opacity: 0.82,
+            opacity: 0.54,
             depthWrite: false,
+            envMapIntensity: 1.15,
           });
           lensMat.userData.sharedMaterial = true;
           return lensMat;
