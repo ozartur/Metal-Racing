@@ -1013,8 +1013,8 @@ export function buildGarageEnvironment(options: {
     loadMountedFluorescentLightTemplate('b', 6.2),
     loadMountedFluorescentLightTemplate('g', 3.6),
     loadPortableSearchlightTemplate(0.36),
-    loadFloodLightsTemplate('double_a', 2.15),
-    loadFloodLightsTemplate('double_b', 2.15),
+    loadFloodLightsTemplate('double_a', 2.65),
+    loadFloodLightsTemplate('double_b', 2.65),
     buildConcreteBarrierAAAAsync('painted', true),
     buildConcreteBarrierAAAAsync('damaged', false),
   ]).then(
@@ -1395,36 +1395,67 @@ export function buildGarageEnvironment(options: {
         });
       }
 
-      // Real Poly Haven `flood_lights` standing double tripod lamps restored at the exact former tower slots
+      // Real Poly Haven `flood_lights` standing double tripod lamps scaled to 2.65 m
+      // (realistic industrial mast proportion vs 1.18 m barrels, 1.48 m generator & race cars)
       if (floodStandLeftTpl) {
         const floodL = cloneSharedTemplate(floodStandLeftTpl);
         floodL.position.set(-7.35, FLOOR_Y + 0.04, -5.05);
         floodL.rotation.y = 0.92;
         attachFloodlightBeam(floodL, trackMat, {
-          headY: 2.02,
-          headZ: 0.14,
+          headY: 2.33,
+          headZ: 0.16,
           colorHex: 0xffd28a,
           coneTex: lightConeTex,
           haloTex,
-          beamLength: 4.8,
-          beamWidth: 2.6,
+          beamLength: 5.4,
+          beamWidth: 2.9,
         });
         propsGroup.add(floodL);
+
+        // Exact 180° diagonal mirror on the opposite +Z side (anchored in hallGroup)
+        const floodFrontL = cloneSharedTemplate(floodStandLeftTpl);
+        floodFrontL.position.set(7.35, FLOOR_Y, 5.05);
+        floodFrontL.rotation.y = 0.92 - Math.PI;
+        attachFloodlightBeam(floodFrontL, trackMat, {
+          headY: 2.33,
+          headZ: 0.16,
+          colorHex: 0xffd28a,
+          coneTex: lightConeTex,
+          haloTex,
+          beamLength: 5.4,
+          beamWidth: 2.9,
+        });
+        hallGroup.add(floodFrontL);
       }
       if (floodStandRightTpl) {
         const floodR = cloneSharedTemplate(floodStandRightTpl);
         floodR.position.set(7.55, FLOOR_Y + 0.04, -5.0);
         floodR.rotation.y = -0.96;
         attachFloodlightBeam(floodR, trackMat, {
-          headY: 2.02,
-          headZ: 0.14,
+          headY: 2.4,
+          headZ: 0.16,
           colorHex: 0x9ce8ff,
           coneTex: lightConeTex,
           haloTex,
-          beamLength: 5.0,
-          beamWidth: 2.75,
+          beamLength: 5.6,
+          beamWidth: 3.0,
         });
         propsGroup.add(floodR);
+
+        // Exact 180° diagonal mirror on the opposite +Z side (anchored in hallGroup)
+        const floodFrontR = cloneSharedTemplate(floodStandRightTpl);
+        floodFrontR.position.set(-7.55, FLOOR_Y, 5.0);
+        floodFrontR.rotation.y = -0.96 + Math.PI;
+        attachFloodlightBeam(floodFrontR, trackMat, {
+          headY: 2.4,
+          headZ: 0.16,
+          colorHex: 0x9ce8ff,
+          coneTex: lightConeTex,
+          haloTex,
+          beamLength: 5.6,
+          beamWidth: 3.0,
+        });
+        hallGroup.add(floodFrontR);
       }
 
       // Real Poly Haven `mounted_fluorescent_lights` on overhead lightbar & ceiling steel trusses
