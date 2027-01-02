@@ -1057,18 +1057,22 @@ export function buildGarageEnvironment(options: {
         const TALL_RACK_HEIGHT = 6.2;
         const tallRackScale = TALL_RACK_HEIGHT / 2.08;
 
+        const tallRackLeftX = -8.6;
+        const tallRackLeftZ = 10.6;
         const rackTallL = cloneSharedTemplate(rackTpl);
         rackTallL.name = 'worn_metal_rack_tall_left';
         rackTallL.scale.setScalar(tallRackScale);
-        rackTallL.position.set(-6.45, FLOOR_Y, 12.35);
-        rackTallL.rotation.y = Math.PI - 0.18;
+        rackTallL.position.set(tallRackLeftX, FLOOR_Y, tallRackLeftZ);
+        rackTallL.rotation.y = Math.atan2(-tallRackLeftX, -tallRackLeftZ);
         hallGroup.add(rackTallL);
 
+        const tallRackRightX = 8.6;
+        const tallRackRightZ = 10.6;
         const rackTallR = cloneSharedTemplate(rackTpl);
         rackTallR.name = 'worn_metal_rack_tall_right';
         rackTallR.scale.setScalar(tallRackScale);
-        rackTallR.position.set(6.45, FLOOR_Y, 12.35);
-        rackTallR.rotation.y = Math.PI + 0.18;
+        rackTallR.position.set(tallRackRightX, FLOOR_Y, tallRackRightZ);
+        rackTallR.rotation.y = Math.atan2(-tallRackRightX, -tallRackRightZ);
         hallGroup.add(rackTallR);
       }
 
