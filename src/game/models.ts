@@ -3604,15 +3604,16 @@ export function buildCombatCar(
         l.visible = true;
         l.castShadow = false;
         l.decay = 1.4;
-        l.penumbra = 0.72;
-        l.distance = 13.5 * rangeScale;
-        l.intensity = (isRight ? 185.0 : 165.0) * spotScale;
+        l.angle = Math.PI / 4.0;
+        l.penumbra = 0.68;
+        l.distance = 14.5 * rangeScale;
+        l.intensity = (isRight ? 240.0 : 210.0) * spotScale;
         l.color.copy(isRight ? hlBaseRight : hlBaseLeft);
       } else if (l.userData.isNearSpill) {
         l.visible = true;
         l.decay = 2.0;
-        l.distance = 5.5;
-        l.intensity = 6.5 * spotScale;
+        l.distance = 6.0;
+        l.intensity = 9.0 * spotScale;
         l.color.copy(hlBaseSpill);
       }
     }
@@ -3644,6 +3645,7 @@ export function buildCombatCar(
         const fpInt = isRight ? fpSafeRightInt : fpSafeLeftInt;
         l.intensity = THREE.MathUtils.lerp(thirdInt, fpInt, fp) * spotVictoryMul;
         l.distance = (isRight ? 140 : 110) * rangeScale;
+        l.angle = Math.PI / 2.6;
         l.penumbra = fpPenumbra;
         l.color.copy(isRight ? hlBaseRight : hlBaseLeft);
         if (fpColorMix > 0.001) {

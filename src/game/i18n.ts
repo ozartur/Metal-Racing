@@ -181,6 +181,12 @@ export interface UiLocale {
     metallic: string;
     matte: string;
     headlightOptics: string;
+    headlightOpticsSection: string;
+    hoverPreviewHint: string;
+    buyOptic: string;
+    equipOptic: string;
+    equippedOptic: string;
+    freeLabel: string;
     headlightSuffix: string;
     colorTemp: string;
     beamReach: string;
@@ -582,6 +588,12 @@ const EN_LOCALE: UiLocale = {
     metallic: 'metallic',
     matte: 'matte',
     headlightOptics: 'Headlight Optics',
+    headlightOpticsSection: 'Headlight Optics / Beams',
+    hoverPreviewHint: 'HOVER TO PREVIEW',
+    buyOptic: 'BUY',
+    equipOptic: 'EQUIP',
+    equippedOptic: 'EQUIPPED',
+    freeLabel: 'FREE',
     headlightSuffix: 'Optics',
     colorTemp: 'COLOR TEMP',
     beamReach: 'BEAM REACH',
@@ -998,6 +1010,12 @@ const UK_LOCALE: UiLocale = {
     metallic: 'металік',
     matte: 'матовий',
     headlightOptics: 'Оптика фар',
+    headlightOpticsSection: 'Оптика / Фари',
+    hoverPreviewHint: 'НАВЕДИ ДЛЯ ПРЕВ’Ю',
+    buyOptic: 'КУПИТИ',
+    equipOptic: 'ВСТАНОВИТИ',
+    equippedOptic: 'ВСТАНОВЛЕНО',
+    freeLabel: 'БАЗОВА',
     headlightSuffix: '— оптика',
     colorTemp: 'ТЕМПЕРАТУРА',
     beamReach: 'ДАЛЬНІСТЬ ПРОМЕНЯ',

@@ -322,6 +322,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
       if (next !== 'chassis') {
         setInspectCarId(saveState.selectedCar);
         setPreviewPaintId(saveState.selectedPaint);
+      }
+      if (next !== 'upgrades') {
         setPreviewHeadlightId(saveState.selectedHeadlight ?? 'halogen_oem');
       }
     }
@@ -1071,101 +1073,12 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 )}
               </div>
               )}
-
-              {/* Headlight Kelvin Optics Selector */}
-              {!showingProcedural && (
-                <div className="mt-3 pt-3 border-t border-white/10 shrink-0">
-                  <div className="flex items-center justify-between mb-2 gap-2">
-                    <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90 flex items-center gap-1.5">
-                      <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
-                      {t.headlightOptics}
-                    </span>
-                    <span className="font-mono-tabular text-[10px] font-bold text-amber-300/90">
-                      {getHeadlightInfo(previewHeadlightId, lang).kelvin}K
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {HEADLIGHT_OPTIONS.map((opt) => {
-                      const unlockedList = saveState.unlockedHeadlights ?? ['halogen_oem'];
-                      const owned = unlockedList.includes(opt.id) || opt.price === 0;
-                      const equipped = (saveState.selectedHeadlight ?? 'halogen_oem') === opt.id;
-                      const previewing = previewHeadlightId === opt.id;
-                      const hInfo = getHeadlightInfo(opt.id, lang);
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            soundEngine.unlock();
-                            soundEngine.playUiClick('dial');
-                            setPreviewHeadlightId(opt.id);
-                            if (owned) {
-                              onSelectOrBuyHeadlight?.(opt.id);
-                            } else {
-                              setSubModal({
-                                kind: 'headlight',
-                                headlight: opt,
-                                owned: false,
-                                cost: opt.price,
-                              });
-                            }
-                          }}
-                          className={`menu-row-chamfer group relative w-full pl-3.5 pr-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer transition-all ${
-                            previewing
-                              ? 'bg-[#0e172a]/90 text-white'
-                              : 'bg-[#0a101d]/45 hover:bg-[#0e172a]/75 text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          <span
-                            className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
-                              equipped
-                                ? 'bg-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.9)]'
-                                : previewing
-                                ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)]'
-                                : 'bg-slate-400/35 group-hover:bg-cyan-400/70'
-                            }`}
-                            aria-hidden="true"
-                          />
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className="w-3.5 h-3.5 rounded-full border border-white/40 shrink-0"
-                              style={{
-                                background: opt.swatchHex,
-                                boxShadow: `0 0 10px ${opt.swatchHex}`,
-                              }}
-                              aria-hidden="true"
-                            />
-                            <span className="font-display text-xs font-bold uppercase tracking-wide truncate">
-                              {hInfo.name}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0 font-mono-tabular text-[10px] font-bold">
-                            {equipped ? (
-                              <span className="px-1.5 py-0.5 bg-amber-500/20 text-amber-300 uppercase">
-                                {t.active}
-                              </span>
-                            ) : owned ? (
-                              <span className="text-emerald-300 uppercase">{t.owned}</span>
-                            ) : (
-                              <span className="text-amber-300 flex items-center gap-1">
-                                <Lock className="w-2.5 h-2.5" />
-                                ${opt.price}
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
           {activeTab === 'upgrades' && (
-            <div className="flex flex-col h-full overflow-y-auto tactical-scroll pr-2">
-              <div className="mb-3">
+            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto tactical-scroll pr-2">
+              <div className="mb-3 shrink-0">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300/90">
                     {t.perfTuning}
@@ -1178,7 +1091,7 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2 shrink-0">
                 {UPGRADE_CONFIGS.map((cfg) => {
                   const uInfo = getUpgradeInfo(cfg.key, lang);
                   const level = saveState.upgrades[cfg.key];
@@ -1237,6 +1150,175 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Dedicated Headlight Optics Shop Section inside 02. TUNING */}
+              <div
+                className="mt-4 pt-3.5 border-t border-white/10 shrink-0 pb-2"
+                onMouseLeave={() => {
+                  if (!subModal) {
+                    setPreviewHeadlightId(saveState.selectedHeadlight ?? 'halogen_oem');
+                  }
+                }}
+              >
+                <div className="flex items-center justify-between mb-1.5 gap-2">
+                  <span className="font-mono-tabular text-[11px] font-bold uppercase tracking-[0.2em] text-amber-300 flex items-center gap-1.5">
+                    <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
+                    {t.headlightOpticsSection}
+                  </span>
+                  <span className="font-mono-tabular text-[9px] font-bold text-cyan-300 tracking-wider">
+                    {t.hoverPreviewHint} · {getHeadlightInfo(previewHeadlightId, lang).kelvin}K
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 mb-2.5" aria-hidden="true">
+                  <div className="h-[2px] flex-1 bg-gradient-to-r from-cyan-400/80 via-amber-400/40 to-transparent" />
+                  <div className="w-10 h-[4px] menu-stripe-accent opacity-75" />
+                </div>
+
+                <div className="space-y-2">
+                  {HEADLIGHT_OPTIONS.map((opt) => {
+                    const unlockedList = saveState.unlockedHeadlights ?? ['halogen_oem'];
+                    const owned = unlockedList.includes(opt.id) || opt.price === 0;
+                    const equipped = (saveState.selectedHeadlight ?? 'halogen_oem') === opt.id;
+                    const previewing = previewHeadlightId === opt.id;
+                    const canAfford = saveState.cash >= opt.price;
+                    const hInfo = getHeadlightInfo(opt.id, lang);
+
+                    return (
+                      <div
+                        key={opt.id}
+                        role="button"
+                        tabIndex={0}
+                        onMouseEnter={() => {
+                          setPreviewHeadlightId(opt.id);
+                        }}
+                        onFocus={() => {
+                          setPreviewHeadlightId(opt.id);
+                        }}
+                        onClick={() => {
+                          soundEngine.unlock();
+                          soundEngine.playUiClick('dial');
+                          setPreviewHeadlightId(opt.id);
+                          setSubModal({
+                            kind: 'headlight',
+                            headlight: opt,
+                            owned,
+                            cost: owned ? 0 : opt.price,
+                          });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setPreviewHeadlightId(opt.id);
+                            setSubModal({
+                              kind: 'headlight',
+                              headlight: opt,
+                              owned,
+                              cost: owned ? 0 : opt.price,
+                            });
+                          }
+                        }}
+                        className={`menu-row-chamfer group relative w-full text-left p-3 pl-4 pr-3 cursor-pointer transition-all ${
+                          equipped
+                            ? 'bg-[#0e172a]/85 text-white'
+                            : previewing
+                            ? 'bg-[#0e172a]/75 text-white'
+                            : 'bg-[#0a101d]/45 hover:bg-[#0e172a]/80 text-slate-200 hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className={`absolute left-0 top-1 bottom-1 w-[3px] transition-all ${
+                            equipped
+                              ? 'bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.95)]'
+                              : previewing
+                              ? 'bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.9)]'
+                              : 'bg-slate-400/40 group-hover:bg-cyan-400'
+                          }`}
+                          aria-hidden="true"
+                        />
+
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-white/50 shrink-0"
+                              style={{
+                                background: opt.swatchHex,
+                                boxShadow: `0 0 12px ${opt.swatchHex}`,
+                              }}
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-display font-bold text-xs text-white uppercase tracking-[0.05em] truncate">
+                                {hInfo.name}
+                              </div>
+                              <div className="font-mono-tabular text-[10px] text-amber-300/90">
+                                {opt.kelvin}K · {Math.round(opt.rangeScale * 100)}% {t.beamReach.toLowerCase()}
+                              </div>
+                            </div>
+                          </div>
+
+                          <span className="font-mono-tabular text-xs font-extrabold text-emerald-400 shrink-0">
+                            {opt.price === 0 ? t.freeLabel : `$${opt.price.toLocaleString()}`}
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-slate-400 mt-1.5 leading-snug line-clamp-2">
+                          {hInfo.description}
+                        </p>
+
+                        <div className="mt-2.5 flex items-center justify-between gap-2">
+                          <span className="font-mono-tabular text-[9px] uppercase tracking-wider text-emerald-300/90">
+                            {t.antiGlareOptic}
+                          </span>
+
+                          {equipped ? (
+                            <span className="px-2.5 py-1 bg-amber-500/20 border border-amber-400/45 text-amber-200 font-display text-[10px] font-extrabold uppercase tracking-[0.09em]">
+                              {t.equippedOptic}
+                            </span>
+                          ) : owned ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                soundEngine.unlock();
+                                soundEngine.playUiClick('dial');
+                                setPreviewHeadlightId(opt.id);
+                                onSelectOrBuyHeadlight?.(opt.id);
+                              }}
+                              className="px-3 py-1 bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-cyan-200 hover:text-white font-display text-[10px] font-extrabold uppercase tracking-[0.09em] cursor-pointer transition-colors"
+                            >
+                              {t.equipOptic}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!canAfford}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                soundEngine.unlock();
+                                if (!canAfford) return;
+                                setPreviewHeadlightId(opt.id);
+                                onSelectOrBuyHeadlight?.(opt.id);
+                              }}
+                              className={`px-3 py-1 font-display text-[10px] font-extrabold uppercase tracking-[0.09em] transition-all flex items-center gap-1 ${
+                                canAfford
+                                  ? 'menu-cta-chamfer text-white cursor-pointer'
+                                  : 'bg-slate-800/80 border border-white/10 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              <Lock className="w-2.5 h-2.5 relative z-10" />
+                              <span className="relative z-10">
+                                {canAfford
+                                  ? `${t.buyOptic} · $${opt.price.toLocaleString()}`
+                                  : `${t.needCash} $${opt.price.toLocaleString()}`}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
